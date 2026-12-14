@@ -4,12 +4,6 @@
   "experimentalTernaries": true,
   "overrides": [
     {
-      "files": "website/blog/**/*.md",
-      "options": {
-        "parser": "mdx"
-      }
-    },
-    {
       "files": ["*.html", "*.html.template"],
       "options": {
         "htmlWhitespaceSensitivity": "ignore",

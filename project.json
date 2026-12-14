@@ -8,6 +8,19 @@
         "cwd": ".",
         "command": "eslint ."
       }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "{workspaceRoot}/scripts/ci/**/*",
+        "{workspaceRoot}/.github/workflows/*",
+        "{workspaceRoot}/infra/supabase/ports.env"
+      ],
+      "options": {
+        "cwd": ".",
+        "command": "node --test scripts/ci/*.spec.mjs"
+      }
     }
   }
 }

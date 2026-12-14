@@ -1,5 +1,11 @@
 name: CI
 
+# 职责划分（与 aiao-media.yml 互不重复）：
+#   - 本文件：每个 PR / main 提交都跑的门禁 —— 格式、lint、类型检查、单测、构建、需求门禁，
+#     以及只需要 Chromium 和本地 Wrangler 的端到端检查（e2e 组、离线更新、真实浏览器数据覆盖率）。
+#   - aiao-media.yml：依赖本地 Supabase 栈（固定端口、Docker）、Tauri/Rust 原生工具链的检查，
+#     发布产物 dry-run，以及手动触发的 Cloudflare 部署。
+
 on:
   push:
     branches: [main]
@@ -13,6 +19,7 @@ env:
   CI: true
   NX_NO_CLOUD: true
   NX_DAEMON: false
+  NX_TUI: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,31 +38,40 @@ jobs:
         with:
           save-metadata-cache: 'true'
       - name: Format
-        run: pnpm nx format:check
-        continue-on-error: true
+        run: pnpm nx format:check --all
+      # aiao-media:test 依赖 requirements-check（需求门禁）与 script-test（脚本单测）；
+      # 根项目 @aiao-media/product:test 跑 scripts/ci 下的 workflow 约束测试。
       - name: Lint, typecheck, test and build
         run: pnpm nx run-many -t lint typecheck test build --parallel=3 --output-style=static
+      - name: API relay checks
+        run: pnpm nx run aiao-media-api:relay-test --output-style=static
 
   e2e:
     name: e2e
     needs: main
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # 配置里默认 channel 是本机 Google Chrome；runner 上只装 Playwright 的 chromium。
+      AIAO_PLAYWRIGHT_CHANNEL: chromium
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-workspace
         with:
           free-disk: 'true'
       - uses: ./.github/actions/playwright-chromium
+      # aiao-media-e2e:e2e 汇总 local-first-e2e 与各 fixture 验收器（provider / public-origin /
+      # platform-account / actual-release / desktop-ime 的检查）。
       - name: E2E
         run: pnpm nx run-many -t e2e --parallel=1 --output-style=static
+      - name: Offline updates and rollback
+        run: pnpm nx run aiao-media-e2e:offline-update-e2e --output-style=static
+      - name: Unit and real browser data coverage
+        run: pnpm nx run aiao-media:coverage --output-style=static
       - name: Upload Playwright report
-        if: ${{ !cancelled() }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report
-          path: |
-            dist/.playwright/**
-            **/playwright-report/**
-            **/test-results/**
+          path: apps/web-e2e/test-output/playwright/
           if-no-files-found: ignore
