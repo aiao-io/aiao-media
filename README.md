@@ -81,16 +81,42 @@ pnpm nx run-many -t lint test build
 
 Resolved on `chore/deps-0.0.29-ci`:
 
-- All `@aiao/*` dependencies are consumed from npm at `0.0.29`, including `@aiao/rxdb-i18n`, `@aiao/rxdb-i18n-angular`, `@aiao/rxdb-admin` and `@aiao/rxdb-admin-angular` (first published with 0.0.29).
-  `tsconfig.base.json` no longer maps `./packages/rxdb-*`, and `customConditions: ["@aiao/source"]` was dropped: published packages still carry that monorepo-only export condition, which made `tsc` compile their `src/` instead of using `dist/*.d.ts`.
-- `apps/admin/vitest.config.mts` resolves `@aiao/*` from `node_modules`; it inlines `@aiao/rxdb-model` and `@visactor/vtable-editors` because the latter ships ESM under `es/` without `"type": "module"`.
-- `apps/desktop/src-tauri` takes `aiao-rxdb-tauri` from `https://github.com/aiao-io/rxdb` at tag `v0.0.29`.
-- The RxDB server SQL (`01`, `02`, `04`, `production/rxdb-change-grants.sql`) is vendored into `docker/sql/` from rxdb `v0.0.29` (`@aiao/rxdb-adapter-supabase` does not ship it); see `docker/README.md` for the update procedure.
-- Requirements gate: `capabilities: [rxdb:US-XXX]` is checked against `requirements/external/rxdb-platform-stories.json`, a mirror of the rxdb platform story index pinned to `3e75ddd35` (regenerate with `node scripts/mirror-rxdb-platform-stories.mjs <rxdb checkout> <tag>`). Links to rxdb files are GitHub URLs pinned to the same commit.
-- CI: `ci.yml` runs format (blocking), lint, typecheck, test, build, the requirements gate and the Chromium-only e2e; `aiao-media.yml` only runs what needs the local Supabase stack, the Tauri/Rust toolchain, release dry-runs and the manual Cloudflare deploy.
+- Dependencies
+  - Every `@aiao/*` dependency is consumed from npm at `0.0.29`, including `@aiao/rxdb-i18n`, `@aiao/rxdb-i18n-angular`, `@aiao/rxdb-admin` and `@aiao/rxdb-admin-angular` (first published with 0.0.29).
+  - Toolchain packages the rxdb root used to provide are declared here (`@eslint/js`, `angular-eslint`, `@types/node`, `@types/pg`, `@subframe7536/sqlite-wasm`), and so is every non-optional peer of a direct dependency (`@angular/compiler-cli`, `@angular-devkit/{architect,core,schematics}`, `@schematics/angular`, `@angular/cdk`, `ngxtension`, `@aiao/rxdb-plugin-graph`, `playwright-core`); nothing relies on `autoInstallPeers`. `react`, `react-dom`, `vue`, `three` and `@nx/react` were dropped: nothing here uses them.
+  - `pnpm-workspace.yaml` keeps only the overrides and build approvals for packages that are in this lockfile; the rxdb-only `packageExtensions`, `peerDependencyRules` and `minimumReleaseAgeExclude` are gone. `blockExoticSubdeps: false` stays because `@aiao/rxdb-adapter-wa-sqlite` depends on `wa-sqlite` by URL.
+  - `eslint.config.mjs`, `.prettierrc`, `nx.json` and the two retained `.github/actions` no longer carry rules or notes for other rxdb products.
+- References into the old monorepo
+  - `tsconfig.base.json` no longer maps `./packages/rxdb-*` and no longer sets `customConditions: ["@aiao/source"]`: the published packages still declare that monorepo-only export condition, which made `tsc` compile their `src/` instead of using `dist/*.d.ts`.
+  - `apps/admin/vitest.config.mts` resolves `@aiao/*` from `node_modules`; it inlines `@aiao/rxdb-model` and `@visactor/vtable-editors` because the latter ships ESM under `es/` without `"type": "module"`. Admin imports model helpers from `@aiao/rxdb-model/headless`, which keeps VTable out of its initial bundle.
+  - `apps/desktop/src-tauri` takes `aiao-rxdb-tauri` from `https://github.com/aiao-io/rxdb` at tag `v0.0.29`.
+  - The RxDB server SQL is vendored byte for byte into `docker/sql/` from rxdb `v0.0.29` (`@aiao/rxdb-adapter-supabase` does not ship it); `docker/README.md` describes the update procedure.
+- Requirements gate
+  - `capabilities: [rxdb:US-XXX]` is checked against `requirements/external/rxdb-platform-stories.json`, a mirror of the rxdb platform story index pinned to `3e75ddd35` (regenerate with `node scripts/mirror-rxdb-platform-stories.mjs <rxdb checkout> <tag>`).
+  - Links into aiao-io/rxdb must be GitHub URLs pinned to a full 40-character commit SHA, and relative links that leave this repository are rejected (a sibling `rxdb_ai` checkout is no longer accepted).
+- CI
+  - `ci.yml`: blocking format check; lint, typecheck, test and build (including the requirements gate and script tests); the coverage gates `aiao-media:server-test`, `aiao-media-api:relay-coverage` and `aiao-media-api:credits-test`; the Chromium e2e suites, offline update, multimodal generation with simulated providers, browser coverage, and the admin bundle / installation page checks on the release artifacts.
+  - `aiao-media.yml`: Tauri/Rust checks, the fixed-port local Supabase stack (product services, browser acceptance, database contracts, release dry-runs), and the self-provisioned Docker stacks (capability / backend RxDB / sync management acceptance, image storage acceptance, pgmq drills).
+  - The manual Cloudflare deploy runs only from `main` and needs every job above plus all of `ci.yml` (called via `workflow_call`).
+
+Not run in CI, because they need a GUI or real device, credentials, or the production environment:
+
+| Target                                                                                      | Reason                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `aiao-media-desktop:desktop-local-install-test`                                             | Installs and launches the macOS app (asserts darwin/arm64).                                                                                                          |
+| `aiao-media-desktop:desktop-package`                                                        | Builds and signs the macOS Apple Silicon installer; the Tauri release pipeline was not migrated (rxdb's `release-desktop.yml` only packaged rxdb's own demo apps).   |
+| `aiao-media-e2e:desktop-ime-acceptance`                                                     | Drives a real desktop input method.                                                                                                                                  |
+| `aiao-media-e2e:provider-acceptance`, `aiao-media-e2e:multimodal-provider-acceptance`       | Real provider credentials; may bill. Their checks and fixture runners do run.                                                                                        |
+| `aiao-media-e2e:public-origin-smoke`                                                        | Runs against the production origin. Its fixture variant runs.                                                                                                        |
+| `aiao-media-e2e:actual-release-update-live`, `aiao-media-e2e:actual-release-update-fixture` | Need two sealed production releases (with the production account config); `live` also switches the production static version. `actual-release-update-check` runs.    |
+| `aiao-media:verify-self-hosted`, `aiao-media:verify-self-hosted-browser`                    | Run against a deployed self-hosted instance using its secrets (`tmp/self-hosted/.env`).                                                                              |
+| `aiao-media-e2e:upgrade-e2e`                                                                | Needs the 0.0.26 build of the pre-incubation source repository as a baseline; that repository is private to another account, so CI would need a cross-account token. |
+| `aiao-media:deploy`                                                                         | Cloudflare credentials; only the gated manual deploy in `aiao-media.yml` runs it.                                                                                    |
+
+Covered under another name: `aiao-media:relay-test` and `aiao-media-api:relay-test`, `aiao-media-api:node-test` and `platform-relay-test` (all inside `aiao-media-api:script-test`); `aiao-media:platform-test` (= `aiao-media-api:test`, which also covers `backend-rxdb-test`); `aiao-media:server-typecheck` (= `aiao-media-api:typecheck`); `aiao-media:production-bundle-test` and `self-hosted-config-test` (inside `aiao-media:script-test`); `aiao-media:test-browser` (inside `aiao-media:coverage`); `aiao-media-api:operational-test` (same command as `pgmq-drill`); `aiao-media-e2e:image-mvp-e2e` and `aiao-media:smoke-production` (aggregate `local-first-e2e` and `release-check`).
+Not checks: dev servers and previews (`dev*`, `serve*`, `preview`), local stack lifecycle (`supabase-init/up/studio/logs/status/serve/down/migrate`), one-off tools (`admin-membership`, `extract-i18n`, `prepare-self-hosted`, `desktop-icons`, `desktop-format`, `desktop-clean-macros`).
 
 Still open:
 
-- Tauri installer packaging and signed releases are not in CI. rxdb's `release-desktop.yml` only ever packaged rxdb's own demo apps, so there was nothing to migrate; building a release pipeline needs macOS / Windows signing material and is a separate task. `desktop-check` / `desktop-test` (cargo) do run in `aiao-media.yml`.
-- `aiao-media-e2e:upgrade-e2e` needs the previous 0.0.26 browser build as a baseline (`AIAO_MEDIA_BASELINE`), which is not archived anywhere CI can fetch; `aiao-media:image-storage-test` needs the separate storage acceptance environment. Neither runs in CI.
-- The desktop IME acceptance (`aiao-media-e2e:desktop-ime-acceptance`), live provider acceptance (`provider-acceptance`, `multimodal-provider-acceptance`), `public-origin-smoke` and `actual-release-update-live` need a real desktop session, provider credentials or the production origin; CI only runs their fixture/check variants.
+- `pnpm peers check` reports one transitive warning inside the Nx toolchain (`@napi-rs/wasm-runtime` wants `@emnapi/core` `^1.7.1 || 2.0.0-beta.x`, `2.0.0-alpha.6` is installed); the same resolution was already in the lockfile before this branch and no direct dependency is involved.
+- The published `@aiao/*` packages still declare the `@aiao/source` export condition pointing at `src/`; that is an rxdb packaging issue.
