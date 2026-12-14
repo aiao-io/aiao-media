@@ -7,25 +7,25 @@
   "files": [],
   "references": [
     {
-      "path": "./aiao-media/packages/domain"
+      "path": "./packages/domain"
     },
     {
-      "path": "./aiao-media/packages/api-contracts"
+      "path": "./packages/api-contracts"
     },
     {
-      "path": "./aiao-media/apps/admin"
+      "path": "./apps/admin"
     },
     {
-      "path": "./aiao-media/apps/api"
+      "path": "./apps/api"
     },
     {
-      "path": "./aiao-media/apps/desktop"
+      "path": "./apps/desktop"
     },
     {
-      "path": "./aiao-media/apps/web"
+      "path": "./apps/web"
     },
     {
-      "path": "./aiao-media/apps/web-e2e"
+      "path": "./apps/web-e2e"
     }
     ]
 }

@@ -9,15 +9,16 @@ on:
         default: false
   pull_request:
     paths:
-      - 'aiao-media/**'
-      - 'packages/rxdb/**'
-      - 'packages/rxdb-adapter-wa-sqlite/**'
-      - 'packages/rxdb-adapter-supabase/**'
-      - 'packages/rxdb-plugin-history/**'
-      - 'packages/rxdb-plugin-sync/**'
-      - 'packages/rxdb-adapter-sqlite-core/**'
-      - 'packages/rxdb-plugin-storage/**'
-      - 'packages/utils/**'
+      - 'apps/**'
+      - 'packages/**'
+      - 'infra/**'
+      - 'deploy/**'
+      - 'design/**'
+      - 'requirements/**'
+      - 'scripts/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'package.json'
       - 'pnpm-lock.yaml'
       - 'nx.json'
       - 'tsconfig.base.json'
@@ -53,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           reserved=$(sysctl -n net.ipv4.ip_local_reserved_ports)
-          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' aiao-media/infra/supabase/ports.env | paste -sd, -)
+          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' infra/supabase/ports.env | paste -sd, -)
           sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${reserved:+$reserved,}$ports"
       - uses: ./.github/actions/setup-workspace
       - uses: ./.github/actions/playwright-chromium
@@ -101,7 +102,7 @@ jobs:
       - name: Stop application test services
         if: ${{ always() }}
         run: |
-          if [ -f aiao-media/infra/supabase/.env ]; then
+          if [ -f infra/supabase/.env ]; then
             pnpm nx run aiao-media:supabase-down --output-style=static
           fi
 

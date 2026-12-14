@@ -1,9 +1,0 @@
-{
-  "compilerOptions": {
-    "rootDir": "../../../",
-    "outDir": "../../../dist/out-tsc"
-  },
-  "extends": "../web/tsconfig.app.json",
-  "include": ["../web/src/**/*.ts", "src/platform/tauri/**/*.ts"],
-  "references": []
-}

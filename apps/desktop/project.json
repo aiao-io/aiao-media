@@ -1,0 +1,173 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "aiao-media-desktop",
+  "prefix": "media",
+  "projectType": "application",
+  "sourceRoot": "apps/desktop/src",
+  "tags": ["product:media", "type:app", "runtime:desktop"],
+  "targets": {
+    "build": {
+      "executor": "@angular/build:application",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "desktop",
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/apps/web/src/**/*",
+        "!{workspaceRoot}/apps/web/src/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)",
+        "!{workspaceRoot}/apps/web/src/test-setup.ts",
+        "{workspaceRoot}/apps/web/public/**/*",
+        "{workspaceRoot}/apps/web/tsconfig*.json",
+        "{workspaceRoot}/apps/web/.env",
+        { "env": "AIAO_SUPABASE_URL" },
+        { "env": "AIAO_SUPABASE_ANON_KEY" },
+        { "env": "AIAO_SUPABASE_STORAGE_URL" }
+      ],
+      "options": {
+        "outputPath": "apps/desktop/desktop-dist",
+        "browser": "apps/web/src/main.ts",
+        "index": "apps/web/src/index.html",
+        "polyfills": [],
+        "tsConfig": "apps/desktop/tsconfig.build.json",
+        "assets": [
+          {
+            "glob": "**/*",
+            "input": "apps/web/public"
+          }
+        ],
+        "styles": ["apps/web/src/styles.css", "apps/web/src/image-mvp.css"],
+        "allowedCommonJsDependencies": ["@supabase/supabase-js", "ms"]
+      },
+      "configurations": {
+        "desktop": {
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "510kb",
+              "maximumError": "1mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "8kb"
+            }
+          ],
+          "fileReplacements": [
+            {
+              "replace": "apps/web/src/platform/local-backend.ts",
+              "with": "apps/desktop/src/platform/tauri/local-backend.ts"
+            }
+          ],
+          "optimization": true,
+          "sourceMap": false,
+          "outputHashing": "all"
+        },
+        "development": {
+          "fileReplacements": [
+            {
+              "replace": "apps/web/src/platform/local-backend.ts",
+              "with": "apps/desktop/src/platform/tauri/local-backend.ts"
+            }
+          ],
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true
+        }
+      },
+      "dependsOn": ["^build", "aiao-media:prompt-assets", "aiao-media:prepare-assets", "aiao-media:auth-config"]
+    },
+    "serve": {
+      "continuous": true,
+      "executor": "@angular/build:dev-server",
+      "defaultConfiguration": "development",
+      "configurations": {
+        "development": {
+          "buildTarget": "aiao-media-desktop:build:development"
+        },
+        "desktop": {
+          "buildTarget": "aiao-media-desktop:build:desktop"
+        }
+      }
+    },
+    "serve-static": {
+      "continuous": true,
+      "dependsOn": ["build"],
+      "executor": "@nx/web:file-server",
+      "options": {
+        "buildTarget": "aiao-media-desktop:build:desktop",
+        "staticFilePath": "apps/desktop/desktop-dist/browser",
+        "spa": true
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "vitest run --config vite.config.mts"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "eslint src scripts --max-warnings=0"
+      }
+    },
+    "desktop-check": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "cargo check --manifest-path src-tauri/Cargo.toml"
+      }
+    },
+    "desktop-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "cargo test --manifest-path src-tauri/Cargo.toml"
+      }
+    },
+    "desktop-local-install-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "node scripts/test-local-install.mjs"
+      }
+    },
+    "desktop-package": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "node scripts/package-desktop.mjs"
+      }
+    },
+    "desktop-icons": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "pnpm exec tauri icon src-tauri/icons/brand.svg --output src-tauri/icons"
+      }
+    },
+    "desktop-clean-macros": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "cargo clean --manifest-path src-tauri/Cargo.toml --release"
+      }
+    },
+    "desktop-format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/desktop",
+        "command": "cargo fmt --manifest-path src-tauri/Cargo.toml"
+      }
+    }
+  }
+}

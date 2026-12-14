@@ -500,14 +500,11 @@ importers:
       wrangler:
         specifier: 4.173.1
         version: 4.173.1(@types/node@26.6.12)(vitest@4.1.11)
-
-  aiao-media:
-    devDependencies:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
 
-  aiao-media/apps/admin:
+  apps/admin:
     dependencies:
       '@aiao-media/api-contracts':
         specifier: workspace:*
@@ -595,7 +592,7 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@26.6.12)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  aiao-media/apps/api:
+  apps/api:
     dependencies:
       '@aiao-media/api-contracts':
         specifier: workspace:*
@@ -650,7 +647,7 @@ importers:
         specifier: 4.173.1
         version: 4.173.1(@types/node@26.6.12)(vitest@4.1.11)
 
-  aiao-media/apps/desktop:
+  apps/desktop:
     dependencies:
       '@aiao/rxdb':
         specifier: 0.0.28
@@ -684,7 +681,7 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@26.6.12)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  aiao-media/apps/web:
+  apps/web:
     dependencies:
       '@aiao-media/api-contracts':
         specifier: workspace:*
@@ -778,7 +775,7 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  aiao-media/apps/web-e2e:
+  apps/web-e2e:
     devDependencies:
       '@aiao-media/api-contracts':
         specifier: workspace:*
@@ -787,9 +784,9 @@ importers:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@26.6.12)
 
-  aiao-media/packages/api-contracts: {}
+  packages/api-contracts: {}
 
-  aiao-media/packages/domain:
+  packages/domain:
     dependencies:
       '@aiao/rxdb':
         specifier: 0.0.28

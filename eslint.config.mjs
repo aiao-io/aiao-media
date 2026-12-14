@@ -15,8 +15,10 @@ export default [
   {
     ignores: [
       '**/node_modules',
+      '**/.nx',
+      '**/.angular',
       '**/dist',
-      'aiao-media/apps/api/dist-node',
+      'apps/api/dist-node',
       '**/out-tsc',
       '**/coverage',
       '**/tmp',

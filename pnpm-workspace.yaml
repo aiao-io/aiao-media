@@ -1,7 +1,6 @@
 packages:
-  - 'aiao-media'
-  - 'aiao-media/apps/*'
-  - 'aiao-media/packages/*'
+  - 'apps/*'
+  - 'packages/*'
 allowBuilds:
   '@depot/cli': false
   '@parcel/watcher': true

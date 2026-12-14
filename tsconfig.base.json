@@ -30,8 +30,8 @@
       "@aiao/rxdb-plugin-working-tree/testing": [
         "./packages/rxdb-plugin-working-tree/src/working-tree/testing/index.ts"
       ],
-      "@aiao-media/api-contracts": ["./aiao-media/packages/api-contracts/src/index.ts"],
-      "@aiao-media/domain": ["./aiao-media/packages/domain/src/index.ts"]
+      "@aiao-media/api-contracts": ["./packages/api-contracts/src/index.ts"],
+      "@aiao-media/domain": ["./packages/domain/src/index.ts"]
     },
     "resolveJsonModule": true,
     "skipDefaultLibCheck": true,
