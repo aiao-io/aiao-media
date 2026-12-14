@@ -87,8 +87,8 @@ tags: [rxdb, sync, backend, supabase, realtime, rls]
 
 ## 实现文件
 
-- `packages/rxdb-adapter-supabase/` — Supabase remote adapter。
-- `packages/rxdb-plugin-sync/` — RxDB 双向同步和分支同步。
+- [`aiao-io/rxdb: packages/rxdb-adapter-supabase/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-adapter-supabase) — Supabase remote adapter。
+- [`aiao-io/rxdb: packages/rxdb-plugin-sync/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-sync) — RxDB 双向同步和分支同步。
 - `apps/api/` — 后台服务和当前任务服务接线。
 - `infra/supabase/migrations/` — 业务实体、RLS、`rxdb_change` 和分支表。
 

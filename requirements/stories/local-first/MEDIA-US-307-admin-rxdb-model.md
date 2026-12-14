@@ -80,8 +80,8 @@ tags: [rxdb, rxdb-model, admin, angular, forms]
 
 ## 实现文件
 
-- `packages/rxdb-model/` — 跨框架实体模型和字段能力。
-- `packages/rxdb-model-angular/` — Angular 组件绑定。
+- [`aiao-io/rxdb: packages/rxdb-model/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model) — 跨框架实体模型和字段能力。
+- [`aiao-io/rxdb: packages/rxdb-model-angular/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular) — Angular 组件绑定。
 - `apps/admin/src/app/admin-console.ts` — 当前 Admin 配置入口，迁移目标。
 - `packages/domain/` — Aiao Media 共享领域实体目标目录。
 

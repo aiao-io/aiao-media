@@ -25,7 +25,7 @@ SELECT
 | 三项都正常，客户端仍返回 `PGRST202`        | 核对当前项目、函数签名和 Data API 暴露的 schema。由运维刷新 PostgREST schema 缓存，再用正式 Web 的「启用同步」复验。                                               |
 | `buckets_rpc` 为 NULL                      | 同时记录该差异。较新的桌面客户端曾在读取分区时收到 404，是否需要分区升级应按目标客户端版本核对。                                                                   |
 
-本机产品测试库已执行同一查询，依次返回 `rxdb_backend`、`rxdb_backend_id()`、`true`、`rxdb_caller_buckets()`。正式库的两次查询结果见下节。已有站点只执行评审过的增量升级，空库初始化包用于新站点。[平台服务运维说明](../../deploy/supabase/platform-services.md) · [现网基线的身份表](https://github.com/aiao-io/rxdb/blob/6a11934e/docker/sql/01-rxdb-system-tables.sql#L109-L116) · [身份函数和触发器](https://github.com/aiao-io/rxdb/blob/6a11934e/docker/sql/02-rxdb-sync-functions.sql#L172-L202)
+本机产品测试库已执行同一查询，依次返回 `rxdb_backend`、`rxdb_backend_id()`、`true`、`rxdb_caller_buckets()`。正式库的两次查询结果见下节。已有站点只执行评审过的增量升级，空库初始化包用于新站点。[平台服务运维说明](../../deploy/supabase/platform-services.md) · [现网基线的身份表](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/01-rxdb-system-tables.sql#L109-L116) · [身份函数和触发器](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/02-rxdb-sync-functions.sql#L172-L202)
 
 #### 12 月 6 日查询结果
 
@@ -45,7 +45,7 @@ SELECT
 
 ### 2. 在安排后台样式上线时使用正式 Cloudflare 发布账号
 
-在能看到 Worker `aiao-media`、且绑定域名为 `media.aiao.io` 的原发布环境操作。热修分支为 `peng/media-admin-style-hotfix`，提交 `1d03d698`。记下现役版本号，保留生产配置和现有完整资产，以修复后的 `admin/index.html` 替换旧入口。项目的 Nx 发布命令会上传完整 Worker 和前后台资产，执行前需核对原生产模型允许列表。使用有权限的发布环境即可，聊天中无需提供令牌。[热修分支正式发布步骤](https://github.com/aiao-io/rxdb/blob/1d03d698/aiao-media/deploy/cloudflare/local-first-pages.md#L48-L81)
+在能看到 Worker `aiao-media`、且绑定域名为 `media.aiao.io` 的原发布环境操作。热修分支为 `peng/media-admin-style-hotfix`，提交 `1d03d698`。记下现役版本号，保留生产配置和现有完整资产，以修复后的 `admin/index.html` 替换旧入口。项目的 Nx 发布命令会上传完整 Worker 和前后台资产，执行前需核对原生产模型允许列表。使用有权限的发布环境即可，聊天中无需提供令牌。[热修分支正式发布步骤](https://github.com/aiao-io/rxdb/blob/1d03d6980fbd785de7286a5331a4f2d25bc49fb1/aiao-media/deploy/cloudflare/local-first-pages.md#L48-L81)
 
 发布后用管理员账号刷新 `/admin/users`，核对侧栏和用户列表。用 `curl -fsSL https://media.aiao.io/admin/users | shasum -a 256` 核对入口。12 月 4 日 00:02 读回的是旧摘要 `d70ab21f972343a3b4b77d2ace02834f316dccaa458bd82125996159c1845530`，热修入口的预期摘要为 `54a2ed50a5bd40a3b599fda8f0133ca09d32b491e0b78106a28720788e1bcd55`。后台样式发布可以独立安排。
 

@@ -254,24 +254,37 @@ test('skips only template placeholder links, not real template links or concrete
   has(await f.run(), 'Broken local link US-XXX-missing.md');
 });
 
-test('checks a present read-only sibling, reports an absent one and rejects arbitrary path escape', async t => {
+test('rejects relative links that leave the repository, even into a present sibling checkout', async t => {
   const f = await fixture(t);
-  await f.put('requirements/upstream.md', '[上游](../../rxdb_ai/requirements/README.md)\n');
-  const absent = await f.run();
-  assert.deepEqual(absent.errors, []);
-  assert.equal(absent.skippedUpstreamLinks, 1);
   await mkdir(join(f.parent, 'rxdb_ai/requirements'), { recursive: true });
-  const upstreamPath = join(f.parent, 'rxdb_ai/requirements/README.md');
-  await writeFile(upstreamPath, '# 上游只读\n');
-  const before = await readFile(upstreamPath);
-  const present = await f.run();
-  assert.deepEqual(present.errors, []);
-  assert.equal(present.skippedUpstreamLinks, 0);
-  assert.deepEqual(await readFile(upstreamPath), before);
-  await f.put('requirements/upstream.md', '[损坏](../../rxdb_ai/requirements/missing.md)\n[越界](../../outside.md)\n');
-  const invalid = await f.run();
-  has(invalid, 'Broken local link ../../rxdb_ai');
-  has(invalid, 'leaves the workspace');
+  await writeFile(join(f.parent, 'rxdb_ai/requirements/README.md'), '# 同级检出\n');
+  await f.put('requirements/upstream.md', '[同级](../../rxdb_ai/requirements/README.md)\n[越界](../../outside.md)\n');
+  const report = await f.run();
+  has(report, 'leaves the repository: ../../rxdb_ai/requirements/README.md');
+  has(report, 'leaves the repository: ../../outside.md');
+  assert.equal('skippedUpstreamLinks' in report, false);
+});
+
+test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
+  const f = await fixture(t);
+  const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  await f.put(
+    'requirements/pinned.md',
+    [
+      `[固定](https://github.com/aiao-io/rxdb/blob/${sha}/README.md)`,
+      `[目录](https://github.com/aiao-io/rxdb/tree/${sha}/docker/sql)`,
+      '[仓库](https://github.com/aiao-io/rxdb)',
+      '[分支](https://github.com/aiao-io/rxdb/blob/main/README.md)',
+      '[短提交](https://github.com/aiao-io/rxdb/blob/6a11934e/docker/sql/01-rxdb-system-tables.sql#L1)',
+      '[标签](https://github.com/aiao-io/rxdb/tree/v0.0.29/docker/sql)'
+    ].join('\n') + '\n'
+  );
+  const report = await f.run();
+  const unpinned = report.errors.filter(error => error.includes('must pin a full commit SHA'));
+  assert.equal(unpinned.length, 3, JSON.stringify(report));
+  has(report, 'blob/main/README.md');
+  has(report, 'blob/6a11934e/');
+  has(report, 'tree/v0.0.29/');
 });
 
 test('checks summary prose against YAML rather than accepting stale copies', async t => {

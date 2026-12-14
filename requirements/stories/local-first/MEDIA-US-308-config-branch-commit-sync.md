@@ -89,8 +89,8 @@ tags: [rxdb, branch, commit, sync, config, audit]
 
 ## 实现文件
 
-- `packages/rxdb-plugin-working-tree/` — working-tree、分支和提交能力。
-- `packages/rxdb-plugin-sync/` — 业务变更和分支同步。
+- [`aiao-io/rxdb: packages/rxdb-plugin-working-tree/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-working-tree) — working-tree、分支和提交能力。
+- [`aiao-io/rxdb: packages/rxdb-plugin-sync/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-sync) — 业务变更和分支同步。
 - `infra/supabase/migrations/` — commit projection 表和原子应用 RPC。
 - `apps/admin/src/app/admin-console.ts` — 当前配置管理入口，迁移目标。
 - `apps/api/` — 后台同步与配置应用服务。
