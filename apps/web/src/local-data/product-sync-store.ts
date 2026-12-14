@@ -12,13 +12,12 @@ import { Entity, EntityBase, PropertyType, RxDB, RxDBSync, SyncType, type Confli
 import { RxDBAdapterSupabase } from '@aiao/rxdb-adapter-supabase';
 import { rxDBPluginHistory } from '@aiao/rxdb-plugin-history';
 import { rxDBPluginSync } from '@aiao/rxdb-plugin-sync';
+import { SupabaseClient } from '@supabase/supabase-js';
 import { firstValueFrom } from 'rxjs';
 import { serializePrompt } from '../app/prompts/prompt-state';
 import type { ProductAuthorization } from '../app/supabase-auth';
 import { configureLocalAdapter, localAdapterName } from '../platform/local-backend';
 import { splitReportBatches } from './report-batches';
-import SupabaseSDK = require('@supabase/supabase-js');
-type SupabaseClient = SupabaseSDK.SupabaseClient;
 
 export interface ProductRecord {
   id: string;
@@ -187,7 +186,7 @@ export class ProductSyncStore {
     const lifetime = new AbortController();
     if (signal?.aborted) lifetime.abort();
     signal?.addEventListener('abort', () => lifetime.abort(), { once: true });
-    const client = new SupabaseSDK.SupabaseClient(authorization.config.url, authorization.config.anonKey, {
+    const client = new SupabaseClient(authorization.config.url, authorization.config.anonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       global: {
         fetch: (input, init) =>
