@@ -11,24 +11,9 @@
       }
     },
     {
-      "files": "*.vue",
-      "options": {
-        "attributeGroups": ["$DEFAULT"],
-        "attributeSort": "NONE",
-        "htmlWhitespaceSensitivity": "strict",
-        "singleAttributePerLine": true
-      }
-    },
-    {
       "files": "*.yaml",
       "options": {
         "bracketSpacing": false
-      }
-    },
-    {
-      "files": "*.tsx",
-      "options": {
-        "jsxSingleQuote": true
       }
     }
   ],
