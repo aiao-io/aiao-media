@@ -411,7 +411,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
       },
       "dependsOn": ["aiao-media-api:script-test", "dev-test"]
     },
@@ -529,6 +529,15 @@
         "cwd": "apps/api"
       }
     },
+    "pgmq-supabase-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["supabase-migrate"],
+      "options": {
+        "cwd": "apps/api",
+        "command": "AIAO_MEDIA_RUN_LOCAL_SUPABASE=1 node --test src/pgmq-supabase.integration.test.ts"
+      }
+    },
     "image-storage-test": {
       "executor": "nx:run-commands",
       "dependsOn": ["build", "api-contracts:build"],
@@ -603,7 +612,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test --experimental-test-coverage --test-coverage-include='../api/src/*.ts' --test-coverage-exclude='**/*.test.ts' --test-coverage-lines=80 ../api/src/*.test.ts ../api/scripts/*.test.mjs ../api/test/*.test.ts"
+        "command": "node --test --experimental-test-coverage --test-coverage-include='../api/src/**/*.ts' --test-coverage-exclude='**/*.test.ts' --test-coverage-exclude='**/*.spec.ts' --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 '../api/src/**/*.test.ts' ../api/scripts/*.test.mjs ../api/test/*.test.ts"
       }
     },
     "server-typecheck": {

@@ -121,7 +121,7 @@
       "cache": false,
       "options": {
         "cwd": "apps/api",
-        "command": "node --test --experimental-test-coverage --test-coverage-include=src/credits-api.ts --test-coverage-lines=80 scripts/credits-api.test.mjs"
+        "command": "node --test --experimental-test-coverage --test-coverage-include=src/credits-api.ts --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 scripts/credits-api.test.mjs"
       }
     },
     "platform-relay-test": {
