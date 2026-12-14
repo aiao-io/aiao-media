@@ -1,0 +1,31 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "ignoreDeprecations": "6.0"
+  },
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [
+    {
+      "path": "./aiao-media/packages/domain"
+    },
+    {
+      "path": "./aiao-media/packages/api-contracts"
+    },
+    {
+      "path": "./aiao-media/apps/admin"
+    },
+    {
+      "path": "./aiao-media/apps/api"
+    },
+    {
+      "path": "./aiao-media/apps/desktop"
+    },
+    {
+      "path": "./aiao-media/apps/web"
+    },
+    {
+      "path": "./aiao-media/apps/web-e2e"
+    }
+    ]
+}

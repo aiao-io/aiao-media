@@ -1,0 +1,40 @@
+{
+  "name": "@aiao/aiao-media",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aiao-media/api-contracts": "workspace:*",
+    "@aiao/rxdb": "0.0.28",
+    "@aiao/rxdb-adapter-supabase": "0.0.28",
+    "@aiao/rxdb-adapter-wa-sqlite": "0.0.28",
+    "@aiao/rxdb-devtools": "0.0.28",
+    "@aiao/rxdb-plugin-history": "0.0.28",
+    "@aiao/rxdb-plugin-storage": "0.0.28",
+    "@aiao/rxdb-plugin-sync": "0.0.28",
+    "@angular/common": "22.3.3",
+    "@angular/compiler": "22.3.3",
+    "@angular/core": "22.3.3",
+    "@angular/forms": "22.3.3",
+    "@angular/platform-browser": "22.3.3",
+    "@angular/router": "22.3.3",
+    "@supabase/supabase-js": "^2.120.0",
+    "@tiptap/core": "3.35.2",
+    "@tiptap/extension-document": "3.35.2",
+    "@tiptap/extension-hard-break": "3.35.2",
+    "@tiptap/extension-paragraph": "3.35.2",
+    "@tiptap/extension-text": "3.35.2",
+    "@tiptap/extensions": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "fflate": "0.8.3",
+    "rxjs": "^7.8.2",
+    "zone.js": "0.16.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "jsdom": "~22.1.0",
+    "sharp": "0.35.6",
+    "wrangler": "4.173.1",
+    "yaml": "2.9.1"
+  }
+}
