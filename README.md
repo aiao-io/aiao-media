@@ -75,15 +75,21 @@ pnpm nx graph
 pnpm nx run-many -t lint test build
 ```
 
-仓库根同时是 Nx 项目 `@aiao-media/product`（根 `project.json`），只有一个 `lint` 目标（`eslint .`），覆盖 `scripts/`、`infra/`、`deploy/` 等不属于任何应用的文件，与提升前的同名项目一致。根 `package.json` 的 `nx.includedScripts: []` 不能删：否则 `build`、`test` 等根脚本会变成该项目的目标，`nx run-many -t build` 会递归调用自己。
+仓库根同时是 Nx 项目 `@aiao-media/product`（根 `project.json`）：`lint` 目标（`eslint .`）覆盖 `scripts/`、`infra/`、`deploy/` 等不属于任何应用的文件，与提升前的同名项目一致；`test` 目标跑 `scripts/ci/*.spec.mjs`，守住 CI workflow 的顺序约束。根 `package.json` 的 `nx.includedScripts: []` 不能删：否则 `build`、`test` 等根脚本会变成该项目的目标，`nx run-many -t build` 会递归调用自己。
 
 ### 拆分后的已知问题（English）
 
-The code was moved as-is; fixing the build in the new home is a follow-up.
+Resolved on `chore/deps-0.0.29-ci`:
 
-- `@aiao/*` packages that stayed in aiao-io/rxdb are consumed from npm at `0.0.28`:
-  `@aiao/rxdb`, `@aiao/rxdb-angular`, `@aiao/rxdb-devtools`, `@aiao/rxdb-adapter-sqlite-wasm`, `@aiao/rxdb-adapter-tauri`, `@aiao/rxdb-adapter-pglite`, `@aiao/rxdb-adapter-supabase`, `@aiao/rxdb-adapter-wa-sqlite`, `@aiao/rxdb-model`, `@aiao/rxdb-model-angular`, `@aiao/rxdb-plugin-history`, `@aiao/rxdb-plugin-querycache`, `@aiao/rxdb-plugin-storage`, `@aiao/rxdb-plugin-sync`, `@aiao/rxdb-plugin-working-tree`, `@aiao/utils`.
-  The moved code was written against rxdb main, so APIs newer than 0.0.28 will not resolve yet.
-- Not published to npm yet (imports currently unresolved): `@aiao/rxdb-i18n`, `@aiao/rxdb-i18n-angular`, `@aiao/rxdb-admin`, `@aiao/rxdb-admin-angular`.
-- Root scripts copied from rxdb: scripts/ci/test-prereq-tasks.mjs
-- apps/web/project.json: dropped implicitDependencies rxdb, rxdb-adapter-wa-sqlite, rxdb-plugin-storage
+- All `@aiao/*` dependencies are consumed from npm at `0.0.29`, including `@aiao/rxdb-i18n`, `@aiao/rxdb-i18n-angular`, `@aiao/rxdb-admin` and `@aiao/rxdb-admin-angular` (first published with 0.0.29).
+  `tsconfig.base.json` no longer maps `./packages/rxdb-*`, and `customConditions: ["@aiao/source"]` was dropped: published packages still carry that monorepo-only export condition, which made `tsc` compile their `src/` instead of using `dist/*.d.ts`.
+- `apps/admin/vitest.config.mts` resolves `@aiao/*` from `node_modules`; it inlines `@aiao/rxdb-model` and `@visactor/vtable-editors` because the latter ships ESM under `es/` without `"type": "module"`.
+- `apps/desktop/src-tauri` takes `aiao-rxdb-tauri` from `https://github.com/aiao-io/rxdb` at tag `v0.0.29`.
+- The RxDB server SQL (`01`, `02`, `04`, `production/rxdb-change-grants.sql`) is vendored into `docker/sql/` from rxdb `v0.0.29` (`@aiao/rxdb-adapter-supabase` does not ship it); see `docker/README.md` for the update procedure.
+- Requirements gate: `capabilities: [rxdb:US-XXX]` is checked against `requirements/external/rxdb-platform-stories.json`, a mirror of the rxdb platform story index pinned to `3e75ddd35` (regenerate with `node scripts/mirror-rxdb-platform-stories.mjs <rxdb checkout> <tag>`). Links to rxdb files are GitHub URLs pinned to the same commit.
+- CI: `ci.yml` runs format (blocking), lint, typecheck, test, build, the requirements gate and the Chromium-only e2e; `aiao-media.yml` only runs what needs the local Supabase stack, the Tauri/Rust toolchain, release dry-runs and the manual Cloudflare deploy.
+
+Still open:
+
+- Tauri installer packaging and signed releases are not in CI. rxdb's `release-desktop.yml` only ever packaged rxdb's own demo apps, so there was nothing to migrate; building a release pipeline needs macOS / Windows signing material and is a separate task. `desktop-check` / `desktop-test` (cargo) do run in `aiao-media.yml`.
+- The desktop IME acceptance (`aiao-media-e2e:desktop-ime-acceptance`), live provider acceptance (`provider-acceptance`, `multimodal-provider-acceptance`), `public-origin-smoke` and `actual-release-update-live` need a real desktop session, provider credentials or the production origin; CI only runs their fixture/check variants.
