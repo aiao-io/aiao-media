@@ -122,8 +122,9 @@ jobs:
   isolated-stacks:
     name: Isolated Docker acceptance stacks
     runs-on: ubuntu-latest
-    # 三套 capability 验收各自起停一次 Supabase，另有存储验收栈与 pgmq 演练，首轮实测后再收紧。
-    timeout-minutes: 45
+    # 实测约 12 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
+    # 留出镜像冷拉取的余量。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # capability 验收栈也绑定固定端口（与开发栈错开），同样要在下载依赖前预留。
