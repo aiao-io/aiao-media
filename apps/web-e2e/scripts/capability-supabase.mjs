@@ -43,7 +43,7 @@ async function prepare() {
   await writeFile(join(infra, 'kong.template.yml'), kong.replace('http://127.0.0.1:4399', origin));
   await symlink(resolve(media, 'docker'), join(temporary, 'docker'));
   // 与开发栈（infra/supabase/ports.env）错开的固定端口；CI 在下载依赖前预留同一份文件里的端口。
-  await cp(join(suite, 'capability-ports.env'), join(infra, 'ports.env'));
+  await cp(join(source, 'capability-ports.env'), join(infra, 'ports.env'));
   await child(process.execPath, [script, 'up']).done;
   await child(process.execPath, [script, 'migrate']).done;
 }
@@ -130,7 +130,6 @@ try {
     AIAO_FIXTURE_ANON: local.env.ANON_KEY,
     AIAO_FIXTURE_SERVICE: local.env.SERVICE_ROLE_KEY,
     AIAO_FIXTURE_ORIGIN: origin,
-    AIAO_FIXTURE_RESULTS: join(temporary, 'results'),
     AIAO_FIXTURE_PNG: png,
     AIAO_FIXTURE_JPEG: jpeg,
     AIAO_FIXTURE_ASR: asr,

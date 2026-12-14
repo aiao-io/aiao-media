@@ -16,7 +16,8 @@
         "{workspaceRoot}/scripts/ci/**/*",
         "{workspaceRoot}/.github/workflows/*",
         "{workspaceRoot}/infra/supabase/ports.env",
-        "{workspaceRoot}/apps/web-e2e/capability-ports.env",
+        "{workspaceRoot}/infra/supabase/capability-ports.env",
+        "{workspaceRoot}/scripts/supabase/supabase-local.mjs",
         "{workspaceRoot}/apps/web-e2e/scripts/capability-supabase.mjs"
       ],
       "options": {
