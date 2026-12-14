@@ -78,7 +78,7 @@ tags: [rxdb, branch, commit, sync, config, audit]
 
 ## 技术笔记
 
-现有 [working-tree 插件](../../../packages/rxdb-plugin-working-tree/README.md) 已提供 `status()`、`diff()`、`commit()`、`discard()`、`restore()`、`listCommits()`、`commitChanges()`、分支切换和合并能力；Supabase 同步已有 `syncBranches()`。但 RxDB 内部系统表不是普通业务同步范围，因此本故事采用领域级投影，而不是把内部提交图直接暴露给 Supabase。
+现有 [working-tree 插件](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-working-tree/README.md) 已提供 `status()`、`diff()`、`commit()`、`discard()`、`restore()`、`listCommits()`、`commitChanges()`、分支切换和合并能力；Supabase 同步已有 `syncBranches()`。但 RxDB 内部系统表不是普通业务同步范围，因此本故事采用领域级投影，而不是把内部提交图直接暴露给 Supabase。
 
 推荐领域表：
 

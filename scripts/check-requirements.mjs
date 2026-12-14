@@ -83,6 +83,44 @@ function validDate(value) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+/**
+ * 平台故事（rxdb:US-XXX）留在 aiao-io/rxdb。本仓库只镜像一份按固定提交生成的索引，
+ * 能力引用对照它校验：id、路径与固定提交 URL 三者一致的条目才算存在。
+ */
+export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
+const platformStoryUrl = /^https:\/\/github\.com\/aiao-io\/rxdb\/blob\/[0-9a-f]{40}\/(requirements\/stories\/.+\.md)$/;
+async function readPlatformStoryIndex(root, error) {
+  const path = join(root, platformStoryIndexPath);
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(path, 'utf8'));
+  } catch (failure) {
+    if (failure.code !== 'ENOENT' && !(failure instanceof SyntaxError)) throw failure;
+    error(path, 'Missing rxdb platform story index (unreadable or invalid JSON).');
+    return null;
+  }
+  if (!Array.isArray(entries)) {
+    error(path, 'Missing rxdb platform story index (expected an array).');
+    return null;
+  }
+  const result = new Set();
+  for (const entry of entries) {
+    const id = entry?.id;
+    const url = platformStoryUrl.exec(entry?.url ?? '');
+    const valid =
+      /^US-\d{3}$/.test(id ?? '') &&
+      typeof entry.title === 'string' &&
+      entry.title.trim() !== '' &&
+      typeof entry.path === 'string' &&
+      entry.path.split('/').at(-1).startsWith(`${id}-`) &&
+      url?.[1] === entry.path;
+    if (!valid) error(path, `Invalid rxdb platform story index entry ${id}.`);
+    else if (result.has(id)) error(path, `Duplicate rxdb platform story index entry ${id}.`);
+    else result.add(id);
+  }
+  return result;
+}
+
 /** Read-only audit. It cannot establish real provider, deployment or release evidence. */
 export async function auditRequirements(root, { namespace = '', repositoryRoot = root } = {}) {
   root = resolve(root);
@@ -180,16 +218,16 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
         error(story.path, `Done story depends on unfinished ${id}.`);
     }
   }
+  const declaresCapabilities = [...stories.values()].some(story => story.capabilities?.length);
+  const platformStories = declaresCapabilities ? await readPlatformStoryIndex(root, error) : null;
   for (const story of stories.values()) {
     for (const capability of story.capabilities ?? []) {
       if (!/^rxdb:US-\d{3}$/.test(capability.ref ?? '')) {
         error(story.path, 'Invalid capability reference.');
         continue;
       }
-      const id = capability.ref.slice('rxdb:'.length);
-      const platformStories = await markdownFiles(join(repositoryRoot, 'requirements/stories'));
-      const candidates = platformStories.filter(file => file.split('/').at(-1).startsWith(`${id}-`));
-      if (candidates.length !== 1) error(story.path, `Missing capability ${capability.ref}.`);
+      if (!platformStories?.has(capability.ref.slice('rxdb:'.length)))
+        error(story.path, `Missing capability ${capability.ref}.`);
       if (!['pending', 'verified'].includes(capability.integration))
         error(story.path, `Invalid capability integration for ${capability.ref}.`);
     }

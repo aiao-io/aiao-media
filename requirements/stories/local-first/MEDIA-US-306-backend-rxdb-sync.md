@@ -81,7 +81,7 @@ tags: [rxdb, sync, backend, supabase, realtime, rls]
 
 ## 技术笔记
 
-仓库已有 [Supabase RxDB 适配器](../../../packages/rxdb-adapter-supabase/README.md) 和 [同步插件](../../../packages/rxdb-plugin-sync/README.md)，支持 `pullChanges`、`mergeChanges`、`pullChangesBatch`、Realtime、`syncManager.sync()` 和 `syncManager.syncBranches()`。该故事只同步业务实体和分支元数据，不把 `Commit`、`CommitChangeSet` 等系统实体直接加入普通同步。
+仓库已有 [Supabase RxDB 适配器](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-adapter-supabase/README.md) 和 [同步插件](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-sync/README.md)，支持 `pullChanges`、`mergeChanges`、`pullChangesBatch`、Realtime、`syncManager.sync()` 和 `syncManager.syncBranches()`。该故事只同步业务实体和分支元数据，不把 `Commit`、`CommitChangeSet` 等系统实体直接加入普通同步。
 
 后台服务使用普通 JWT 是安全边界：RLS 仍然生效，审计记录有明确服务账号，错误配置不会直接拥有全库读写权限。
 

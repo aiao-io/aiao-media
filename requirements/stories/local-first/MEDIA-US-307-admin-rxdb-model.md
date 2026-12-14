@@ -74,7 +74,7 @@ tags: [rxdb, rxdb-model, admin, angular, forms]
 
 ## 技术笔记
 
-相关公共包为 [@aiao/rxdb-model](../../../packages/rxdb-model/README.md) 和 [@aiao/rxdb-model-angular](../../../packages/rxdb-model-angular/README.md)。当前 Admin 主要由 [admin-console.ts](../../../apps/admin/src/app/admin-console.ts) 手写 signals、模板和远端请求状态；迁移时先把模板、策略和平台模型抽成 RxDB entity，再接入 Entity List/Detail/Form。
+相关公共包为 [@aiao/rxdb-model](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model/README.md) 和 [@aiao/rxdb-model-angular](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular/README.md)。当前 Admin 主要由 [admin-console.ts](../../../apps/admin/src/app/admin-console.ts) 手写 signals、模板和远端请求状态；迁移时先把模板、策略和平台模型抽成 RxDB entity，再接入 Entity List/Detail/Form。
 
 `rxdb-model` 只负责模型驱动的显示、编辑和交互，不改变 Supabase RLS、RPC 或 Edge Function 的权限边界。
 

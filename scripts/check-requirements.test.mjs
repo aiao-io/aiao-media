@@ -306,38 +306,68 @@ async function namespacedFixture(t) {
     }
   }
   await migrate(join(f.root, 'requirements'));
-  const repositoryRoot = f.parent;
-  const platform = join(repositoryRoot, 'requirements/stories/adapter');
-  await mkdir(platform, { recursive: true });
-  await writeFile(join(platform, 'US-203-supabase.md'), '---\nid: US-203\nstatus: Done\n---\n# Platform capability\n');
+  await f.put(
+    platformIndexPath,
+    JSON.stringify([platformEntry('US-203', 'adapter/US-203-supabase-adapter.md')], null, 2)
+  );
   return {
     ...f,
-    run: () => auditRequirements(f.root, { namespace: 'MEDIA', repositoryRoot })
+    run: () => auditRequirements(f.root, { namespace: 'MEDIA' })
   };
 }
 
-test('isolates namespaced application progress while resolving repository capability links', async t => {
-  const f = await namespacedFixture(t);
-  await f.change(
+const platformIndexPath = 'requirements/external/rxdb-platform-stories.json';
+const platformCommit = '3e75ddd35af44a056dc4794555642fde17c15e35';
+function platformEntry(id, file) {
+  const path = `requirements/stories/${file}`;
+  return { id, title: '平台故事', path, url: `https://github.com/aiao-io/rxdb/blob/${platformCommit}/${path}` };
+}
+const withCapability = (f, ref) =>
+  f.change(
     'requirements/stories/test/MEDIA-US-002-test.md',
     'tags: [test]',
-    'tags: [test]\ncapabilities:\n  - ref: rxdb:US-203\n    integration: pending'
+    `tags: [test]\ncapabilities:\n  - ref: ${ref}\n    integration: pending`
   );
-  await f.put('requirements/platform-link.md', '[Platform](../../requirements/stories/adapter/US-203-supabase.md)\n');
+
+test('isolates namespaced application progress while resolving capabilities from the mirrored rxdb index', async t => {
+  const f = await namespacedFixture(t);
+  await withCapability(f, 'rxdb:US-203');
   const report = await f.run();
   assert.deepEqual(report.errors, []);
   assert.equal(report.total, 2);
   assert.equal(report.storyCounts.Done, 1);
 });
 
-test('rejects missing cross-layer capabilities without accepting platform completion as application evidence', async t => {
+test('rejects capabilities missing from the mirrored rxdb index without accepting platform completion as evidence', async t => {
   const f = await namespacedFixture(t);
-  await f.change(
-    'requirements/stories/test/MEDIA-US-002-test.md',
-    'tags: [test]',
-    'tags: [test]\ncapabilities:\n  - ref: rxdb:US-999\n    integration: pending'
-  );
+  await withCapability(f, 'rxdb:US-999');
   has(await f.run(), 'Missing capability rxdb:US-999');
+});
+
+test('rejects a mirrored rxdb index entry whose id, path and pinned URL disagree', async t => {
+  const f = await namespacedFixture(t);
+  await withCapability(f, 'rxdb:US-203');
+  const mismatched = [
+    { ...platformEntry('US-203', 'adapter/US-204-sqlite-wasm-adapter.md') },
+    {
+      ...platformEntry('US-205', 'adapter/US-205-sqliteai-adapter.md'),
+      url: 'https://github.com/aiao-io/rxdb/blob/main/requirements/stories/adapter/US-205-sqliteai-adapter.md'
+    },
+    { ...platformEntry('US-206', 'adapter/US-206-x.md'), title: '' }
+  ];
+  await f.put(platformIndexPath, JSON.stringify(mismatched));
+  const report = await f.run();
+  has(report, 'Invalid rxdb platform story index entry US-203');
+  has(report, 'Invalid rxdb platform story index entry US-205');
+  has(report, 'Invalid rxdb platform story index entry US-206');
+  has(report, 'Missing capability rxdb:US-203');
+});
+
+test('reports a missing mirrored rxdb index instead of crashing', async t => {
+  const f = await namespacedFixture(t);
+  await withCapability(f, 'rxdb:US-203');
+  await rm(join(f.root, platformIndexPath));
+  has(await f.run(), 'Missing rxdb platform story index');
 });
 
 test('rejects legacy story identifiers in a namespaced application', async t => {
