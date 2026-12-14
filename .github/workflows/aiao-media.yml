@@ -34,9 +34,9 @@ env:
   AIAO_PLAYWRIGHT_CHANNEL: chromium
 
 concurrency:
-  # 按触发事件分组：main 上的 push 验证不会取代排队中的手动部署。
-  # 同一 ref 上的 PR 新提交取消旧运行；手动部署之间串行，排队中的旧部署只会被更新的部署取代。
-  group: aiao-media-${{ github.event_name }}-${{ github.ref }}
+  # 按触发事件与是否部署分组：main 上的 push、只做检查的手动运行（deploy=false）都不会取代排队中的部署。
+  # 同一 ref 上的 PR 新提交取消旧运行；部署之间串行，排队中的旧部署只会被更新的部署取代。
+  group: aiao-media-${{ github.event_name }}-${{ inputs.deploy && 'deploy' || 'verify' }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
   desktop-native:
     name: Desktop native check / test
     runs-on: ubuntu-latest
-    # 实测约 6 分钟（系统库 1 分钟 + 冷编译 cargo check/test 4 分钟），留出冷缓存余量。
+    # 实测约 5.5 分钟（系统库 1 分钟 + 冷编译 cargo check/test 4 分钟），留出冷缓存与工具链下载的余量。
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,22 +61,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libxdo-dev libssl-dev
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          toolchain: stable
-      # aiao-rxdb-tauri 以 git 依赖取自 aiao-io/rxdb 的 v0.0.29 tag（见 apps/desktop/src-tauri/Cargo.toml）。
-      - name: Desktop native check and test
+      # 版本钉在 apps/desktop/rust-toolchain.toml；runner 预装 rustup，按该文件安装编译器与 rustfmt。
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/desktop
         run: |
+          rustup toolchain install
+          cargo --version
+          cargo fmt --version
+      # aiao-rxdb-tauri 以 git 依赖取自 aiao-io/rxdb 的 v0.0.29 tag（见 apps/desktop/src-tauri/Cargo.toml）；
+      # check / test 带 --locked：Cargo.lock 与 Cargo.toml 不一致时失败，而不是悄悄改写锁文件。
+      - name: Desktop format, check and test
+        run: |
+          pnpm nx run aiao-media-desktop:desktop-format-check --output-style=static
           pnpm nx run aiao-media-desktop:desktop-check --output-style=static
           pnpm nx run aiao-media-desktop:desktop-test --output-style=static
 
   supabase:
     name: Local Supabase services / release dry-run
     runs-on: ubuntu-latest
-    # 实测约 9 分钟（产品服务与浏览器验收 6.5 分钟、契约 1 分钟、发布 dry-run 不到 1 分钟），沿用拆分前 verify 的 45。
-    timeout-minutes: 45
+    # 实测 7.5 分钟（产品服务与浏览器验收约 5 分钟、契约 1 分钟、发布 dry-run 不到 1 分钟），约 2.5 倍余量。
+    timeout-minutes: 20
     env:
-      AIAO_RELAY_PROVIDER_BASE_URLS: ${{ vars.AIAO_RELAY_PROVIDER_BASE_URLS }}
       AIAO_SUPABASE_URL: ${{ vars.AIAO_SUPABASE_URL }}
       AIAO_SUPABASE_ANON_KEY: ${{ vars.AIAO_SUPABASE_ANON_KEY }}
       AIAO_SUPABASE_STORAGE_URL: ${{ vars.AIAO_SUPABASE_STORAGE_URL }}
@@ -97,16 +102,21 @@ jobs:
       - name: Validate the local Supabase compose file
         run: pnpm nx run aiao-media:supabase-validate --output-style=static
       - name: Verify real local product services and browser behavior
+        id: product
         run: pnpm nx run-many -t product-test product-e2e supabase-e2e -p aiao-media aiao-media-e2e --parallel=1 --output-style=static
-      # 同一个本地栈上的数据库契约：Auth/RLS、同步管理、积分账本、图片生命周期竞态、后端 RxDB 与 pgmq。
+      # 同一个本地栈上的数据库契约：Auth/RLS、同步管理、积分账本、图片生命周期竞态与 pgmq 入队授权。
+      # 后端 RxDB 的两组集成测试（backend-rxdb-local-test 的另一半）只在 isolated-stacks 的
+      # backend-rxdb-supabase-e2e 里对隔离栈跑一次，这里不重复。
       - name: Verify Supabase contracts on the local stack
-        run: pnpm nx run-many -t supabase-test sync-management-test credits-local-test image-lifecycle-test backend-rxdb-local-test -p aiao-media --parallel=1 --output-style=static
+        run: pnpm nx run-many -t supabase-test sync-management-test credits-local-test image-lifecycle-test pgmq-supabase-test -p aiao-media --parallel=1 --output-style=static
       - name: Verify production artifacts
         run: |
           pnpm nx run aiao-media:deploy-check --output-style=static
           pnpm nx run aiao-media-api:deploy-check --output-style=static
+      # 只在跑 Playwright 的那一步失败时上传：那时 product / supabase 的 outputDir 一定有 error-context，
+      # 找不到文件就说明路径与配置脱节，用 error 暴露出来；别的步骤失败时没有可传的浏览器现场。
       - name: Upload Playwright output
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.product.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-output-supabase
@@ -122,8 +132,8 @@ jobs:
   isolated-stacks:
     name: Isolated Docker acceptance stacks
     runs-on: ubuntu-latest
-    # 实测约 12 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
-    # 留出镜像冷拉取的余量。
+    # 实测约 12.5 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
+    # 约 2.5 倍余量，覆盖镜像冷拉取。
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           reserved=$(sysctl -n net.ipv4.ip_local_reserved_ports)
-          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' apps/web-e2e/capability-ports.env | paste -sd, -)
+          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' infra/supabase/capability-ports.env | paste -sd, -)
           sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${reserved:+$reserved,}$ports"
       - uses: ./.github/actions/setup-workspace
         with:
@@ -140,11 +150,21 @@ jobs:
       - uses: ./.github/actions/playwright-chromium
       # 每个目标自建 compose 项目、随机凭据，结束即销毁；供应商一律是 fixture，不读任何正式配置。
       - name: Capability, backend RxDB and sync management acceptance
+        id: capability
         run: pnpm nx run-many -t capability-supabase-e2e backend-rxdb-supabase-e2e sync-management-supabase-e2e -p aiao-media-e2e --parallel=1 --output-style=static
       - name: Image storage acceptance
         run: pnpm nx run aiao-media:image-storage-test --output-style=static
       - name: pgmq queue and Edge Runtime drills
         run: pnpm nx run-many -t pgmq-local-test pgmq-edge-test -p aiao-media-api --parallel=1 --output-style=static
+      # 只在 capability 那一步失败时上传（理由同 supabase job）：capability.config.ts 把 trace、截图与 error-context
+      # 写到 apps/web-e2e/test-output/playwright/capability-<模式>；图片存储验收不经 Playwright 测试运行器。
+      - name: Upload Playwright output
+        if: ${{ failure() && steps.capability.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-output-isolated
+          path: apps/web-e2e/test-output/playwright/
+          if-no-files-found: error
 
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
@@ -161,7 +181,6 @@ jobs:
           NX_LOAD_DOT_ENV_FILES: 'false'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AIAO_RELAY_PROVIDER_BASE_URLS: ${{ vars.AIAO_RELAY_PROVIDER_BASE_URLS }}
           AIAO_SUPABASE_URL: ${{ vars.AIAO_SUPABASE_URL }}
           AIAO_SUPABASE_ANON_KEY: ${{ vars.AIAO_SUPABASE_ANON_KEY }}
           AIAO_SUPABASE_STORAGE_URL: ${{ vars.AIAO_SUPABASE_STORAGE_URL }}

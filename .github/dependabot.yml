@@ -1,0 +1,102 @@
+# Dependabot 配置
+#
+# 所有第三方 action 都钉在 commit SHA 上（见 .github/actions/setup-workspace/action.yml），
+# SHA 不会像 tag 那样自己前进，上游的安全修复只能靠 Dependabot 升级：它认得
+# `uses: owner/repo@<sha> # vX` 这种写法，会把 SHA 和尾注一起改。删掉这个文件，钉死的 SHA 就永远停在旧版本。
+#
+# 没有配 labels：本仓库没有 dependencies / github-actions 标签，Dependabot 遇到不存在的标签会在 PR 上报错。
+
+version: 2
+
+updates:
+  # 必须逐个列出 composite action 的目录：`directory: "/"` 只覆盖 .github/workflows/，
+  # 不会去看 .github/actions/*/action.yml，而 checkout / cache / setup-node 正藏在那里。
+  # 新增 composite action 时必须在这里补一行。configure-apt 只有 shell 步骤，不引用 action。
+  - package-ecosystem: github-actions
+    directories:
+      - '/'
+      - '/.github/actions/setup-workspace'
+      - '/.github/actions/playwright-chromium'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+    # 这些 action 几乎总是一起发版，合成一个 PR，只跑一轮 CI。
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'chore(deps)'
+
+  # npm / pnpm workspace（根 package.json 与 apps/*、packages/* 的清单）。
+  # 分组并限制并发 PR：不分组的话每周会开出几十个 PR。安全更新不受 open-pull-requests-limit 限制。
+  # Dependabot 只改 package.json 与锁文件，不改 pnpm-workspace.yaml：被那里的 overrides 钉住精确版本的直接依赖，
+  # 升级不会生效。所以 overrides 只钉传递依赖（安全修复与版本统一），不钉任何直接依赖；唯一的例外 typescript 在下面 ignore。
+  - package-ecosystem: npm
+    directory: '/'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+    open-pull-requests-limit: 5
+    ignore:
+      # typescript 由 overrides 统一成 6.0.3，并带 patchedDependencies 补丁（patches/typescript@6.0.3.patch）；
+      # 升级必须同时重做补丁并改 override，手工进行。
+      - dependency-name: typescript
+    groups:
+      # @aiao/* 由 aiao-io/rxdb 同批发版，彼此是精确版本的 peer，必须一起升；
+      # 升级时还要同步 docker/sql/、requirements/external/ 与 Cargo.toml 的 aiao-rxdb-tauri tag（见 README）。
+      aiao:
+        patterns: ['@aiao/*']
+      # Angular 各包版本必须对齐。
+      angular:
+        patterns: ['@angular/*', '@angular-devkit/*', '@schematics/angular', 'angular-eslint', '@analogjs/*']
+      # nx 与它的插件必须严格同版本；构建 / 测试工具链一起看。
+      toolchain:
+        patterns: ['nx', '@nx/*', 'vite', 'vitest', '@vitest/*', '@playwright/*', 'playwright', 'playwright-core']
+      # Worker 运行时与类型、Supabase 客户端各自成组，便于对照 apps/api 的部署 dry-run。
+      cloudflare:
+        patterns: ['wrangler', '@cloudflare/*']
+      supabase:
+        patterns: ['@supabase/*']
+      # 其余按 minor / patch 合成一个，major 单独开 PR（大概率要改代码）。
+      minor-and-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    commit-message:
+      prefix: 'chore(deps)'
+
+  # 本地 Supabase 栈与自托管部署的镜像：infra/supabase/docker-compose.yml、deploy/self-hosted/compose.yaml。
+  # apps/api/test/pgmq-local/edge.mjs 直接 `docker run supabase/edge-runtime:<tag>`，与 compose 里的同一镜像共用 tag，
+  # 这一组升级 edge-runtime 时要在同一个 PR 里手工改那一处。
+  - package-ecosystem: docker-compose
+    directories:
+      - '/infra/supabase'
+      - '/deploy/self-hosted'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+    groups:
+      images:
+        patterns: ['*']
+    commit-message:
+      prefix: 'chore(deps)'
+
+  # Tauri 桌面壳（apps/desktop/src-tauri）。
+  - package-ecosystem: cargo
+    directory: '/apps/desktop/src-tauri'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+    ignore:
+      # git 依赖钉在 aiao-io/rxdb 的发版 tag 上，必须与 npm 的 @aiao/* 同版本，随 aiao 组手工升级。
+      - dependency-name: aiao-rxdb-tauri
+    groups:
+      tauri:
+        patterns: ['tauri', 'tauri-*']
+      crates:
+        patterns: ['*']
+    commit-message:
+      prefix: 'chore(deps)'
