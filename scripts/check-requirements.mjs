@@ -87,8 +87,12 @@ function validDate(value) {
  * 平台故事（rxdb:US-XXX）留在 aiao-io/rxdb。本仓库只镜像一份按固定提交生成的索引，
  * 能力引用对照它校验：id、路径与固定提交 URL 三者一致的条目才算存在。
  */
-/** 指向 aiao-io/rxdb 文件或目录的链接（blob / tree / raw），第一组是 ref。 */
-const rxdbSourceLink = /^https:\/\/github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw)\/([^/?#]+)/;
+/**
+ * 指向 aiao-io/rxdb 某个 ref 的链接，第一组是 ref：仓库页上的 blob / tree / raw / blame / commit / commits，
+ * 以及 raw.githubusercontent.com 原文（含 refs/heads/… 写法）。主机与仓库名不区分大小写。
+ */
+const rxdbSourceLink =
+  /^https:\/\/(?:github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw|blame|commit|commits)|raw\.githubusercontent\.com\/aiao-io\/rxdb)\/((?:refs\/(?:heads|tags)\/)?[^/?#]+)/i;
 export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
 const platformStoryUrl = /^https:\/\/github\.com\/aiao-io\/rxdb\/blob\/[0-9a-f]{40}\/(requirements\/stories\/.+\.md)$/;
 async function readPlatformStoryIndex(root, error) {

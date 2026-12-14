@@ -276,15 +276,29 @@ test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
       '[仓库](https://github.com/aiao-io/rxdb)',
       '[分支](https://github.com/aiao-io/rxdb/blob/main/README.md)',
       '[短提交](https://github.com/aiao-io/rxdb/blob/6a11934e/docker/sql/01-rxdb-system-tables.sql#L1)',
-      '[标签](https://github.com/aiao-io/rxdb/tree/v0.0.29/docker/sql)'
+      '[标签](https://github.com/aiao-io/rxdb/tree/v0.0.29/docker/sql)',
+      `[原文](https://raw.githubusercontent.com/aiao-io/rxdb/${sha}/docker/sql/01-rxdb-system-tables.sql)`,
+      '[原文浮动](https://raw.githubusercontent.com/aiao-io/rxdb/main/docker/sql/01-rxdb-system-tables.sql)',
+      '[原文引用](https://raw.githubusercontent.com/aiao-io/rxdb/refs/heads/main/README.md)',
+      `[提交](https://github.com/aiao-io/rxdb/commit/${sha})`,
+      '[短提交页](https://github.com/aiao-io/rxdb/commit/3e75ddd35)',
+      '[追溯](https://github.com/aiao-io/rxdb/blame/main/README.md)',
+      '[历史](https://github.com/aiao-io/rxdb/commits/main/README.md)',
+      '[大小写](https://GitHub.com/aiao-io/RxDB/blob/main/README.md)'
     ].join('\n') + '\n'
   );
   const report = await f.run();
   const unpinned = report.errors.filter(error => error.includes('must pin a full commit SHA'));
-  assert.equal(unpinned.length, 3, JSON.stringify(report));
+  assert.equal(unpinned.length, 9, JSON.stringify(report));
   has(report, 'blob/main/README.md');
   has(report, 'blob/6a11934e/');
   has(report, 'tree/v0.0.29/');
+  has(report, 'raw.githubusercontent.com/aiao-io/rxdb/main/');
+  has(report, 'raw.githubusercontent.com/aiao-io/rxdb/refs/heads/main/');
+  has(report, 'commit/3e75ddd35.');
+  has(report, 'blame/main/');
+  has(report, 'commits/main/');
+  has(report, 'GitHub.com/aiao-io/RxDB/blob/main/');
 });
 
 test('checks summary prose against YAML rather than accepting stale copies', async t => {
