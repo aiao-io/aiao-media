@@ -3,6 +3,7 @@ import base from './local-first.config';
 
 export default defineConfig({
   ...base,
+  outputDir: './test-output/playwright/library',
   use: { ...base.use, baseURL: 'http://127.0.0.1:4407' },
   webServer: {
     command:

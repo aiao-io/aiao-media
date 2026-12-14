@@ -15,7 +15,9 @@
       "inputs": [
         "{workspaceRoot}/scripts/ci/**/*",
         "{workspaceRoot}/.github/workflows/*",
-        "{workspaceRoot}/infra/supabase/ports.env"
+        "{workspaceRoot}/infra/supabase/ports.env",
+        "{workspaceRoot}/apps/web-e2e/capability-ports.env",
+        "{workspaceRoot}/apps/web-e2e/scripts/capability-supabase.mjs"
       ],
       "options": {
         "cwd": ".",

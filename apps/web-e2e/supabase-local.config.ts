@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './src',
   testMatch: 'supabase-local.spec.mts',
+  outputDir: './test-output/playwright/supabase',
   timeout: 60000,
   workers: 1,
   // Each run creates disposable accounts in the local Compose stack. Never reuse

@@ -3,6 +3,7 @@ import base from './local-first.config';
 export default defineConfig({
   ...base,
   testMatch: 'offline-update.spec.ts',
+  outputDir: './test-output/playwright/offline-update',
   timeout: 90000,
   use: { ...base.use, baseURL: 'http://127.0.0.1:4397' },
   webServer: {

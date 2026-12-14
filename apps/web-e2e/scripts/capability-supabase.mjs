@@ -42,7 +42,8 @@ async function prepare() {
   const kong = await readFile(join(source, 'kong.template.yml'), 'utf8');
   await writeFile(join(infra, 'kong.template.yml'), kong.replace('http://127.0.0.1:4399', origin));
   await symlink(resolve(media, 'docker'), join(temporary, 'docker'));
-  await writeFile(join(infra, 'ports.env'), 'API_PORT=55321\nDB_PORT=55322\nSTUDIO_PORT=55323\nMAIL_PORT=55324\n');
+  // 与开发栈（infra/supabase/ports.env）错开的固定端口；CI 在下载依赖前预留同一份文件里的端口。
+  await cp(join(suite, 'capability-ports.env'), join(infra, 'ports.env'));
   await child(process.execPath, [script, 'up']).done;
   await child(process.execPath, [script, 'migrate']).done;
 }

@@ -603,7 +603,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test --experimental-test-coverage --test-coverage-include='../api/src/*.ts' --test-coverage-exclude='**/*.test.ts' --test-coverage-lines=80 ../api/src/*.test.ts ../api/scripts/local-first-worker.test.mjs ../api/scripts/relay-task.test.mjs ../api/scripts/dev-relay.test.mjs ../api/scripts/product-api.test.mjs"
+        "command": "node --test --experimental-test-coverage --test-coverage-include='../api/src/*.ts' --test-coverage-exclude='**/*.test.ts' --test-coverage-lines=80 ../api/src/*.test.ts ../api/scripts/*.test.mjs ../api/test/*.test.ts"
       }
     },
     "server-typecheck": {
