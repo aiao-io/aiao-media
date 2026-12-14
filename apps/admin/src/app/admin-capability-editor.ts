@@ -3,7 +3,7 @@ import {
   validateMediaCapabilityCatalog,
   type MediaCapabilityOperation
 } from '@aiao-media/api-contracts';
-import { structuralEqual, type EntityFormData, type FormValidationResult } from '@aiao/rxdb-model';
+import { structuralEqual, type EntityFormData, type FormValidationResult } from '@aiao/rxdb-model/headless';
 import { EntityFormComponent } from '@aiao/rxdb-model-angular';
 import { Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
