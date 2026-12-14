@@ -11,7 +11,7 @@ allowBuilds:
   pnpm: true
   sharp: true
   workerd: false
-autoInstallPeers: true
+autoInstallPeers: false
 enablePrePostScripts: true
 minimumReleaseAge: 0
 gitShallowHosts:
@@ -20,16 +20,7 @@ gitShallowHosts:
   - bitbucket.org
 overrides:
   '@babel/core@7': ^7.29.7
-  '@electric-sql/pglite': 0.5.12
-  '@angular/cdk': 22.3.3
-  '@angular/common': 22.3.3
-  '@angular/core': 22.3.3
-  '@angular/forms': 22.3.3
-  '@angular/platform-browser': 22.3.3
-  '@lucide/angular': 1.91.0
   '@visactor/vtable>lodash': ^4.18.1
-  brace-expansion@1: ^1.1.21
-  brace-expansion@2: ^2.1.7
   brace-expansion@5: ^5.0.12
   dompurify@3: ^3.4.16
   fast-uri@3: ^3.1.8
@@ -39,13 +30,13 @@ overrides:
   'points-on-path@0.2.1>points-on-curve': 1.0.1
   'roughjs@4.6.6>points-on-curve': 1.0.1
   qs: ^6.16.0
+  # miniflare（wrangler 的依赖）精确依赖 sharp 0.35.5；与应用直接依赖的 sharp 统一，免得装两套原生二进制。
+  miniflare>sharp: ^0.35.6
   sass-embedded: 1.104.1
-  sharp: ^0.35.6
   smol-toml: ^1.9.0
   source-map-js@1: ^1.2.2
   typescript: 6.0.3
   undici@7: ^7.29.1
-  vitest: 4.1.11
   vitest>@opentelemetry/api: '-'
   '@supabase/supabase-js>@opentelemetry/api': '-'
   yaml@1: ^1.10.3
