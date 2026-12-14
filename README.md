@@ -92,4 +92,5 @@ Resolved on `chore/deps-0.0.29-ci`:
 Still open:
 
 - Tauri installer packaging and signed releases are not in CI. rxdb's `release-desktop.yml` only ever packaged rxdb's own demo apps, so there was nothing to migrate; building a release pipeline needs macOS / Windows signing material and is a separate task. `desktop-check` / `desktop-test` (cargo) do run in `aiao-media.yml`.
+- `aiao-media-e2e:upgrade-e2e` needs the previous 0.0.26 browser build as a baseline (`AIAO_MEDIA_BASELINE`), which is not archived anywhere CI can fetch; `aiao-media:image-storage-test` needs the separate storage acceptance environment. Neither runs in CI.
 - The desktop IME acceptance (`aiao-media-e2e:desktop-ime-acceptance`), live provider acceptance (`provider-acceptance`, `multimodal-provider-acceptance`), `public-origin-smoke` and `actual-release-update-live` need a real desktop session, provider credentials or the production origin; CI only runs their fixture/check variants.

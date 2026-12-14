@@ -77,6 +77,9 @@ jobs:
           pnpm nx run aiao-media-desktop:desktop-test --output-style=static
       - name: Verify real local product services and browser behavior
         run: pnpm nx run-many -t product-test product-e2e supabase-e2e -p aiao-media aiao-media-e2e --parallel=1 --output-style=static
+      # 同一个本地栈上的数据库契约：Auth/RLS、同步管理、积分账本、图片生命周期竞态、后端 RxDB 与 pgmq。
+      - name: Verify Supabase contracts on the local stack
+        run: pnpm nx run-many -t supabase-test sync-management-test credits-local-test image-lifecycle-test backend-rxdb-local-test -p aiao-media --parallel=1 --output-style=static
       - name: Verify production artifacts
         run: |
           pnpm nx run aiao-media:deploy-check --output-style=static

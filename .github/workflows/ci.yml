@@ -66,6 +66,9 @@ jobs:
         run: pnpm nx run-many -t e2e --parallel=1 --output-style=static
       - name: Offline updates and rollback
         run: pnpm nx run aiao-media-e2e:offline-update-e2e --output-style=static
+      # 模拟供应商下的配音、转写、音乐、视频生成与结算。
+      - name: Multimodal generation with simulated providers
+        run: pnpm nx run aiao-media-e2e:multimodal-e2e --output-style=static
       - name: Unit and real browser data coverage
         run: pnpm nx run aiao-media:coverage --output-style=static
       - name: Upload Playwright report
