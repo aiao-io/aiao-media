@@ -98,6 +98,25 @@ test('四处都正确同步的升级：检查通过，漂移场景在升级后�
   for (const scenario of Object.values(scenarios)) await scenario(t, upgrade.directory);
 });
 
+test('多个清单声明同一个 @aiao/* 包的同一版本时，每个清单都算进升级范围', async t => {
+  const { version, manifests } = await currentRxdbRelease(root);
+  const f = await fixture(t, root);
+  // 让另一个清单也声明根清单里的全部 @aiao/* 包（版本相同）：每个包名@版本都会出现在两个清单里。
+  const aiao = async file => {
+    const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter(name => name.startsWith('@aiao/'));
+  };
+  const other = manifests.find(manifest => manifest !== 'package.json');
+  const pkg = JSON.parse(await readFile(join(f.directory, other), 'utf8'));
+  for (const name of await aiao('package.json')) pkg.dependencies = { ...pkg.dependencies, [name]: version };
+  await writeFile(join(f.directory, other), JSON.stringify(pkg, null, 2) + '\n');
+  const after = await currentRxdbRelease(f.directory);
+  assert.ok(after.manifests.includes('package.json'), after.manifests.join(', '));
+  assert.ok(after.manifests.includes(other), after.manifests.join(', '));
+  const upgrade = await upgraded(t, f.directory);
+  assert.deepEqual(await rxdbVersionProblems(upgrade.directory), []);
+});
+
 test('ls-remote 输出：附注 tag 取解引用后的提交，轻量 tag 取 tag 本身，没有 tag 为 null', () => {
   const tagObject = 'a'.repeat(40);
   const commit = 'b'.repeat(40);

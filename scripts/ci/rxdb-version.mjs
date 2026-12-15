@@ -46,14 +46,17 @@ export async function rxdbVersionSources(root) {
   return [...(await manifests(root)), cargoToml, cargoLock, sqlReadme, storyIndex];
 }
 
-/** 每个清单里依赖的 `@aiao/*` 及其版本，键为 `<包名>@<版本>`，值为出处。 */
+/**
+ * 每个清单里每一条 `@aiao/*` 依赖（同一个包名@版本出现在几个清单就有几条），带出处。
+ * 不能按包名@版本去重：后读到的清单会盖掉先读到的，算升级范围时就漏掉清单。
+ */
 async function aiaoDependencies(root) {
-  const found = new Map();
+  const found = [];
   for (const file of await manifests(root)) {
     const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
     for (const section of ['dependencies', 'devDependencies', 'peerDependencies'])
       for (const [name, version] of Object.entries(pkg[section] ?? {}))
-        if (name.startsWith('@aiao/')) found.set(`${name}@${version}`, { file, section, version });
+        if (name.startsWith('@aiao/')) found.push({ file, section, name, version });
   }
   return found;
 }
@@ -72,14 +75,14 @@ function lockedTauri(text) {
  */
 export async function currentRxdbRelease(root) {
   const dependencies = await aiaoDependencies(root);
-  const versions = new Set([...dependencies.values()].map(entry => entry.version));
+  const versions = new Set(dependencies.map(entry => entry.version));
   if (versions.size !== 1) throw new Error(`@aiao/* 版本不唯一：${[...versions].join('、')}`);
   const locked = lockedTauri(await readFile(join(root, cargoLock), 'utf8'));
   if (!locked) throw new Error(`${cargoLock} 里没有 aiao-rxdb-tauri 的 git 来源`);
   return {
     version: [...versions][0],
     commit: locked.commit,
-    manifests: [...new Set([...dependencies.values()].map(entry => entry.file))]
+    manifests: [...new Set(dependencies.map(entry => entry.file))]
   };
 }
 
@@ -89,10 +92,10 @@ export async function rxdbVersionProblems(root) {
   const read = file => readFile(join(root, file), 'utf8');
 
   const dependencies = await aiaoDependencies(root);
-  const distinct = new Set([...dependencies.values()].map(entry => entry.version));
+  const distinct = new Set(dependencies.map(entry => entry.version));
   if (distinct.size !== 1)
     problems.push(
-      `@aiao/* 必须是同一个精确版本：${[...dependencies].map(([key, { file, section }]) => `${key}（${file} ${section}）`).join('，')}`
+      `@aiao/* 必须是同一个精确版本：${dependencies.map(({ file, section, name, version }) => `${name}@${version}（${file} ${section}）`).join('，')}`
     );
   const version = [...distinct][0];
   if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) {
