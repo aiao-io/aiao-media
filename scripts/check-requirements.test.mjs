@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { auditRequirements } from './check-requirements.mjs';
+import { fileURLToPath } from 'node:url';
+import { auditRequirements, pinnedCommitRegistryPath } from './check-requirements.mjs';
 
 const statusSymbol = {
   Done: '✅',
@@ -239,14 +240,14 @@ test('skips only template placeholder links, not real template links or concrete
   const f = await fixture(t);
   await f.put(
     'requirements/stories/story.template.md',
-    '---\nid: US-XXX\nstatus: Backlog\n---\n[例](../../../对应文件)\n[实际](../CONVENTIONS.md)\n'
+    '---\nid: US-XXX\nstatus: Backlog\n---\n[例](../../../对应文件)\n[实际](../../CONVENTIONS.md)\n'
   );
   await f.put('requirements/epics/epic.template.md', '[示例](../stories/domain/US-XXX-name.md)\n');
   const valid = await f.run();
   assert.deepEqual(valid.errors, []);
   assert.equal(valid.total, 2);
-  await f.change('requirements/stories/story.template.md', '../CONVENTIONS.md', '../missing.md');
-  has(await f.run(), 'Broken local link ../missing.md');
+  await f.change('requirements/stories/story.template.md', '../../CONVENTIONS.md', '../../missing.md');
+  has(await f.run(), 'Broken local link ../../missing.md');
   await f.put(
     'requirements/stories/test/US-002-test.md',
     `${story('US-002', 'In Progress')}\n[不是占位](US-XXX-missing.md)\n`
@@ -268,6 +269,7 @@ test('rejects relative links that leave the repository, even into a present sibl
 test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
   const f = await fixture(t);
   const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: sha, source: 'v0.0.29' }]));
   await f.put(
     'requirements/pinned.md',
     [
@@ -299,6 +301,60 @@ test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
   has(report, 'blame/main/');
   has(report, 'commits/main/');
   has(report, 'GitHub.com/aiao-io/RxDB/blob/main/');
+  assert.ok(!report.errors.some(error => error.includes('unregistered')), JSON.stringify(report));
+});
+
+// 钉了 40 位 SHA 还不够：SHA 必须登记在 requirements/external/rxdb-pinned-commits.json，
+// 随手贴的任意提交（甚至不存在的提交）不能因为「长得像 SHA」就通过。CI 里没有 rxdb 检出，路径不核实。
+test('指向 aiao-io/rxdb 的链接钉的 SHA 必须已登记', async t => {
+  const f = await fixture(t);
+  const registered = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  const other = 'bc30421ef23bed54ea596377141a8b91e7f42eb6';
+  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: registered, source: 'v0.0.29' }]));
+  await f.put(
+    'requirements/pinned.md',
+    [
+      `[登记过](https://github.com/aiao-io/rxdb/blob/${registered}/README.md)`,
+      `[没登记](https://github.com/aiao-io/rxdb/tree/${other}/docker/sql)`,
+      `[原文没登记](https://raw.githubusercontent.com/aiao-io/rxdb/${other}/README.md)`
+    ].join('\n') + '\n'
+  );
+  const report = await f.run();
+  const unregistered = report.errors.filter(error => error.includes('unregistered commit'));
+  assert.equal(unregistered.length, 2, JSON.stringify(report));
+  has(report, `tree/${other}/docker/sql`);
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([
+      { commit: registered, source: 'v0.0.29' },
+      { commit: other, source: 'rxdb main read for the templates' }
+    ])
+  );
+  assert.deepEqual((await f.run()).errors, []);
+});
+
+test('有钉 SHA 的 rxdb 链接时，登记表缺失或格式不对直接报错', async t => {
+  const f = await fixture(t);
+  const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  await f.put('requirements/pinned.md', `[固定](https://github.com/aiao-io/rxdb/blob/${sha}/README.md)\n`);
+  has(await f.run(), 'Missing rxdb pinned commit registry');
+  await f.put(pinnedCommitRegistryPath, '{not json');
+  has(await f.run(), 'Missing rxdb pinned commit registry');
+  await f.put(pinnedCommitRegistryPath, JSON.stringify({ commit: sha }));
+  has(await f.run(), 'Missing rxdb pinned commit registry');
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([
+      { commit: sha, source: 'v0.0.29' },
+      { commit: sha, source: 'again' },
+      { commit: '3e75ddd', source: 'short' },
+      { commit: 'bc30421ef23bed54ea596377141a8b91e7f42eb6' }
+    ])
+  );
+  const report = await f.run();
+  has(report, `Duplicate rxdb pinned commit ${sha}`);
+  has(report, 'Invalid rxdb pinned commit entry 3e75ddd');
+  has(report, 'Invalid rxdb pinned commit entry bc30421ef23bed54ea596377141a8b91e7f42eb6');
 });
 
 test('checks summary prose against YAML rather than accepting stale copies', async t => {
@@ -445,7 +501,7 @@ tags: []
 ## 实现文件
 - 相对路径 — [作用]
 ## References
-- [需求约定](../CONVENTIONS.md)
+- [需求约定](../../CONVENTIONS.md)
 `;
 const epicTemplate = id => `---
 id: ${id}-EPIC-XXX
@@ -465,6 +521,7 @@ status: Open
 severity: '<P0 | P1 | P2 | P3>'
 ---
 # <ID>：<问题一句话>
+复核按 [约定](../../CONVENTIONS.md) 改状态。
 `;
 const codeScanningTemplate = `---
 id: CS-XXX
@@ -522,4 +579,59 @@ test('史诗、review 与 code-scanning 模板的编号占位与章节必须对�
   has(report, 'epic.template.md: Template lacks section 故事');
   has(report, 'review.template.md: Template id must be RV-<uuid>');
   has(report, 'code-scanning.template.md: Template id must be CS-XXX');
+});
+
+// 故事模板复制到 stories/<domain>/、review 模板复制到 reviews/<projectKey>/ 后使用，比模板自己深一层。
+// 门禁按复制后的位置解析这两份模板里的相对链接：照抄 `../CONVENTIONS.md` 这种只在模板目录里成立的写法会被拦下。
+test('故事与 review 模板的相对链接按复制后的位置解析', async t => {
+  const f = await templatedFixture(t);
+  await f.put(
+    'requirements/stories/story.template.md',
+    storyTemplate('MEDIA').replace('(../../CONVENTIONS.md)', '(../CONVENTIONS.md)')
+  );
+  await f.put(
+    'requirements/reviews/review.template.md',
+    reviewTemplate.replace('../../CONVENTIONS.md', '../CONVENTIONS.md')
+  );
+  const report = await f.run();
+  has(report, 'story.template.md: Broken local link ../CONVENTIONS.md');
+  has(report, 'review.template.md: Broken local link ../CONVENTIONS.md');
+});
+
+const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('仓库现状：真实模板复制到规定位置后，链接与锚点仍然有效', async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'aiao-requirements-template-copy-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, 'repo');
+  await cp(join(repositoryRoot, 'requirements'), join(root, 'requirements'), { recursive: true });
+  await cp(join(repositoryRoot, 'README.md'), join(root, 'README.md'));
+  const read = path => readFile(join(repositoryRoot, path), 'utf8');
+  const storyCopy = 'requirements/stories/platform/MEDIA-US-099-template-copy.md';
+  const reviewCopy = 'requirements/reviews/aiao-media-api/RV-0190aaaabbbbccccddddeeeeffff0000-template-copy.md';
+  await writeFile(
+    join(root, storyCopy),
+    (await read('requirements/stories/story.template.md'))
+      .replaceAll('MEDIA-US-XXX', 'MEDIA-US-099')
+      .replace('MEDIA-EPIC-XXX', 'MEDIA-EPIC-001')
+      .replaceAll('YYYY-MM-DD', '2026-12-15')
+  );
+  await writeFile(
+    join(root, reviewCopy),
+    (await read('requirements/reviews/review.template.md')).replaceAll(
+      'RV-<uuid>',
+      'RV-0190aaaabbbbccccddddeeeeffff0000'
+    )
+  );
+  const report = await auditRequirements(root, { namespace: 'MEDIA', templates: true });
+  const linkErrors = report.errors.filter(
+    error => (error.startsWith(storyCopy) || error.startsWith(reviewCopy)) && /link|anchor|rxdb/i.test(error)
+  );
+  assert.deepEqual(linkErrors, []);
+  assert.deepEqual(
+    report.errors.filter(error => error.startsWith(reviewCopy)),
+    [],
+    'review 记录照模板新建后门禁应当直接通过'
+  );
+  assert.ok(report.linksChecked > 0);
 });

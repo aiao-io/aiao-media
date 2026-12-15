@@ -94,6 +94,42 @@ function validDate(value) {
 const rxdbSourceLink =
   /^https:\/\/(?:github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw|blame|commit|commits)|raw\.githubusercontent\.com\/aiao-io\/rxdb)\/((?:refs\/(?:heads|tags)\/)?[^/?#]+)/i;
 export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
+/**
+ * 登记过的 aiao-io/rxdb 固定提交。需求文档里指向 rxdb 的链接必须钉其中之一：
+ * 钉 40 位 SHA 只证明链接不会漂移，登记才证明这个提交是有意引用的（发版 tag、读取模板的那次 main 等）。
+ * CI 里没有 rxdb 检出，链接的路径不核实。
+ */
+export const pinnedCommitRegistryPath = 'requirements/external/rxdb-pinned-commits.json';
+
+/**
+ * 读登记表：`[{ commit: <40 位小写十六进制>, source: <为什么引用它> }]`。
+ *
+ * @returns {Promise<Set<string> | null>} 读不到或不是数组时报错并返回 null
+ */
+async function readPinnedCommits(root, error) {
+  const path = join(root, pinnedCommitRegistryPath);
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(path, 'utf8'));
+  } catch (failure) {
+    if (failure.code !== 'ENOENT' && !(failure instanceof SyntaxError)) throw failure;
+    error(path, 'Missing rxdb pinned commit registry (unreadable or invalid JSON).');
+    return null;
+  }
+  if (!Array.isArray(entries)) {
+    error(path, 'Missing rxdb pinned commit registry (expected an array).');
+    return null;
+  }
+  const result = new Set();
+  for (const entry of entries) {
+    const commit = entry?.commit;
+    const valid = /^[0-9a-f]{40}$/.test(commit ?? '') && typeof entry.source === 'string' && entry.source.trim() !== '';
+    if (!valid) error(path, `Invalid rxdb pinned commit entry ${commit}.`);
+    else if (result.has(commit)) error(path, `Duplicate rxdb pinned commit ${commit}.`);
+    else result.add(commit);
+  }
+  return result;
+}
 const platformStoryUrl = /^https:\/\/github\.com\/aiao-io\/rxdb\/blob\/[0-9a-f]{40}\/(requirements\/stories\/.+\.md)$/;
 async function readPlatformStoryIndex(root, error) {
   const path = join(root, platformStoryIndexPath);
@@ -134,6 +170,14 @@ export const templateFiles = {
   review: 'requirements/reviews/review.template.md',
   codeScanning: 'requirements/code-scanning/code-scanning.template.md'
 };
+/**
+ * 复制后比模板自己深一层的模板：故事放进 `stories/<domain>/`，review 放进 `reviews/<projectKey>/`。
+ * 门禁按复制后的位置解析它们的相对链接，只在模板目录里成立的 `../CONVENTIONS.md` 会被拦下。
+ */
+const templateCopyDirectory = new Map([
+  [templateFiles.story, '<domain>'],
+  [templateFiles.review, '<projectKey>']
+]);
 const storyTemplateKeys = ['id', 'title', 'status', 'priority', 'epic', 'created', 'updated', 'dependsOn', 'tags'];
 
 /**
@@ -358,11 +402,20 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
     for (const match of text.matchAll(/当前\s+(\d+)\s+条故事/g))
       if (Number(match[1]) !== report.total) error(path, 'Summary total disagrees with story YAML.');
   }
+  let pinnedCommits;
   for (const [path, text] of documents) {
+    const copyDirectory = templateCopyDirectory.get(relative(root, path).replaceAll('\\', '/'));
+    const base = copyDirectory === undefined ? dirname(path) : join(dirname(path), copyDirectory);
     for (const link of links(text)) {
       const rxdb = rxdbSourceLink.exec(link);
       if (rxdb && !/^[0-9a-f]{40}$/.test(rxdb[1])) {
         error(path, `Link into aiao-io/rxdb must pin a full commit SHA: ${link}.`);
+        continue;
+      }
+      if (rxdb) {
+        if (pinnedCommits === undefined) pinnedCommits = await readPinnedCommits(root, error);
+        if (pinnedCommits && !pinnedCommits.has(rxdb[1]))
+          error(path, `Link into aiao-io/rxdb pins an unregistered commit ${rxdb[1]}: ${link}.`);
         continue;
       }
       if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)) continue;
@@ -370,7 +423,7 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
       let destination, fragment;
       try {
         const [location, anchor] = link.split('#', 2);
-        destination = resolve(dirname(path), decodeURIComponent(location.split('?')[0]) || path);
+        destination = resolve(base, decodeURIComponent(location.split('?')[0]) || path);
         fragment = anchor === undefined ? undefined : decodeURIComponent(anchor);
       } catch {
         error(path, `Malformed local link ${link}.`);

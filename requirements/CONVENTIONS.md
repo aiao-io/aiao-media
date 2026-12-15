@@ -151,7 +151,7 @@ inherited_acs:
 
 ## 提交与 PR 关联方式
 
-story ID 是仓库内的需求编号，不是 GitHub issue 编号。**不要**写成 `Closes #MEDIA-US-001`。PR 标题会成为 squash 合并后落在 main 上的提交，CI 按 Conventional Commits 校验（`scripts/commit-lint.mjs`）。
+story ID 是仓库内的需求编号，不是 GitHub issue 编号。**不要**写成 `Closes #MEDIA-US-001`。仓库三种合并方式（squash、merge commit、rebase）都开着，落到 main 的说明可能来自 PR 标题，也可能来自 PR 里的任何一条提交，所以 `pr-title` 检查（`scripts/commit-lint.mjs`）两者都按 Conventional Commits 校验：冒号后恰好一个半角空格，唯一的例外是 GitHub 生成的 `Revert "…"`。
 
 ```text
 feat(web): implement image generation
@@ -180,7 +180,8 @@ PR 描述加 `## Related Stories` 小节列出关联 story。
 - 检查硬依赖存在与无环、Done 的全部 AC 和关闭依赖、Backlog 不提前通过完整 AC。
 - 按 story 派生并核对 Epic 状态/目标勾选、状态概览的数量/索引、需求索引与验收记录的汇总数字。
 - 检查本仓 Markdown 的本地链接/标题锚点；只跳过 fenced 示例和模板的明确占位路径。
-- 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；模板本身不计入故事与史诗统计。
+- 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；故事与 review 模板的相对链接按复制后的位置（`stories/<domain>/`、`reviews/<projectKey>/`）解析；模板本身不计入故事与史诗统计。
+- 指向 aiao-io/rxdb 的链接必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。
 
 脚本见 [`check-requirements.mjs`](../scripts/check-requirements.mjs)。结构检查通过**不证明**真实供应商、公网部署、历史迁移或正式发行；这些仍须逐条 AC 的真实环境证据。
 
