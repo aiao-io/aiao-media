@@ -44,8 +44,9 @@ updates:
       # 升级必须同时重做补丁并改 override，手工进行。
       - dependency-name: typescript
     groups:
-      # @aiao/* 由 aiao-io/rxdb 同批发版，彼此是精确版本的 peer，必须一起升；
-      # 升级时还要同步 docker/sql/、requirements/external/ 与 Cargo.toml 的 aiao-rxdb-tauri tag（见 README）。
+      # @aiao/* 由 aiao-io/rxdb 同批发版，彼此是精确版本的 peer，必须一起升。
+      # 这一组的 PR 会先红：scripts/ci/rxdb-version.spec.mjs 要求 Cargo 的 aiao-rxdb-tauri tag 与锁定提交、
+      # docker/sql 的来源版本与提交、requirements/external 的平台故事镜像都跟到同一个发版，在同一个 PR 里手工补齐。
       aiao:
         patterns: ['@aiao/*']
       # Angular 各包版本必须对齐。

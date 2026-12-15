@@ -43,7 +43,8 @@ jobs:
       - name: Format
         run: pnpm nx format:check --all
       # aiao-media:test 依赖 requirements-check（需求门禁）与 script-test（含 aiao-media-api:script-test）；
-      # 根项目 @aiao-media/product:test 跑 scripts/ci 下的 workflow 约束测试。
+      # 根项目 @aiao-media/product:test 跑 scripts/ci 下的约束测试：workflow 端口预留顺序，
+      # 以及 @aiao/*、aiao-rxdb-tauri、docker/sql、平台故事镜像四处指向同一个 rxdb 发版。
       - name: Lint, typecheck, test and build
         run: pnpm nx run-many -t lint typecheck test build --parallel=3 --output-style=static
       # 覆盖率门槛：server-test（全部 API node 测试）、relay-coverage、aiao-media-api:credits-test 都卡行 / 分支 / 函数 80%；

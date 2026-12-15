@@ -18,6 +18,13 @@
         "{workspaceRoot}/infra/supabase/ports.env",
         "{workspaceRoot}/infra/supabase/capability-ports.env",
         "{workspaceRoot}/scripts/supabase/supabase-local.mjs",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/apps/*/package.json",
+        "{workspaceRoot}/packages/*/package.json",
+        "{workspaceRoot}/apps/desktop/src-tauri/Cargo.toml",
+        "{workspaceRoot}/apps/desktop/src-tauri/Cargo.lock",
+        "{workspaceRoot}/docker/README.md",
+        "{workspaceRoot}/requirements/external/rxdb-platform-stories.json",
         "{workspaceRoot}/apps/web-e2e/scripts/capability-supabase.mjs"
       ],
       "options": {
