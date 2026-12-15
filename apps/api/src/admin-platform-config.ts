@@ -58,10 +58,12 @@ export async function readAdminPlatformConfiguration(client: BackendClient) {
   );
   if (!Array.isArray(rows) || rows.length > 1) reject(502, '平台配置不可读。');
   const document = rows.length ? rows[0] : { revision: 0, models: [], capabilities: [] };
+  // 迁移 024 的 CHECK 约束保证两列都是 JSON 数组；不是数组就是数据损坏，报错而不是当成空目录。
+  if (!Array.isArray(document.models) || !Array.isArray(document.capabilities)) reject(502, '平台配置不可读。');
   return publicPlatformConfiguration({
     revision: document.revision,
-    models: Array.isArray(document.models) ? document.models : [],
-    capabilities: Array.isArray(document.capabilities) ? document.capabilities : []
+    models: document.models,
+    capabilities: document.capabilities
   });
 }
 

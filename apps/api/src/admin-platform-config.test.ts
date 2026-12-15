@@ -23,12 +23,17 @@ const put = (body: unknown, contentType = 'application/json') =>
 const rejected = (status: number, pattern: RegExp) => (error: unknown) =>
   error instanceof ProductApiError && error.status === status && pattern.test(error.message);
 
-test('读取后台平台配置：没有行时给出空目录，非数组字段按空目录处理', async () => {
+test('读取后台平台配置：没有行时给出空目录', async () => {
   assert.deepEqual(await readAdminPlatformConfiguration(rows([])), { revision: 0, models: [], capabilities: [] });
-  assert.deepEqual(
-    await readAdminPlatformConfiguration(rows([{ revision: 3, models: 'broken', capabilities: null }])),
-    { revision: 3, models: [], capabilities: [] }
-  );
+});
+
+test('读取后台平台配置：目录字段不是数组说明数据已损坏，报 502 而不是当成空目录', async () => {
+  // 迁移 024 的 CHECK 约束保证两列都是 JSON 数组；读到别的形状只能是数据损坏，不能悄悄换成空目录。
+  for (const row of [
+    { revision: 3, models: 'broken', capabilities: [] },
+    { revision: 3, models: [], capabilities: null }
+  ])
+    await assert.rejects(readAdminPlatformConfiguration(rows([row])), rejected(502, /不可读/), JSON.stringify(row));
 });
 
 test('读取后台平台配置：后端返回不是单行数组时报 502，不猜测数据', async () => {
