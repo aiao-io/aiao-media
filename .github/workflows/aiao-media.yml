@@ -68,7 +68,11 @@ jobs:
           rustup toolchain install
           cargo --version
           cargo fmt --version
-      # aiao-rxdb-tauri 以 git 依赖取自 aiao-io/rxdb 的 v0.0.29 tag（见 apps/desktop/src-tauri/Cargo.toml）；
+      # Cargo.lock 按锁定的提交取 aiao-rxdb-tauri，不会回头解析 tag；这里先联网核对 v<@aiao/* 版本> 这个 tag
+      # 在 aiao-io/rxdb 上指向的正是 Cargo.lock、docker/sql 与平台故事镜像记录的提交（取不到 tag 也失败）。
+      - name: Verify the rxdb release tag
+        run: pnpm nx run @aiao-media/product:rxdb-release-check --output-style=static
+      # aiao-rxdb-tauri 以 git 依赖取自 aiao-io/rxdb 的发版 tag（见 apps/desktop/src-tauri/Cargo.toml）；
       # check / test 带 --locked：Cargo.lock 与 Cargo.toml 不一致时失败，而不是悄悄改写锁文件。
       - name: Desktop format, check and test
         run: |

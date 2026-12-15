@@ -31,6 +31,14 @@
         "cwd": ".",
         "command": "node --test scripts/ci/*.spec.mjs"
       }
+    },
+    "rxdb-release-check": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/ci/rxdb-version.mjs --verify-tag"
+      }
     }
   }
 }
