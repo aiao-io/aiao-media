@@ -144,10 +144,27 @@ function preprocessLine(line) {
 /** 主机前面不能紧挨的字符（排除 notgithub.com、gist.github.com 这类）与仓库名字符（排除 rxdb-test、rxdb.git）。 */
 const hostNeighbour = /^[a-z0-9.-]$/;
 const repositoryCharacter = /^[a-z0-9._-]$/;
-/** 路径段允许的字符；遇到其它字符（空白、非 ASCII、引号、括号、`<`、`>`、`?`、`#` 等）就停。 */
-const segmentCharacter = /^[A-Za-z0-9._~!$&*+,;=:@%-]$/;
+/**
+ * 路径段的边界字符：`/`、空白、`?`、`#` 与 ASCII 定界符 ``< > " ' ` ( ) [ ] { } |``。段里其余字符（含非 ASCII 字符与 `%`）
+ * 都属于这一段，不在非 ASCII 字符处截断：`pull/275，已合并` 的第 2 段是 `275，已合并`，和 GitHub 渲染出的坏链接一致。
+ */
+const segmentBoundary = /^[\s/?#<>"'`()[\]{}|]$/;
 const rxdbHosts = ['raw.githubusercontent.com', 'github.com'];
-const rxdbRepository = '/aiao-io/rxdb';
+
+/** 跳过连续的 `/`（GitHub 对 `aiao-io//rxdb`、`rxdb//blob` 照样返回 200），返回下一个非 `/` 的位置。 */
+const skipSlashes = (text, position) => {
+  while (text[position] === '/') position++;
+  return position;
+};
+
+/** 逐段百分号解码；解不开的段保留原样（它不会等于固定的页面名、数字或 SHA，判定照样失败）。 */
+const decodeSegment = segment => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
 
 /**
  * 找出一行（预处理后的副本）里每一处 rxdb 主机加仓库名：按位置逐个独立查找（indexOf，不用正则切 token），
@@ -163,16 +180,24 @@ function rxdbOccurrences(text) {
     for (let at = lower.indexOf(host); at !== -1; at = lower.indexOf(host, at + 1)) {
       let start = host === 'github.com' && at >= 4 && lower.startsWith('www.', at - 4) ? at - 4 : at;
       if (start > 0 && hostNeighbour.test(lower[start - 1])) continue;
+      // owner、repo 之间允许多个斜杠：github.com/+aiao-io/+rxdb。
       let position = at + host.length;
-      if (!lower.startsWith(rxdbRepository, position)) continue;
-      position += rxdbRepository.length;
+      if (text[position] !== '/') continue;
+      position = skipSlashes(text, position);
+      if (!lower.startsWith('aiao-io', position)) continue;
+      position += 'aiao-io'.length;
+      if (text[position] !== '/') continue;
+      position = skipSlashes(text, position);
+      if (!lower.startsWith('rxdb', position)) continue;
+      position += 'rxdb'.length;
       if (position < lower.length && repositoryCharacter.test(lower[position])) continue;
+      // 读路径段：连续的 `/` 折叠成一个分隔，段一直读到边界字符为止。
       const segments = [];
       while (text[position] === '/') {
-        position++;
+        position = skipSlashes(text, position);
         const begin = position;
-        while (position < text.length && segmentCharacter.test(text[position])) position++;
-        segments.push(text.slice(begin, position));
+        while (position < text.length && !segmentBoundary.test(text[position])) position++;
+        if (position > begin) segments.push(decodeSegment(text.slice(begin, position)));
       }
       for (const scheme of ['https://', 'http://', '//'])
         if (lower.slice(Math.max(0, start - scheme.length), start) === scheme) {
@@ -215,10 +240,10 @@ const rxdbPage = [
  * @returns {{ kind: 'root' | 'page' | 'dot' | 'unsupported' } | { kind: 'file', ref: string }}
  */
 function judgeRxdbOccurrence({ host, segments, next }) {
-  // 没有路径段（或只有结尾的 `/`）是仓库根；`/` 后面紧跟 `<` 是模板占位符的 ref，不算仓库根。
-  if (segments.length === 0 || (segments.length === 1 && segments[0] === '' && next !== '<')) return { kind: 'root' };
-  const path = segments.at(-1) === '' ? segments.slice(0, -1) : segments;
   const raw = host === 'raw.githubusercontent.com';
+  // 没有路径段是仓库根；raw 主机上 `/` 后面紧跟 `<` 是模板占位符的 ref，不算仓库根。
+  if (segments.length === 0 && !(raw && next === '<')) return { kind: 'root' };
+  const path = segments;
   if (segments.some(segment => segment === '.' || segment === '..')) return { kind: 'dot' };
   const lower = path.map(segment => segment.toLowerCase());
   if (raw) return { kind: 'file', ref: lower[0] ?? '' };
@@ -230,7 +255,8 @@ const pinHint = 'Pin a commit registered in requirements/external/rxdb-pinned-co
 const registerHint = 'Register it in requirements/external/rxdb-pinned-commits.json, or pin a registered commit.';
 const dotHint = 'Write the resolved path without "." or ".." segments.';
 const pageHint =
-  'Link files at a registered commit; allowed pages are the repository root, pull/<N>, issues/<N>, commit/<SHA> and actions/runs/<N>.';
+  'Link files at a registered commit; allowed pages are the repository root, pull/<N>, issues/<N>, commit/<SHA> and actions/runs/<N>. ' +
+  'If text follows the URL without a space (GitHub then makes it part of the link), add a space after the URL.';
 
 export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
 /**

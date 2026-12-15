@@ -433,7 +433,7 @@ test('`;` 是路径字符：分号连着的两个 URL，前一个读成无法识
   );
 });
 
-test('合法写法不误报：钉了登记 SHA 的文件、仓库根、放行页面、相邻的 pull 链接、pull 后紧跟中文', async t => {
+test('合法写法不误报：钉了登记 SHA 的文件、仓库根、放行页面、相邻的 pull 链接', async t => {
   const report = await pinFixture(
     t,
     [
@@ -446,7 +446,6 @@ test('合法写法不误报：钉了登记 SHA 的文件、仓库根、放行页
       'https://github.com/aiao-io/rxdb#readme',
       'github.com/aiao-io/rxdb?tab=readme',
       `[a](${pPull})[b](https://github.com/aiao-io/rxdb/pull/276)`,
-      `${pPull}，已合并`,
       `${pPull}/files`,
       `${pPull}/commits/${pSha}`,
       `${pPull}#discussion_r1`,
@@ -471,6 +470,68 @@ test('没有路径段就是仓库根，两种主机都放行', async t => {
     ].join('\n')
   );
   assert.deepEqual(report.errors, []);
+});
+
+// P 补充（bom#3 审查，GitHub 实测能打开）：owner、repo 之间可以有多个斜杠，连续的空段折叠；
+// 段一直读到边界字符（`/`、空白、`?`、`#`、`< > " ' ` ( ) [ ] { } |`），段里可以有非 ASCII 字符和 `%`，判定前逐段百分号解码。
+test('host、owner、repo 之间多个斜杠也识别', async t => {
+  const report = await pinFixture(
+    t,
+    ['https://github.com//aiao-io//rxdb/tree/main', 'https://raw.githubusercontent.com/aiao-io///rxdb/main/a.md'].join(
+      '\n'
+    )
+  );
+  assert.deepEqual(
+    found(report).map(item => item.kind),
+    ['unpinned', 'unpinned']
+  );
+});
+
+test('连续的空段折叠：rxdb//blob/main 按 blob/main 判定', async t => {
+  const report = await pinFixture(
+    t,
+    [`https://github.com/aiao-io/rxdb//blob/main/a.md`, `https://github.com/aiao-io/rxdb/blob//${pSha}//a.md`].join(
+      '\n'
+    )
+  );
+  assert.deepEqual(
+    found(report).map(item => item.kind),
+    ['unpinned']
+  );
+});
+
+test('段里的非 ASCII 字符不截断：后面的点段照样报出来', async t => {
+  assert.deepEqual(
+    found(await pinFixture(t, `${pPull}中/../../blob/main/a.md`)).map(item => item.kind),
+    ['dot']
+  );
+});
+
+test('pull/275 后紧跟中文：第 2 段不是纯数字，报「无法识别」并提示加空格', async t => {
+  const report = await pinFixture(
+    t,
+    [`${pPull}，已合并`, `https://github.com/aiao-io/rxdb/tree/${pSha}，里面有实现`].join('\n')
+  );
+  assert.deepEqual(
+    found(report).map(item => `${item.kind} ${item.snippet}`),
+    [`unsupported ${pPull}，已合并`, `unpinned https://github.com/aiao-io/rxdb/tree/${pSha}，里面有实现`]
+  );
+  assert.ok(report.errors[0].includes('add a space after the URL'), report.errors[0]);
+});
+
+test('判定前逐段百分号解码', async t => {
+  const report = await pinFixture(
+    t,
+    [
+      'https://github.com/aiao-io/rxdb/pull/%E4%B8%AD',
+      `https://github.com/aiao-io/rxdb/pull/275%2F..%2F..%2Fblob/main/a.md`,
+      'https://github.com/aiao-io/rxdb/pull/27%35'
+    ].join('\n')
+  );
+  assert.deepEqual(
+    found(report).map(item => item.kind),
+    ['unsupported', 'unsupported']
+  );
 });
 
 test('别的仓库与别的主机不误扫', async t => {
