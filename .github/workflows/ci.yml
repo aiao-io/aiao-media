@@ -2,7 +2,7 @@ name: CI
 
 # 本仓库全部验证都在这个 workflow 里，job 名 `gate` 汇总它们的结果——分支保护只需把 `gate` 设为必需检查。
 #
-#   main             格式、Nx 项目图、第三方 action 钉 SHA、PR 标题（仅 pull_request）、lint / typecheck / test / build、
+#   main             格式、Nx 项目图、第三方 action 钉 SHA、lint / typecheck / test / build、
 #                    需求门禁与覆盖率门槛；
 #   e2e              只需 Chromium 与本地 Wrangler 的端到端检查与发布产物检查；
 #   desktop-native   Tauri 壳的 Rust 格式 / 检查 / 测试，以及 rxdb 发版 tag 的联网核对；
@@ -13,6 +13,8 @@ name: CI
 #
 # 手动部署在 aiao-media.yml：它以 workflow_call 复用本文件，全部通过才部署，部署本身不挂在 gate 上。
 # CodeQL 与 Dependency review 是单独的安全扫描 workflow，也不挂在 gate 上。
+# PR 标题与提交标题的检查在 pr-title.yml：它要带 `edited`，本文件不能带——在这里加 edited 并跳过重 job，
+# 会给同一个 SHA 生成一份新的 gate 结果，可能把之前红的 gate 盖绿。分支保护要把 `gate` 与 `pr-title` 都设为必需检查。
 
 on:
   push:
@@ -50,13 +52,6 @@ jobs:
           save-metadata-cache: 'true'
       - name: Format
         run: pnpm nx format:check --all
-      # PR 标题会成为 squash 合并后落在 main 上的提交。标题是外部可控输入，必须经 env 传参，
-      # 不能直接插进 shell——一个反引号或 `$(...)` 就是 runner 上的任意命令执行。
-      - name: PR title follows Conventional Commits
-        if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: node scripts/commit-lint.mjs --message="$PR_TITLE"
       - name: Nx project graph
         run: pnpm exec nx show projects
       - name: Third-party actions are pinned to commit SHAs

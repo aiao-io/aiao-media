@@ -1,4 +1,4 @@
-<!-- PR 标题会成为 squash 合并后落在 main 上的提交，必须是 `type(scope): subject`（scripts/commit-convention.mjs 列出可用的 type / scope），CI 会校验。 -->
+<!-- 仓库三种合并方式都开着，落到 main 的说明可能来自 PR 标题，也可能来自 PR 里的任何一条提交：两者都必须是 `type(scope): subject`（冒号后一个半角空格；可用的 type / scope 见 scripts/commit-convention.mjs），`pr-title` 检查会校验，改标题后也会重跑。 -->
 
 ## Summary
 

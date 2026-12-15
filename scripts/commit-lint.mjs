@@ -3,33 +3,31 @@
 /**
  * scripts/commit-lint.mjs
  *
- * 提交文案校验器，从 aiao-io/rxdb 的同名脚本搬来。本仓库没有 husky 钩子，只保留 CI 用的两种模式：
+ * 提交说明校验器，从 aiao-io/rxdb 的同名脚本搬来。本仓库没有本地 git 钩子，只保留 CI 用的两种模式：
  *
- *   1. `commit-lint.mjs --message=…`  校验一条现成的文案。CI 用它校验 **PR 标题**；
- *   2. `commit-lint.mjs --range=A..B` 校验区间内**每一条**非 merge commit。
+ *   1. `commit-lint.mjs --message=…`  校验一条现成的文案（PR 标题）；
+ *   2. `commit-lint.mjs --range=A..B` 校验区间内**每一条**非合并提交的说明（PR 内全部提交）。
  *
- * CI 用的是 1：本仓库走 squash merge，落进 main 的只有 GitHub 从 **PR 标题** 生成的那一条，
- * 分支上的中间提交在合并时被丢弃。若改成 merge commit / rebase merge，把 CI 换成 2 即可。
+ * `.github/workflows/pr-title.yml` 两种都跑。仓库同时开着 squash、merge commit 与 rebase 三种合并方式，
+ * squash 的默认标题又是 COMMIT_OR_PR_TITLE（单提交 PR 用那条提交的标题），所以落到 main 的说明可能来自
+ * PR 标题，也可能来自分支上的任何一条提交——两者都校验，才不依赖仓库设置。分支里的合并提交（`Merge branch …`）
+ * 不校验；用 merge commit 方式合并时，GitHub 自己生成的 `Merge pull request #N …` 也不在 PR 的提交范围里。
  *
  * 校验规则：首行必须是 `<type>(<scope>)!?: subject`，type / scope 取自 scripts/commit-convention.mjs；
- * 或以 `Revert` / `Release` / `wip` 开头（锚定在首行开头，且必须是完整的词）。
+ * 唯一的例外是 GitHub「Revert」按钮生成的 `Revert "<原标题>"`。
  */
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { commitConvention } from './commit-convention.mjs';
 
-/** 允许绕过 `type(scope):` 的首行前缀（大小写不敏感，但必须在开头，且必须是完整的词）。 */
-export const ALLOWED_PREFIXES = ['Revert', 'Release', 'wip'];
-
 /**
- * 前缀例外的匹配正则：锚在首行开头 + 词边界。
+ * 唯一允许绕过 `type(scope):` 的首行：GitHub「Revert」按钮生成的 `Revert "<原标题>"`（可嵌套）。
  *
- * 只锚开头是不够的 —— `startsWith` 会把「以前缀开头的更长的词」一并放行：
- * `wipe out the cache`、`Released 1.2.3`、`Reverting my decision` 都不是例外情形。
- * `\b` 要求前缀后面紧跟非单词字符（空格、冒号、引号）或直接结束。
+ * rxdb 另有 `wip` / `Release` 两个例外，是给本地 husky 钩子下的中间提交用的；本仓库没有钩子，
+ * 留着它们只会放过 `WIP`、`Release xxx` 这类标题。
  */
-const ALLOWED_PREFIX_REGEX = new RegExp(`^(?:${ALLOWED_PREFIXES.join('|')})\\b`, 'i');
+export const REVERT_TITLE = /^Revert ".+"$/;
 
 /**
  * 把不可见空白可视化，方便调试 commit msg 里的隐藏字符（中文输入法常见问题）。
@@ -58,8 +56,9 @@ export function buildSubjectRegex(types, scopes) {
   const typeAlt = types.map(type => escape(type.value)).join('|');
   const scopeAlt = scopes.map(scope => escape(scope.value)).join('|');
 
-  // `\s*` 容忍冒号后的空格（可零个），照顾中文输入法偶尔漏掉空格的情况。
-  return new RegExp(`^(?:${typeAlt})\\((?:${scopeAlt})\\)!?:\\s*\\S.*$`);
+  // 冒号后恰好一个 ASCII 空格再跟非空描述，与 nx 的 ConventionalCommitRegex（`: (?<description>.+)`）一致：
+  // 漏掉空格、全角空格或制表符的提交会被 nx 归为 __INVALID__（不升版，`!` 也丢失），这里一并拒绝。
+  return new RegExp(`^(?:${typeAlt})\\((?:${scopeAlt})\\)!?: \\S.*$`);
 }
 
 /**
@@ -72,7 +71,7 @@ export function buildSubjectRegex(types, scopes) {
 export function validateCommitMessage(message, config) {
   const firstLine = message.split('\n')[0].trim();
 
-  if (ALLOWED_PREFIX_REGEX.test(firstLine)) return { ok: true };
+  if (REVERT_TITLE.test(firstLine)) return { ok: true };
 
   if (buildSubjectRegex(config.types, config.scopes).test(firstLine)) return { ok: true };
 
@@ -112,8 +111,6 @@ export const parseRange = argv => parseOption(argv, '--range', '--range=main..HE
  */
 export const parseMessage = argv => parseOption(argv, '--message', '--message="feat(web): 标题"');
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
-
 /**
  * 解析 `%H %B%x00` 格式的 git log 输出。
  *
@@ -138,13 +135,16 @@ export function parseCommitLog(raw) {
 }
 
 /**
- * 列出区间内所有非 merge commit 的完整 message。
+ * 列出区间内所有非合并提交的完整 message。
  *
- * @param {string} range 形如 `main..HEAD`
+ * @param {string} range 形如 `<base sha>..<head sha>`
+ * @param {string} [cwd] 仓库目录，默认当前目录
  * @returns {{sha: string, message: string}[]} 由新到旧
  */
-export function listCommitsInRange(range) {
-  return parseCommitLog(git('log', '--no-merges', '--pretty=format:%H %B%x00', range));
+export function listCommitsInRange(range, cwd = process.cwd()) {
+  return parseCommitLog(
+    execFileSync('git', ['log', '--no-merges', '--pretty=format:%H %B%x00', range], { cwd, encoding: 'utf8' })
+  );
 }
 
 /**
@@ -173,7 +173,7 @@ function reportFailure(firstLine, message, allowedTypes, allowedScopes) {
   console.log('\n');
   console.log(`✅ Allowed types: ${allowedTypes}`);
   console.log(`✅ Allowed scopes: ${allowedScopes} (if unsure use "media")`);
-  console.log(`✅ Allowed prefixes: ${ALLOWED_PREFIXES.join(' / ')}`);
+  console.log('✅ Allowed exception: GitHub revert titles, Revert "<original title>"');
   console.log(
     '\n📝 EXAMPLES:\n' +
       '  feat(web): add batch download to the studio\n' +
@@ -195,7 +195,9 @@ const main = () => {
       console.log(`Commit ACCEPTED 👍  ${message}`);
       return 0;
     }
-    console.log('这条文案会成为 squash merge 后落在 main 上的提交，必须合规。\n');
+    console.log(
+      '仓库开着 squash / merge commit / rebase 三种合并方式，PR 标题可能成为落在 main 上的提交说明，必须合规。\n'
+    );
     reportFailure(result.firstLine, message, allowedTypes, allowedScopes);
     return 1;
   }
