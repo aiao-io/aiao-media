@@ -89,16 +89,35 @@ function validDate(value) {
  */
 /**
  * 文档全文里指向 aiao-io/rxdb 的 URL，不论写法：行内链接、引用式定义、尖括号自动链接、裸 URL、代码块，
- * 主机与仓库名不区分大小写。第二组是仓库名之后的部分（路径、查询与锚点），结尾的标点由 rxdbUrlTail 去掉。
- * 前面不要求词边界：`_https://…_` 这类强调写法里 `_` 是单词字符，加了 `\b` 就整条漏检。
- * 仓库名后面紧跟字母、数字、`-`、`.` 的是别的仓库（如 rxdb-admin-template），不匹配。
- * 全角标点、CJK 括号与引号、反引号不在 URL 字符集里，匹配到它们之前就停下。
+ * 主机与仓库名不区分大小写。分词参照 GFM 自动链接：
+ *   - URL 主体只由 RFC 3986 允许的 ASCII 字符组成，遇到任何非 ASCII 字符（全角标点、CJK 括号与引号、
+ *     “”‘’、中文正文）以及空白、`<`、`>`、反引号、`"` 就截止，所以中文行文里紧跟的标点和下一个 URL 不会被吞进来；
+ *   - 截止后由 trimRxdbUrlTail 去掉末尾的 ASCII 标点与不配对的右括号。
+ * 开头：`_https://…` 这类强调写法照样扫到（前缀的 `_` 不算进 URL），但前面紧挨字母、数字或下划线单词
+ * （`foo_https://…`）的不当成 URL。仓库名后面紧跟字母、数字、`-`、`.`、`_` 的是别的仓库（如 rxdb-admin-template）。
+ * 分组：1 是 URL，2 是主机与仓库，3 是仓库名之后的部分。
  */
 const rxdbUrl =
-  /https?:\/\/(?:www\.)?(github\.com\/aiao-io\/rxdb|raw\.githubusercontent\.com\/aiao-io\/rxdb)(?![\w.-])([\w\-.~:/?#@!$&*+,;=%]*)/gi;
+  /(?<![A-Za-z0-9_])_*(https?:\/\/(?:www\.)?(github\.com\/aiao-io\/rxdb|raw\.githubusercontent\.com\/aiao-io\/rxdb)(?![\w.-])([A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*))/gi;
 
-/** 裸 URL 结尾的 ASCII 句读与 markdown 强调符号（`*`、`_`、`~`）不属于链接，分类和报错前一起去掉。 */
-const rxdbUrlTail = /[.,;:!?*_~]+$/;
+/**
+ * 反复去掉 URL 末尾的 ASCII 标点（`.,;:!?*_'"`）；`)`、`]` 只在 URL 里没有对应的左括号时去掉（GFM 的配平规则），
+ * URL 里合法的 `(...)` 与以 `_` 结尾的文件名主体（`foo_.md`）不受影响。
+ */
+function trimRxdbUrlTail(rest) {
+  const count = (text, character) => text.split(character).length - 1;
+  let result = rest;
+  for (;;) {
+    const before = result;
+    result = result.replace(/[.,;:!?*_'"]+$/, '');
+    for (const [open, close] of [
+      ['(', ')'],
+      ['[', ']']
+    ])
+      if (result.endsWith(close) && count(result, open) < count(result, close)) result = result.slice(0, -1);
+    if (result === before) return result;
+  }
+}
 
 /** 不指向文件内容、因而不需要钉提交的 rxdb 页面：仓库根、PR、issue、完整 SHA 的提交页、Actions 运行。 */
 const rxdbPage = [
@@ -438,9 +457,9 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
   let pinnedCommits;
   for (const [path, text] of documents) {
     for (const match of text.matchAll(rxdbUrl)) {
-      const rest = match[2].replace(rxdbUrlTail, '');
-      const url = match[0].slice(0, match[0].length - match[2].length) + rest;
-      const target = classifyRxdbUrl(match[1], rest);
+      const rest = trimRxdbUrlTail(match[3]);
+      const url = match[1].slice(0, match[1].length - match[3].length) + rest;
+      const target = classifyRxdbUrl(match[2], rest);
       if (target.kind === 'page') continue;
       if (target.kind === 'unsupported') {
         error(path, `Link into aiao-io/rxdb is not a pinned file reference or an allowed page: ${url}.`);

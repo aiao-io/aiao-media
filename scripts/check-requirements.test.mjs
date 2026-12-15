@@ -383,6 +383,85 @@ test('裸 URL 结尾的标点不算进链接，合法引用不误报', async t =
   assert.ok(!report.errors.some(error => error.includes('tree/main..')), JSON.stringify(report));
 });
 
+// 分词规则（参照 GFM 自动链接）：URL 只由 RFC 3986 的 ASCII 字符组成，遇到任何非 ASCII 字符（全角标点、
+// CJK 括号与引号、“”‘’、中文正文）就截止；截止后反复去掉末尾 ASCII 标点，`)` / `]` 只在没有配对的左括号时去掉。
+const mSha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+const mPull = 'https://github.com/aiao-io/rxdb/pull/275';
+async function tokenFixture(t, text) {
+  const f = await fixture(t);
+  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: mSha, source: 'v0.0.29' }]));
+  await f.put('requirements/tokens.md', `${text}\n`);
+  return f.run();
+}
+
+test('中文紧跟正文时，URL 在全角标点处截止，不吞后面的文字', async t => {
+  const report = await tokenFixture(
+    t,
+    [
+      `${mPull}，已合并到 main`,
+      `${mPull}。后续`,
+      `https://github.com/aiao-io/rxdb/tree/${mSha}，里面有实现`,
+      `https://github.com/aiao-io/rxdb/commit/${mSha}、${mPull} 都已合并`
+    ].join('\n')
+  );
+  assert.deepEqual(report.errors, []);
+});
+
+for (const separator of ['，', '、']) {
+  test(`两个 URL 用「${separator}」相连时各自检查，第二个没钉 SHA 要报出来`, async t => {
+    const report = await tokenFixture(
+      t,
+      `https://github.com/aiao-io/rxdb/blob/${mSha}/a.md${separator}https://github.com/aiao-io/rxdb/blob/main/b.md`
+    );
+    assert.deepEqual(report.errors, [
+      'requirements/tokens.md: Link into aiao-io/rxdb must pin a full commit SHA: https://github.com/aiao-io/rxdb/blob/main/b.md.'
+    ]);
+  });
+}
+
+test('中文引号与括号包住的 URL 不误报', async t => {
+  const report = await tokenFixture(
+    t,
+    [
+      `“${mPull}”`,
+      '‘https://github.com/aiao-io/rxdb/pull/276’',
+      `（${mPull}）里`,
+      `「${mPull}」中提到`,
+      `(${mPull})里`,
+      `[链接](${mPull})，见上`,
+      `'${mPull}'`
+    ].join('\n')
+  );
+  assert.deepEqual(report.errors, []);
+});
+
+test('URL 里配对的括号与以 _ 结尾的文件名保留', async t => {
+  const report = await tokenFixture(
+    t,
+    [
+      `https://github.com/aiao-io/rxdb/blob/${mSha}/docs/a_(b).md`,
+      `（https://github.com/aiao-io/rxdb/blob/main/docs/a_(b).md）`,
+      `https://github.com/aiao-io/rxdb/blob/main/src/foo_.md，`
+    ].join('\n')
+  );
+  assert.deepEqual(report.errors, [
+    'requirements/tokens.md: Link into aiao-io/rxdb must pin a full commit SHA: https://github.com/aiao-io/rxdb/blob/main/docs/a_(b).md.',
+    'requirements/tokens.md: Link into aiao-io/rxdb must pin a full commit SHA: https://github.com/aiao-io/rxdb/blob/main/src/foo_.md.'
+  ]);
+});
+
+test('_https://… 照样扫到，前面紧挨字母数字或下划线单词的不当成 URL', async t => {
+  const report = await tokenFixture(
+    t,
+    ['_https://github.com/aiao-io/rxdb/blob/main/a.md_', 'foo_https://github.com/aiao-io/rxdb/blob/main/b.md'].join(
+      '\n'
+    )
+  );
+  assert.deepEqual(report.errors, [
+    'requirements/tokens.md: Link into aiao-io/rxdb must pin a full commit SHA: https://github.com/aiao-io/rxdb/blob/main/a.md.'
+  ]);
+});
+
 test('模板里带占位符的 rxdb 链接跳过可达性检查，但 SHA 检查不跳过', async t => {
   const f = await fixture(t);
   await f.put(
