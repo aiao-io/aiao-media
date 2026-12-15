@@ -306,288 +306,245 @@ test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
   assert.ok(!report.errors.some(error => error.includes('unregistered')), JSON.stringify(report));
 });
 
-// 链接提取用 GFM 解析器（mdast-util-from-markdown + GFM 扩展）：GitHub 渲染成什么链接，门禁就查什么链接。
-// 另外补扫代码、行内代码、HTML 与 frontmatter 里的文本。报错带文件与行号。
-const nSha = '3e75ddd35af44a056dc4794555642fde17c15e35';
-const nPull = 'https://github.com/aiao-io/rxdb/pull/275';
-const nMain = name => `https://github.com/aiao-io/rxdb/blob/main/${name}`;
-async function linkFixture(t, text) {
+// 钉 SHA 门禁（P）：不模拟 GitHub 渲染，在原文上找出每一处 rxdb 主机加 /aiao-io/rxdb，逐处判定，判不了就报错。
+// 预处理（逐行）：解码 HTML 实体、`\` 换成 `/`、`%XX` 里的字母数字与 `-._~` 解码回原字符；报错显示原文片段与行号。
+const pSha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+const pPull = 'https://github.com/aiao-io/rxdb/pull/275';
+const pMain = name => `https://github.com/aiao-io/rxdb/blob/main/${name}`;
+async function pinFixture(t, text, path = 'requirements/links.md') {
   const f = await fixture(t);
-  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: nSha, source: 'v0.0.29' }]));
-  await f.put('requirements/links.md', `${text}\n`);
+  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: pSha, source: 'v0.0.29' }]));
+  await f.put(path, `${text}\n`);
   return f.run();
 }
-const unpinnedAt = (line, url) =>
-  `requirements/links.md:${line}: Link into aiao-io/rxdb must pin a full commit SHA: ${url}.`;
-const unsupportedAt = (line, url) =>
-  `requirements/links.md:${line}: Link into aiao-io/rxdb is not a pinned file reference or an allowed page: ${url}.`;
-
-// 文件引用（blob / tree / raw / blame 与 raw.githubusercontent.com）不论怎么写都要钉已登记的 SHA。
-const rxdbLinkForms = {
-  引用式定义: `[r]: ${nMain('a.md')}`,
-  尖括号自动链接: `<${nMain('a.md')}>`,
-  '裸 URL': `见 ${nMain('a.md')} 。`,
-  'raw.githubusercontent.com 裸 URL': 'https://raw.githubusercontent.com/aiao-io/rxdb/main/a.md',
-  大小写变体: '[x](https://github.com/Aiao-io/RxDB/blob/main/a.md)',
-  'www 主机': '[x](https://www.github.com/aiao-io/rxdb/blob/main/a.md)',
-  '不带路径的 tree/<ref>': '[x](https://github.com/aiao-io/rxdb/tree/main)',
-  'http 协议': '[x](http://github.com/aiao-io/rxdb/raw/main/a.md)',
-  '协议相对 github.com': '[x](//github.com/aiao-io/rxdb/blob/main/a.md)',
-  '协议相对 raw.githubusercontent.com': '[x](//raw.githubusercontent.com/aiao-io/rxdb/main/a.md)',
-  图片: `![徽章](${nMain('badge.svg')})`,
-  'HTML 属性': `<a href="${nMain('a.md')}">x</a>`,
-  代码块: '```text\n' + nMain('a.md') + '\n```',
-  行内代码: '`' + nMain('a.md') + '`',
-  代码里的协议相对写法: '`//github.com/aiao-io/rxdb/blob/main/a.md`',
-  下划线强调: `_${nMain('a.md')}_`,
-  链接文字写成仓库名: `[github.com/aiao-io/rxdb](${nMain('a.md')})`,
-  // GitHub 与解析器都把 foo_ 之后的 https:// 渲染成链接（gh api markdown 实测），所以要查。
-  'foo_https://': `foo_${nMain('a.md')}`
+const kinds = {
+  unpinned: 'must pin a full commit SHA',
+  unregistered: 'pins an unregistered commit',
+  dot: 'has a "." or ".." path segment',
+  unsupported: 'is not a pinned file reference or an allowed page'
 };
-for (const [form, text] of Object.entries(rxdbLinkForms)) {
-  test(`指向 aiao-io/rxdb 的文件引用（${form}）必须钉 SHA`, async t => {
-    const report = await linkFixture(t, text);
-    assert.equal(
-      report.errors.filter(error => error.includes('must pin a full commit SHA')).length,
-      1,
+/** 报错的「文件:行号」、类别与原文片段。 */
+const found = report =>
+  report.errors.map(error => {
+    const [, at, message] = /^(.+?:\d+): (.*)$/.exec(error) ?? [];
+    const kind = Object.entries(kinds).find(([, text]) => message?.includes(text))?.[0];
+    const snippet = /: (.*?)\. (?:Pin|Register|Write|Link)/.exec(message ?? '')?.[1];
+    return { at, kind, snippet };
+  });
+
+test('报错给出文件:行号、类别、原文片段与修正提示', async t => {
+  const report = await pinFixture(t, ['# 标题', '', `[x](${pMain('a.md')})`].join('\n'));
+  assert.equal(report.errors.length, 1, JSON.stringify(report));
+  assert.ok(
+    report.errors[0].startsWith(
+      'requirements/links.md:3: Link into aiao-io/rxdb must pin a full commit SHA: https://github.com/aiao-io/rxdb/blob/main/a.md. Pin '
+    ),
+    report.errors[0]
+  );
+  assert.ok(report.errors[0].includes('rxdb-pinned-commits.json'), report.errors[0]);
+});
+
+// 各轮审查列出的漏判写法：每一处都要单独报出来。
+const unpinnedForms = {
+  行内链接: `[x](${pMain('a.md')})`,
+  引用式定义: `[r]: ${pMain('a.md')}`,
+  尖括号自动链接: `<${pMain('a.md')}>`,
+  '裸 URL': `见 ${pMain('a.md')} 。`,
+  '裸 URL 后紧跟中文': `见 ${pMain('a.md')}，后续`,
+  'raw.githubusercontent.com': 'https://raw.githubusercontent.com/aiao-io/rxdb/main/a.md',
+  大小写变体: '[x](https://GitHub.com/Aiao-io/RxDB/blob/main/a.md)',
+  'www 主机': 'www.github.com/aiao-io/rxdb/blob/main/a.md',
+  没有协议: '见 github.com/aiao-io/rxdb/blob/main/a.md',
+  'http 协议': '[x](http://github.com/aiao-io/rxdb/raw/main/a.md)',
+  协议相对: '[x](//github.com/aiao-io/rxdb/blob/main/a.md)',
+  协议相对的引用式定义: '[r]: //raw.githubusercontent.com/aiao-io/rxdb/main/a.md',
+  '不带路径的 tree/<ref>': '[x](https://github.com/aiao-io/rxdb/tree/main)',
+  'blame 页': '[x](https://github.com/aiao-io/rxdb/blame/main/a.md)',
+  图片: `![徽章](${pMain('badge.svg')})`,
+  代码块: '```text\n' + pMain('a.md') + '\n```',
+  行内代码: '`' + pMain('a.md') + '`',
+  下划线强调: `_${pMain('a.md')}_`,
+  'foo_ 前缀': `foo_${pMain('a.md')}`,
+  未闭合的方括号: `[见 ${pMain('a.md')}`,
+  'HTML 块里的裸 URL': `<details>\n<summary>x</summary>\n\n${pMain('a.md')}\n</details>`,
+  'td 里的裸 URL': `<table><tr><td>${pMain('a.md')}</td></tr></table>`,
+  '实体编码的 h': `<a href="&#104;ttps://github.com/aiao-io/rxdb/blob/main/a.md">x</a>`,
+  实体编码的斜杠: '<a href="https:&#47;&#47;github.com&#47;aiao-io&#47;rxdb&#47;blob&#47;main&#47;a.md">x</a>',
+  命名实体的斜杠: '<a href="https:&sol;&sol;github&period;com&sol;aiao-io&sol;rxdb&sol;blob&sol;main&sol;a.md">x</a>',
+  十六进制实体: '<a href="https://github.com/aiao-io/rxdb/&#x62;lob/main/a.md">x</a>',
+  'href 开头带空白': `<a href="  ${pMain('a.md')}">x</a>`,
+  反斜杠代替斜杠: 'https:\\\\github.com\\aiao-io\\rxdb\\blob\\main\\a.md',
+  '百分号编码的 owner': 'https://github.com/%61iao-io/rxdb/blob/main/a.md',
+  百分号编码的仓库名与分类段: 'https://github.com/aiao-io/%72xdb/%62lob/main/a.md',
+  frontmatter: `---\npr: ${pMain('a.md')}\n---\n# 正文`,
+  'YAML 单引号列表': `---\nrefs: ['${pPull}','${pMain('a.md')}']\n---`
+};
+for (const [form, text] of Object.entries(unpinnedForms)) {
+  test(`未钉 SHA 的文件引用（${form}）被报出来`, async t => {
+    const report = await pinFixture(t, text);
+    assert.deepEqual(
+      found(report).map(item => item.kind),
+      ['unpinned'],
       JSON.stringify(report)
     );
   });
 }
 
-test('非文件引用明确放行：仓库根、pull、issues、commit/<40 位 SHA>、actions/runs；别的仓库与非 rxdb 的链接不受影响', async t => {
-  const report = await linkFixture(
+test('srcset 里的每个 URL 各报一次', async t => {
+  const report = await pinFixture(
     t,
-    [
-      '[仓库](https://github.com/aiao-io/rxdb)',
-      'https://github.com/aiao-io/rxdb/',
-      `[PR](${nPull})`,
-      '<https://github.com/aiao-io/rxdb/issues/12>',
-      `[提交](https://github.com/aiao-io/rxdb/commit/${nSha})`,
-      '[运行](https://github.com/aiao-io/rxdb/actions/runs/40071)',
-      '[别的仓库](https://github.com/aiao-io/rxdb-admin-template/blob/main/README.md)',
-      'https://github.com/aiao-io/aiao-media/blob/main/README.md',
-      '[同名路径](https://example.com/aiao-io/rxdb/blob/main/a.md)'
-    ].join('\n')
+    '<img srcset="https://github.com/aiao-io/rxdb/raw/main/a.png 1x, https://github.com/aiao-io/rxdb/raw/main/b.png 2x">'
   );
-  assert.deepEqual(report.errors, []);
+  assert.deepEqual(
+    found(report).map(item => item.snippet),
+    ['https://github.com/aiao-io/rxdb/raw/main/a.png', 'https://github.com/aiao-io/rxdb/raw/main/b.png']
+  );
 });
 
-test('报错给出文件、行号与原始 URL；commits、短 SHA 的 commit 页等其余写法报「无法识别」', async t => {
-  const report = await linkFixture(
-    t,
-    ['# 标题', '', `[x](${nMain('a.md')})`, '[h](https://github.com/aiao-io/rxdb/commits/main)'].join('\n')
-  );
-  assert.deepEqual(report.errors, [
-    unpinnedAt(3, nMain('a.md')),
-    unsupportedAt(4, 'https://github.com/aiao-io/rxdb/commits/main')
-  ]);
-});
-
-// 手写正则把 URL 主体字符集放宽到 `()[]',;` 后，第一个 URL 会吞掉后面整段，第二个链接漏检。解析器按 GitHub 的渲染拆开。
-test('相邻的链接、徽章、图片各自检查，第二个没钉 SHA 也报出来', async t => {
-  const second = nMain('b.md');
-  const pinned = `https://github.com/aiao-io/rxdb/blob/${nSha}/a.md`;
+test('相邻的链接、徽章、图片、一行多个 URL 逐处判定，第二个没钉 SHA 也报出来', async t => {
+  const second = pMain('b.md');
+  const pinned = `https://github.com/aiao-io/rxdb/blob/${pSha}/a.md`;
   const cases = [
     `[a](${pinned})[b](${second})`,
     `[a](${pinned}),[b](${second})`,
     `[a](${pinned})/[b](${second})`,
     `[a](${pinned});[b](${second})`,
-    `**[a](${pinned})[b](${second})**`,
-    `[![a](${pinned})](${nPull}) [![b](${second})](${nPull})`,
-    `![a](${pinned})![b](${second})`,
-    `[a](${nPull}) [b](${pinned}) [c](${second})`,
-    `https://github.com/aiao-io/rxdb[x](${second})`
-  ];
-  const report = await linkFixture(t, cases.join('\n\n'));
-  assert.deepEqual(
-    report.errors,
-    cases.map((_, index) => unpinnedAt(index * 2 + 1, second))
-  );
-});
-
-// 审查方探针（media-final-probe、refute-urls）里的相邻写法，逐条对照：第二个没钉 SHA 的都要报。
-test('审查探针：括号包住、raw 与 blob 相邻、链接后紧跟括号 URL、代码块里的数组都逐个检查', async t => {
-  const second = nMain('b.md');
-  const pinned = `https://github.com/aiao-io/rxdb/blob/${nSha}/a.md`;
-  const cases = [
     `(${pinned}),(${second})`,
-    `[a](https://raw.githubusercontent.com/aiao-io/rxdb/${nSha}/a.md)[b](${second})`,
-    `[a](${pinned})(${second})`,
-    `[![a](https://img.shields.io/a)](https://github.com/aiao-io/rxdb/blob/${nSha}/LICENSE)[![b](https://img.shields.io/b)](${second})`,
-    `[a](${pinned})/[b](${nPull})/[c](${second})`
+    `**[a](${pinned})[b](${second})**`,
+    `[![a](https://img.shields.io/a)](${pinned})[![b](https://img.shields.io/b)](${second})`,
+    `![a](${pinned})![b](${second})`,
+    `[a](${pPull}) [b](${pinned}) [c](${second})`,
+    `${pinned}，${second}`,
+    `https://github.com/aiao-io/rxdb[x](${second})`,
+    "const refs = ['" + pinned + "','" + second + "'];"
   ];
-  const report = await linkFixture(t, cases.join('\n\n'));
+  const report = await pinFixture(t, cases.join('\n'));
   assert.deepEqual(
-    report.errors,
-    cases.map((_, index) => unpinnedAt(index * 2 + 1, second))
+    found(report).map(item => `${item.at} ${item.kind} ${item.snippet}`),
+    cases.map((_, index) => `requirements/links.md:${index + 1} unpinned ${second}`)
   );
 });
 
-test('审查探针：代码块里的单引号数组逐个检查', async t => {
-  const report = await linkFixture(
+test('`;` 是路径字符：分号连着的两个 URL，前一个读成无法识别，后一个照样单独判定', async t => {
+  const report = await pinFixture(t, `${pPull};${pMain('b.md')}`);
+  assert.deepEqual(
+    found(report).map(item => item.kind),
+    ['unsupported', 'unpinned']
+  );
+});
+
+test('合法写法不误报：钉了登记 SHA 的文件、仓库根、放行页面、相邻的 pull 链接、pull 后紧跟中文', async t => {
+  const report = await pinFixture(
     t,
-    ['```js', `const refs = ['https://github.com/aiao-io/rxdb/blob/${nSha}/a.md','${nMain('b.md')}'];`, '```'].join(
-      '\n'
-    )
+    [
+      `[a](https://github.com/aiao-io/rxdb/blob/${pSha}/docs/a_(b).md)`,
+      `https://raw.githubusercontent.com/aiao-io/rxdb/${pSha}/a.md`,
+      `https://github.com/aiao-io/rxdb/tree/${pSha}`,
+      `[中文](https://github.com/aiao-io/rxdb/blob/${pSha}/docs/%E4%B8%AD%E6%96%87.md)`,
+      '[仓库](https://github.com/aiao-io/rxdb)',
+      'https://github.com/aiao-io/rxdb/',
+      'https://github.com/aiao-io/rxdb#readme',
+      'github.com/aiao-io/rxdb?tab=readme',
+      `[a](${pPull})[b](https://github.com/aiao-io/rxdb/pull/276)`,
+      `${pPull}，已合并`,
+      `${pPull}/files`,
+      `${pPull}/commits/${pSha}`,
+      `${pPull}#discussion_r1`,
+      '<https://github.com/aiao-io/rxdb/issues/12>',
+      `https://github.com/aiao-io/rxdb/commit/${pSha}`,
+      'https://github.com/aiao-io/rxdb/actions/runs/40071',
+      '---',
+      `pr: ${pPull}`
+    ].join('\n')
   );
-  assert.deepEqual(report.errors, [unpinnedAt(2, nMain('b.md'))]);
+  assert.deepEqual(report.errors, []);
 });
 
-test('GFM 的 www 自动链接与协议相对的引用式定义也检查', async t => {
-  const report = await linkFixture(
+test('没有路径段就是仓库根，两种主机都放行', async t => {
+  const report = await pinFixture(
     t,
-    [`见 www.github.com/aiao-io/rxdb/blob/main/a.md 。`, '', '[r]: //github.com/aiao-io/rxdb/blob/main/b.md'].join('\n')
+    [
+      '文档里提到 `github.com/aiao-io/rxdb` 与 `raw.githubusercontent.com/aiao-io/rxdb` 两个主机。',
+      'https://raw.githubusercontent.com/aiao-io/rxdb',
+      'https://raw.githubusercontent.com/aiao-io/rxdb/ 之后',
+      'raw.githubusercontent.com/aiao-io/rxdb#x'
+    ].join('\n')
   );
-  assert.deepEqual(report.errors, [
-    unpinnedAt(1, 'http://www.github.com/aiao-io/rxdb/blob/main/a.md'),
-    unpinnedAt(3, '//github.com/aiao-io/rxdb/blob/main/b.md')
-  ]);
+  assert.deepEqual(report.errors, []);
 });
 
-// 分类用 new URL().pathname 归一化之后的路径：`..`、`%2e%2e` 这类写法不能把文件引用伪装成放行的页面。
-const disguised = [
-  'https://github.com/aiao-io/rxdb/pull/275/../../blob/main/a.md',
-  'https://github.com/aiao-io/rxdb/pull/275/%2e%2e/%2e%2e/blob/main/a.md',
+test('别的仓库与别的主机不误扫', async t => {
+  const report = await pinFixture(
+    t,
+    [
+      'https://github.com/aiao-io/rxdb-test/blob/main/a.md',
+      'https://github.com/aiao-io/rxdb-admin-template/blob/main/a.md',
+      'https://github.com/aiao-io/rxdb.git',
+      'https://notgithub.com/aiao-io/rxdb/blob/main/a.md',
+      'https://github.com.evil.example/aiao-io/rxdb/blob/main/a.md',
+      'https://example.com/github.com/aiao-io/rxdb-x/blob/main/a.md',
+      'https://github.com/aiao-io/aiao-media/blob/main/a.md',
+      'https://gist.github.com/aiao-io/rxdb/blob/main/a.md'
+    ].join('\n')
+  );
+  assert.deepEqual(report.errors, []);
+});
+
+// 点段伪装：`..`、`%2e%2e` 让放行页面或钉了 SHA 的文件实际指向未钉提交的文件；出现在任何一段都报错。
+for (const url of [
+  `${pPull}/../../blob/main/a.md`,
+  `${pPull}/%2e%2e/%2e%2e/blob/main/a.md`,
   'https://github.com/aiao-io/rxdb/actions/runs/1/../../../blob/main/a.md',
-  'https://github.com/aiao-io/rxdb/issues/9/../../tree/main'
-];
-for (const url of disguised) {
-  test(`点段伪装成放行页面的文件引用按文件引用判定：${url}`, async t => {
-    const report = await linkFixture(t, `[x](${url})`);
-    assert.equal(
-      report.errors.filter(error => error.includes('must pin a full commit SHA')).length,
-      1,
-      JSON.stringify(report)
+  'https://github.com/aiao-io/rxdb/issues/9/../../tree/main',
+  `https://github.com/aiao-io/rxdb/blob/${pSha}/a/b/../../../../blob/main/c.md`,
+  `https://github.com/aiao-io/rxdb/./blob/main/a.md`,
+  `https://github.com/aiao-io/rxdb\\pull\\275\\..\\..\\blob\\main\\a.md`
+]) {
+  test(`点段伪装报错：${url}`, async t => {
+    assert.deepEqual(
+      found(await pinFixture(t, url)).map(item => item.kind),
+      ['dot']
     );
   });
 }
 
-// 放行页面限定段数，子页按白名单写死；其余路径一律「无法识别」。
-test('放行页面只认白名单里的子页', async t => {
-  const allowed = [
-    nPull,
-    `${nPull}/files`,
-    `${nPull}/commits`,
-    `${nPull}/commits/${nSha}`,
-    `${nPull}/checks`,
-    'https://github.com/aiao-io/rxdb/issues/9',
-    'https://github.com/aiao-io/rxdb/actions/runs/1',
-    'https://github.com/aiao-io/rxdb/actions/runs/1/job/2',
-    'https://github.com/aiao-io/rxdb/actions/runs/1/attempts/3',
-    `https://github.com/aiao-io/rxdb/commit/${nSha}`,
-    `${nPull}#discussion_r1`
-  ];
-  assert.deepEqual((await linkFixture(t, allowed.map(url => `[x](${url})`).join('\n\n'))).errors, []);
-});
-
+// 放行页面限定段数，子页按白名单；后面再跟别的路径一律「无法识别」。
 for (const url of [
-  `${nPull}/blob/main/a.md`,
-  `${nPull}/files/extra`,
-  `${nPull}/commits/main`,
+  `${pPull}/blob/main/a.md`,
+  `${pPull}/files/extra`,
+  `${pPull}/commits/main`,
   'https://github.com/aiao-io/rxdb/issues/9/comments',
   'https://github.com/aiao-io/rxdb/actions/runs/1/blob/main/a.md',
-  `https://github.com/aiao-io/rxdb/commit/${nSha}/a.md`,
-  'https://github.com/aiao-io/rxdb/pull/abc'
+  `https://github.com/aiao-io/rxdb/commit/${pSha}/a.md`,
+  'https://github.com/aiao-io/rxdb/commit/3e75ddd35',
+  'https://github.com/aiao-io/rxdb/commits/main',
+  'https://github.com/aiao-io/rxdb/pull/abc',
+  'https://github.com/aiao-io/rxdb/compare/main...dev',
+  'https://github.com/aiao-io/rxdb/blob%2Fmain/a.md'
 ]) {
-  test(`放行页面后面跟白名单以外的路径报「无法识别」：${url}`, async t => {
-    const report = await linkFixture(t, `[x](${url})`);
-    assert.deepEqual(report.errors, [unsupportedAt(1, url)]);
+  test(`白名单以外的写法报「无法识别」：${url}`, async t => {
+    assert.deepEqual(
+      found(await pinFixture(t, url)).map(item => item.kind),
+      ['unsupported']
+    );
   });
 }
 
-test('两个合法的 pull 链接挨在一起不误报', async t => {
-  const report = await linkFixture(t, `[a](${nPull})[b](https://github.com/aiao-io/rxdb/pull/276)`);
-  assert.deepEqual(report.errors, []);
-});
-
-// GitHub 的自动链接遇到空白或 `<` 才结束：紧跟的中文、全角标点、另一个 URL 都会被吞进同一个 href
-// （gh api markdown 实测：`…/pull/275，已合并到` 渲染成指向 `pull/275%EF%BC%8C…` 的坏链接）。
-// 门禁照 GitHub 的渲染判定，提示加空格或改用 `<…>`；吞进来的另一个 URL 拆出来单独检查。
-test('裸 URL 后紧跟中文或全角标点会被 GitHub 吞进链接，按坏链接报出来', async t => {
-  const report = await linkFixture(
-    t,
-    [`${nPull}，已合并到 main`, `${nPull}。后续`, `“${nPull}”`, `（${nPull}）里`, `「${nPull}」中提到`].join('\n\n')
+test('只有模板文件允许 ref 写成占位符', async t => {
+  const placeholders = [
+    'https://github.com/aiao-io/rxdb/blob/<SHA>/requirements/stories/US-XXX-*.md',
+    'https://github.com/aiao-io/rxdb/blob/XXX/README.md',
+    'https://raw.githubusercontent.com/aiao-io/rxdb/<commit>/README.md'
+  ].join('\n');
+  assert.deepEqual((await pinFixture(t, placeholders, 'requirements/stories/story.template.md')).errors, []);
+  assert.deepEqual(
+    found(await pinFixture(t, placeholders)).map(item => item.kind),
+    ['unpinned', 'unpinned', 'unpinned']
   );
-  assert.equal(report.errors.length, 5, JSON.stringify(report));
-  assert.ok(report.errors.every(error => error.includes('is not a pinned file reference or an allowed page')));
-  assert.ok(report.errors[0].includes('pull/275，已合并到'), report.errors[0]);
-});
-
-test('用空格、尖括号或 markdown 链接隔开中文时不报错', async t => {
-  const report = await linkFixture(
-    t,
-    [
-      `${nPull} ，已合并到 main`,
-      `<${nPull}>。后续`,
-      `“<${nPull}>”`,
-      `（[#275](${nPull})）里`,
-      `见 ${nPull}.`,
-      `见 ${nPull}, 已合并`,
-      `**${nPull}**`,
-      `_${nPull}_`,
-      `"${nPull}"`,
-      `${nPull}?`,
-      '`' + nPull + '`',
-      `https://github.com/aiao-io/rxdb/tree/${nSha}.`
-    ].join('\n\n')
+  assert.deepEqual(
+    found(await pinFixture(t, `${pMain('a.md')}`, 'requirements/stories/story.template.md')).map(item => item.kind),
+    ['unpinned']
   );
-  assert.deepEqual(report.errors, []);
-});
-
-test('一个自动链接里吞进的第二个 URL 拆出来单独检查', async t => {
-  const report = await linkFixture(
-    t,
-    [`https://github.com/aiao-io/rxdb/blob/${nSha}/a.md，${nMain('b.md')}`, `${nPull};${nMain('c.md')}`].join('\n\n')
-  );
-  // `pull/275;` 与后面的 URL 在 GitHub 上是同一个坏链接：前半段也报「无法识别」。
-  assert.deepEqual(report.errors, [
-    unpinnedAt(1, nMain('b.md')),
-    unsupportedAt(3, `${nPull};`),
-    unpinnedAt(3, nMain('c.md'))
-  ]);
-});
-
-test('URL 里配对的括号、以 _ 结尾的文件名和百分号编码的中文路径都按原样判定', async t => {
-  const report = await linkFixture(
-    t,
-    [
-      `https://github.com/aiao-io/rxdb/blob/${nSha}/docs/a_(b).md`,
-      `[中文](https://github.com/aiao-io/rxdb/blob/${nSha}/docs/%E4%B8%AD%E6%96%87.md)`,
-      `[中文](https://github.com/aiao-io/rxdb/blob/main/docs/%E4%B8%AD%E6%96%87.md)`,
-      `[下划线](${nMain('src/foo_.md')})`
-    ].join('\n\n')
-  );
-  assert.deepEqual(report.errors, [unpinnedAt(5, nMain('docs/中文.md')), unpinnedAt(7, nMain('src/foo_.md'))]);
-});
-
-test('frontmatter 里的字符串值也检查，包括 YAML 单引号列表', async t => {
-  const report = await linkFixture(
-    t,
-    [
-      '---',
-      `pr: ${nPull}`,
-      `refs: ['${nPull}','${nMain('a.md')}']`,
-      `source: '${nMain('b.md')}'`,
-      '---',
-      '# 正文'
-    ].join('\n')
-  );
-  assert.deepEqual(report.errors, [unpinnedAt(3, nMain('a.md')), unpinnedAt(4, nMain('b.md'))]);
-});
-
-test('frontmatter 不是合法 YAML 时报错，不跳过', async t => {
-  const report = await linkFixture(t, ['---', 'refs: [unclosed', '---', '# 正文'].join('\n'));
-  has(report, 'requirements/links.md: Frontmatter is not valid YAML');
-});
-
-test('模板里带占位符的 rxdb 链接跳过可达性检查，但 SHA 检查不跳过', async t => {
-  const f = await fixture(t);
-  await f.put(
-    'requirements/stories/story.template.md',
-    '[平台故事](https://github.com/aiao-io/rxdb/blob/main/requirements/stories/US-XXX-*.md)\n'
-  );
-  has(await f.run(), 'story.template.md:1: Link into aiao-io/rxdb must pin a full commit SHA');
 });
 
 // 钉了 40 位 SHA 还不够：SHA 必须登记在 requirements/external/rxdb-pinned-commits.json，
