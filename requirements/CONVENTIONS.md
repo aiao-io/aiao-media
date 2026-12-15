@@ -181,7 +181,7 @@ PR 描述加 `## Related Stories` 小节列出关联 story。
 - 按 story 派生并核对 Epic 状态/目标勾选、状态概览的数量/索引、需求索引与验收记录的汇总数字。
 - 检查本仓 Markdown 的本地链接/标题锚点；只跳过 fenced 示例和模板的明确占位路径。
 - 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；故事与 review 模板的相对链接按复制后的位置（`stories/<domain>/`、`reviews/<projectKey>/`）解析；模板本身不计入故事与史诗统计。
-- 文档全文里指向 aiao-io/rxdb 的地址都检查，不论写法（行内链接、引用式定义、尖括号自动链接、裸 URL、代码块），主机与仓库名不区分大小写；URL 只认 ASCII 字符，遇到非 ASCII 字符（全角标点、中文引号与括号、正文）就截止，再去掉末尾的 ASCII 标点，`)` / `]` 按配平处理，一行里的多个 URL 各自检查。文件引用（`blob`、`tree`、`raw`、`blame` 与 `raw.githubusercontent.com`，`tree/<ref>` 不带路径也算）必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。仓库根、`pull/<N>`、`issues/<N>`、`commit/<40 位 SHA>`、`actions/runs/<N>` 不指向文件内容，放行；其余写法报错。模板里带占位符的链接同样要过 SHA 检查。
+- 凡是 GitHub 会渲染成链接的 rxdb URL，以及代码、行内代码、HTML 与 frontmatter 里出现的 rxdb URL，都检查。链接用 GFM 解析器（mdast-util-from-markdown 加 GFM 扩展）提取，和 GitHub 的渲染一致：裸 URL 自动链接遇到空白或 `<` 才结束，紧跟的中文与全角标点会被 GitHub 吞进链接，所以裸 URL 后面要留空格，或写成尖括号自动链接、markdown 行内链接。判定用 `new URL()`，主机与 owner / 仓库名不区分大小写，`www.` 与协议相对的 `//` 写法同样识别。文件引用（`blob`、`tree`、`raw`、`blame` 与 `raw.githubusercontent.com`，`tree/<ref>` 不带路径也算）必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。仓库根、`pull/<N>`、`issues/<N>`、`commit/<40 位 SHA>`、`actions/runs/<N>` 不指向文件内容，放行；其余写法报错。报错带文件与行号。模板里带占位符的链接同样要过 SHA 检查。
 
 脚本见 [`check-requirements.mjs`](../scripts/check-requirements.mjs)。结构检查通过**不证明**真实供应商、公网部署、历史迁移或正式发行；这些仍须逐条 AC 的真实环境证据。
 
