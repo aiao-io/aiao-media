@@ -52,17 +52,15 @@
 
 story 状态含义：
 
-| 状态          | 含义                                                         |
-| ------------- | ------------------------------------------------------------ |
-| `Backlog`     | 已登记、尚未开始；是否准入见范围与解锁条件                   |
-| `In Progress` | 正在实现                                                     |
-| `In Review`   | 实现已完成，仍有未 ✅ 的当前承诺 AC 等待验收                 |
-| `Done`        | 当前承诺的 AC 全部有同层证据；在实现 PR 内直接标，合并即生效 |
-| `Blocked`     | 被外部依赖或前置条件卡住                                     |
+| 状态          | 含义                       |
+| ------------- | -------------------------- |
+| `Backlog`     | 已确认要做，但还没开始     |
+| `In Progress` | 正在实现                   |
+| `In Review`   | 代码已完成，等待审核或收尾 |
+| `Done`        | 已合并，当前仓库能力已覆盖 |
+| `Blocked`     | 被外部依赖或前置条件卡住   |
 
 story 的 YAML `status` 是状态**唯一真相源**；`status-overview.md` 与各 epic 文件都是派生视图，出现冲突时以 YAML 为准并同步修复派生视图。
-
-`In Review` 与 `Done` 由 AC 分界，不由「合没合并」分界：当前承诺的 AC 全部 ✅ 时，在实现它的 PR 内直接把 `status` 改成 `Done`，合并即生效，不留到合并后另开 PR 补标；`In Review` 只留给当前承诺范围已经实现、仍有 AC 待验收的故事，至少保留一条未 ✅ 的 AC 写明还差什么。
 
 epic 状态由所属 story 派生（不单独维护）：成员故事全 Done 则 `Done`，全 Backlog 则 `Backlog`，否则 `In Progress`。
 
@@ -149,7 +147,7 @@ inherited_acs:
 1. 从 [story.template.md](stories/story.template.md) 复制出新 story，选正确领域目录、未占用编号。
 2. 完整填写 frontmatter（id / title / status / priority / epic / created / updated / dependsOn / tags）、目标、AC 表、范围边界、实现文件。
 3. 推进过程中持续更新 `status`、`priority`、`updated`、`References`。
-4. 当前承诺的 AC 全部 ✅ 时，在实现 PR 内把 YAML `status` 改成 `Done` 并补 PR 链接，合并即生效；`In Review` 只留给仍有未 ✅ 的 AC、或硬依赖尚未 `Done` 的故事（见上文「状态定义」）。
+4. 合并后：YAML `status: Done`，补 PR 链接（[D-11](decisions.md) 列出的故事例外，见上文「状态定义」）。
 
 ## 提交与 PR 关联方式
 
