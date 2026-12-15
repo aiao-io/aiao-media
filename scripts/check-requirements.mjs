@@ -88,11 +88,39 @@ function validDate(value) {
  * 能力引用对照它校验：id、路径与固定提交 URL 三者一致的条目才算存在。
  */
 /**
- * 指向 aiao-io/rxdb 某个 ref 的链接，第一组是 ref：仓库页上的 blob / tree / raw / blame / commit / commits，
- * 以及 raw.githubusercontent.com 原文（含 refs/heads/… 写法）。主机与仓库名不区分大小写。
+ * 文档全文里指向 aiao-io/rxdb 的 URL，不论写法：行内链接、引用式定义、尖括号自动链接、裸 URL、代码块，
+ * 主机与仓库名不区分大小写。第二组是仓库名之后的部分（路径、查询与锚点），末尾的句读另行去掉。
+ * 仓库名后面紧跟字母、数字、`-`、`.` 的是别的仓库（如 rxdb-admin-template），不匹配。
  */
-const rxdbSourceLink =
-  /^https:\/\/(?:github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw|blame|commit|commits)|raw\.githubusercontent\.com\/aiao-io\/rxdb)\/((?:refs\/(?:heads|tags)\/)?[^/?#]+)/i;
+const rxdbUrl =
+  /\bhttps?:\/\/(?:www\.)?(github\.com\/aiao-io\/rxdb|raw\.githubusercontent\.com\/aiao-io\/rxdb)(?![\w.-])([\w\-.~:/?#@!$&*+,;=%]*)/gi;
+
+/** 不指向文件内容、因而不需要钉提交的 rxdb 页面：仓库根、PR、issue、完整 SHA 的提交页、Actions 运行。 */
+const rxdbPage = [
+  segments => segments.length === 0,
+  segments => ['pull', 'issues'].includes(segments[0]) && /^\d+$/.test(segments[1] ?? ''),
+  segments => segments[0] === 'commit' && segments.length === 2 && /^[0-9a-f]{40}$/.test(segments[1]),
+  segments => segments[0] === 'actions' && segments[1] === 'runs' && /^\d+$/.test(segments[2] ?? '')
+];
+
+/**
+ * 把一个 rxdb URL 分成三类：文件引用（blob / tree / raw / blame 与 raw.githubusercontent.com，
+ * `tree/<ref>` 不带路径也算），返回它钉的 ref；放行的页面；以及两者都不是的写法。
+ *
+ * @returns {{ kind: 'file', ref: string } | { kind: 'page' } | { kind: 'unsupported' }}
+ */
+function classifyRxdbUrl(host, rest) {
+  const segments = rest
+    .replace(/[?#].*$/, '')
+    .split('/')
+    .filter(Boolean);
+  if (host.toLowerCase().startsWith('raw.'))
+    return segments.length > 0 ? { kind: 'file', ref: segments[0] } : { kind: 'unsupported' };
+  if (['blob', 'tree', 'raw', 'blame'].includes(segments[0]?.toLowerCase()) && segments.length >= 2)
+    return { kind: 'file', ref: segments[1] };
+  return rxdbPage.some(matches => matches(segments)) ? { kind: 'page' } : { kind: 'unsupported' };
+}
+
 export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
 /**
  * 登记过的 aiao-io/rxdb 固定提交。需求文档里指向 rxdb 的链接必须钉其中之一：
@@ -404,20 +432,28 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
   }
   let pinnedCommits;
   for (const [path, text] of documents) {
+    for (const match of text.matchAll(rxdbUrl)) {
+      const rest = match[2].replace(/[.,;:!?*]+$/, '');
+      const url = match[0].slice(0, match[0].length - match[2].length) + rest;
+      const target = classifyRxdbUrl(match[1], rest);
+      if (target.kind === 'page') continue;
+      if (target.kind === 'unsupported') {
+        error(path, `Link into aiao-io/rxdb is not a pinned file reference or an allowed page: ${url}.`);
+        continue;
+      }
+      if (!/^[0-9a-f]{40}$/.test(target.ref)) {
+        error(path, `Link into aiao-io/rxdb must pin a full commit SHA: ${url}.`);
+        continue;
+      }
+      if (pinnedCommits === undefined) pinnedCommits = await readPinnedCommits(root, error);
+      if (pinnedCommits && !pinnedCommits.has(target.ref))
+        error(path, `Link into aiao-io/rxdb pins an unregistered commit ${target.ref}: ${url}.`);
+    }
+  }
+  for (const [path, text] of documents) {
     const copyDirectory = templateCopyDirectory.get(relative(root, path).replaceAll('\\', '/'));
     const base = copyDirectory === undefined ? dirname(path) : join(dirname(path), copyDirectory);
     for (const link of links(text)) {
-      const rxdb = rxdbSourceLink.exec(link);
-      if (rxdb && !/^[0-9a-f]{40}$/.test(rxdb[1])) {
-        error(path, `Link into aiao-io/rxdb must pin a full commit SHA: ${link}.`);
-        continue;
-      }
-      if (rxdb) {
-        if (pinnedCommits === undefined) pinnedCommits = await readPinnedCommits(root, error);
-        if (pinnedCommits && !pinnedCommits.has(rxdb[1]))
-          error(path, `Link into aiao-io/rxdb pins an unregistered commit ${rxdb[1]}: ${link}.`);
-        continue;
-      }
       if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)) continue;
       if (path.endsWith('.template.md') && /(?:US-XXX|epic-XXX|对应文件)/.test(link)) continue;
       let destination, fragment;

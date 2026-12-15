@@ -181,7 +181,7 @@ PR 描述加 `## Related Stories` 小节列出关联 story。
 - 按 story 派生并核对 Epic 状态/目标勾选、状态概览的数量/索引、需求索引与验收记录的汇总数字。
 - 检查本仓 Markdown 的本地链接/标题锚点；只跳过 fenced 示例和模板的明确占位路径。
 - 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；故事与 review 模板的相对链接按复制后的位置（`stories/<domain>/`、`reviews/<projectKey>/`）解析；模板本身不计入故事与史诗统计。
-- 指向 aiao-io/rxdb 的链接必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。
+- 文档全文里指向 aiao-io/rxdb 的地址都检查，不论写法（行内链接、引用式定义、尖括号自动链接、裸 URL、代码块），主机与仓库名不区分大小写。文件引用（`blob`、`tree`、`raw`、`blame` 与 `raw.githubusercontent.com`，`tree/<ref>` 不带路径也算）必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。仓库根、`pull/<N>`、`issues/<N>`、`commit/<40 位 SHA>`、`actions/runs/<N>` 不指向文件内容，放行；其余写法报错。模板里带占位符的链接同样要过 SHA 检查。
 
 脚本见 [`check-requirements.mjs`](../scripts/check-requirements.mjs)。结构检查通过**不证明**真实供应商、公网部署、历史迁移或正式发行；这些仍须逐条 AC 的真实环境证据。
 

@@ -291,17 +291,71 @@ test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
   );
   const report = await f.run();
   const unpinned = report.errors.filter(error => error.includes('must pin a full commit SHA'));
-  assert.equal(unpinned.length, 9, JSON.stringify(report));
+  assert.equal(unpinned.length, 7, JSON.stringify(report));
   has(report, 'blob/main/README.md');
   has(report, 'blob/6a11934e/');
   has(report, 'tree/v0.0.29/');
   has(report, 'raw.githubusercontent.com/aiao-io/rxdb/main/');
   has(report, 'raw.githubusercontent.com/aiao-io/rxdb/refs/heads/main/');
-  has(report, 'commit/3e75ddd35.');
   has(report, 'blame/main/');
-  has(report, 'commits/main/');
   has(report, 'GitHub.com/aiao-io/RxDB/blob/main/');
+  const unsupported = report.errors.filter(error => error.includes('not a pinned file reference'));
+  assert.equal(unsupported.length, 2, JSON.stringify(report));
+  has(report, 'commit/3e75ddd35.');
+  has(report, 'commits/main/');
   assert.ok(!report.errors.some(error => error.includes('unregistered')), JSON.stringify(report));
+});
+
+// 文件引用（blob / tree / raw / blame 与 raw.githubusercontent.com）不论怎么写都要钉已登记的 SHA：
+// 只认行内链接时，引用式定义、尖括号自动链接、裸 URL、大小写变体与代码块里的地址都能绕过。
+const rxdbLinkForms = {
+  引用式定义: '[r]: https://github.com/aiao-io/rxdb/blob/main/README.md',
+  尖括号自动链接: '<https://github.com/aiao-io/rxdb/blob/main/README.md>',
+  '裸 URL': '见 https://github.com/aiao-io/rxdb/blob/main/README.md。',
+  'raw.githubusercontent.com 裸 URL': 'https://raw.githubusercontent.com/aiao-io/rxdb/main/README.md',
+  大小写变体: '[x](https://github.com/Aiao-io/RxDB/blob/main/README.md)',
+  '不带路径的 tree/<ref>': '[x](https://github.com/aiao-io/rxdb/tree/main)',
+  'http 协议': '[x](http://github.com/aiao-io/rxdb/raw/main/README.md)',
+  代码块里的地址: '```text\nhttps://github.com/aiao-io/rxdb/blob/main/README.md\n```'
+};
+for (const [form, text] of Object.entries(rxdbLinkForms)) {
+  test(`指向 aiao-io/rxdb 的文件引用（${form}）也必须钉 SHA`, async t => {
+    const f = await fixture(t);
+    await f.put('requirements/form.md', `${text}\n`);
+    const report = await f.run();
+    assert.equal(
+      report.errors.filter(error => error.includes('must pin a full commit SHA')).length,
+      1,
+      JSON.stringify(report)
+    );
+  });
+}
+
+test('非文件引用明确放行：仓库根、pull、issues、commit/<40 位 SHA>、actions/runs；别的仓库不受影响', async t => {
+  const f = await fixture(t);
+  await f.put(
+    'requirements/pages.md',
+    [
+      '[仓库](https://github.com/aiao-io/rxdb)',
+      'https://github.com/aiao-io/rxdb/',
+      '[PR](https://github.com/aiao-io/rxdb/pull/154)',
+      '<https://github.com/aiao-io/rxdb/issues/12>',
+      '[提交](https://github.com/aiao-io/rxdb/commit/3e75ddd35af44a056dc4794555642fde17c15e35)',
+      '[运行](https://github.com/aiao-io/rxdb/actions/runs/40071)',
+      '[别的仓库](https://github.com/aiao-io/rxdb-admin-template/blob/main/README.md)',
+      'https://github.com/aiao-io/aiao-media/blob/main/README.md'
+    ].join('\n') + '\n'
+  );
+  assert.deepEqual((await f.run()).errors, []);
+});
+
+test('模板里带占位符的 rxdb 链接跳过可达性检查，但 SHA 检查不跳过', async t => {
+  const f = await fixture(t);
+  await f.put(
+    'requirements/stories/story.template.md',
+    '[平台故事](https://github.com/aiao-io/rxdb/blob/main/requirements/stories/US-XXX-*.md)\n'
+  );
+  has(await f.run(), 'story.template.md: Link into aiao-io/rxdb must pin a full commit SHA');
 });
 
 // 钉了 40 位 SHA 还不够：SHA 必须登记在 requirements/external/rxdb-pinned-commits.json，
