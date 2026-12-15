@@ -316,7 +316,9 @@ const rxdbLinkForms = {
   大小写变体: '[x](https://github.com/Aiao-io/RxDB/blob/main/README.md)',
   '不带路径的 tree/<ref>': '[x](https://github.com/aiao-io/rxdb/tree/main)',
   'http 协议': '[x](http://github.com/aiao-io/rxdb/raw/main/README.md)',
-  代码块里的地址: '```text\nhttps://github.com/aiao-io/rxdb/blob/main/README.md\n```'
+  代码块里的地址: '```text\nhttps://github.com/aiao-io/rxdb/blob/main/README.md\n```',
+  下划线强调: '_https://github.com/aiao-io/rxdb/blob/main/README.md_',
+  紧跟在文字后: '地址见https://github.com/aiao-io/rxdb/blob/main/README.md'
 };
 for (const [form, text] of Object.entries(rxdbLinkForms)) {
   test(`指向 aiao-io/rxdb 的文件引用（${form}）也必须钉 SHA`, async t => {
@@ -347,6 +349,38 @@ test('非文件引用明确放行：仓库根、pull、issues、commit/<40 位 S
     ].join('\n') + '\n'
   );
   assert.deepEqual((await f.run()).errors, []);
+});
+
+// 裸 URL 后面紧跟的句读、括号、引号与强调符号不属于链接；分类和报错用同一个去掉它们之后的 URL。
+test('裸 URL 结尾的标点不算进链接，合法引用不误报', async t => {
+  const f = await fixture(t);
+  const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: sha, source: 'v0.0.29' }]));
+  const pull = 'https://github.com/aiao-io/rxdb/pull/275';
+  await f.put(
+    'requirements/punctuation.md',
+    [
+      `见 ${pull}.`,
+      `见 ${pull}, 已合并`,
+      `见 https://github.com/aiao-io/rxdb/commit/${sha}.`,
+      `见 https://github.com/aiao-io/rxdb/tree/${sha}.`,
+      `见 https://github.com/aiao-io/rxdb/blob/${sha}/README.md;`,
+      `「${pull}」`,
+      `【${pull}】`,
+      `**${pull}**`,
+      `_${pull}_`,
+      `\`${pull}\``,
+      `${pull}！`,
+      `（${pull}）`,
+      `"${pull}"`,
+      `${pull}?`
+    ].join('\n') + '\n'
+  );
+  assert.deepEqual((await f.run()).errors, []);
+  await f.put('requirements/punctuation.md', `见 https://github.com/aiao-io/rxdb/tree/main.\n`);
+  const report = await f.run();
+  has(report, 'must pin a full commit SHA: https://github.com/aiao-io/rxdb/tree/main.');
+  assert.ok(!report.errors.some(error => error.includes('tree/main..')), JSON.stringify(report));
 });
 
 test('模板里带占位符的 rxdb 链接跳过可达性检查，但 SHA 检查不跳过', async t => {

@@ -89,11 +89,16 @@ function validDate(value) {
  */
 /**
  * 文档全文里指向 aiao-io/rxdb 的 URL，不论写法：行内链接、引用式定义、尖括号自动链接、裸 URL、代码块，
- * 主机与仓库名不区分大小写。第二组是仓库名之后的部分（路径、查询与锚点），末尾的句读另行去掉。
+ * 主机与仓库名不区分大小写。第二组是仓库名之后的部分（路径、查询与锚点），结尾的标点由 rxdbUrlTail 去掉。
+ * 前面不要求词边界：`_https://…_` 这类强调写法里 `_` 是单词字符，加了 `\b` 就整条漏检。
  * 仓库名后面紧跟字母、数字、`-`、`.` 的是别的仓库（如 rxdb-admin-template），不匹配。
+ * 全角标点、CJK 括号与引号、反引号不在 URL 字符集里，匹配到它们之前就停下。
  */
 const rxdbUrl =
-  /\bhttps?:\/\/(?:www\.)?(github\.com\/aiao-io\/rxdb|raw\.githubusercontent\.com\/aiao-io\/rxdb)(?![\w.-])([\w\-.~:/?#@!$&*+,;=%]*)/gi;
+  /https?:\/\/(?:www\.)?(github\.com\/aiao-io\/rxdb|raw\.githubusercontent\.com\/aiao-io\/rxdb)(?![\w.-])([\w\-.~:/?#@!$&*+,;=%]*)/gi;
+
+/** 裸 URL 结尾的 ASCII 句读与 markdown 强调符号（`*`、`_`、`~`）不属于链接，分类和报错前一起去掉。 */
+const rxdbUrlTail = /[.,;:!?*_~]+$/;
 
 /** 不指向文件内容、因而不需要钉提交的 rxdb 页面：仓库根、PR、issue、完整 SHA 的提交页、Actions 运行。 */
 const rxdbPage = [
@@ -433,7 +438,7 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
   let pinnedCommits;
   for (const [path, text] of documents) {
     for (const match of text.matchAll(rxdbUrl)) {
-      const rest = match[2].replace(/[.,;:!?*]+$/, '');
+      const rest = match[2].replace(rxdbUrlTail, '');
       const url = match[0].slice(0, match[0].length - match[2].length) + rest;
       const target = classifyRxdbUrl(match[1], rest);
       if (target.kind === 'page') continue;
