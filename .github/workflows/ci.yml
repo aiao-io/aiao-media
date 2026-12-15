@@ -1,10 +1,18 @@
 name: CI
 
-# 职责划分（与 aiao-media.yml 互不重复）：
-#   - 本文件：每个 PR / main 提交都跑的门禁 —— 格式、lint、类型检查、单测、构建、需求门禁、
-#     覆盖率门槛，以及只需要 Chromium 和本地 Wrangler 的端到端检查与发布产物检查。
-#   - aiao-media.yml：依赖 Docker 栈（本地 Supabase、隔离验收栈）与 Tauri/Rust 工具链的检查，
-#     以及手动部署。部署前它以 workflow_call 复用本文件，所以这里的检查同样是部署门禁。
+# 本仓库全部验证都在这个 workflow 里，job 名 `gate` 汇总它们的结果——分支保护只需把 `gate` 设为必需检查。
+#
+#   main             格式、Nx 项目图、第三方 action 钉 SHA、PR 标题（仅 pull_request）、lint / typecheck / test / build、
+#                    需求门禁与覆盖率门槛；
+#   e2e              只需 Chromium 与本地 Wrangler 的端到端检查与发布产物检查；
+#   desktop-native   Tauri 壳的 Rust 格式 / 检查 / 测试，以及 rxdb 发版 tag 的联网核对；
+#   supabase         固定端口的本地 Supabase 栈：产品服务、浏览器验收、数据库契约、发布 dry-run；
+#   isolated-stacks  每次自建、随机凭据的一次性 Docker 栈：capability / 后端 RxDB / 同步管理验收、
+#                    图片存储验收、pgmq 队列与 Edge Runtime 演练；
+#   gate             needs 上面全部 job（scripts/ci/workflow-gate.spec.mjs 校验没有漏加）。
+#
+# 手动部署在 aiao-media.yml：它以 workflow_call 复用本文件，全部通过才部署，部署本身不挂在 gate 上。
+# CodeQL 与 Dependency review 是单独的安全扫描 workflow，也不挂在 gate 上。
 
 on:
   push:
@@ -42,10 +50,21 @@ jobs:
           save-metadata-cache: 'true'
       - name: Format
         run: pnpm nx format:check --all
+      # PR 标题会成为 squash 合并后落在 main 上的提交。标题是外部可控输入，必须经 env 传参，
+      # 不能直接插进 shell——一个反引号或 `$(...)` 就是 runner 上的任意命令执行。
+      - name: PR title follows Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/commit-lint.mjs --message="$PR_TITLE"
+      - name: Nx project graph
+        run: pnpm exec nx show projects
+      - name: Third-party actions are pinned to commit SHAs
+        run: node scripts/audit/workflow-action-pins.mjs
       # aiao-media:test 依赖 requirements-check（需求门禁）与 script-test（含 aiao-media-api:script-test）；
       # 根项目 @aiao-media/product:test 跑 scripts/ci 下的约束测试：workflow 端口预留顺序，
       # 以及 @aiao/*、aiao-rxdb-tauri、docker/sql、平台故事镜像四处记录的 rxdb 版本与提交一致（离线部分；
-      # tag 实际指向哪个提交由 aiao-media.yml 的 desktop-native job 联网核对）。
+      # tag 实际指向哪个提交由下面的 desktop-native job 联网核对）。
       - name: Lint, typecheck, test and build
         run: pnpm nx run-many -t lint typecheck test build --parallel=3 --output-style=static
       # 覆盖率门槛：server-test（全部 API node 测试）、relay-coverage、aiao-media-api:credits-test 都卡行 / 分支 / 函数 80%；
@@ -96,3 +115,167 @@ jobs:
           name: playwright-output-e2e
           path: apps/web-e2e/test-output/playwright/
           if-no-files-found: error
+
+  desktop-native:
+    name: Desktop native check / test
+    runs-on: ubuntu-latest
+    # 实测约 5.5 分钟（系统库 1 分钟 + 冷编译 cargo check/test 4 分钟），留出冷缓存与工具链下载的余量。
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/configure-apt
+      - name: Install Tauri system dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+      # 版本钉在 apps/desktop/rust-toolchain.toml；runner 预装 rustup，按该文件安装编译器与 rustfmt。
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/desktop
+        run: |
+          rustup toolchain install
+          cargo --version
+          cargo fmt --version
+      # Cargo.lock 按锁定的提交取 aiao-rxdb-tauri，不会回头解析 tag；这里先联网核对 v<@aiao/* 版本> 这个 tag
+      # 在 aiao-io/rxdb 上指向的正是 Cargo.lock、docker/sql 与平台故事镜像记录的提交（取不到 tag 也失败）。
+      - name: Verify the rxdb release tag
+        run: pnpm nx run @aiao-media/product:rxdb-release-check --output-style=static
+      # aiao-rxdb-tauri 以 git 依赖取自 aiao-io/rxdb 的发版 tag（见 apps/desktop/src-tauri/Cargo.toml）；
+      # check / test 带 --locked：Cargo.lock 与 Cargo.toml 不一致时失败，而不是悄悄改写锁文件。
+      - name: Desktop format, check and test
+        run: |
+          pnpm nx run aiao-media-desktop:desktop-format-check --output-style=static
+          pnpm nx run aiao-media-desktop:desktop-check --output-style=static
+          pnpm nx run aiao-media-desktop:desktop-test --output-style=static
+
+  supabase:
+    name: Local Supabase services / release dry-run
+    runs-on: ubuntu-latest
+    # 实测 7.5 分钟（产品服务与浏览器验收约 5 分钟、契约 1 分钟、发布 dry-run 不到 1 分钟），约 2.5 倍余量。
+    timeout-minutes: 20
+    env:
+      # 配置里默认 channel 是本机 Google Chrome；runner 上只装 Playwright 的 chromium。
+      AIAO_PLAYWRIGHT_CHANNEL: chromium
+      AIAO_SUPABASE_URL: ${{ vars.AIAO_SUPABASE_URL }}
+      AIAO_SUPABASE_ANON_KEY: ${{ vars.AIAO_SUPABASE_ANON_KEY }}
+      AIAO_SUPABASE_STORAGE_URL: ${{ vars.AIAO_SUPABASE_STORAGE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 必须在 setup-workspace 之前：依赖下载会发起大量出站连接，内核可能把本地 Supabase
+      # 要用的固定端口分给它们当临时端口（scripts/ci/media-ports.spec.mjs 守着这个顺序）。
+      - name: Reserve Supabase ports before outbound connections can claim them
+        run: |
+          set -euo pipefail
+          reserved=$(sysctl -n net.ipv4.ip_local_reserved_ports)
+          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' infra/supabase/ports.env | paste -sd, -)
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${reserved:+$reserved,}$ports"
+      - uses: ./.github/actions/setup-workspace
+        with:
+          free-disk: 'true'
+      - uses: ./.github/actions/playwright-chromium
+      - name: Validate the local Supabase compose file
+        run: pnpm nx run aiao-media:supabase-validate --output-style=static
+      - name: Verify real local product services and browser behavior
+        id: product
+        run: pnpm nx run-many -t product-test product-e2e supabase-e2e -p aiao-media aiao-media-e2e --parallel=1 --output-style=static
+      # 同一个本地栈上的数据库契约：Auth/RLS、同步管理、积分账本、图片生命周期竞态与 pgmq 入队授权。
+      # 后端 RxDB 的两组集成测试（backend-rxdb-local-test 的另一半）只在 isolated-stacks 的
+      # backend-rxdb-supabase-e2e 里对隔离栈跑一次，这里不重复。
+      - name: Verify Supabase contracts on the local stack
+        run: pnpm nx run-many -t supabase-test sync-management-test credits-local-test image-lifecycle-test pgmq-supabase-test -p aiao-media --parallel=1 --output-style=static
+      - name: Verify production artifacts
+        run: |
+          pnpm nx run aiao-media:deploy-check --output-style=static
+          pnpm nx run aiao-media-api:deploy-check --output-style=static
+      # 只在跑 Playwright 的那一步失败时上传：那时 product / supabase 的 outputDir 一定有 error-context，
+      # 找不到文件就说明路径与配置脱节，用 error 暴露出来；别的步骤失败时没有可传的浏览器现场。
+      - name: Upload Playwright output
+        if: ${{ failure() && steps.product.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-output-supabase
+          path: apps/web-e2e/test-output/playwright/
+          if-no-files-found: error
+      - name: Stop application test services
+        if: ${{ always() }}
+        run: |
+          if [ -f infra/supabase/.env ]; then
+            pnpm nx run aiao-media:supabase-down --output-style=static
+          fi
+
+  isolated-stacks:
+    name: Isolated Docker acceptance stacks
+    runs-on: ubuntu-latest
+    # 实测约 12.5 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
+    # 约 2.5 倍余量，覆盖镜像冷拉取。
+    timeout-minutes: 30
+    env:
+      AIAO_PLAYWRIGHT_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # capability 验收栈也绑定固定端口（与开发栈错开），同样要在下载依赖前预留。
+      - name: Reserve capability stack ports before outbound connections can claim them
+        run: |
+          set -euo pipefail
+          reserved=$(sysctl -n net.ipv4.ip_local_reserved_ports)
+          ports=$(awk -F= '/_PORT=[0-9]+$/ {print $2}' infra/supabase/capability-ports.env | paste -sd, -)
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${reserved:+$reserved,}$ports"
+      - uses: ./.github/actions/setup-workspace
+        with:
+          free-disk: 'true'
+      - uses: ./.github/actions/playwright-chromium
+      # 每个目标自建 compose 项目、随机凭据，结束即销毁；供应商一律是 fixture，不读任何正式配置。
+      - name: Capability, backend RxDB and sync management acceptance
+        id: capability
+        run: pnpm nx run-many -t capability-supabase-e2e backend-rxdb-supabase-e2e sync-management-supabase-e2e -p aiao-media-e2e --parallel=1 --output-style=static
+      - name: Image storage acceptance
+        run: pnpm nx run aiao-media:image-storage-test --output-style=static
+      - name: pgmq queue and Edge Runtime drills
+        run: pnpm nx run-many -t pgmq-local-test pgmq-edge-test -p aiao-media-api --parallel=1 --output-style=static
+      # 只在 capability 那一步失败时上传（理由同 supabase job）：capability.config.ts 把 trace、截图与 error-context
+      # 写到 apps/web-e2e/test-output/playwright/capability-<模式>；图片存储验收不经 Playwright 测试运行器。
+      - name: Upload Playwright output
+        if: ${{ failure() && steps.capability.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-output-isolated
+          path: apps/web-e2e/test-output/playwright/
+          if-no-files-found: error
+
+  gate:
+    name: gate
+    needs: [main, e2e, desktop-native, supabase, isolated-stacks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Assert all jobs green
+        run: |
+          set -uo pipefail
+
+          failed=()
+          check() {
+            case "$2" in
+              success | skipped) printf '  %-16s %s\n' "$1" "$2" ;;
+              *)
+                printf '  %-16s %s  ⟵\n' "$1" "$2"
+                failed+=("$1")
+                ;;
+            esac
+          }
+
+          echo "job 结果："
+          check main            "${{ needs.main.result }}"
+          check e2e             "${{ needs.e2e.result }}"
+          check desktop-native  "${{ needs.desktop-native.result }}"
+          check supabase        "${{ needs.supabase.result }}"
+          check isolated-stacks "${{ needs.isolated-stacks.result }}"
+
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo
+            echo "❌ 未通过：${failed[*]}"
+            exit 1
+          fi

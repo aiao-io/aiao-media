@@ -5,7 +5,7 @@ import { parse } from 'yaml';
 import { capabilityApiUrl } from '../supabase/supabase-local.mjs';
 
 const root = new URL('../../', import.meta.url);
-const workflow = parse(await readFile(new URL('.github/workflows/aiao-media.yml', root), 'utf8'));
+const workflow = parse(await readFile(new URL('.github/workflows/ci.yml', root), 'utf8'));
 
 /**
  * 起固定端口 Docker 栈的 job：依赖下载会发起大量出站连接，内核可能把这些端口分给它们当临时端口，

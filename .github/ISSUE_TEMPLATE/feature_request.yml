@@ -1,0 +1,47 @@
+name: '✨ Feature request'
+description: 'Suggest a feature or improvement for Aiao Media'
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. Describe the problem you want to solve as well as the behavior you have in mind.
+        Search [existing issues](https://github.com/aiao-io/aiao-media/issues) and the [requirements](https://github.com/aiao-io/aiao-media/blob/main/requirements/README.md) before submitting.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What problem do you encounter and in which context?
+      placeholder: When I ... I cannot ... because ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      multiple: true
+      options:
+        - Creation (image / audio / video generation)
+        - Library and local-first storage
+        - Account, credits and sync
+        - Admin
+        - Desktop app
+        - Deployment / self-hosting
+        - Documentation
+    validations:
+      required: true
