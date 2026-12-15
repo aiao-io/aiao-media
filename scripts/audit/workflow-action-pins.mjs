@@ -13,10 +13,10 @@
  *   - `node scripts/audit/workflow-action-pins.mjs`（手动）
  *   - `.github/workflows/ci.yml` 的 main job（阻塞门禁）
  *
- * 豁免两类：
- *   - `./…` 本仓库内的 reusable workflow / 复合 action —— 它们跟着同一个 commit 走，
- *     钉 SHA 只会让每次改动都要同步改调用方；
- *   - `docker://…` 镜像引用 —— 它没有 commit SHA 这一说（镜像 digest 是另一套机制）。
+ * 豁免一类：`./…` 本仓库内的 reusable workflow / 复合 action —— 它们跟着同一个 commit 走，
+ * 钉 SHA 只会让每次改动都要同步改调用方。
+ * `docker://…` 镜像引用没有 commit SHA，但镜像 tag 和 git tag 一样可以被重新指向，所以必须带
+ * `@sha256:<64 位十六进制>` digest。
  */
 
 import { readFile, readdir } from 'node:fs/promises';
@@ -28,6 +28,9 @@ const USES_LINE = /^\s*(?:-\s+)?uses:\s*(.+?)\s*$/;
 
 /** 不可变引用的唯一形态：`owner/repo@` + 40 位十六进制 commit SHA。 */
 const PINNED_REF = /@[0-9a-f]{40}$/;
+
+/** docker 镜像的不可变引用：`docker://<镜像>[:<tag>]@sha256:<64 位十六进制>`。 */
+const PINNED_IMAGE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
 
 /** 去掉行尾注释与包裹引号，取出 `uses:` 的真实取值。 */
 const normalizeRef = raw => raw.replace(/\s+#.*$/, '').replace(/^['"]|['"]$/gu, '');
@@ -47,8 +50,8 @@ export function findUnpinnedUses(file, lines) {
     if (matched === null) return;
 
     const ref = normalizeRef(matched[1]);
-    if (ref.startsWith('./') || ref.startsWith('docker://')) return;
-    if (PINNED_REF.test(ref)) return;
+    if (ref.startsWith('./')) return;
+    if (ref.startsWith('docker://') ? PINNED_IMAGE.test(ref) : PINNED_REF.test(ref)) return;
 
     offenders.push(`${file}:${index + 1} -> ${ref}`);
   });
@@ -96,7 +99,9 @@ const main = async () => {
     // 不用 assert：CI 里一屏 AssertionError 堆栈掩盖真正的信息（哪个文件哪一行）。
     console.error('❌ 第三方 action 未钉 commit SHA：');
     for (const offender of offenders) console.error(`   ${offender}`);
-    console.error('\n改成 `owner/repo@<40 位 commit SHA> # vX`，尾注供 Dependabot 识别版本。');
+    console.error(
+      '\n改成 `owner/repo@<40 位 commit SHA> # vX`（尾注供 Dependabot 识别版本），镜像改成 `docker://<镜像>@sha256:<digest>`。'
+    );
     process.exit(1);
   }
 
