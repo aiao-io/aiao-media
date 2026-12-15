@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type BrowserContext, type Page } 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { localEnvironment } from '../../../scripts/supabase/supabase-local.mjs';
+import { capabilityApiUrl, localEnvironment } from '../../../scripts/supabase/supabase-local.mjs';
 import { importBackup, key, pngFixture, verifyImageDownload } from './local-first.helpers';
 import { productGenerationFixture } from './product-generation.fixture.mts';
 import { seedRemoteImagePreviews } from './remote-image-preview.fixture.mts';
@@ -18,7 +18,7 @@ test.beforeAll(async () => {
   const fixture = process.env['AIAO_FIXTURE_SUPABASE'];
   if (
     (['catalog-preview', 'admin-boundary'].includes(test.info().project.name) || fixture) &&
-    fixture !== 'http://127.0.0.1:55321'
+    fixture !== capabilityApiUrl()
   )
     throw new Error('隔离场景需要本地测试库。');
   const local =
@@ -1231,6 +1231,9 @@ async function signInAdmin(page: Page, path: string) {
   await page.getByLabel('邮箱', { exact: true }).fill(user.email);
   await page.getByLabel('密码', { exact: true }).fill(user.password);
   await page.getByRole('button', { name: '登录后台', exact: true }).click();
+  // 登录页本身就在 /admin/users 时，waitForURL 会立刻返回，而登录还没走完（服务端授权确认后才写入会话）。
+  // 这时紧接着整页跳转，新页面读不到会话、停在登录表单。以会话写入本机为登录完成的判据。
+  await page.waitForFunction(() => localStorage.getItem('aiao-media-admin-session-v1') !== null);
   await page.waitForURL('**/admin/users');
   if (path !== 'users') await page.goto(`/admin/${path}`);
   return user;
@@ -1291,6 +1294,18 @@ test('后台 P0 回归：时间选择器同时约束任务列表与用量请求'
     '未上报的任务不在统计范围内'
   );
 });
+
+/**
+ * 等配置页这一轮同步结束再继续：已同步（或最近提交已应用）才算完成。
+ * 页面一旦出现失败提示就立刻带出原因，与「同步太慢」（等不到状态而超时）区分开。
+ */
+async function configSyncSettled(page: Page) {
+  const state = page.locator('app-admin-config-model app-admin-config-state');
+  const settled = state.getByText(/同步状态：(已与工作区同步|最近提交已应用)/);
+  await settled.or(state.getByRole('alert')).first().waitFor();
+  expect(await state.getByRole('alert').allTextContents(), '配置页同步失败').toEqual([]);
+  await expect(settled).toBeVisible();
+}
 
 async function legacyAdmin(request: APIRequestContext, origin: string, user: { email: string; password: string }) {
   const login = await request.post('/api/admin/login', {
@@ -1396,7 +1411,11 @@ test('后台直连与兼容：模板与策略页面读取同一组已保存草�
     const old = await legacy('content');
     for (const { kind, tab, payload } of fixtures) {
       const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
+      // 草稿请求排在整轮同步的中段；结局以页面同步状态为准，这里只防止它在等待状态期间成为未处理的拒绝。
+      drafts.catch(() => undefined);
       await page.goto('/admin/' + tab);
+      // 这一轮同步（导入旧草稿并推送）结束后才离开本页，否则下一页会在推送到一半的同一本机库上再同步。
+      await configSyncSettled(page);
       const rows = await (await drafts).json();
       expect(rows).toContainEqual(expect.objectContaining({ kind, key, payload }));
       expect(rows).toEqual(old.drafts);
@@ -1406,6 +1425,27 @@ test('后台直连与兼容：模板与策略页面读取同一组已保存草�
     const cleaned = await admin.from('media_content_drafts').delete().eq('key', key);
     expect(cleaned.error).toBeNull();
   }
+});
+
+test('后台直连与兼容：同步进行中切到另一配置页，下一页与回到原页的同步都能完成', async ({ page }) => {
+  await signInAdmin(page, 'users');
+  const key = 'interrupted-' + randomUUID();
+  const seeded = await admin.from('media_content_drafts').insert({
+    kind: 'template',
+    key,
+    revision: 1,
+    payload: { title: '中途离开的模板', prompt: '同步途中切页', tags: [], enabled: true }
+  });
+  expect(seeded.error).toBeNull();
+  adminDrafts.add(key);
+  const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
+  await page.goto('/admin/templates');
+  // 模板页刚取到旧草稿、正要导入并推送时立刻离开：用户切页不会等同步结束。
+  await drafts;
+  await page.goto('/admin/policies');
+  await configSyncSettled(page);
+  await page.goto('/admin/templates');
+  await configSyncSettled(page);
 });
 
 test('后台直连与兼容：按模型查询同一条真实任务与用量', async ({ page, request }) => {

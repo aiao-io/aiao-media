@@ -8,3 +8,5 @@ export interface LocalSupabaseEnvironment {
   };
 }
 export function localEnvironment(environmentFile?: string): Promise<LocalSupabaseEnvironment>;
+export const capabilityPortsFile: string;
+export function capabilityApiUrl(): string;

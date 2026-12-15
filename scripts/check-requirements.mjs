@@ -1,4 +1,4 @@
-import { open, readFile, readdir, stat } from 'node:fs/promises';
+import { open, readFile, readdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseDocument } from 'yaml';
@@ -83,6 +83,50 @@ function validDate(value) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+/**
+ * 平台故事（rxdb:US-XXX）留在 aiao-io/rxdb。本仓库只镜像一份按固定提交生成的索引，
+ * 能力引用对照它校验：id、路径与固定提交 URL 三者一致的条目才算存在。
+ */
+/**
+ * 指向 aiao-io/rxdb 某个 ref 的链接，第一组是 ref：仓库页上的 blob / tree / raw / blame / commit / commits，
+ * 以及 raw.githubusercontent.com 原文（含 refs/heads/… 写法）。主机与仓库名不区分大小写。
+ */
+const rxdbSourceLink =
+  /^https:\/\/(?:github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw|blame|commit|commits)|raw\.githubusercontent\.com\/aiao-io\/rxdb)\/((?:refs\/(?:heads|tags)\/)?[^/?#]+)/i;
+export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
+const platformStoryUrl = /^https:\/\/github\.com\/aiao-io\/rxdb\/blob\/[0-9a-f]{40}\/(requirements\/stories\/.+\.md)$/;
+async function readPlatformStoryIndex(root, error) {
+  const path = join(root, platformStoryIndexPath);
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(path, 'utf8'));
+  } catch (failure) {
+    if (failure.code !== 'ENOENT' && !(failure instanceof SyntaxError)) throw failure;
+    error(path, 'Missing rxdb platform story index (unreadable or invalid JSON).');
+    return null;
+  }
+  if (!Array.isArray(entries)) {
+    error(path, 'Missing rxdb platform story index (expected an array).');
+    return null;
+  }
+  const result = new Set();
+  for (const entry of entries) {
+    const id = entry?.id;
+    const url = platformStoryUrl.exec(entry?.url ?? '');
+    const valid =
+      /^US-\d{3}$/.test(id ?? '') &&
+      typeof entry.title === 'string' &&
+      entry.title.trim() !== '' &&
+      typeof entry.path === 'string' &&
+      entry.path.split('/').at(-1).startsWith(`${id}-`) &&
+      url?.[1] === entry.path;
+    if (!valid) error(path, `Invalid rxdb platform story index entry ${id}.`);
+    else if (result.has(id)) error(path, `Duplicate rxdb platform story index entry ${id}.`);
+    else result.add(id);
+  }
+  return result;
+}
+
 /** Read-only audit. It cannot establish real provider, deployment or release evidence. */
 export async function auditRequirements(root, { namespace = '', repositoryRoot = root } = {}) {
   root = resolve(root);
@@ -94,7 +138,6 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
     total: 0,
     linksChecked: 0,
     anchorsChecked: 0,
-    skippedUpstreamLinks: 0,
     errors: []
   };
   const documents = new Map();
@@ -180,16 +223,16 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
         error(story.path, `Done story depends on unfinished ${id}.`);
     }
   }
+  const declaresCapabilities = [...stories.values()].some(story => story.capabilities?.length);
+  const platformStories = declaresCapabilities ? await readPlatformStoryIndex(root, error) : null;
   for (const story of stories.values()) {
     for (const capability of story.capabilities ?? []) {
       if (!/^rxdb:US-\d{3}$/.test(capability.ref ?? '')) {
         error(story.path, 'Invalid capability reference.');
         continue;
       }
-      const id = capability.ref.slice('rxdb:'.length);
-      const platformStories = await markdownFiles(join(repositoryRoot, 'requirements/stories'));
-      const candidates = platformStories.filter(file => file.split('/').at(-1).startsWith(`${id}-`));
-      if (candidates.length !== 1) error(story.path, `Missing capability ${capability.ref}.`);
+      if (!platformStories?.has(capability.ref.slice('rxdb:'.length)))
+        error(story.path, `Missing capability ${capability.ref}.`);
       if (!['pending', 'verified'].includes(capability.integration))
         error(story.path, `Invalid capability integration for ${capability.ref}.`);
     }
@@ -269,10 +312,13 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
     for (const match of text.matchAll(/当前\s+(\d+)\s+条故事/g))
       if (Number(match[1]) !== report.total) error(path, 'Summary total disagrees with story YAML.');
   }
-  const upstream = join(dirname(root), 'rxdb_ai');
-  const upstreamPresent = Boolean(await stat(upstream).catch(() => null));
   for (const [path, text] of documents) {
     for (const link of links(text)) {
+      const rxdb = rxdbSourceLink.exec(link);
+      if (rxdb && !/^[0-9a-f]{40}$/.test(rxdb[1])) {
+        error(path, `Link into aiao-io/rxdb must pin a full commit SHA: ${link}.`);
+        continue;
+      }
       if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)) continue;
       if (path.endsWith('.template.md') && /(?:US-XXX|epic-XXX|对应文件)/.test(link)) continue;
       let destination, fragment;
@@ -284,13 +330,9 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
         error(path, `Malformed local link ${link}.`);
         continue;
       }
-      if (!within(repositoryRoot, destination) && !within(upstream, destination)) {
-        error(path, `Local link leaves the workspace and declared read-only upstream: ${link}.`);
-        continue;
-      }
-      // The sibling checkout is an explicit reference, not a CI clone prerequisite.
-      if (within(upstream, destination) && !upstreamPresent) {
-        report.skippedUpstreamLinks++;
+      // 别的仓库的文件只能用固定提交的 GitHub URL 引用，不认同级检出的相对路径。
+      if (!within(repositoryRoot, destination)) {
+        error(path, `Local link leaves the repository: ${link}.`);
         continue;
       }
       report.linksChecked++;

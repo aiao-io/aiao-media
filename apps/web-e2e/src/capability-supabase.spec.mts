@@ -102,9 +102,10 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   expect((await catalog()).map(item => item.operation)).toEqual(['text-to-speech', 'speech-to-text']);
   await asr.getByRole('button', { name: '编辑' }).click();
   await expect(page.getByText('密钥已配置', { exact: false }).last()).toBeVisible();
+  // 0.0.29 的实体表单用 ui-sdk 数字输入：文本框加增减按钮，不是原生 spinbutton。
   await page
     .getByRole('group', { name: /每次积分/ })
-    .getByRole('spinbutton')
+    .getByRole('textbox', { name: '每次积分' })
     .fill('3');
   await page.getByRole('button', { name: '保存能力' }).click();
   await expect.poll(async () => (await catalog()).find(item => item.operation === 'speech-to-text')?.credits).toBe(3);

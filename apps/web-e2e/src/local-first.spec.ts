@@ -151,6 +151,13 @@ test('首页图片从点击位置过渡到弹窗，关闭时平滑回到卡片',
 
 test('首页图片过渡结束后弹窗不重播入场动画，图片位置保持不变', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // 示例大图扣到弹窗打开之后才放行：慢网络下图片晚于弹窗到达是常态（CI 曾因此在两次测量之间换了布局）。
+  let release!: () => void;
+  const arrived = new Promise<void>(resolve => (release = resolve));
+  await page.route('**/image-examples/coffee.jpg', async route => {
+    await arrived;
+    await route.fallback();
+  });
   await page.goto('/');
   await pauseViewTransitions(page);
   await page.evaluate(() => {
@@ -164,6 +171,9 @@ test('首页图片过渡结束后弹窗不重播入场动画，图片位置保�
   const dialog = page.getByRole('dialog', { name: '把一杯咖啡，拍成一张好海报' });
   const image = dialog.locator('.media-stage img');
   await expect(dialog).toBeVisible();
+  release();
+  // 以图片解码完成后的布局为基准；还没有尺寸的占位与最终位置本来就不同，不属于过渡造成的位移。
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   const before = (await image.boundingBox())!;
   await expect
     .poll(() =>
