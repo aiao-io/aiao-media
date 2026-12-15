@@ -127,8 +127,52 @@ async function readPlatformStoryIndex(root, error) {
   return result;
 }
 
+/** 新建文档要复制的四份模板（相对仓库根）。它们不是故事或史诗，不进统计，但必须与门禁规则对得上。 */
+export const templateFiles = {
+  story: 'requirements/stories/story.template.md',
+  epic: 'requirements/epics/epic.template.md',
+  review: 'requirements/reviews/review.template.md',
+  codeScanning: 'requirements/code-scanning/code-scanning.template.md'
+};
+const storyTemplateKeys = ['id', 'title', 'status', 'priority', 'epic', 'created', 'updated', 'dependsOn', 'tags'];
+
+/**
+ * 校验模板：存在、编号占位用本产品前缀（review 用 `RV-<uuid>`、code-scanning 用 `CS-XXX`），
+ * 故事模板带齐门禁检查的 frontmatter 字段与章节，史诗模板带门禁读取的「目标」「故事」两节。
+ * 照模板新建的文档因此能直接通过门禁。
+ */
+async function auditTemplates(root, documents, { storyPrefix, epicPrefix }, error) {
+  const expectedIds = {
+    story: `${storyPrefix}-XXX`,
+    epic: `${epicPrefix}-XXX`,
+    review: 'RV-<uuid>',
+    codeScanning: 'CS-XXX'
+  };
+  for (const [kind, file] of Object.entries(templateFiles)) {
+    const path = join(root, file);
+    const text = documents.get(path);
+    if (text === undefined) {
+      error(path, `Missing template ${file}.`);
+      continue;
+    }
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] ?? '';
+    const field = name => new RegExp(`^${name}:[ \\t]*(.*?)[ \\t]*(?:#.*)?$`, 'm').exec(frontmatter)?.[1];
+    if (field('id') !== expectedIds[kind]) error(path, `Template id must be ${expectedIds[kind]}.`);
+    if (kind === 'story') {
+      for (const key of storyTemplateKeys)
+        if (field(key) === undefined) error(path, `Template frontmatter lacks ${key}.`);
+      for (const name of sections) if (section(text, name) === null) error(path, `Template lacks section ${name}.`);
+      if (!/^### In Scope\s*$/m.test(text) || !/^### Out of Scope\s*$/m.test(text))
+        error(path, 'Template lacks In Scope / Out of Scope.');
+    }
+    if (kind === 'epic')
+      for (const name of ['目标', '故事'])
+        if (section(text, name) === null) error(path, `Template lacks section ${name}.`);
+  }
+}
+
 /** Read-only audit. It cannot establish real provider, deployment or release evidence. */
-export async function auditRequirements(root, { namespace = '', repositoryRoot = root } = {}) {
+export async function auditRequirements(root, { namespace = '', repositoryRoot = root, templates = false } = {}) {
   root = resolve(root);
   repositoryRoot = resolve(repositoryRoot);
   const storyPrefix = namespace ? `${namespace}-US` : 'US';
@@ -223,6 +267,8 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
         error(story.path, `Done story depends on unfinished ${id}.`);
     }
   }
+  if (templates)
+    await auditTemplates(root, documents, { storyPrefix, epicPrefix: namespace ? `${namespace}-EPIC` : 'epic' }, error);
   const declaresCapabilities = [...stories.values()].some(story => story.capabilities?.length);
   const platformStories = declaresCapabilities ? await readPlatformStoryIndex(root, error) : null;
   for (const story of stories.values()) {
@@ -358,7 +404,8 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const report = await auditRequirements(resolve(dirname(fileURLToPath(import.meta.url)), '..'), {
-      namespace: 'MEDIA'
+      namespace: 'MEDIA',
+      templates: true
     });
     console.log(JSON.stringify(report, null, 2));
     if (report.errors.length) process.exitCode = 1;

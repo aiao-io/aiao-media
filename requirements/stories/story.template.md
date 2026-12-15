@@ -3,12 +3,31 @@ id: MEDIA-US-XXX
 title: 简短标题
 status: Backlog
 priority: Medium
-epic: MEDIA-EPIC-XXX
+epic: MEDIA-EPIC-XXX # 填写 epics/*.md 中已存在的 id
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
-dependsOn: []
+dependsOn: [] # 关闭本故事前必须先 Done 的 MEDIA-US-XXX（硬依赖）
 tags: []
+# 平台能力引用（对照 external/rxdb-platform-stories.json 校验），没有就删除：
+# capabilities:
+#   - ref: rxdb:US-XXX
+#     integration: pending # pending / verified
+# 仅当本 story 承接来自其他 story 的延期 AC 时使用：
+# inherited_acs:
+#   - from: MEDIA-US-XXX
+#     ac: N
+#     note: AC 推迟到本故事
 ---
+
+<!--
+INVEST 检查清单:
+- [ ] Independent (独立): 可以独立开发吗？
+- [ ] Negotiable (可协商): 细节可以讨论吗？
+- [ ] Valuable (有价值): 对用户有价值吗？
+- [ ] Estimable (可估算): 可以估算工作量吗？
+- [ ] Small (小): 可以在一个迭代内完成吗？
+- [ ] Testable (可测试): 有清晰的验收标准吗？
+-->
 
 # 用户故事：简短标题
 
@@ -26,15 +45,19 @@ tags: []
 
 ### Out of Scope
 
-- [明确不交付的内容]
+- [明确不交付的内容，避免膨胀]
+- [候选后续阶段及解锁条件；若存在，写明不参与当前范围关闭，不将未验收 AC 标绿]
 
 ## 验收标准
 
 | #   | 前置条件 | 操作   | 预期结果       | 状态 |
 | --- | -------- | ------ | -------------- | ---- |
 | 1   | [条件]   | [动作] | [可复验的结果] | ⬜   |
+| 2   | [条件]   | [动作] | [可复验的结果] | ⬜   |
 
 状态符号：⬜ 未开始 / ⚠️ 进行中或有保留 / ✅ 通过。
+
+验收证据：[按 AC 编号列出测试文件、复验命令、PR 或 CI 链接；验证层级须与 AC 一致，缺失证据保留待验证状态。不写日期与用例条数——带日期的运行记录放证据辅助文件或 PR 描述]
 
 ## 交付阶段
 
@@ -46,8 +69,13 @@ tags: []
 
 ## 实现文件
 
-- 相对路径 — [作用]
+- `apps/<app>/src/xxx/` — [作用]
 
 ## References
 
 - [需求约定](../CONVENTIONS.md)
+
+---
+
+> 写作规范（证据锚点 / 结论复验 / 大故事分阶段 / 价值待证）、命名与状态约定见
+> [CONVENTIONS.md](../CONVENTIONS.md)。新建 story 时先读一遍，然后删除本提示。

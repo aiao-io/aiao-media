@@ -10,12 +10,12 @@
 
 `requirements/` 下有四类带编号的文档，各自 id 前缀与编号段如下：
 
-| 类型           | id 前缀          | 编号段 / 规则                                                                                           | 目录                |
-| -------------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ------------------- |
-| 用户故事 story | `MEDIA-US-XXX`   | 按领域分段（见下）                                                                                      | `stories/<domain>/` |
-| 史诗 epic      | `MEDIA-EPIC-XXX` | 递增，与 `epics/*.md` 文件名一致                                                                        | `epics/`            |
-| review 记录    | `RV-XXX`         | `RV-001` 起递增，不与 `US` / `CS` 混用                                                                  | `reviews/`          |
-| code-scanning  | `CS-XXX`         | 与 GitHub code scanning 告警 `number` 一一对应；工作集条目，GitHub 关闭后归档进该目录 README 并删除文件 | `code-scanning/`    |
+| 类型           | id 前缀          | 编号段 / 规则                                                                                           | 目录                    |
+| -------------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ----------------------- |
+| 用户故事 story | `MEDIA-US-XXX`   | 按领域分段（见下）                                                                                      | `stories/<domain>/`     |
+| 史诗 epic      | `MEDIA-EPIC-XXX` | 递增，与 `epics/*.md` 文件名一致                                                                        | `epics/`                |
+| review 记录    | `RV-<uuid>`      | `RV-` 加无连字符 UUIDv7；旧的 `RV-001` 等编号保留，不重新编号                                           | `reviews/<projectKey>/` |
+| code-scanning  | `CS-XXX`         | 与 GitHub code scanning 告警 `number` 一一对应；工作集条目，GitHub 关闭后归档进该目录 README 并删除文件 | `code-scanning/`        |
 
 `stories/` 子目录与编号段：
 
@@ -32,7 +32,7 @@
 
 - 用户故事：`MEDIA-US-XXX-description.md`
 - 史诗：`MEDIA-EPIC-XXX.md`
-- review：`RV-XXX-描述.md`
+- review：`reviews/<projectKey>/RV-<uuid>-<英文 slug>.md`，`projectKey` 是 Nx 项目名去掉开头的 `@`、`/` 换成 `__`；规则见 [reviews/README.md](reviews/README.md)
 - code-scanning：`CS-XXX-*.md`（编号与 GitHub 告警 number 对应）
 
 **不使用** `MEDIA-US-XXXa` / `MEDIA-US-XXXb` 这类字母后缀文件；大故事在文件内分「交付阶段」，见下文「大故事分阶段」。
@@ -46,21 +46,23 @@
 | 类型          | 状态集合                                                                                    |
 | ------------- | ------------------------------------------------------------------------------------------- |
 | story         | `Backlog` / `In Progress` / `In Review` / `Done` / `Blocked`                                |
-| review        | `Open` / `Resolved`                                                                         |
+| review        | `Open` / `Fixed` / `Resolved` / `Disputed` / `Dismissed` / `Accepted`                       |
 | code-scanning | `Open` / `Resolved` / `Dismissed`                                                           |
 | epic          | `Backlog` / `In Progress` / `Done`（frontmatter 另含 `startDate` / `targetDate` / `owner`） |
 
 story 状态含义：
 
-| 状态          | 含义                       |
-| ------------- | -------------------------- |
-| `Backlog`     | 已确认要做，但还没开始     |
-| `In Progress` | 正在实现                   |
-| `In Review`   | 代码已完成，等待审核或收尾 |
-| `Done`        | 已合并，当前仓库能力已覆盖 |
-| `Blocked`     | 被外部依赖或前置条件卡住   |
+| 状态          | 含义                                                         |
+| ------------- | ------------------------------------------------------------ |
+| `Backlog`     | 已登记、尚未开始；是否准入见范围与解锁条件                   |
+| `In Progress` | 正在实现                                                     |
+| `In Review`   | 实现已完成，仍有未 ✅ 的当前承诺 AC 等待验收                 |
+| `Done`        | 当前承诺的 AC 全部有同层证据；在实现 PR 内直接标，合并即生效 |
+| `Blocked`     | 被外部依赖或前置条件卡住                                     |
 
 story 的 YAML `status` 是状态**唯一真相源**；`status-overview.md` 与各 epic 文件都是派生视图，出现冲突时以 YAML 为准并同步修复派生视图。
+
+`In Review` 与 `Done` 由 AC 分界，不由「合没合并」分界：当前承诺的 AC 全部 ✅ 时，在实现它的 PR 内直接把 `status` 改成 `Done`，合并即生效，不留到合并后另开 PR 补标；`In Review` 只留给当前承诺范围已经实现、仍有 AC 待验收的故事，至少保留一条未 ✅ 的 AC 写明还差什么。
 
 epic 状态由所属 story 派生（不单独维护）：成员故事全 Done 则 `Done`，全 Backlog 则 `Backlog`，否则 `In Progress`。
 
@@ -68,7 +70,29 @@ epic 状态由所属 story 派生（不单独维护）：成员故事全 Done �
 
 例外：按 [D-11](decisions.md)，MEDIA-US-004/201/202/203/204/301/302 在全部 AC 已验后可在合并前记为 `Done`，评审/合并单独跟踪；其余故事沿用默认定义和全部 AC、硬依赖要求。
 
-review 状态含义：`Open` 已发现待修复；`Resolved` PR 已合并、修复落地。
+review 状态含义：
+
+| 状态        | 含义                                                         |
+| ----------- | ------------------------------------------------------------ |
+| `Open`      | 有证据的问题，待修复或待重新核对                             |
+| `Fixed`     | 补丁已就绪，回归测试转绿、相关检查通过，待复核               |
+| `Resolved`  | 复核确认问题已不存在，以复核事件记下的快照为准               |
+| `Disputed`  | 已提出有证据的异议，等待复核或裁决                           |
+| `Dismissed` | 复核确认不构成所述问题，保留反证                             |
+| `Accepted`  | 问题成立，维护者明确决定接受风险或延期，保留决定与再评估条件 |
+
+review 状态转移（fix / verify / dispute 只按此表改状态；检查没过的修复尝试不改状态，只追加 fix 事件写明失败）：
+
+| 从                                    | 到          | 条件                                               | 动作          |
+| ------------------------------------- | ----------- | -------------------------------------------------- | ------------- |
+| `Open`                                | `Fixed`     | 补丁就绪，回归测试转绿，相关检查通过               | fix           |
+| `Open`                                | `Resolved`  | 问题因其他改动消失（代码被删、别人修了），复核确认 | verify        |
+| `Open` / `Fixed`                      | `Disputed`  | 对原断言或修复提出有证据的异议                     | dispute       |
+| `Open` / `Disputed`                   | `Dismissed` | 复核确认原发现不成立，保留反证                     | verify        |
+| `Open` / `Disputed`                   | `Accepted`  | 维护者明确决定接受风险或延期，记下决定出处         | verify        |
+| `Fixed`                               | `Resolved`  | 复核确认修复有效，必要验证通过                     | verify        |
+| `Fixed` / `Disputed`                  | `Open`      | 复核发现修复无效、回归失败，或问题仍成立           | verify        |
+| `Resolved` / `Dismissed` / `Accepted` | `Open`      | 复发、反证失效或风险前提变化                       | verify 或评审 |
 
 code-scanning 状态含义（GitHub 是真相源，本地文件是镜像）：`Open` 待修复；`Resolved` 已修复代码合并；`Dismissed` 已承认风险、不修。
 
@@ -98,7 +122,7 @@ inherited_acs:
 - 当前事实写源码路径、符号或可复验命令；仅凭设计推断的说法标明「推断」。优先链接文件与符号，避免易漂移的行号。
 - 不用需求正文记录「第几轮复核」「以前怎么做」之类过程；当前结论就地覆盖，历史由 Git 保存。
 - 文档说「支持」必须区分 **UI 可选 / API 契约或 schema 存在 / 服务实际可用 / 桌面可发行**；矩阵见 [能力矩阵](capability-matrix.md)。
-- 上游能力以 同级仓库的需求目录 及实际包 API 为准；本项目的 adapter 接线、持久化和跨进程测试必须在本仓验收。
+- 上游能力以 aiao-io/rxdb 的平台故事（本仓库镜像为 [external/rxdb-platform-stories.json](external/rxdb-platform-stories.json)）及实际包 API 为准；本项目的 adapter 接线、持久化和跨进程测试必须在本仓验收。
 
 ### 结论必须写出复验方式
 
@@ -120,6 +144,25 @@ inherited_acs:
 
 一条故事若无法写出「**今天用户踩得到的具体症状**」，标注**价值待证**并留在 Backlog，不得凭 Epic 惯性排期。判据是病灶数 ≥ 抽象数：新增抽象的数量不应超过它实际关闭的已知缺陷数量。
 
+## 工作流
+
+1. 从 [story.template.md](stories/story.template.md) 复制出新 story，选正确领域目录、未占用编号。
+2. 完整填写 frontmatter（id / title / status / priority / epic / created / updated / dependsOn / tags）、目标、AC 表、范围边界、实现文件。
+3. 推进过程中持续更新 `status`、`priority`、`updated`、`References`。
+4. 当前承诺的 AC 全部 ✅ 时，在实现 PR 内把 YAML `status` 改成 `Done` 并补 PR 链接，合并即生效；`In Review` 只留给仍有未 ✅ 的 AC、或硬依赖尚未 `Done` 的故事（见上文「状态定义」）。
+
+## 提交与 PR 关联方式
+
+story ID 是仓库内的需求编号，不是 GitHub issue 编号。**不要**写成 `Closes #MEDIA-US-001`。PR 标题会成为 squash 合并后落在 main 上的提交，CI 按 Conventional Commits 校验（`scripts/commit-lint.mjs`）。
+
+```text
+feat(web): implement image generation
+
+Refs: MEDIA-US-102
+```
+
+PR 描述加 `## Related Stories` 小节列出关联 story。
+
 ## 模板位置
 
 新建文档从对应模板复制，选正确目录、未占用编号：
@@ -133,12 +176,13 @@ inherited_acs:
 
 ## 自动需求门禁
 
-运行 `pnpm nx run aiao-media:requirements-check`（亦可用 `pnpm nx run aiao-media:requirements-check`）；常规 `test` 入口会先运行此门禁。门禁只读文档与链接目标，不修改状态、连接数据库或访问供应商。
+运行 `pnpm nx run aiao-media:requirements-check`；常规 `test` 入口会先运行此门禁。门禁只读文档与链接目标，不修改状态、连接数据库或访问供应商。
 
 - 校验真实 story 的 YAML、唯一 ID/文件名、日期先后、范围/章节、连续 AC 编号与合法标记。
 - 检查硬依赖存在与无环、Done 的全部 AC 和关闭依赖、Backlog 不提前通过完整 AC。
 - 按 story 派生并核对 Epic 状态/目标勾选、状态概览的数量/索引、需求索引与验收记录的汇总数字。
 - 检查本仓 Markdown 的本地链接/标题锚点；只跳过 fenced 示例和模板的明确占位路径。
+- 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；模板本身不计入故事与史诗统计。
 
 脚本见 [`check-requirements.mjs`](../scripts/check-requirements.mjs)。结构检查通过**不证明**真实供应商、公网部署、历史迁移或正式发行；这些仍须逐条 AC 的真实环境证据。
 

@@ -2,7 +2,7 @@
 
 这里维护 Aiao Media 的用户故事、史诗和状态总览。这个目录不是「想法回收站」，而是当前实现范围、优先级和完成状态的业务入口。当前状态、未完成 AC 与关闭条件见[状态概览](status-overview.md)。
 
-本目录管理 Aiao Media 的独立产品需求，编号为 `MEDIA-US-XXX`。平台与领域能力由 aiao-io/rxdb 仓库根的 `requirements/` 管理，两者分别统计；通过带作用域的能力引用关联，底层故事 Done 不代表应用已接线或验收。
+本目录管理 Aiao Media 的独立产品需求，编号为 `MEDIA-US-XXX`。平台与领域能力由 aiao-io/rxdb 仓库根的 `requirements/` 管理，两者分别统计；通过带作用域的能力引用（`capabilities: [rxdb:US-XXX]`，对照 [external/rxdb-platform-stories.json](external/rxdb-platform-stories.json) 镜像校验）关联，底层故事 Done 不代表应用已接线或验收。
 
 后续产品方向见[未来功能需求与目录规划](future-requirements.md)：Web 持续优化、Tauri 安装版、Cloudflare 后端与管理页面、安全代理及统一的平台账号同步。平台生图按 [D-19](decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 改为登录+积分（模型由平台托管，积分后台发放）；充值、退款与价格体系仍按 [D-17](decisions.md) 暂缓。新增故事和历史本地实现见[产品交付计划](plans/product-completion-20261030.md)；生产服务与正式桌面发行分别验收。
 
@@ -36,7 +36,7 @@
 | [plans/](plans/README.md)                        | 实施验收记录和历史归档                                         |
 | `epics/`                                         | 史诗目标与范围划分                                             |
 | `stories/`                                       | 按领域拆分的用户故事（**状态真相源**，含 `story.template.md`） |
-| `reviews/`                                       | AI review 模板与尚未处理的问题报告（修复后删除，留清理记录）   |
+| [reviews/](reviews/README.md)                    | 按 Nx 项目保存的代码问题与处置记录（`RV-<uuid>`，关闭后保留）  |
 | `code-scanning/`                                 | GitHub CodeQL 告警工作集（open 才留文件，关闭即归档删除）      |
 | [design/image-mvp/](design/image-mvp/README.md)  | 图片 MVP 的界面设计、交互原型与真实页面截图                    |
 | `CONVENTIONS.md`                                 | 命名 / 状态 / 写作规范（单一真相源）                           |
@@ -57,7 +57,7 @@
 2. 选正确领域目录、未占用编号
 3. 完整填写 frontmatter（id / title / status / priority / epic / created / updated / dependsOn / tags）、目标、AC 表、范围边界、实现文件
 4. 推进过程中持续更新 `status`、`priority`、`updated`、`References`
-5. 合并后：YAML `status: Done`，补 PR 链接
+5. 当前承诺的 AC 全部 ✅ 时，在实现 PR 内把 YAML `status` 改成 `Done` 并补 PR 链接，合并即生效；`In Review` 只留给仍有未 ✅ 的 AC 的故事（见 [CONVENTIONS.md](CONVENTIONS.md#状态定义)）
 
 ## 提交与 PR 关联方式
 

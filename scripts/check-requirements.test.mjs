@@ -415,3 +415,111 @@ test('标题锚点只保留文本片段，嵌套标签和残留尖括号不会�
   );
   assert.deepEqual((await f.run()).errors, []);
 });
+
+/** 四份模板的最小合规内容：需求门禁以 `templates: true` 校验它们，模板本身不进故事统计。 */
+const storyTemplate = id => `---
+id: ${id}-US-XXX
+title: 简短标题
+status: Backlog
+priority: Medium
+epic: ${id}-EPIC-XXX
+created: YYYY-MM-DD
+updated: YYYY-MM-DD
+dependsOn: []
+tags: []
+---
+# 用户故事：简短标题
+## 作为/我想要/以便
+**作为** [角色]
+## 范围边界
+### In Scope
+- [能力]
+### Out of Scope
+- [不做]
+## 验收标准
+| #   | 前置条件 | 操作   | 预期结果 | 状态 |
+| --- | -------- | ------ | -------- | ---- |
+| 1   | [条件]   | [动作] | [结果]   | ⬜   |
+## 技术笔记
+[笔记]
+## 实现文件
+- 相对路径 — [作用]
+## References
+- [需求约定](../CONVENTIONS.md)
+`;
+const epicTemplate = id => `---
+id: ${id}-EPIC-XXX
+status: Backlog
+---
+# 史诗标题
+## 目标
+- [ ] [目标]（[${id}-US-XXX](../stories/<domain>/${id}-US-XXX-*.md)）
+## 故事
+- [${id}-US-XXX 标题](../stories/<domain>/${id}-US-XXX-*.md) (Priority)
+`;
+const reviewTemplate = `---
+id: RV-<uuid>
+title: '<问题一句话>'
+project: '<真实 Nx 项目名>'
+status: Open
+severity: '<P0 | P1 | P2 | P3>'
+---
+# <ID>：<问题一句话>
+`;
+const codeScanningTemplate = `---
+id: CS-XXX
+number: 0
+status: Open
+---
+# CS-XXX [规则名]
+`;
+async function templatedFixture(t) {
+  const f = await namespacedFixture(t);
+  await f.put('requirements/stories/story.template.md', storyTemplate('MEDIA'));
+  await f.put('requirements/epics/epic.template.md', epicTemplate('MEDIA'));
+  await f.put('requirements/reviews/review.template.md', reviewTemplate);
+  await f.put('requirements/code-scanning/code-scanning.template.md', codeScanningTemplate);
+  return { ...f, run: () => auditRequirements(f.root, { namespace: 'MEDIA', templates: true }) };
+}
+
+test('模板齐全且与门禁规则一致时通过，模板本身不计入故事与史诗', async t => {
+  const f = await templatedFixture(t);
+  const report = await f.run();
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.total, 2);
+});
+
+test('缺少任一模板时报错', async t => {
+  const f = await templatedFixture(t);
+  await rm(join(f.root, 'requirements/reviews/review.template.md'));
+  has(await f.run(), 'Missing template requirements/reviews/review.template.md');
+});
+
+test('故事模板必须用本产品的编号前缀，并带齐门禁要求的字段与章节', async t => {
+  const f = await templatedFixture(t);
+  await f.put(
+    'requirements/stories/story.template.md',
+    storyTemplate('MEDIA')
+      .replace('id: MEDIA-US-XXX', 'id: <APP>-US-XXX')
+      .replace('dependsOn: []\n', '')
+      .replace('## 技术笔记\n[笔记]\n', '')
+      .replace('### Out of Scope\n- [不做]\n', '')
+  );
+  const report = await f.run();
+  has(report, 'story.template.md: Template id must be MEDIA-US-XXX');
+  has(report, 'story.template.md: Template frontmatter lacks dependsOn');
+  has(report, 'story.template.md: Template lacks section 技术笔记');
+  has(report, 'story.template.md: Template lacks In Scope / Out of Scope');
+});
+
+test('史诗、review 与 code-scanning 模板的编号占位与章节必须对得上', async t => {
+  const f = await templatedFixture(t);
+  await f.put('requirements/epics/epic.template.md', epicTemplate('ADMIN').replace('## 故事\n', ''));
+  await f.put('requirements/reviews/review.template.md', reviewTemplate.replace('RV-<uuid>', 'RV-XXX'));
+  await f.put('requirements/code-scanning/code-scanning.template.md', codeScanningTemplate.replace('CS-XXX', 'CS-001'));
+  const report = await f.run();
+  has(report, 'epic.template.md: Template id must be MEDIA-EPIC-XXX');
+  has(report, 'epic.template.md: Template lacks section 故事');
+  has(report, 'review.template.md: Template id must be RV-<uuid>');
+  has(report, 'code-scanning.template.md: Template id must be CS-XXX');
+});
