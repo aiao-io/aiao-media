@@ -6,10 +6,11 @@
  *
  * job 清单用 YAML 解析器取 `jobs` 映射的键，不逐行正则匹配：行尾注释、带引号的键、flow style、
  * 夹在中间的顶格注释都是合法写法，逐行匹配会漏掉它们，新 job 绕过 gate 时审计却报绿。
- * 解析失败或结构不是预期的形状时直接抛错（fail closed），不当成「没有 job」放行。
+ * 解析失败、结构不是预期的形状，或用了 YAML 别名时直接抛错（fail closed），不当成「没有 job」放行：
+ * 别名带进来的 job 与 needs 不靠展开去猜，workflow 里一律不允许锚点和别名。
  */
 
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument, visit } from 'yaml';
 
 /**
  * 解析 workflow 文本，返回 `jobs` 映射。
@@ -23,6 +24,11 @@ function jobsMap(text) {
   if (document.errors.length > 0)
     throw new Error(`workflow 无法解析：${document.errors.map(failure => failure.message).join('; ')}`);
   if (!isMap(document.contents)) throw new Error('workflow 顶层不是映射');
+  visit(document, {
+    Alias(_, node) {
+      throw new Error(`workflow 用了 YAML 别名 *${node.source}；不允许锚点和别名`);
+    }
+  });
   const jobs = document.contents.get('jobs', true);
   if (!isMap(jobs)) throw new Error('workflow 缺少 jobs 映射');
   return jobs;

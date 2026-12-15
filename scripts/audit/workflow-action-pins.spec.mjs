@@ -98,6 +98,48 @@ test('复合 action 的 runs.steps 与 docker 型 action 的 runs.image 都要�
   assert.deepEqual(findUnpinnedUses('.github/actions/z/action.yml', local), []);
 });
 
+// 锚点定义在审计不看的位置（如 strategy.matrix）时，`steps: *x`、`- *x` 会把可变引用带进来；不展开就等于放行。
+// workflow 与 action 里一律不允许锚点和别名。
+test('YAML 别名直接报错，不被静默跳过', () => {
+  const stepsAlias =
+    'on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        x: &s [{ uses: foo/bar@v1 }]\n    runs-on: ubuntu-latest\n    steps: *s\n';
+  assert.throws(() => findUnpinnedUses('.github/workflows/ci.yml', stepsAlias), /别名/);
+  const itemAlias =
+    'on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        x: &s { uses: foo/bar@v1 }\n    runs-on: ubuntu-latest\n    steps:\n      - *s\n';
+  assert.throws(() => findUnpinnedUses('.github/workflows/ci.yml', itemAlias), /别名/);
+  const action = 'name: x\nx: &s { uses: foo/bar@v1 }\nruns:\n  using: composite\n  steps:\n    - *s\n';
+  assert.throws(() => findUnpinnedUses('.github/actions/x/action.yml', action), /别名/);
+});
+
+// job 的 container 与 services 镜像以 job 的 secrets 和 token 运行，和 docker:// 一样必须钉 digest。
+test('job 的 container（字符串或 .image）与 services.*.image 必须带 @sha256 digest', () => {
+  const job = body => `on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n${body}    steps:\n      - run: "true"\n`;
+  const file = '.github/workflows/ci.yml';
+  assert.deepEqual(findUnpinnedUses(file, job(`    container: node:24@sha256:${DIGEST}\n`)), []);
+  assert.deepEqual(findUnpinnedUses(file, job(`    container:\n      image: ghcr.io/o/i@sha256:${DIGEST}\n`)), []);
+  assert.deepEqual(
+    findUnpinnedUses(file, job(`    services:\n      db:\n        image: postgres:17@sha256:${DIGEST}\n`)),
+    []
+  );
+  assert.deepEqual(findUnpinnedUses(file, job('    container: node:24\n')), [`${file}:5 -> node:24`]);
+  assert.deepEqual(findUnpinnedUses(file, job('    container:\n      image: node:latest\n')), [
+    `${file}:6 -> node:latest`
+  ]);
+  assert.deepEqual(
+    findUnpinnedUses(
+      file,
+      job('    services:\n      db:\n        image: postgres:17\n      cache: { image: redis }\n')
+    ),
+    [`${file}:7 -> postgres:17`, `${file}:8 -> redis`]
+  );
+  // 表达式在审计时取不到值，无法证明钉了 digest，按未钉处理。
+  assert.deepEqual(findUnpinnedUses(file, job('    container: ${{ matrix.image }}\n')), [
+    `${file}:5 -> \${{ matrix.image }}`
+  ]);
+  assert.throws(() => findUnpinnedUses(file, job('    services: [db]\n')), /services/);
+  assert.throws(() => findUnpinnedUses(file, job('    container: [node]\n')), /container/);
+});
+
 test('解析失败或结构不对时直接报错，不当成「没有 uses」放行', () => {
   assert.throws(() => findUnpinnedUses('.github/workflows/ci.yml', 'jobs:\n  a: [unclosed\n'), /无法解析/);
   assert.throws(() => findUnpinnedUses('.github/workflows/ci.yml', 'jobs:\n  a: 1\n  a: 2\n'), /无法解析/);

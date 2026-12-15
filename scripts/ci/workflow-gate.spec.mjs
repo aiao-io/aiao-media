@@ -89,6 +89,11 @@ test('解析失败或结构不对时直接报错，不当成「没有 job」放�
   assert.throws(() => gateProblems('- just\n- a list\n'), /映射/);
 });
 
+test('YAML 别名直接报错：别名带进来的 job 与 needs 不靠展开猜测', () => {
+  const text = workflow('  build: &b\n    runs-on: ubuntu-latest\n  lint: *b\n', ['build', 'lint']);
+  assert.throws(() => gateProblems(text), /别名/);
+});
+
 test('aiao-media.yml 只负责手动部署，复用 ci.yml 作为部署前置', async () => {
   const deploy = parse(await read('aiao-media.yml'));
   assert.deepEqual(Object.keys(deploy.on), ['workflow_dispatch']);
