@@ -171,12 +171,29 @@ function rxdbTarget(candidate) {
   return { raw: host === 'raw.githubusercontent.com', segments: segments.slice(2) };
 }
 
-/** 不指向文件内容、因而不需要钉提交的 rxdb 页面：仓库根、PR、issue、完整 SHA 的提交页、Actions 运行。 */
+const digits = /^\d+$/;
+const fullSha = /^[0-9a-f]{40}$/;
+/**
+ * 不指向文件内容、因而不需要钉提交的 rxdb 页面。段数写死，子页按白名单：`pull/<N>` 后面只允许 `files`、`checks`、
+ * `commits` 与 `commits/<40 位 SHA>`，`actions/runs/<N>` 后面只允许 `job/<N>` 与 `attempts/<N>`；其余路径一律「无法识别」。
+ * 判定用 new URL().pathname 归一化后的路径，`..`、`%2e%2e` 不能把文件引用伪装成这些页面。
+ */
 const rxdbPage = [
   segments => segments.length === 0,
-  segments => ['pull', 'issues'].includes(segments[0]) && /^\d+$/.test(segments[1] ?? ''),
-  segments => segments[0] === 'commit' && segments.length === 2 && /^[0-9a-f]{40}$/.test(segments[1]),
-  segments => segments[0] === 'actions' && segments[1] === 'runs' && /^\d+$/.test(segments[2] ?? '')
+  segments =>
+    segments[0] === 'pull' &&
+    digits.test(segments[1] ?? '') &&
+    (segments.length === 2 ||
+      (segments.length === 3 && ['files', 'checks', 'commits'].includes(segments[2])) ||
+      (segments.length === 4 && segments[2] === 'commits' && fullSha.test(segments[3]))),
+  segments => segments[0] === 'issues' && segments.length === 2 && digits.test(segments[1]),
+  segments => segments[0] === 'commit' && segments.length === 2 && fullSha.test(segments[1]),
+  segments =>
+    segments[0] === 'actions' &&
+    segments[1] === 'runs' &&
+    digits.test(segments[2] ?? '') &&
+    (segments.length === 3 ||
+      (segments.length === 5 && ['job', 'attempts'].includes(segments[3]) && digits.test(segments[4])))
 ];
 
 /**
