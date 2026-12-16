@@ -19,6 +19,8 @@ gitShallowHosts:
   - gitlab.com
   - bitbucket.org
 overrides:
+  '@aiao/rxdb-client-generator>glob': 14.0.9
+  'minimatch@11': ^11.0.12
   '@babel/core@7': ^7.29.7
   '@visactor/vtable>lodash': ^4.18.1
   brace-expansion@5: ^5.0.12
