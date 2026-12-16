@@ -631,16 +631,16 @@ importers:
         version: 0.0.29(@aiao/rxdb@0.0.29(vitest@4.1.12))(vitest@4.1.12)
       '@hono/swagger-ui':
         specifier: ^0.6.3
-        version: 0.6.3(hono@4.13.26)
+        version: 0.6.3(hono@5.0.2)
       '@hono/zod-openapi':
         specifier: ^1.6.4
-        version: 1.6.4(hono@4.13.26)(zod@4.6.7)
+        version: 1.6.4(hono@5.0.2)(zod@4.6.7)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
       hono:
-        specifier: ^4.13.26
-        version: 4.13.26
+        specifier: ^5.0.2
+        version: 5.0.2
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -885,10 +885,10 @@ packages:
     resolution: {integrity: sha512-hODrMRC/JNPQNz2wrE+/2zxogzwOIofJHHJpkWisV/j1hT3JYvENkNe6SBLZzTewqXu9NXWbwjlFYq395QudwA==}
     peerDependencies:
       '@aiao/rxdb-admin': ^0.0.29
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
-      '@angular/platform-browser': 22.3.3
-      '@lucide/angular': 1.91.0
+      '@angular/common': ^22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
+      '@lucide/angular': ^1.91.0
       rxjs: ^7.8.2
 
   '@aiao/rxdb-admin@0.0.29':
@@ -900,8 +900,8 @@ packages:
       '@aiao/rxdb': ^0.0.29
       '@aiao/rxdb-plugin-graph': ^0.0.29
       '@aiao/utils': ^0.0.29
-      '@angular/core': 22.3.3
-      '@angular/platform-browser': 22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
       ngxtension: ^7.0.1
       rxjs: ^7.8.2
 
@@ -924,7 +924,7 @@ packages:
     resolution: {integrity: sha512-G6/SO+1IIlwpD7Zf6i6a7RZS2ofXmBTWOTaqcEL3mzshZ4K0tOy3AixeImBLj3ta6oC+RPg4Gltr/oVGxZvr/w==}
     peerDependencies:
       '@aiao/rxdb-i18n': ^0.0.29
-      '@angular/core': 22.3.3
+      '@angular/core': ^22.3.3
       rxjs: ^7.8.2
 
   '@aiao/rxdb-i18n@0.0.29':
@@ -940,12 +940,12 @@ packages:
       '@aiao/rxdb-i18n-angular': ^0.0.29
       '@aiao/rxdb-model': ^0.0.29
       '@aiao/rxdb-plugin-history': ^0.0.29
-      '@angular/cdk': 22.3.3
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
-      '@angular/forms': 22.3.3
-      '@angular/platform-browser': 22.3.3
-      '@lucide/angular': 1.91.0
+      '@angular/cdk': ^22.3.3
+      '@angular/common': ^22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/forms': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
+      '@lucide/angular': ^1.91.0
       '@visactor/vtable': ~1.26.9
       rxjs: ^7.8.2
     peerDependenciesMeta:
@@ -1050,7 +1050,7 @@ packages:
       '@analogjs/vite-plugin-angular': '*'
       '@angular-devkit/architect': '>=0.2000.0 < 0.2300.0'
       '@angular-devkit/schematics': ^20.0.0 || ^21.0.0 || ^22.0.0
-      vitest: 4.1.11
+      vitest: ^4.0.7 || ^5.0.0
       zone.js: '>=0.15.0'
     peerDependenciesMeta:
       '@angular-devkit/architect':
@@ -1125,9 +1125,9 @@ packages:
     peerDependencies:
       '@angular/compiler': ^22.0.0
       '@angular/compiler-cli': ^22.0.0
-      '@angular/core': 22.3.3
+      '@angular/core': ^22.0.0
       '@angular/localize': ^22.0.0
-      '@angular/platform-browser': 22.3.3
+      '@angular/platform-browser': ^22.0.0
       '@angular/platform-server': ^22.0.0
       '@angular/service-worker': ^22.0.0
       '@angular/ssr': ^22.3.1
@@ -1140,7 +1140,7 @@ packages:
       tailwindcss: ^2.0.0 || ^3.0.0 || ^4.0.0
       tslib: ^2.3.0
       typescript: 6.0.3
-      vitest: 4.1.11
+      vitest: ^4.0.8 || ^5.0.0
     peerDependenciesMeta:
       '@angular/core':
         optional: true
@@ -1932,7 +1932,7 @@ packages:
     resolution: {integrity: sha512-zTdNDrMpMIjDNU1dAT82/oiPbzdZEQLCQ4cW2FahzfPu0TeyjDRvbfk633MCqcu4W+LOAMYixLQv6fzbEzQJAg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      vitest: 4.1.11
+      vitest: ^4.1.0 || ^5.0.0
     peerDependenciesMeta:
       vitest:
         optional: true
@@ -2925,7 +2925,7 @@ packages:
       '@nx/eslint': 24.1.1
       typescript: 6.0.3
       vite: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-      vitest: 4.1.11
+      vitest: ^3.0.0 || ^4.0.0 || ^5.0.0
     peerDependenciesMeta:
       '@nx/eslint':
         optional: true
@@ -4539,7 +4539,7 @@ packages:
   '@ui-sdk/angular@0.1.0-beta.25':
     resolution: {integrity: sha512-MilyoeCjNg6wM3WTGvlDRwNJ0UvYNcysV6l8HP6yEVuIJPT0Uf08nAQ3vY0K1k7ITifgA1UIOobf/is8cMo1Jw==}
     peerDependencies:
-      '@angular/core': 22.3.3
+      '@angular/core': ^21.0.0 || ^22.0.0
       '@ui-sdk/core': ^0.1.0-beta.25
 
   '@ui-sdk/core@0.1.0-beta.25':
@@ -5518,9 +5518,9 @@ packages:
     resolution: {integrity: sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==}
     hasBin: true
 
-  hono@4.13.26:
-    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.2:
+    resolution: {integrity: sha512-vaAqPgcBs82Oe037YZbFX8gzufCZ6iUQWuRRbAdOI1Gw2CWXaJ0Ytdi0BAFyiKfMn6t7HimkOWtpldE9ne547w==}
+    engines: {node: '>=22.12.0'}
 
   hookified@1.15.1:
     resolution: {integrity: sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg==}
@@ -5965,8 +5965,8 @@ packages:
     resolution: {integrity: sha512-QaJUdKvBQnuxqbRtOdMrh+nRj9fL/pA//glNjHytnUsshGbxEt4MUgHzGIY9WVArXe0dVSgHuQ5wq9IhKXoT4w==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
+      '@angular/common': '>=19.0.0'
+      '@angular/core': '>=19.0.0'
       '@use-gesture/vanilla': ^10.0.0
       rxjs: ^6.0.0 || ^7.0.0
     peerDependenciesMeta:
@@ -8935,21 +8935,21 @@ snapshots:
   '@harperfast/extended-iterable@1.0.5':
     optional: true
 
-  '@hono/swagger-ui@0.6.3(hono@4.13.26)':
+  '@hono/swagger-ui@0.6.3(hono@5.0.2)':
     dependencies:
-      hono: 4.13.26
+      hono: 5.0.2
 
-  '@hono/zod-openapi@1.6.4(hono@4.13.26)(zod@4.6.7)':
+  '@hono/zod-openapi@1.6.4(hono@5.0.2)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.1(hono@4.13.26)(zod@4.6.7)
-      hono: 4.13.26
+      '@hono/zod-validator': 0.9.1(hono@5.0.2)(zod@4.6.7)
+      hono: 5.0.2
       openapi3-ts: 4.6.3
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.26)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.1(hono@5.0.2)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.26
+      hono: 5.0.2
       zod: 4.6.7
 
   '@humanfs/core@0.19.2':
@@ -11806,7 +11806,7 @@ snapshots:
 
   he@1.2.0: {}
 
-  hono@4.13.26: {}
+  hono@5.0.2: {}
 
   hookified@1.15.1: {}
 
