@@ -277,14 +277,14 @@ importers:
         specifier: 22.3.3
         version: 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
       '@electric-sql/pglite':
-        specifier: 0.5.12
-        version: 0.5.12
+        specifier: 0.6.3
+        version: 0.6.3
       '@lucide/angular':
         specifier: 1.91.0
         version: 1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
       '@subframe7536/sqlite-wasm':
-        specifier: 1.3.1
-        version: 1.3.1
+        specifier: 1.4.1
+        version: 1.4.1
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -304,8 +304,8 @@ importers:
         specifier: ^5.8.3
         version: 5.8.3
       fflate:
-        specifier: 0.8.3
-        version: 0.8.3
+        specifier: 0.8.4
+        version: 0.8.4
       glob:
         specifier: ^14.0.9
         version: 14.0.9
@@ -758,8 +758,8 @@ importers:
         specifier: 3.35.2
         version: 3.35.2
       fflate:
-        specifier: 0.8.3
-        version: 0.8.3
+        specifier: 0.8.4
+        version: 0.8.4
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -885,10 +885,10 @@ packages:
     resolution: {integrity: sha512-hODrMRC/JNPQNz2wrE+/2zxogzwOIofJHHJpkWisV/j1hT3JYvENkNe6SBLZzTewqXu9NXWbwjlFYq395QudwA==}
     peerDependencies:
       '@aiao/rxdb-admin': ^0.0.29
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
-      '@angular/platform-browser': 22.3.3
-      '@lucide/angular': 1.91.0
+      '@angular/common': ^22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
+      '@lucide/angular': ^1.91.0
       rxjs: ^7.8.2
 
   '@aiao/rxdb-admin@0.0.29':
@@ -900,8 +900,8 @@ packages:
       '@aiao/rxdb': ^0.0.29
       '@aiao/rxdb-plugin-graph': ^0.0.29
       '@aiao/utils': ^0.0.29
-      '@angular/core': 22.3.3
-      '@angular/platform-browser': 22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
       ngxtension: ^7.0.1
       rxjs: ^7.8.2
 
@@ -924,7 +924,7 @@ packages:
     resolution: {integrity: sha512-G6/SO+1IIlwpD7Zf6i6a7RZS2ofXmBTWOTaqcEL3mzshZ4K0tOy3AixeImBLj3ta6oC+RPg4Gltr/oVGxZvr/w==}
     peerDependencies:
       '@aiao/rxdb-i18n': ^0.0.29
-      '@angular/core': 22.3.3
+      '@angular/core': ^22.3.3
       rxjs: ^7.8.2
 
   '@aiao/rxdb-i18n@0.0.29':
@@ -940,12 +940,12 @@ packages:
       '@aiao/rxdb-i18n-angular': ^0.0.29
       '@aiao/rxdb-model': ^0.0.29
       '@aiao/rxdb-plugin-history': ^0.0.29
-      '@angular/cdk': 22.3.3
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
-      '@angular/forms': 22.3.3
-      '@angular/platform-browser': 22.3.3
-      '@lucide/angular': 1.91.0
+      '@angular/cdk': ^22.3.3
+      '@angular/common': ^22.3.3
+      '@angular/core': ^22.3.3
+      '@angular/forms': ^22.3.3
+      '@angular/platform-browser': ^22.3.3
+      '@lucide/angular': ^1.91.0
       '@visactor/vtable': ~1.26.9
       rxjs: ^7.8.2
     peerDependenciesMeta:
@@ -1050,7 +1050,7 @@ packages:
       '@analogjs/vite-plugin-angular': '*'
       '@angular-devkit/architect': '>=0.2000.0 < 0.2300.0'
       '@angular-devkit/schematics': ^20.0.0 || ^21.0.0 || ^22.0.0
-      vitest: 4.1.11
+      vitest: ^4.0.7 || ^5.0.0
       zone.js: '>=0.15.0'
     peerDependenciesMeta:
       '@angular-devkit/architect':
@@ -1125,9 +1125,9 @@ packages:
     peerDependencies:
       '@angular/compiler': ^22.0.0
       '@angular/compiler-cli': ^22.0.0
-      '@angular/core': 22.3.3
+      '@angular/core': ^22.0.0
       '@angular/localize': ^22.0.0
-      '@angular/platform-browser': 22.3.3
+      '@angular/platform-browser': ^22.0.0
       '@angular/platform-server': ^22.0.0
       '@angular/service-worker': ^22.0.0
       '@angular/ssr': ^22.3.1
@@ -1140,7 +1140,7 @@ packages:
       tailwindcss: ^2.0.0 || ^3.0.0 || ^4.0.0
       tslib: ^2.3.0
       typescript: 6.0.3
-      vitest: 4.1.11
+      vitest: ^4.0.8 || ^5.0.0
     peerDependenciesMeta:
       '@angular/core':
         optional: true
@@ -1932,7 +1932,7 @@ packages:
     resolution: {integrity: sha512-zTdNDrMpMIjDNU1dAT82/oiPbzdZEQLCQ4cW2FahzfPu0TeyjDRvbfk633MCqcu4W+LOAMYixLQv6fzbEzQJAg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      vitest: 4.1.11
+      vitest: ^4.1.0 || ^5.0.0
     peerDependenciesMeta:
       vitest:
         optional: true
@@ -1943,6 +1943,9 @@ packages:
 
   '@electric-sql/pglite@0.5.12':
     resolution: {integrity: sha512-IiAxv1ld1V9QP0AWsflliDqrGRo+20O+yXOr2fjk6YzBHsCvTPclwQhCB1uZ7eHtPrxUrSllNzWgqy/Ot76PEw==}
+
+  '@electric-sql/pglite@0.6.3':
+    resolution: {integrity: sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ==}
 
   '@emnapi/core@1.4.5':
     resolution: {integrity: sha512-XsLw1dEOpkSX/WucdqUhPWP7hDxSvZiY+fsUC14h+FtQ2Ifni4znbBt8punRX+Uj2JG/uDb8nEHVKvrVlvdZ5Q==}
@@ -2925,7 +2928,7 @@ packages:
       '@nx/eslint': 24.1.1
       typescript: 6.0.3
       vite: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-      vitest: 4.1.11
+      vitest: ^3.0.0 || ^4.0.0 || ^5.0.0
     peerDependenciesMeta:
       '@nx/eslint':
         optional: true
@@ -4071,6 +4074,9 @@ packages:
   '@subframe7536/sqlite-wasm@1.3.1':
     resolution: {integrity: sha512-0Xlapt/w6tzEjxPsjPSnIEcrgfJfDESYbkEf8gyPCU7HrM0Qcdd/ooXvkK6ZaMtx6aBdsABTBqC77fa2Sk1xsA==}
 
+  '@subframe7536/sqlite-wasm@1.4.1':
+    resolution: {integrity: sha512-Q6g5/U5V029LccnZrHyH7uGUYpfzLxD0QEg49fQC0ayu0pB+9nfeK3kaNDXXISkXvE1NYu7SBVwlfGd4JyiXuA==}
+
   '@supabase/auth-js@2.120.0':
     resolution: {integrity: sha512-gORJ9uYl2pmREaLi54wGWeFisPibvbYPEzMrzH1DKbdGBDiDRJ1Us0nVGkwCBQ9xt24ETD5TO+3tjKHaVNd2Gg==}
     engines: {node: '>=22.0.0'}
@@ -4539,7 +4545,7 @@ packages:
   '@ui-sdk/angular@0.1.0-beta.25':
     resolution: {integrity: sha512-MilyoeCjNg6wM3WTGvlDRwNJ0UvYNcysV6l8HP6yEVuIJPT0Uf08nAQ3vY0K1k7ITifgA1UIOobf/is8cMo1Jw==}
     peerDependencies:
-      '@angular/core': 22.3.3
+      '@angular/core': ^21.0.0 || ^22.0.0
       '@ui-sdk/core': ^0.1.0-beta.25
 
   '@ui-sdk/core@0.1.0-beta.25':
@@ -5364,8 +5370,8 @@ packages:
       picomatch:
         optional: true
 
-  fflate@0.8.3:
-    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   figures@3.2.0:
     resolution: {integrity: sha512-yaduQFRKLXYOGgEn6AZau90j3ggSOyiqXU0F9JZfeXYhNa+Jk4X+s45A2zg5jns87GAFa34BBm2kXw4XpNcbdg==}
@@ -5965,8 +5971,8 @@ packages:
     resolution: {integrity: sha512-QaJUdKvBQnuxqbRtOdMrh+nRj9fL/pA//glNjHytnUsshGbxEt4MUgHzGIY9WVArXe0dVSgHuQ5wq9IhKXoT4w==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@angular/common': 22.3.3
-      '@angular/core': 22.3.3
+      '@angular/common': '>=19.0.0'
+      '@angular/core': '>=19.0.0'
       '@use-gesture/vanilla': ^10.0.0
       rxjs: ^6.0.0 || ^7.0.0
     peerDependenciesMeta:
@@ -8756,6 +8762,8 @@ snapshots:
 
   '@electric-sql/pglite@0.5.12': {}
 
+  '@electric-sql/pglite@0.6.3': {}
+
   '@emnapi/core@1.4.5':
     dependencies:
       '@emnapi/wasi-threads': 1.0.4
@@ -10243,6 +10251,8 @@ snapshots:
 
   '@subframe7536/sqlite-wasm@1.3.1': {}
 
+  '@subframe7536/sqlite-wasm@1.4.1': {}
+
   '@supabase/auth-js@2.120.0':
     dependencies:
       tslib: 2.8.1
@@ -11647,7 +11657,7 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  fflate@0.8.3: {}
+  fflate@0.8.4: {}
 
   figures@3.2.0:
     dependencies:
