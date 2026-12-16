@@ -121,3 +121,35 @@ test('后台保存通过 Supabase REST RPC 保留留空的目录', async () => {
   assert.equal(call?.options['method'], 'POST');
   assert.deepEqual((call?.options.payload as Record<string, unknown>).p_models, null);
 });
+
+test('服务端表的平台配置行形状不对时报错，不猜测数据', async context => {
+  const environment: WorkerEnv = {
+    MEDIA_SUPABASE_URL: 'https://account.example.test',
+    MEDIA_SUPABASE_ANON_KEY: 'fixture-anon',
+    MEDIA_SUPABASE_SERVICE_ROLE_KEY: 'fixture-service'
+  };
+  for (const [rows, message] of [
+    [{ revision: 1 }, /不可读/],
+    [[{}, {}], /不可读/],
+    [['row'], /记录无效/],
+    [[{ revision: -1, models: [], capabilities: [] }], /修订号无效/],
+    [[{ revision: 1, models: 'broken', capabilities: [] }], /models 必须是数组/],
+    [[{ revision: 1, models: [], capabilities: {} }], /capabilities 必须是数组/]
+  ] as const) {
+    context.mock.method(globalThis, 'fetch', async () => Response.json(rows));
+    await assert.rejects(readPlatformConfiguration(environment), message, JSON.stringify(rows));
+  }
+});
+
+test('本地平台环境：目录必须是 JSON 数组，能力目录也接受带 capabilities 字段的对象', async () => {
+  await assert.rejects(readPlatformConfiguration({ MEDIA_PLATFORM_MODELS: 'not json' }), /models 必须是数组/);
+  await assert.rejects(
+    readPlatformConfiguration({ MEDIA_PLATFORM_CAPABILITIES: JSON.stringify({ items: [] }) }),
+    /capabilities 必须是数组/
+  );
+  assert.deepEqual(
+    await readPlatformConfiguration({ MEDIA_PLATFORM_CAPABILITIES: JSON.stringify({ capabilities: [] }) }),
+    { revision: 1, models: [], capabilities: [] }
+  );
+  assert.deepEqual(await readPlatformConfiguration({}), { revision: 1, models: [], capabilities: [] });
+});

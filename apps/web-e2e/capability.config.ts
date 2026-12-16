@@ -1,8 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const mode =
+  process.env['AIAO_FIXTURE_BACKEND_RXDB'] === '1' ? 'backend-rxdb'
+  : process.env['AIAO_FIXTURE_SYNC_MANAGEMENT'] === '1' ? 'sync-management'
+  : 'acceptance';
+
 export default defineConfig({
   testDir: './src',
-  outputDir: process.env['AIAO_FIXTURE_RESULTS'],
+  // 失败现场留在仓库的 test-output 下（CI 失败时上传），不放进跑完即删的临时栈目录。
+  outputDir: `./test-output/playwright/capability-${mode}`,
   projects:
     process.env['AIAO_FIXTURE_BACKEND_RXDB'] === '1' ?
       [{ name: 'backend-rxdb', testMatch: 'backend-rxdb-supabase.spec.mts' }]
@@ -23,7 +29,6 @@ export default defineConfig({
   timeout: 120000,
   workers: 1,
   reporter: 'line',
-  preserveOutput: 'never',
   use: {
     ...devices['Desktop Chrome'],
     channel: process.env['AIAO_PLAYWRIGHT_CHANNEL'] || 'chrome',
@@ -32,8 +37,9 @@ export default defineConfig({
     navigationTimeout: 20000,
     serviceWorkers: 'block',
     permissions: ['clipboard-read', 'clipboard-write'],
-    trace: 'off',
-    screenshot: 'off',
+    // 隔离栈的账号与密钥每次随机生成、跑完随栈销毁，trace 里没有长期有效的凭据。
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
     video: 'off'
   }
 });

@@ -5,6 +5,7 @@ import { extname, relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { validateSupabaseAuthConfig } from '../../apps/web/src/app/supabase-auth-config.ts';
 import { buildProductionUpgrade, productionUpgrades } from '../supabase/build-production-supabase-bundle.mjs';
+import { readBuiltAccountConfig } from './release-account.mjs';
 const productRoot = resolve(import.meta.dirname, '../..');
 const webRoot = resolve(productRoot, 'apps/web');
 const output = resolve(webRoot, 'dist');
@@ -78,6 +79,12 @@ for (const { name } of productionUpgrades) {
     throw new Error(`Production upgrade bundle does not match migration sources: ${name}`);
 }
 if (files.length > 20000) throw new Error('Free static asset count exceeded');
+// 产物是否带账号服务配置只记录、不在这里拦：本地与 PR 的 dry run 允许没有配置，正式部署由 deploy-local-first.mjs 拒绝。
+const account = await readBuiltAccountConfig(resolve(output, 'browser'));
+if (account === null)
+  console.warn(
+    'Release built without account configuration (AIAO_SUPABASE_URL / AIAO_SUPABASE_ANON_KEY empty): dry run only.'
+  );
 await mkdir(resolve(webRoot, 'tmp/local-first'), { recursive: true });
 await writeFile(
   resolve(webRoot, 'tmp/local-first/release.json'),
@@ -92,6 +99,7 @@ await writeFile(
           encoding: 'utf8'
         }).trim()
       ),
+      account: account !== null,
       files: inventory
     },
     null,

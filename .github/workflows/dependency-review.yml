@@ -1,0 +1,48 @@
+name: Dependency review
+
+# PR 里新增 / 升级依赖时，比对 base 与 head 的依赖图，命中已知漏洞就拦下来。照 aiao-io/rxdb 的同名 workflow 搬来。
+#
+# 它补的是一个真实缺口：Dependabot 的安全更新只在漏洞**已经**合进 main 之后才开 PR，
+# 这条流水线是唯一在「引入的那一刻」就说话的地方。
+#
+# 只在 pull_request 上跑：push 到 main 时依赖图没有可比的 base，跑了也没结论。
+# 不挂在 ci.yml 的 `gate` 上：它只在依赖清单变化时触发，挂上去会让不动依赖的 PR 也要等它。
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - '**/package.json'
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'patches/**'
+      - '.github/dependabot.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: tree:0
+
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          # high 起拦。moderate 在几千个传递依赖里几乎天天有，全拦会让这道门禁很快被当成噪音关掉；
+          # moderate 及以下仍会出现在 job summary 里，只是不阻塞。
+          fail-on-severity: high
+          # rxdb 的 allow-ghsas 例外全部来自本仓库没有的 Taro / 小程序依赖链，这里一条都不带。
+          # 不开 comment-summary-in-pr：它要 `pull-requests: write`，完整报表始终写进 job summary。
+          # 不开 license 检查：没有维护中的 allow / deny 名单，只会持续误报。

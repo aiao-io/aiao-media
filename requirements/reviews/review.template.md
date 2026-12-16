@@ -1,27 +1,51 @@
 ---
-id: RV-XXX
-title: [review 主题或问题一句话]
-status: Open # Open / Resolved
+id: RV-<uuid>
+title: '<问题一句话>'
+project: '<真实 Nx 项目名>'
+status: Open
+severity: '<P0 | P1 | P2 | P3>'
+anchors: ['<path>#<symbol>']
+affected_projects: []
+related_findings: []
+found_on_branch: '<首次发现时的完整分支 ref；detached 写 null>'
+found_view: commit
+found_snapshot: '<首次发现时的提交 SHA；工作区视图写树 SHA>'
+found_range: project
+found_base: null
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
-pr: # 修复 PR 链接，Resolved 时填
+pr: null
 ---
 
-# Review：[标题]
+# <ID>：<问题一句话>
 
-## 问题
+## 问题与影响
 
-[review 发现的问题。断言需带证据锚点：符号名 / 短代码引用 / 行号，见 ../CONVENTIONS.md 写作规范]
+写明触发条件、用户影响和严重程度依据（级别定义见 aiao-io/rxdb ai-code-review skill 的[评审标准](https://github.com/aiao-io/rxdb/blob/bc30421ef23bed54ea596377141a8b91e7f42eb6/.agents/skills/ai-code-review/references/rubric.md)）。只记录有具体证据的问题。
 
-## 根因
+## 证据与根因
 
-[为什么会有这个问题]
+源码位置写成行内代码（如 `apps/api/src/a.ts:120`）并注明快照 SHA，或用带提交 SHA 的 GitHub 永久链接；不写指向源码的相对链接。写出符号、短代码片段、调用链与复现方式；分支差异评审还要指出引入或放大问题的改动。
 
-## 修复方案
+## 修复方向
 
-[怎么改]
+最小修复范围，以及需要一起核对的消费者、后端契约或 Web / 桌面两端。写出方向不代表补丁已经完成。
 
-## 解决记录
+## 处理记录
 
-- [ ] 开 PR 修复（`pr` 字段记录链接）
-- [ ] PR 合并，`status: Resolved`
+每次发现、修复、复核、异议、重开或合并重复记录都追加一个事件，填真实值；已有事件不改写、不删除。
+
+### EV-<uuid>：发现
+
+- 时间：<含时区的实际时间>
+- 操作：review/full、review/incremental 或 review/independent
+- 执行者：<ai 或 human>；<provider>/<model>；会话 <session>；取不到的字段写 unknown
+- 输入快照：<提交 SHA 或工作区树 SHA>
+- 输出快照：<没有代码变化时同输入>
+- 状态：未登记 → Open
+- 结论：<发现与证据>
+- 验证：<实际命令与结果；没执行就写明原因>
+- 剩余事项：<待确认或待修复的内容>
+
+修复事件补写改动路径、修复前后行为、回归与检查结果：回归转绿且检查通过才写 Fixed，否则状态不变。
+复核与异议按本仓库 requirements/CONVENTIONS.md「状态定义」里的状态转移表改状态；关闭后保留本文件。

@@ -1,10 +1,11 @@
 import { expect, type Page } from '@playwright/test';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { capabilityApiUrl } from '../../../scripts/supabase/supabase-local.mjs';
 
 export function isolatedDatabase(key: 'AIAO_FIXTURE_SERVICE' | 'AIAO_FIXTURE_ANON' = 'AIAO_FIXTURE_SERVICE') {
   const url = process.env['AIAO_FIXTURE_SUPABASE'];
-  if (url !== 'http://127.0.0.1:55321') throw new Error('需要隔离 Supabase。');
+  if (url !== capabilityApiUrl()) throw new Error('需要隔离 Supabase。');
   return createClient(url, process.env[key]!, {
     auth: { persistSession: false, autoRefreshToken: false }
   });

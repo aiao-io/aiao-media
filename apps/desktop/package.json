@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@aiao/rxdb": "0.0.28",
-    "@aiao/rxdb-adapter-tauri": "0.0.28",
-    "@aiao/rxdb-plugin-storage": "0.0.28",
+    "@aiao/rxdb": "0.0.29",
+    "@aiao/rxdb-adapter-tauri": "0.0.29",
+    "@aiao/rxdb-plugin-storage": "0.0.29",
     "@angular/common": "22.3.3",
     "@angular/compiler": "22.3.3",
     "@angular/core": "22.3.3",
@@ -15,6 +15,6 @@
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
-    "vitest": "^4.0.8"
+    "vitest": "4.1.12"
   }
 }

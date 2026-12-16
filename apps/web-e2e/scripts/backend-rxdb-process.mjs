@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { firstValueFrom } from 'rxjs';
+import { capabilityApiUrl } from '../../../scripts/supabase/supabase-local.mjs';
 import {
   BackendRxdbLifecycle,
   MediaSyncRecord,
@@ -9,7 +10,7 @@ import {
 } from '../../api/dist-node/backend-rxdb.mjs';
 
 const [input] = await once(process, 'message');
-assert.equal(input.options.supabaseUrl, 'http://127.0.0.1:55321');
+assert.equal(input.options.supabaseUrl, capabilityApiUrl());
 const request = globalThis.fetch;
 let beforeMutation;
 globalThis.fetch = async (resource, init) => {

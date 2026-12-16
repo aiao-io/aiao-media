@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Usage and deployment questions / 使用与部署问题
+    url: https://github.com/aiao-io/aiao-media/issues/new?template=question.yml
+    about: Ask a question in English or Chinese. 欢迎用中文或英文提问。
+  - name: 📖 Installation and self-hosting / 安装与自托管
+    url: https://github.com/aiao-io/aiao-media/blob/main/deploy/installation.md
+    about: Install and run your own Aiao Media instance.
+  - name: 🧩 Platform library issues / 平台库问题（aiao-io/rxdb）
+    url: https://github.com/aiao-io/rxdb/issues
+    about: Problems in the @aiao/rxdb packages themselves belong in the rxdb repository.

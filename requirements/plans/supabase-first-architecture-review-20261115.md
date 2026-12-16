@@ -67,7 +67,7 @@ Cloudflare 绑定见 [wrangler.json](../../apps/api/wrangler.json)。当前服�
 
 ### RxDB 已具备后台同步的基础
 
-仓库已有 [Supabase RxDB 适配器](../../packages/rxdb-adapter-supabase/README.md) 和 [同步插件](../../packages/rxdb-plugin-sync/README.md)，已具备：
+仓库已有 [Supabase RxDB 适配器](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-adapter-supabase/README.md) 和 [同步插件](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-sync/README.md)，已具备：
 
 - Supabase 作为 remote adapter；
 - 本地 SQLite/PGlite/wa-sqlite；
@@ -82,7 +82,7 @@ Cloudflare 绑定见 [wrangler.json](../../apps/api/wrangler.json)。当前服�
 
 ### RxDB 已具备工作树和提交基础，但提交图尚未成为普通同步协议
 
-[working-tree 插件](../../packages/rxdb-plugin-working-tree/README.md) 已有：
+[working-tree 插件](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-working-tree/README.md) 已有：
 
 - `status()`；
 - `diff()`；
@@ -402,10 +402,10 @@ Backend RxDB service
 
 相关能力已经存在：
 
-- [@aiao/rxdb-model](../../packages/rxdb-model/README.md)；
-- [@aiao/rxdb-model-angular](../../packages/rxdb-model-angular/README.md)；
-- [@aiao/rxdb-model-react](../../packages/rxdb-model-react/README.md)；
-- [@aiao/rxdb-model-vue](../../packages/rxdb-model-vue/README.md)。
+- [@aiao/rxdb-model](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model/README.md)；
+- [@aiao/rxdb-model-angular](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular/README.md)；
+- [@aiao/rxdb-model-react](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-react/README.md)；
+- [@aiao/rxdb-model-vue](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-vue/README.md)。
 
 Angular 侧已有 `EntityListComponent`、`EntityDetailComponent`、`EntityFormComponent`、`EntityTableComponent`、`QueryTableComponent` 和 Query Builder。Admin 当前主要由 [admin-console.ts](../../apps/admin/src/app/admin-console.ts) 手写 Angular signals、模板和远端请求状态。
 
@@ -752,7 +752,7 @@ PoC 必须与当前 Durable Object 并行，不能先删除现有实现。至少
 - [Supabase PGMQ](https://supabase.com/docs/guides/queues/pgmq)
 - [Supabase Edge Function limits](https://supabase.com/docs/guides/functions/limits)
 - [Supabase Edge Function secrets](https://supabase.com/docs/guides/functions/secrets)
-- [RxDB Supabase adapter](../../packages/rxdb-adapter-supabase/README.md)
-- [RxDB sync plugin](../../packages/rxdb-plugin-sync/README.md)
-- [RxDB working-tree plugin](../../packages/rxdb-plugin-working-tree/README.md)
-- [RxDB model](../../packages/rxdb-model/README.md)
+- [RxDB Supabase adapter](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-adapter-supabase/README.md)
+- [RxDB sync plugin](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-sync/README.md)
+- [RxDB working-tree plugin](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-plugin-working-tree/README.md)
+- [RxDB model](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model/README.md)

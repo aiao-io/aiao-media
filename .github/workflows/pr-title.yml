@@ -1,0 +1,43 @@
+name: PR title
+
+# PR 标题与 PR 内每一条提交的标题都必须符合 Conventional Commits（scripts/commit-lint.mjs）。
+#
+# 为什么两样都查：仓库同时开着 squash、merge commit 与 rebase 三种合并方式，squash 的默认标题是
+# COMMIT_OR_PR_TITLE（单提交 PR 用那条提交的标题）。落到 main 的说明可能来自 PR 标题，也可能来自
+# 分支上的任何一条提交，两者都校验才不依赖仓库设置。
+#
+# 为什么单独一个 workflow、而不放进 ci.yml：标题检查要带 `edited`，改了标题就重新检查（重跑沿用
+# 原事件的 payload，读不到新标题）。ci.yml 不能带 edited：在那里加 edited 并跳过重 job，会给同一个
+# SHA 生成一份新的 gate 结果，可能把之前红的 gate 盖绿。所以分支保护要把 `gate` 和 `pr-title` 都设为必需检查。
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 完整历史：--range 要能走到 base 与 head 两个提交。脚本只用 node 内置模块，不装依赖，用 runner 自带的 node。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # 标题与 SHA 都是事件 payload 里的外部输入，只经 env 进 shell，不直接插进 run。
+      - name: PR title follows Conventional Commits
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/commit-lint.mjs --message="$PR_TITLE"
+      - name: Every commit title in the PR follows Conventional Commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/commit-lint.mjs --range="$BASE_SHA..$HEAD_SHA"

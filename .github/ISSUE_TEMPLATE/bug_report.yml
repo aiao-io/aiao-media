@@ -1,0 +1,74 @@
+name: '🐛 Bug report'
+description: 'Report a reproducible defect in Aiao Media'
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Reproduction steps and environment details help us investigate quickly.
+        Search [existing issues](https://github.com/aiao-io/aiao-media/issues) before submitting to avoid duplicates.
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Web app (apps/web)
+        - Admin (apps/admin)
+        - API / Worker (apps/api)
+        - Desktop app (Tauri, apps/desktop)
+        - Supabase / sync / storage
+        - Self-hosted deployment
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the current behavior and the behavior you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: The smallest set of steps that reproduces it.
+      placeholder: |
+        1. Sign in ...
+        2. Generate an image with ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      value: |
+        - Aiao Media version or commit:
+        - Browser and version (or desktop OS and version):
+        - Deployment (media.aiao.io / self-hosted / local dev):
+        - Signed in to a platform account (yes / no):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Console output, network errors or screenshots. Remove tokens and keys before pasting.
+      render: shell
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and confirmed this is not a duplicate.
+          required: true
+        - label: I removed access tokens, API keys and personal data from what I pasted.
+          required: true

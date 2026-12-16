@@ -4,12 +4,6 @@
   "experimentalTernaries": true,
   "overrides": [
     {
-      "files": "website/blog/**/*.md",
-      "options": {
-        "parser": "mdx"
-      }
-    },
-    {
       "files": ["*.html", "*.html.template"],
       "options": {
         "htmlWhitespaceSensitivity": "ignore",
@@ -17,24 +11,9 @@
       }
     },
     {
-      "files": "*.vue",
-      "options": {
-        "attributeGroups": ["$DEFAULT"],
-        "attributeSort": "NONE",
-        "htmlWhitespaceSensitivity": "strict",
-        "singleAttributePerLine": true
-      }
-    },
-    {
       "files": "*.yaml",
       "options": {
         "bracketSpacing": false
-      }
-    },
-    {
-      "files": "*.tsx",
-      "options": {
-        "jsxSingleQuote": true
       }
     }
   ],

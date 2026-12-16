@@ -1,0 +1,6 @@
+# 钉住 Tauri 壳的 Rust 版本：CI 与本机用同一个编译器与 rustfmt（nx 的 desktop-* 目标都以 apps/desktop 为工作目录）。
+# 升级时改这里的 channel，并在同一个 PR 里跑 desktop-format-check / desktop-check / desktop-test。
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt"]

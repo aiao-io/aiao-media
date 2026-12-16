@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { chmod, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +10,15 @@ export const workspaceRoot = resolve(import.meta.dirname, '../..');
 const directory = resolve(workspaceRoot, 'infra/supabase');
 const envFile = resolve(directory, '.env');
 const portsFile = resolve(directory, 'ports.env');
+/** capability / 后端 RxDB / 同步管理验收用的一次性栈的固定端口，与开发栈（ports.env）错开。 */
+export const capabilityPortsFile = resolve(directory, 'capability-ports.env');
+
+/** 一次性验收栈的 Supabase API 地址；各处「必须是隔离栈」的守卫都以它为准。 */
+export function capabilityApiUrl() {
+  const port = parseEnv(readFileSync(capabilityPortsFile, 'utf8'))['API_PORT'];
+  if (!/^\d+$/.test(port ?? '')) throw new Error('infra/supabase/capability-ports.env 缺少 API_PORT。');
+  return `http://127.0.0.1:${port}`;
+}
 
 function token(role, secret) {
   const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
