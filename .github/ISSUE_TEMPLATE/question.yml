@@ -1,0 +1,36 @@
+name: '💬 Question'
+description: 'Ask about usage, deployment or design'
+title: '[Question]: '
+labels: ['question']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [README](https://github.com/aiao-io/aiao-media/blob/main/README.md), the [installation guide](https://github.com/aiao-io/aiao-media/blob/main/deploy/installation.md) and [existing issues](https://github.com/aiao-io/aiao-media/issues) before submitting.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Describe your goal, current behavior and expected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Environment and context
+      value: |
+        - Aiao Media version or commit:
+        - Browser / desktop OS:
+        - Deployment (media.aiao.io / self-hosted / local dev):
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I read the relevant documentation and searched existing issues.
+          required: true

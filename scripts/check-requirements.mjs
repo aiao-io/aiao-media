@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities';
 import { open, readFile, readdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -88,12 +89,212 @@ function validDate(value) {
  * 能力引用对照它校验：id、路径与固定提交 URL 三者一致的条目才算存在。
  */
 /**
- * 指向 aiao-io/rxdb 某个 ref 的链接，第一组是 ref：仓库页上的 blob / tree / raw / blame / commit / commits，
- * 以及 raw.githubusercontent.com 原文（含 refs/heads/… 写法）。主机与仓库名不区分大小写。
+ * 钉 SHA 门禁：需求文档（含模板、frontmatter、代码块）里出现的每一处 `github.com/aiao-io/rxdb` 或
+ * `raw.githubusercontent.com/aiao-io/rxdb` 都检查，不论写法，也不论 GitHub 是否把它渲染成链接。
+ * 不模拟渲染（解析器和 GitHub 总有对不上的边角，每一处都是漏判），而是在原文上做严格的超集扫描、判不了就报错。
+ *
+ * 预处理逐行进行（行号不变），只在副本上扫描，报错显示原文：解码 HTML 字符实体（命名与数字，含不带分号的历史写法），
+ * `\` 换成 `/`，`%XX` 里属于字母、数字与 `-._~` 的解码回原字符。
  */
-const rxdbSourceLink =
-  /^https:\/\/(?:github\.com\/aiao-io\/rxdb\/(?:blob|tree|raw|blame|commit|commits)|raw\.githubusercontent\.com\/aiao-io\/rxdb)\/((?:refs\/(?:heads|tags)\/)?[^/?#]+)/i;
+const htmlEntity = /&(?:#\d+;?|#x[0-9a-f]+;?|[a-z][a-z0-9]*;?)/iy;
+const unreservedCharacter = /^[A-Za-z0-9\-._~]$/;
+
+/**
+ * 预处理一行。
+ *
+ * @returns {{ text: string, origin: number[] }} text 是处理后的副本；origin[i] 是 text[i] 在原行里的位置
+ */
+function preprocessLine(line) {
+  let text = '';
+  const origin = [];
+  for (let index = 0; index < line.length;) {
+    htmlEntity.lastIndex = index;
+    const entity = line[index] === '&' ? htmlEntity.exec(line) : null;
+    const decoded = entity ? decodeHTML(entity[0]) : null;
+    if (entity && decoded !== entity[0]) {
+      for (const character of decoded) {
+        text += character;
+        origin.push(index);
+      }
+      index += entity[0].length;
+      continue;
+    }
+    text += line[index] === '\\' ? '/' : line[index];
+    origin.push(index);
+    index++;
+  }
+  let result = '';
+  const resultOrigin = [];
+  for (let index = 0; index < text.length;) {
+    const escape = /^%[0-9a-f]{2}$/i.test(text.slice(index, index + 3)) ? text.slice(index, index + 3) : null;
+    const character = escape ? String.fromCharCode(Number.parseInt(escape.slice(1), 16)) : null;
+    if (character && unreservedCharacter.test(character)) {
+      result += character;
+      resultOrigin.push(origin[index]);
+      index += 3;
+      continue;
+    }
+    result += text[index];
+    resultOrigin.push(origin[index]);
+    index++;
+  }
+  return { text: result, origin: resultOrigin };
+}
+
+/** 主机前面不能紧挨的字符（排除 notgithub.com、gist.github.com 这类）与仓库名字符（排除 rxdb-test、rxdb.git）。 */
+const hostNeighbour = /^[a-z0-9.-]$/;
+const repositoryCharacter = /^[a-z0-9._-]$/;
+/**
+ * 路径段的边界字符：`/`、空白、`?`、`#` 与 ASCII 定界符 ``< > " ' ` ( ) [ ] { } |``。段里其余字符（含非 ASCII 字符与 `%`）
+ * 都属于这一段，不在非 ASCII 字符处截断：`pull/275，已合并` 的第 2 段是 `275，已合并`，和 GitHub 渲染出的坏链接一致。
+ */
+const segmentBoundary = /^[\s/?#<>"'`()[\]{}|]$/;
+const rxdbHosts = ['raw.githubusercontent.com', 'github.com'];
+
+/** 跳过连续的 `/`（GitHub 对 `aiao-io//rxdb`、`rxdb//blob` 照样返回 200），返回下一个非 `/` 的位置。 */
+const skipSlashes = (text, position) => {
+  while (text[position] === '/') position++;
+  return position;
+};
+
+/** 逐段百分号解码；解不开的段保留原样（它不会等于固定的页面名、数字或 SHA，判定照样失败）。 */
+const decodeSegment = segment => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
+
+/**
+ * 找出一行（预处理后的副本）里每一处 rxdb 主机加仓库名：按位置逐个独立查找（indexOf，不用正则切 token），
+ * 一处不会吞掉另一处。协议有无都算。
+ *
+ * @returns {{ host: string, start: number, end: number, segments: string[], next: string | undefined }[]}
+ *   start 含紧挨着的协议；end 是读完路径段的位置；next 是停下处的字符
+ */
+function rxdbOccurrences(text) {
+  const lower = text.toLowerCase();
+  const occurrences = [];
+  for (const host of rxdbHosts) {
+    for (let at = lower.indexOf(host); at !== -1; at = lower.indexOf(host, at + 1)) {
+      let start = host === 'github.com' && at >= 4 && lower.startsWith('www.', at - 4) ? at - 4 : at;
+      if (start > 0 && hostNeighbour.test(lower[start - 1])) continue;
+      // owner、repo 之间允许多个斜杠：github.com/+aiao-io/+rxdb。
+      let position = at + host.length;
+      if (text[position] !== '/') continue;
+      position = skipSlashes(text, position);
+      if (!lower.startsWith('aiao-io', position)) continue;
+      position += 'aiao-io'.length;
+      if (text[position] !== '/') continue;
+      position = skipSlashes(text, position);
+      if (!lower.startsWith('rxdb', position)) continue;
+      position += 'rxdb'.length;
+      if (position < lower.length && repositoryCharacter.test(lower[position])) continue;
+      // 读路径段：连续的 `/` 折叠成一个分隔，段一直读到边界字符为止。
+      const segments = [];
+      while (text[position] === '/') {
+        position = skipSlashes(text, position);
+        const begin = position;
+        while (position < text.length && !segmentBoundary.test(text[position])) position++;
+        if (position > begin) segments.push(decodeSegment(text.slice(begin, position)));
+      }
+      for (const scheme of ['https://', 'http://', '//'])
+        if (lower.slice(Math.max(0, start - scheme.length), start) === scheme) {
+          start -= scheme.length;
+          break;
+        }
+      occurrences.push({ host, start, end: position, segments, next: text[position] });
+    }
+  }
+  return occurrences.sort((left, right) => left.start - right.start);
+}
+
+const digits = /^\d+$/;
+const fullSha = /^[0-9a-f]{40}$/;
+/**
+ * 不指向文件内容、因而不需要钉提交的 rxdb 页面。段数写死，子页按白名单：`pull/<N>` 后面只允许 `files`、`checks`、
+ * `commits` 与 `commits/<40 位 SHA>`，`actions/runs/<N>` 后面只允许 `job/<N>` 与 `attempts/<N>`。
+ */
+const rxdbPage = [
+  segments =>
+    segments[0] === 'pull' &&
+    digits.test(segments[1] ?? '') &&
+    (segments.length === 2 ||
+      (segments.length === 3 && ['files', 'checks', 'commits'].includes(segments[2])) ||
+      (segments.length === 4 && segments[2] === 'commits' && fullSha.test(segments[3]))),
+  segments => segments[0] === 'issues' && segments.length === 2 && digits.test(segments[1]),
+  segments => segments[0] === 'commit' && segments.length === 2 && fullSha.test(segments[1]),
+  segments =>
+    segments[0] === 'actions' &&
+    segments[1] === 'runs' &&
+    digits.test(segments[2] ?? '') &&
+    (segments.length === 3 ||
+      (segments.length === 5 && ['job', 'attempts'].includes(segments[3]) && digits.test(segments[4])))
+];
+
+/**
+ * 判定一处出现（fail closed）：仓库根放行；任何一段是 `.` 或 `..` 报错（点段伪装）；blob / tree / raw / blame
+ * 与 raw.githubusercontent.com 是文件引用，返回它钉的 ref；放行页面放行；其余一律「无法识别」。
+ *
+ * @returns {{ kind: 'root' | 'page' | 'dot' | 'unsupported' } | { kind: 'file', ref: string }}
+ */
+function judgeRxdbOccurrence({ host, segments, next }) {
+  const raw = host === 'raw.githubusercontent.com';
+  // 没有路径段是仓库根；raw 主机上 `/` 后面紧跟 `<` 是模板占位符的 ref，不算仓库根。
+  if (segments.length === 0 && !(raw && next === '<')) return { kind: 'root' };
+  const path = segments;
+  if (segments.some(segment => segment === '.' || segment === '..')) return { kind: 'dot' };
+  const lower = path.map(segment => segment.toLowerCase());
+  if (raw) return { kind: 'file', ref: lower[0] ?? '' };
+  if (['blob', 'tree', 'raw', 'blame'].includes(lower[0])) return { kind: 'file', ref: lower[1] ?? '' };
+  return rxdbPage.some(matches => matches(lower)) ? { kind: 'page' } : { kind: 'unsupported' };
+}
+
+const pinHint = 'Pin a commit registered in requirements/external/rxdb-pinned-commits.json, or link an allowed page.';
+const registerHint = 'Register it in requirements/external/rxdb-pinned-commits.json, or pin a registered commit.';
+const dotHint = 'Write the resolved path without "." or ".." segments.';
+const pageHint =
+  'Link files at a registered commit; allowed pages are the repository root, pull/<N>, issues/<N>, commit/<SHA> and actions/runs/<N>. ' +
+  'If text follows the URL without a space (GitHub then makes it part of the link), add a space after the URL.';
+
 export const platformStoryIndexPath = 'requirements/external/rxdb-platform-stories.json';
+/**
+ * 登记过的 aiao-io/rxdb 固定提交。需求文档里指向 rxdb 的链接必须钉其中之一：
+ * 钉 40 位 SHA 只证明链接不会漂移，登记才证明这个提交是有意引用的（发版 tag、读取模板的那次 main 等）。
+ * CI 里没有 rxdb 检出，链接的路径不核实。
+ */
+export const pinnedCommitRegistryPath = 'requirements/external/rxdb-pinned-commits.json';
+
+/**
+ * 读登记表：`[{ commit: <40 位小写十六进制>, source: <为什么引用它> }]`。
+ *
+ * @returns {Promise<Set<string> | null>} 读不到或不是数组时报错并返回 null
+ */
+async function readPinnedCommits(root, error) {
+  const path = join(root, pinnedCommitRegistryPath);
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(path, 'utf8'));
+  } catch (failure) {
+    if (failure.code !== 'ENOENT' && !(failure instanceof SyntaxError)) throw failure;
+    error(path, 'Missing rxdb pinned commit registry (unreadable or invalid JSON).');
+    return null;
+  }
+  if (!Array.isArray(entries)) {
+    error(path, 'Missing rxdb pinned commit registry (expected an array).');
+    return null;
+  }
+  const result = new Set();
+  for (const entry of entries) {
+    const commit = entry?.commit;
+    const valid = /^[0-9a-f]{40}$/.test(commit ?? '') && typeof entry.source === 'string' && entry.source.trim() !== '';
+    if (!valid) error(path, `Invalid rxdb pinned commit entry ${commit}.`);
+    else if (result.has(commit)) error(path, `Duplicate rxdb pinned commit ${commit}.`);
+    else result.add(commit);
+  }
+  return result;
+}
 const platformStoryUrl = /^https:\/\/github\.com\/aiao-io\/rxdb\/blob\/[0-9a-f]{40}\/(requirements\/stories\/.+\.md)$/;
 async function readPlatformStoryIndex(root, error) {
   const path = join(root, platformStoryIndexPath);
@@ -127,8 +328,60 @@ async function readPlatformStoryIndex(root, error) {
   return result;
 }
 
+/** 新建文档要复制的四份模板（相对仓库根）。它们不是故事或史诗，不进统计，但必须与门禁规则对得上。 */
+export const templateFiles = {
+  story: 'requirements/stories/story.template.md',
+  epic: 'requirements/epics/epic.template.md',
+  review: 'requirements/reviews/review.template.md',
+  codeScanning: 'requirements/code-scanning/code-scanning.template.md'
+};
+/**
+ * 复制后比模板自己深一层的模板：故事放进 `stories/<domain>/`，review 放进 `reviews/<projectKey>/`。
+ * 门禁按复制后的位置解析它们的相对链接，只在模板目录里成立的 `../CONVENTIONS.md` 会被拦下。
+ */
+const templateCopyDirectory = new Map([
+  [templateFiles.story, '<domain>'],
+  [templateFiles.review, '<projectKey>']
+]);
+const storyTemplateKeys = ['id', 'title', 'status', 'priority', 'epic', 'created', 'updated', 'dependsOn', 'tags'];
+
+/**
+ * 校验模板：存在、编号占位用本产品前缀（review 用 `RV-<uuid>`、code-scanning 用 `CS-XXX`），
+ * 故事模板带齐门禁检查的 frontmatter 字段与章节，史诗模板带门禁读取的「目标」「故事」两节。
+ * 照模板新建的文档因此能直接通过门禁。
+ */
+async function auditTemplates(root, documents, { storyPrefix, epicPrefix }, error) {
+  const expectedIds = {
+    story: `${storyPrefix}-XXX`,
+    epic: `${epicPrefix}-XXX`,
+    review: 'RV-<uuid>',
+    codeScanning: 'CS-XXX'
+  };
+  for (const [kind, file] of Object.entries(templateFiles)) {
+    const path = join(root, file);
+    const text = documents.get(path);
+    if (text === undefined) {
+      error(path, `Missing template ${file}.`);
+      continue;
+    }
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] ?? '';
+    const field = name => new RegExp(`^${name}:[ \\t]*(.*?)[ \\t]*(?:#.*)?$`, 'm').exec(frontmatter)?.[1];
+    if (field('id') !== expectedIds[kind]) error(path, `Template id must be ${expectedIds[kind]}.`);
+    if (kind === 'story') {
+      for (const key of storyTemplateKeys)
+        if (field(key) === undefined) error(path, `Template frontmatter lacks ${key}.`);
+      for (const name of sections) if (section(text, name) === null) error(path, `Template lacks section ${name}.`);
+      if (!/^### In Scope\s*$/m.test(text) || !/^### Out of Scope\s*$/m.test(text))
+        error(path, 'Template lacks In Scope / Out of Scope.');
+    }
+    if (kind === 'epic')
+      for (const name of ['目标', '故事'])
+        if (section(text, name) === null) error(path, `Template lacks section ${name}.`);
+  }
+}
+
 /** Read-only audit. It cannot establish real provider, deployment or release evidence. */
-export async function auditRequirements(root, { namespace = '', repositoryRoot = root } = {}) {
+export async function auditRequirements(root, { namespace = '', repositoryRoot = root, templates = false } = {}) {
   root = resolve(root);
   repositoryRoot = resolve(repositoryRoot);
   const storyPrefix = namespace ? `${namespace}-US` : 'US';
@@ -223,6 +476,8 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
         error(story.path, `Done story depends on unfinished ${id}.`);
     }
   }
+  if (templates)
+    await auditTemplates(root, documents, { storyPrefix, epicPrefix: namespace ? `${namespace}-EPIC` : 'epic' }, error);
   const declaresCapabilities = [...stories.values()].some(story => story.capabilities?.length);
   const platformStories = declaresCapabilities ? await readPlatformStoryIndex(root, error) : null;
   for (const story of stories.values()) {
@@ -312,19 +567,53 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
     for (const match of text.matchAll(/当前\s+(\d+)\s+条故事/g))
       if (Number(match[1]) !== report.total) error(path, 'Summary total disagrees with story YAML.');
   }
+  let pinnedCommits;
   for (const [path, text] of documents) {
-    for (const link of links(text)) {
-      const rxdb = rxdbSourceLink.exec(link);
-      if (rxdb && !/^[0-9a-f]{40}$/.test(rxdb[1])) {
-        error(path, `Link into aiao-io/rxdb must pin a full commit SHA: ${link}.`);
-        continue;
+    const template = path.endsWith('.template.md');
+    const lines = text.split('\n');
+    for (const [index, line] of lines.entries()) {
+      const { text: copy, origin } = preprocessLine(line);
+      for (const occurrence of rxdbOccurrences(copy)) {
+        const at = `${path}:${index + 1}`;
+        const snippet = line.slice(
+          origin[occurrence.start],
+          occurrence.end < copy.length ? origin[occurrence.end] : line.length
+        );
+        const verdict = judgeRxdbOccurrence(occurrence);
+        if (verdict.kind === 'root' || verdict.kind === 'page') continue;
+        if (verdict.kind === 'dot') {
+          error(at, `Link into aiao-io/rxdb has a "." or ".." path segment: ${snippet}. ${dotHint}`);
+          continue;
+        }
+        if (verdict.kind === 'unsupported') {
+          error(
+            at,
+            `Link into aiao-io/rxdb is not a pinned file reference or an allowed page: ${snippet}. ${pageHint}`
+          );
+          continue;
+        }
+        // 只有模板允许 ref 写成占位符：`<…>`（读段时停在 `<`，ref 为空）或含 XXX。
+        if (template && ((verdict.ref === '' && copy[occurrence.end] === '<') || /xxx/i.test(verdict.ref))) continue;
+        if (!fullSha.test(verdict.ref)) {
+          error(at, `Link into aiao-io/rxdb must pin a full commit SHA: ${snippet}. ${pinHint}`);
+          continue;
+        }
+        if (pinnedCommits === undefined) pinnedCommits = await readPinnedCommits(root, error);
+        if (pinnedCommits && !pinnedCommits.has(verdict.ref))
+          error(at, `Link into aiao-io/rxdb pins an unregistered commit ${verdict.ref}: ${snippet}. ${registerHint}`);
       }
+    }
+  }
+  for (const [path, text] of documents) {
+    const copyDirectory = templateCopyDirectory.get(relative(root, path).replaceAll('\\', '/'));
+    const base = copyDirectory === undefined ? dirname(path) : join(dirname(path), copyDirectory);
+    for (const link of links(text)) {
       if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)) continue;
       if (path.endsWith('.template.md') && /(?:US-XXX|epic-XXX|对应文件)/.test(link)) continue;
       let destination, fragment;
       try {
         const [location, anchor] = link.split('#', 2);
-        destination = resolve(dirname(path), decodeURIComponent(location.split('?')[0]) || path);
+        destination = resolve(base, decodeURIComponent(location.split('?')[0]) || path);
         fragment = anchor === undefined ? undefined : decodeURIComponent(anchor);
       } catch {
         error(path, `Malformed local link ${link}.`);
@@ -358,7 +647,8 @@ export async function auditRequirements(root, { namespace = '', repositoryRoot =
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const report = await auditRequirements(resolve(dirname(fileURLToPath(import.meta.url)), '..'), {
-      namespace: 'MEDIA'
+      namespace: 'MEDIA',
+      templates: true
     });
     console.log(JSON.stringify(report, null, 2));
     if (report.errors.length) process.exitCode = 1;

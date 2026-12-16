@@ -1,0 +1,113 @@
+name: CodeQL
+
+# 静态安全扫描，照 aiao-io/rxdb 的 codeql.yml 搬来。与 ci.yml 解耦：它**不**挂在 ci.yml 的 `gate` 上，
+# 不拖慢合并；结果进 Security → Code scanning（处置流程见 requirements/code-scanning/README.md）。
+#
+# 扫三种语言：
+#
+#   actions               扫 workflow 与 composite action 本身，PR 标题这类外部输入有没有被插进 `run:`。
+#
+#   javascript-typescript apps/web、apps/admin、apps/api（Cloudflare Worker / Node 服务）与 packages/ 下的源码，
+#                         以及 scripts/ 里处理发布产物、迁移 SQL 与凭据的脚本。
+#
+#   rust                  apps/desktop/src-tauri：Tauri 命令直接拿网页传来的文件名、路径与支付链接去读写本机文件、
+#                         打开外部浏览器（src/files.rs），属于信任边界上的代码。CodeQL 对 Rust 的分析不需要构建
+#                         （build-mode: none），GitHub 的默认设置检测也已把本仓库识别为 rust 可扫语言；
+#                         与 ci.yml 的 cargo fmt / check / test 互补。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.cjs'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.jsx'
+      - '**/*.mjs'
+      - '**/*.mts'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'package.json'
+      - '**/package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
+      - '.github/codeql/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.cjs'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.jsx'
+      - '**/*.mjs'
+      - '**/*.mts'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'package.json'
+      - '**/package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
+      - '.github/codeql/**'
+  schedule:
+    # 周一 05:47 UTC。避开整点：整点任务在 GitHub 的队列里常被推迟几十分钟。
+    - cron: '47 5 * * 1'
+
+# 默认只读；写权限精确到用得上的那个 job。
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # 上传 SARIF 结果所必需。
+      security-events: write
+      # CodeQL 要读 Actions 的 run 信息来关联结果。
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: rust
+            build-mode: none
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: tree:0
+
+      # 不跑 pnpm install：build-mode 是 none，CodeQL 直接从源码建库。
+      # 装依赖只会让 node_modules 里几万个第三方文件进入抽取范围。
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # security-extended 比默认套件多一档精度较低但覆盖更广的 query；噪音大到影响使用时再退回默认。
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        with:
+          category: /language:${{ matrix.language }}

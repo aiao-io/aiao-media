@@ -11,25 +11,10 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "cache": true,
-      "inputs": [
-        "{workspaceRoot}/scripts/ci/**/*",
-        "{workspaceRoot}/.github/workflows/*",
-        "{workspaceRoot}/infra/supabase/ports.env",
-        "{workspaceRoot}/infra/supabase/capability-ports.env",
-        "{workspaceRoot}/scripts/supabase/supabase-local.mjs",
-        "{workspaceRoot}/package.json",
-        "{workspaceRoot}/apps/*/package.json",
-        "{workspaceRoot}/packages/*/package.json",
-        "{workspaceRoot}/apps/desktop/src-tauri/Cargo.toml",
-        "{workspaceRoot}/apps/desktop/src-tauri/Cargo.lock",
-        "{workspaceRoot}/docker/README.md",
-        "{workspaceRoot}/requirements/external/rxdb-platform-stories.json",
-        "{workspaceRoot}/apps/web-e2e/scripts/capability-supabase.mjs"
-      ],
+      "cache": false,
       "options": {
         "cwd": ".",
-        "command": "node --test scripts/ci/*.spec.mjs"
+        "command": "node --test scripts/ci/*.spec.mjs scripts/audit/*.spec.mjs scripts/*.spec.mjs"
       }
     },
     "rxdb-release-check": {
