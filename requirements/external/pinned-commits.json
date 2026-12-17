@@ -1,17 +1,26 @@
 [
   {
-    "commit": "3e75ddd35af44a056dc4794555642fde17c15e35",
-    "source": "aiao-io/rxdb v0.0.29 release tag: the @aiao/* version in use; platform story mirror, docker/sql and aiao-rxdb-tauri in Cargo.lock are pinned here (scripts/ci/rxdb-version.mjs keeps them in step)"
+    "repository": "aiao-io/aiao",
+    "commit": "555ccb5a68171c8db7c1cc2ae2eb78eb41c8a996",
+    "source": "aiao-io/aiao v0.0.30 release tag: the @aiao/rx* version in use; platform story mirror, docker/sql and aiao-rx-tauri in Cargo.lock are pinned here (scripts/ci/rx-version.mjs keeps them in step)"
   },
   {
+    "repository": "aiao-io/rxdb",
+    "commit": "3e75ddd35af44a056dc4794555642fde17c15e35",
+    "source": "aiao-io/rxdb v0.0.29 release tag: the @aiao/rxdb* version used before the move to aiao-io/aiao; cited by requirement documents written against that release"
+  },
+  {
+    "repository": "aiao-io/rxdb",
     "commit": "bc30421ef23bed54ea596377141a8b91e7f42eb6",
     "source": "aiao-io/rxdb main read on 2026-12-15 for the shared requirement templates, review rules and CI gates"
   },
   {
+    "repository": "aiao-io/rxdb",
     "commit": "6a11934e62fa2d99b54488a709dc99fb831d9358",
     "source": "production baseline of the rxdb system tables, cited in plans/desktop-sync-production-follow-up-20261204.md"
   },
   {
+    "repository": "aiao-io/rxdb",
     "commit": "1d03d6980fbd785de7286a5331a4f2d25bc49fb1",
     "source": "admin style hotfix on the pre-split monorepo, cited in plans/desktop-sync-production-follow-up-20261204.md"
   }

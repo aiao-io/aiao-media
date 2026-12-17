@@ -41,8 +41,8 @@ test('capability 验收栈的端口只来自 infra/supabase/capability-ports.env
     'apps/web-e2e/scripts/capability-supabase.mjs',
     'apps/web-e2e/src/product-local.spec.mts',
     'apps/web-e2e/src/capability-fixture.mts',
-    'apps/web-e2e/scripts/backend-rxdb-process.mjs',
-    'apps/api/src/backend-rxdb/local-test-environment.ts'
+    'apps/web-e2e/scripts/backend-rx-process.mjs',
+    'apps/api/src/backend-rx/local-test-environment.ts'
   ]) {
     const text = await readFile(new URL(file, root), 'utf8');
     assert.doesNotMatch(text, /API_PORT=\d+|127\.0\.0\.1:5532\d/, file);

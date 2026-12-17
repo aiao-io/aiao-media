@@ -269,7 +269,10 @@ test('rejects relative links that leave the repository, even into a present sibl
 test('requires links into aiao-io/rxdb to pin a full commit SHA', async t => {
   const f = await fixture(t);
   const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
-  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: sha, source: 'v0.0.29' }]));
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([{ repository: 'aiao-io/rxdb', commit: sha, source: 'v0.0.29' }])
+  );
   await f.put(
     'requirements/pinned.md',
     [
@@ -313,7 +316,10 @@ const pPull = 'https://github.com/aiao-io/rxdb/pull/275';
 const pMain = name => `https://github.com/aiao-io/rxdb/blob/main/${name}`;
 async function pinFixture(t, text, path = 'requirements/links.md') {
   const f = await fixture(t);
-  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: pSha, source: 'v0.0.29' }]));
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([{ repository: 'aiao-io/rxdb', commit: pSha, source: 'v0.0.29' }])
+  );
   await f.put(path, `${text}\n`);
   return f.run();
 }
@@ -341,7 +347,7 @@ test('报错给出文件:行号、类别、原文片段与修正提示', async t
     ),
     report.errors[0]
   );
-  assert.ok(report.errors[0].includes('rxdb-pinned-commits.json'), report.errors[0]);
+  assert.ok(report.errors[0].includes('pinned-commits.json'), report.errors[0]);
 });
 
 // 各轮审查列出的漏判写法：每一处都要单独报出来。
@@ -608,13 +614,16 @@ test('只有模板文件允许 ref 写成占位符', async t => {
   );
 });
 
-// 钉了 40 位 SHA 还不够：SHA 必须登记在 requirements/external/rxdb-pinned-commits.json，
-// 随手贴的任意提交（甚至不存在的提交）不能因为「长得像 SHA」就通过。CI 里没有 rxdb 检出，路径不核实。
+// 钉了 40 位 SHA 还不够：SHA 必须连同仓库登记在 requirements/external/pinned-commits.json，
+// 随手贴的任意提交（甚至不存在的提交）不能因为「长得像 SHA」就通过。CI 里没有平台仓库的检出，路径不核实。
 test('指向 aiao-io/rxdb 的链接钉的 SHA 必须已登记', async t => {
   const f = await fixture(t);
   const registered = '3e75ddd35af44a056dc4794555642fde17c15e35';
   const other = 'bc30421ef23bed54ea596377141a8b91e7f42eb6';
-  await f.put(pinnedCommitRegistryPath, JSON.stringify([{ commit: registered, source: 'v0.0.29' }]));
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([{ repository: 'aiao-io/rxdb', commit: registered, source: 'v0.0.29' }])
+  );
   await f.put(
     'requirements/pinned.md',
     [
@@ -630,35 +639,73 @@ test('指向 aiao-io/rxdb 的链接钉的 SHA 必须已登记', async t => {
   await f.put(
     pinnedCommitRegistryPath,
     JSON.stringify([
-      { commit: registered, source: 'v0.0.29' },
-      { commit: other, source: 'rxdb main read for the templates' }
+      { repository: 'aiao-io/rxdb', commit: registered, source: 'v0.0.29' },
+      { repository: 'aiao-io/rxdb', commit: other, source: 'rxdb main read for the templates' }
     ])
   );
   assert.deepEqual((await f.run()).errors, []);
+});
+
+test('指向 aiao-io/aiao 的链接同样要钉已登记的提交，登记的仓库必须与链接的仓库相同', async t => {
+  const f = await fixture(t);
+  const release = '555ccb5a68171c8db7c1cc2ae2eb78eb41c8a996';
+  const legacy = '3e75ddd35af44a056dc4794555642fde17c15e35';
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([
+      { repository: 'aiao-io/aiao', commit: release, source: 'v0.0.30' },
+      { repository: 'aiao-io/rxdb', commit: legacy, source: 'v0.0.29' }
+    ])
+  );
+  await f.put(
+    'requirements/pinned.md',
+    [
+      `[登记过](https://github.com/aiao-io/aiao/blob/${release}/README.md)`,
+      `[旧仓库登记过](https://github.com/aiao-io/rxdb/blob/${legacy}/README.md)`,
+      '[仓库](https://github.com/aiao-io/aiao)',
+      '[其他产品仓库不算](https://github.com/aiao-io/aiao-media/blob/main/README.md)'
+    ].join('\n') + '\n'
+  );
+  assert.deepEqual((await f.run()).errors, []);
+  await f.put(
+    'requirements/pinned.md',
+    [
+      '[分支](https://github.com/aiao-io/aiao/blob/main/README.md)',
+      `[登记在另一个仓库](https://github.com/aiao-io/aiao/blob/${legacy}/README.md)`
+    ].join('\n') + '\n'
+  );
+  const report = await f.run();
+  has(report, 'Link into aiao-io/aiao must pin a full commit SHA');
+  has(report, `Link into aiao-io/aiao pins an unregistered commit ${legacy}`);
+  await f.put(
+    pinnedCommitRegistryPath,
+    JSON.stringify([{ repository: 'aiao-io/other', commit: release, source: 'x' }])
+  );
+  has(await f.run(), `Invalid pinned commit entry aiao-io/other@${release}`);
 });
 
 test('有钉 SHA 的 rxdb 链接时，登记表缺失或格式不对直接报错', async t => {
   const f = await fixture(t);
   const sha = '3e75ddd35af44a056dc4794555642fde17c15e35';
   await f.put('requirements/pinned.md', `[固定](https://github.com/aiao-io/rxdb/blob/${sha}/README.md)\n`);
-  has(await f.run(), 'Missing rxdb pinned commit registry');
+  has(await f.run(), 'Missing pinned commit registry');
   await f.put(pinnedCommitRegistryPath, '{not json');
-  has(await f.run(), 'Missing rxdb pinned commit registry');
-  await f.put(pinnedCommitRegistryPath, JSON.stringify({ commit: sha }));
-  has(await f.run(), 'Missing rxdb pinned commit registry');
+  has(await f.run(), 'Missing pinned commit registry');
+  await f.put(pinnedCommitRegistryPath, JSON.stringify({ repository: 'aiao-io/rxdb', commit: sha }));
+  has(await f.run(), 'Missing pinned commit registry');
   await f.put(
     pinnedCommitRegistryPath,
     JSON.stringify([
-      { commit: sha, source: 'v0.0.29' },
-      { commit: sha, source: 'again' },
-      { commit: '3e75ddd', source: 'short' },
-      { commit: 'bc30421ef23bed54ea596377141a8b91e7f42eb6' }
+      { repository: 'aiao-io/rxdb', commit: sha, source: 'v0.0.29' },
+      { repository: 'aiao-io/rxdb', commit: sha, source: 'again' },
+      { repository: 'aiao-io/rxdb', commit: '3e75ddd', source: 'short' },
+      { repository: 'aiao-io/rxdb', commit: 'bc30421ef23bed54ea596377141a8b91e7f42eb6' }
     ])
   );
   const report = await f.run();
-  has(report, `Duplicate rxdb pinned commit ${sha}`);
-  has(report, 'Invalid rxdb pinned commit entry 3e75ddd');
-  has(report, 'Invalid rxdb pinned commit entry bc30421ef23bed54ea596377141a8b91e7f42eb6');
+  has(report, `Duplicate pinned commit aiao-io/rxdb@${sha}`);
+  has(report, 'Invalid pinned commit entry aiao-io/rxdb@3e75ddd');
+  has(report, 'Invalid pinned commit entry aiao-io/rxdb@bc30421ef23bed54ea596377141a8b91e7f42eb6');
 });
 
 test('checks summary prose against YAML rather than accepting stale copies', async t => {
@@ -703,11 +750,11 @@ async function namespacedFixture(t) {
   };
 }
 
-const platformIndexPath = 'requirements/external/rxdb-platform-stories.json';
-const platformCommit = '3e75ddd35af44a056dc4794555642fde17c15e35';
+const platformIndexPath = 'requirements/external/rx-platform-stories.json';
+const platformCommit = '555ccb5a68171c8db7c1cc2ae2eb78eb41c8a996';
 function platformEntry(id, file) {
   const path = `requirements/stories/${file}`;
-  return { id, title: '平台故事', path, url: `https://github.com/aiao-io/rxdb/blob/${platformCommit}/${path}` };
+  return { id, title: '平台故事', path, url: `https://github.com/aiao-io/aiao/blob/${platformCommit}/${path}` };
 }
 const withCapability = (f, ref) =>
   f.change(
@@ -716,45 +763,45 @@ const withCapability = (f, ref) =>
     `tags: [test]\ncapabilities:\n  - ref: ${ref}\n    integration: pending`
   );
 
-test('isolates namespaced application progress while resolving capabilities from the mirrored rxdb index', async t => {
+test('isolates namespaced application progress while resolving capabilities from the mirrored platform index', async t => {
   const f = await namespacedFixture(t);
-  await withCapability(f, 'rxdb:US-203');
+  await withCapability(f, 'rx:US-203');
   const report = await f.run();
   assert.deepEqual(report.errors, []);
   assert.equal(report.total, 2);
   assert.equal(report.storyCounts.Done, 1);
 });
 
-test('rejects capabilities missing from the mirrored rxdb index without accepting platform completion as evidence', async t => {
+test('rejects capabilities missing from the mirrored platform index without accepting platform completion as evidence', async t => {
   const f = await namespacedFixture(t);
-  await withCapability(f, 'rxdb:US-999');
-  has(await f.run(), 'Missing capability rxdb:US-999');
+  await withCapability(f, 'rx:US-999');
+  has(await f.run(), 'Missing capability rx:US-999');
 });
 
-test('rejects a mirrored rxdb index entry whose id, path and pinned URL disagree', async t => {
+test('rejects a mirrored platform index entry whose id, path and pinned URL disagree', async t => {
   const f = await namespacedFixture(t);
-  await withCapability(f, 'rxdb:US-203');
+  await withCapability(f, 'rx:US-203');
   const mismatched = [
     { ...platformEntry('US-203', 'adapter/US-204-sqlite-wasm-adapter.md') },
     {
       ...platformEntry('US-205', 'adapter/US-205-sqliteai-adapter.md'),
-      url: 'https://github.com/aiao-io/rxdb/blob/main/requirements/stories/adapter/US-205-sqliteai-adapter.md'
+      url: 'https://github.com/aiao-io/aiao/blob/main/requirements/stories/adapter/US-205-sqliteai-adapter.md'
     },
     { ...platformEntry('US-206', 'adapter/US-206-x.md'), title: '' }
   ];
   await f.put(platformIndexPath, JSON.stringify(mismatched));
   const report = await f.run();
-  has(report, 'Invalid rxdb platform story index entry US-203');
-  has(report, 'Invalid rxdb platform story index entry US-205');
-  has(report, 'Invalid rxdb platform story index entry US-206');
-  has(report, 'Missing capability rxdb:US-203');
+  has(report, 'Invalid platform story index entry US-203');
+  has(report, 'Invalid platform story index entry US-205');
+  has(report, 'Invalid platform story index entry US-206');
+  has(report, 'Missing capability rx:US-203');
 });
 
-test('reports a missing mirrored rxdb index instead of crashing', async t => {
+test('reports a missing mirrored platform index instead of crashing', async t => {
   const f = await namespacedFixture(t);
-  await withCapability(f, 'rxdb:US-203');
+  await withCapability(f, 'rx:US-203');
   await rm(join(f.root, platformIndexPath));
-  has(await f.run(), 'Missing rxdb platform story index');
+  has(await f.run(), 'Missing platform story index');
 });
 
 test('rejects legacy story identifiers in a namespaced application', async t => {
