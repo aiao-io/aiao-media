@@ -20,7 +20,8 @@ fn main() {
         .setup(|app| {
             let data = app.path().app_data_dir()?;
             // 构造先把改名前的目录布局升级成现名；新旧两代目录都有数据时 setup 失败、应用不启动
-            let host = DesktopHost::new(app.handle(), data, &["main"]).map_err(|error| error.to_string())?;
+            let host = DesktopHost::new(app.handle(), data, &["main"])
+                .map_err(|error| error.to_string())?;
             app.manage(host);
             let api_origin =
                 option_env!("AIAO_MEDIA_API_ORIGIN").unwrap_or("https://media.aiao.io");
