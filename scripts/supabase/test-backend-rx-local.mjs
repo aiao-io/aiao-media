@@ -10,7 +10,7 @@ const service = createClient(url, env.SERVICE_ROLE_KEY, {
 const createdUsers = [];
 
 async function createTestUser(label) {
-  const email = `aiao-media-rxdb-${label}-${randomUUID()}@local.test`;
+  const email = `aiao-media-rx-${label}-${randomUUID()}@local.test`;
   const password = `Local-${randomUUID()}-Password!`;
   const created = await service.auth.admin.createUser({ email, password, email_confirm: true });
   if (created.error || !created.data.user)

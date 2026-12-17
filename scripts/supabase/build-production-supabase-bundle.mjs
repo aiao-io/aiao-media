@@ -1,21 +1,22 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { renameSchemaVersion, toLegacySystemNames } from './legacy-system-names.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '../..');
 const outputDefault = resolve(repositoryRoot, 'tmp/production-supabase-bundle.sql');
 
 /**
- * 生产包只消费已经评审过的 RxDB core 和产品迁移。
+ * 生产包只消费已经评审过的 AiaoRx core 和产品迁移。
  * 001-local-account-checks.sql 是本地开发探针，001-local-storage-standin.sql 是本地 Storage 替身，故意不在清单中。
  */
 export const productionSources = [
-  'docker/sql/01-rxdb-system-tables.sql',
-  'docker/sql/02-rxdb-sync-functions.sql',
-  'docker/sql/04-rxdb-utils-functions.sql',
-  'docker/sql/production/rxdb-change-grants.sql',
+  'docker/sql/01-rx-system-tables.sql',
+  'docker/sql/02-rx-sync-functions.sql',
+  'docker/sql/04-rx-utils-functions.sql',
+  'docker/sql/production/rx-change-grants.sql',
   'infra/supabase/migrations/002-product-workspaces.sql',
-  'infra/supabase/migrations/003-rxdb-product-permissions.sql',
+  'infra/supabase/migrations/003-rx-product-permissions.sql',
   'infra/supabase/migrations/004-admin-foundation.sql',
   'infra/supabase/migrations/005-product-content.sql',
   'infra/supabase/migrations/006-trusted-membership.sql',
@@ -35,13 +36,14 @@ export const productionSources = [
   'infra/supabase/migrations/020-admin-direct-config-apply.sql',
   'infra/supabase/migrations/021-config-commit-rollback.sql',
   'infra/supabase/migrations/022-admin-account-profile.sql',
-  'infra/supabase/migrations/023-config-rxdb-sync.sql',
+  'infra/supabase/migrations/023-config-rx-sync.sql',
   'infra/supabase/migrations/024-admin-platform-configuration.sql',
   'infra/supabase/migrations/025-template-publication.sql',
   'infra/supabase/migrations/026-template-attribution.sql',
   'infra/supabase/migrations/027-template-release-audit.sql',
   'infra/supabase/migrations/028-partial-platform-configuration.sql',
-  'infra/supabase/migrations/029-platform-capability.sql'
+  'infra/supabase/migrations/029-platform-capability.sql',
+  'infra/supabase/migrations/030-rx-rename-upgrade.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -157,7 +159,7 @@ export const productionUpgrades = [
     required: ['public.media_credit_accounts', 'public.media_credit_reservations']
   },
   {
-    name: 'supabase-first-admin-rxdb',
+    name: 'supabase-first-admin-rx',
     fromVersion: 16,
     toVersion: 21,
     required: ['public.media_credit_accounts']
@@ -169,7 +171,7 @@ export const productionUpgrades = [
     required: ['public.media_admin_memberships', 'public.media_admin_audit']
   },
   {
-    name: 'config-rxdb-sync',
+    name: 'config-rx-sync',
     fromVersion: 22,
     toVersion: 23,
     required: ['public.media_config_commits', 'public.media_config_commit_changes', 'public.media_config_records']
@@ -209,21 +211,46 @@ export const productionUpgrades = [
     fromVersion: 28,
     toVersion: 29,
     required: ['public.media_platform_configuration']
+  },
+  {
+    name: 'rx-rename',
+    fromVersion: 29,
+    toVersion: 30,
+    required: ['public.media_platform_configuration'],
+    // 改名只改对象名，函数体是文本：同一事务里接着重放平台参考 SQL（补齐系统对象、02、04、生产权限脚本），
+    // 再重放 003，把产品对日志表的收紧授权、策略与 rx_enable_sync_for_branch 覆盖装回来（新装包里它也排在权限脚本之后）
+    sources: [
+      'infra/supabase/migrations/030-rx-rename-upgrade.sql',
+      'docker/sql/production/rx-sync-access-upgrade.sql',
+      'docker/sql/02-rx-sync-functions.sql',
+      'docker/sql/04-rx-utils-functions.sql',
+      'docker/sql/production/rx-change-grants.sql',
+      'infra/supabase/migrations/003-rx-product-permissions.sql'
+    ]
   }
 ];
 
-/** 生成带版本保护的独立事务，拒绝跳版本、未知库和旧包降级。 */
+/**
+ * 生成带版本保护的独立事务，拒绝跳版本、未知库和旧包降级。
+ *
+ * 条目自带 `sources` 时按它取源（改名迁移要连同平台 SQL 一起重放），否则取版本区间内的产品迁移。
+ * schema 30 之前的库还是改名前的 rxdb_* 平台对象名，而源码已改成新名：这些升级包生成时把新名换回旧名，
+ * 按旧名库原样执行；升到 29 之后由 rx-rename 一次改成新名。
+ */
 export async function buildProductionUpgrade(name) {
   const upgrade = productionUpgrades.find(value => value.name === name);
   if (!upgrade) throw new Error('Unknown production upgrade');
-  const sources = await loadSources(
-    productionSources.filter(path => {
-      const version = Number(/\/(\d{3})-[^/]+\.sql$/.exec(path)?.[1] ?? 0);
-      return (
-        path.startsWith('infra/supabase/migrations/') && version > upgrade.fromVersion && version <= upgrade.toVersion
-      );
-    })
+  const loaded = await loadSources(
+    upgrade.sources ??
+      productionSources.filter(path => {
+        const version = Number(/\/(\d{3})-[^/]+\.sql$/.exec(path)?.[1] ?? 0);
+        return (
+          path.startsWith('infra/supabase/migrations/') && version > upgrade.fromVersion && version <= upgrade.toVersion
+        );
+      })
   );
+  const legacyNames = upgrade.toVersion < renameSchemaVersion;
+  const sources = legacyNames ? loaded.map(source => ({ ...source, sql: toLegacySystemNames(source.sql) })) : loaded;
   const required = [
     'public.media_workspaces',
     'public.media_sync_records',
@@ -253,6 +280,11 @@ $aiao_media_upgrade_guard$;`;
     sources,
     sql: [
       `-- Aiao Media production upgrade: ${name}, schema ${upgrade.fromVersion} -> ${upgrade.toVersion}.`,
+      ...(legacyNames ?
+        [
+          '-- Targets a database that still uses the legacy rxdb_* platform names (before 0.0.30); sources are emitted with them.'
+        ]
+      : []),
       ...sources.map(source => `-- SOURCE ${source.relativePath} sha256=${source.digest}`),
       'BEGIN;',
       "SET LOCAL lock_timeout = '5s';",

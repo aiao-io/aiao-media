@@ -19,7 +19,7 @@ playwright-report/
 # Cargo 构建产物（crate 内 .gitignore 对 Prettier / nx format 无效）
 **/target/
 
-# 从 aiao-io/rxdb v0.0.29 原样复制的 SQL，按字节保存，升级时整份替换（见 docker/README.md）。
+# 从 aiao-io/aiao 发版 tag 原样复制的 SQL，按字节保存，升级时整份替换（见 docker/README.md）。
 docker/sql/
 
 # Instruction/Memory markdown files (preserve manual formatting)
