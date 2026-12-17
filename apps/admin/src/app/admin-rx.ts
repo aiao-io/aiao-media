@@ -1,4 +1,4 @@
-import type { RxDB, UUID } from '@aiao/rxdb';
+import type { AiaoRx, UUID } from '@aiao/rx';
 import { Injectable } from '@angular/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * 管理后台本地配置库的名称前缀。
  *
  * @remarks
- * `v2`：配置实体改到 `public` 命名空间并新增投影字段；RxDB 只补建缺失的表、不给既有业务表加列。
+ * `v2`：配置实体改到 `public` 命名空间并新增投影字段；AiaoRx 只补建缺失的表、不给既有业务表加列。
  * 每个账号一个库：同步游标、工作树与未提交修改都按库保存，共用一个库会让切换账号后串用对方的游标与草稿。
  * 旧库（`aiao-media-admin-config`）只存在于未发布的开发环境，不迁移、不再打开。
  */
@@ -37,7 +37,7 @@ export interface AdminConfigOpenOptions {
 }
 
 /**
- * 当前账号的配置库宿主：根注入器里的 `RxDB` 经它解析，列表与弹窗拿到同一个实例。
+ * 当前账号的配置库宿主：根注入器里的 `AiaoRx` 经它解析，列表与弹窗拿到同一个实例。
  *
  * @remarks
  * 打开后只服务一个账号与工作区；同一页面里换账号直接拒绝，由退出登录后重新加载页面完成隔离。
@@ -45,9 +45,9 @@ export interface AdminConfigOpenOptions {
  */
 @Injectable({ providedIn: 'root' })
 export class AdminConfigDatabaseHost {
-  #database: RxDB | null = null;
+  #database: AiaoRx | null = null;
   #owner: string | null = null;
-  #opening: Promise<RxDB> | null = null;
+  #opening: Promise<AiaoRx> | null = null;
   #remote: Promise<void> | null = null;
 
   /** 是否已为某个账号打开过配置库（含正在打开）。 */
@@ -56,13 +56,13 @@ export class AdminConfigDatabaseHost {
   }
 
   /** 当前账号的配置库；尚未打开时抛错，不提供兜底实例。 */
-  require(): RxDB {
+  require(): AiaoRx {
     if (!this.#database) throw new Error('配置库尚未打开。');
     return this.#database;
   }
 
   /** 打开（或复用）当前账号与工作区的配置库，完成本地连接并启用工作树。 */
-  open(options: AdminConfigOpenOptions): Promise<RxDB> {
+  open(options: AdminConfigOpenOptions): Promise<AiaoRx> {
     const owner = `${normalizeAdminUserId(options.userId)}:${options.workspaceId}`;
     if (this.#owner && this.#owner !== owner) {
       return Promise.reject(new Error('已打开其他账号的配置库，请退出后重新登录再切换账号。'));

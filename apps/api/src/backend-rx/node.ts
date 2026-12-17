@@ -6,5 +6,5 @@ export {
   MediaProviderPolicy,
   MediaSyncRecord
 } from '@aiao-media/domain';
-export { BackendRxdbLifecycle } from './backend-rxdb-lifecycle.ts';
-export { openBackendConfigRxdb, openBackendRxdb } from './backend-rxdb.ts';
+export { BackendAiaoRxLifecycle } from './backend-rx-lifecycle.ts';
+export { openBackendAiaoRx, openBackendConfigAiaoRx } from './backend-rx.ts';

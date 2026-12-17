@@ -10,10 +10,10 @@ created: 2026-09-26
 updated: 2026-11-05
 dependsOn: []
 capabilities:
-  - ref: rxdb:US-502
+  - ref: rx:US-502
     integration: verified
-    evidence: requirements/plans/rxdb-import-verification.md
-tags: [rxdb, web, offline, image, opfs, backup]
+    evidence: requirements/plans/rx-import-verification.md
+tags: [rx, web, offline, image, opfs, backup]
 ---
 
 # 用户故事：浏览器本地草稿与图片持久化
@@ -31,7 +31,7 @@ tags: [rxdb, web, offline, image, opfs, backup]
 ### In Scope
 
 - 首次启动建立随机 UUID 本机工作区，后续启动复用固定 bootstrap 记录 `aiao-local-profile-v1`，不把本机 ID 冒充服务器用户。基本功能不依赖本站业务 API、数据库、账号或 Supabase。
-- 应用数据使用本仓 `@aiao/rxdb` 与 wa-sqlite/IndexedDB，图片文件通过 `@aiao/rxdb-plugin-storage` 落 OPFS；WASM 随应用同源发布。依赖为 0.0.28 工作区包，由 Nx 构建前置准备，不使用跨仓源码软链或本地绝对路径。
+- 应用数据使用本仓 `@aiao/rx` 与 wa-sqlite/IndexedDB，图片文件通过 `@aiao/rx-plugin-storage` 落 OPFS；WASM 随应用同源发布。依赖为 0.0.28 工作区包，由 Nx 构建前置准备，不使用跨仓源码软链或本地绝对路径。
 - 供应商非敏感配置、独立凭据、结构化草稿、任务记录与作品分别管理；记录保留稳定 ID、schema/revision 和时间信息。当前本机实体使用 `SyncType.None`，可同步 DTO 使用独立数据库与原生 Supabase adapter/plugin，详见 MEDIA-US-302。
 - Tiptap 草稿保存正文、字段定义/值、模板 ID/版本与画幅；300 ms 防抖，显示未保存/保存中/已保存/冲突/失败。自己的保存回执不覆盖当前编辑器；跨标签使用 revision CAS，未保存输入冲突时让用户选择采用最新或保留当前，不无限重试覆盖。
 - 文件写入与关联回读成功后才声明本地已保存。OPFS 不可用、权限错误、容量不足或数据损坏均有明确状态，不静默降级到内存；写入/删除 journal 支持可识别中断恢复。
@@ -64,7 +64,7 @@ tags: [rxdb, web, offline, image, opfs, backup]
 
 ## 技术笔记
 
-无登录工作区、本机草稿、离线壳和备份已交付。`aiao-media-e2e:local-first-e2e` 使用真实 Chrome、RxDB、WASM、IndexedDB、OPFS 与 Service Worker；`aiao-media:test` 和 `aiao-media:test-browser` 覆盖草稿 codec/CAS 与文件状态机。模拟供应商不消耗模型额度，也不证明正式 origin 的真实生成。并发 CAS、备份超限/损坏/重复 ID 与中断续导已验；当前版本的 schema marker 在打开与每次操作前阻止不兼容访问。详见[可靠性验收](../../plans/local-reliability-verification.md)。D-07 仅承诺已验的 0.0.26 基线升级、旧引擎拒绝降级后恢复新版，以及当前 schema marker 守卫；未验证历史库不承诺自动迁移，未知/更高 marker 拒绝访问并保留原数据。缺少 marker 时按当前 v1 初始化，不能据此识别所有未知旧库。正式 origin 发布回退继续由 MEDIA-US-004 AC4 验收，完整分层见[验收记录](../../verification-report.md)。
+无登录工作区、本机草稿、离线壳和备份已交付。`aiao-media-e2e:local-first-e2e` 使用真实 Chrome、AiaoRX、WASM、IndexedDB、OPFS 与 Service Worker；`aiao-media:test` 和 `aiao-media:test-browser` 覆盖草稿 codec/CAS 与文件状态机。模拟供应商不消耗模型额度，也不证明正式 origin 的真实生成。并发 CAS、备份超限/损坏/重复 ID 与中断续导已验；当前版本的 schema marker 在打开与每次操作前阻止不兼容访问。详见[可靠性验收](../../plans/local-reliability-verification.md)。D-07 仅承诺已验的 0.0.26 基线升级、旧引擎拒绝降级后恢复新版，以及当前 schema marker 守卫；未验证历史库不承诺自动迁移，未知/更高 marker 拒绝访问并保留原数据。缺少 marker 时按当前 v1 初始化，不能据此识别所有未知旧库。正式 origin 发布回退继续由 MEDIA-US-004 AC4 验收，完整分层见[验收记录](../../verification-report.md)。
 
 草稿自动保存的状态与并发约束见[本机草稿说明](local-first-studio.md)。配额提示与持久存储申请不能保证浏览器永久保留数据；重要图片应下载并定期备份。
 

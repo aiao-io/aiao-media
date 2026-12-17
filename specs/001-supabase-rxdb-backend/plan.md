@@ -93,7 +93,7 @@ specs/001-supabase-rxdb-backend/
 │   │   └── *.spec.ts                      # Admin 行为测试
 │   ├── api/src/
 │   │   ├── admin-api.ts                   # 迁移期间兼容入口
-│   │   ├── backend-rxdb/                  # 后台同步节点装配
+│   │   ├── backend-rx/                  # 后台同步节点装配
 │   │   ├── pgmq-consumer.ts               # PGMQ PoC consumer
 │   │   └── *.test.ts                      # Node/API/PoC 测试
 │   └── supabase/functions/admin-api/      # 目标 Supabase Edge Function

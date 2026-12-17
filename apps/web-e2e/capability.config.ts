@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const mode =
-  process.env['AIAO_FIXTURE_BACKEND_RXDB'] === '1' ? 'backend-rxdb'
+  process.env['AIAO_FIXTURE_BACKEND_RX'] === '1' ? 'backend-rx'
   : process.env['AIAO_FIXTURE_SYNC_MANAGEMENT'] === '1' ? 'sync-management'
   : 'acceptance';
 
@@ -10,14 +10,13 @@ export default defineConfig({
   // 失败现场留在仓库的 test-output 下（CI 失败时上传），不放进跑完即删的临时栈目录。
   outputDir: `./test-output/playwright/capability-${mode}`,
   projects:
-    process.env['AIAO_FIXTURE_BACKEND_RXDB'] === '1' ?
-      [{ name: 'backend-rxdb', testMatch: 'backend-rxdb-supabase.spec.mts' }]
+    process.env['AIAO_FIXTURE_BACKEND_RX'] === '1' ? [{ name: 'backend-rx', testMatch: 'backend-rx-supabase.spec.mts' }]
     : process.env['AIAO_FIXTURE_SYNC_MANAGEMENT'] === '1' ?
       [
         {
           name: 'sync-management',
           testMatch: 'product-local.spec.mts',
-          grep: /同步管理|真实登录不绑定|两台独立设备通过原生 RxDB|离线多次编辑与重开可推送/
+          grep: /同步管理|真实登录不绑定|两台独立设备通过原生 AiaoRx|离线多次编辑与重开可推送/
         }
       ]
     : [

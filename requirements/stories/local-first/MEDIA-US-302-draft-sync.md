@@ -10,9 +10,9 @@ created: 2026-09-26
 updated: 2026-11-13
 dependsOn: [MEDIA-US-201, MEDIA-US-301]
 capabilities:
-  - ref: rxdb:US-203
+  - ref: rx:US-203
     integration: verified
-tags: [rxdb, sync, conflict, supabase]
+tags: [rx, sync, conflict, supabase]
 ---
 
 # 用户故事：多端草稿同步与冲突处理
@@ -29,7 +29,7 @@ tags: [rxdb, sync, conflict, supabase]
 
 ### In Scope
 
-- 使用 `@aiao/rxdb-adapter-supabase` 与配套同步插件，在本机写入基础上同步；先验证发布版本兼容性、产品数据契约和应用接线，类型声明或上游故事 Done 不能算本仓已交付复制。
+- 使用 `@aiao/rx-adapter-supabase` 与配套同步插件，在本机写入基础上同步；先验证发布版本兼容性、产品数据契约和应用接线，类型声明或上游故事 Done 不能算本仓已交付复制。
 - 用户不启用同步时，本机读写不触发复制或远程数据上传；未配置账号服务时不连接 Supabase。显式配置账号后的 Auth 会话请求由 MEDIA-US-201 管理；启用复制前明确工作区/账号绑定与首次数据范围。
 - 第一阶段同步草稿与作品的非敏感元数据；不发送浏览器文件句柄、本地路径或可直接解引用的本地文件标识。用户自配供应商已按 D-19 移除，不涉及供应商配置同步。
 - 明确每类记录的稳定 ID、schema/revision、检查点、冲突策略和删除传播。离线修改重连后保留未确认变更，同记录修改/修改或删除/修改冲突保留可恢复版本，不仅按 updatedAt 静默覆盖。
@@ -40,7 +40,7 @@ tags: [rxdb, sync, conflict, supabase]
 ### Out of Scope
 
 - 图片文件本体上传/下载、云作品备份、团队协作与 Electron 端同步。
-- 自建 Bun API/PostgreSQL 同步协议；仅安装 RxDB 包就宣称 Supabase 同步可用。
+- 自建 Bun API/PostgreSQL 同步协议；仅安装 AiaoRX 包就宣称 Supabase 同步可用。
 - 未确定策略便同步任何凭据；仅同步作品元数据就宣称原图已跨设备共享。
 
 ## 交付阶段
@@ -78,7 +78,7 @@ tags: [rxdb, sync, conflict, supabase]
 - [现有本地存储与稳定工作区](../../../apps/web/src/local-data/browser-media.ts)
 - [结构化草稿](../../../apps/web/src/local-data/studio-draft.ts)
 - [原生复制接线](../../../apps/web/src/local-data/product-sync-store.ts)、[私有投影](../../../apps/web/src/local-data/product-projection.ts)、[首次绑定控制器](../../../apps/web/src/app/product-workspace.ts)
-- [产品 schema/RLS](../../../infra/supabase/migrations/002-product-workspaces.sql)、[同步权限](../../../infra/supabase/migrations/003-rxdb-product-permissions.sql)
+- [产品 schema/RLS](../../../infra/supabase/migrations/002-product-workspaces.sql)、[同步权限](../../../infra/supabase/migrations/003-rx-product-permissions.sql)
 
 ## References
 

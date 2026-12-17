@@ -3,8 +3,8 @@ import {
   validateMediaCapabilityCatalog,
   type MediaCapabilityOperation
 } from '@aiao-media/api-contracts';
-import { EntityFormComponent } from '@aiao/rxdb-model-angular';
-import { structuralEqual, type EntityFormData, type FormValidationResult } from '@aiao/rxdb-model/headless';
+import { EntityFormComponent } from '@aiao/rx-model-angular';
+import { structuralEqual, type EntityFormData, type FormValidationResult } from '@aiao/rx-model/headless';
 import { Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -43,7 +43,7 @@ function canonicalPath(value: string): string {
           </select>
         </label>
       }
-      <rxdb-entity-form
+      <rx-entity-form
         #form
         [data]="data()"
         [fields]="fields()"

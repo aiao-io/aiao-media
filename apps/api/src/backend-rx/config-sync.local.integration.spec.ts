@@ -1,11 +1,11 @@
-import type { UUID } from '@aiao/rxdb';
+import type { UUID } from '@aiao/rx';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
 import { test } from 'vitest';
 import { BackendConfigCommitCache, createBackendConfigCommitRemote } from '../backend-config-commit.ts';
-import { openBackendConfigRxdb, type BackendRxdbSession } from './backend-rxdb.ts';
+import { openBackendConfigAiaoRx, type BackendAiaoRxSession } from './backend-rx.ts';
 import { backendLocalTestEnvironment } from './local-test-environment.ts';
 
 const runLocalSupabaseTest = process.env['AIAO_MEDIA_RUN_LOCAL_SUPABASE'] === '1' ? test : test.skip;
@@ -68,7 +68,7 @@ runLocalSupabaseTest(
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
     });
     const createdUsers: string[] = [];
-    const sessions: BackendRxdbSession[] = [];
+    const sessions: BackendAiaoRxSession[] = [];
     onTestFinished(async () => {
       // 清理失败单独报告，不覆盖用例本身的失败原因。
       const failures: string[] = [];
@@ -84,7 +84,7 @@ runLocalSupabaseTest(
     const owner = await createAdmin(service, url, env.ANON_KEY, createdUsers);
     const peer = await createAdmin(service, url, env.ANON_KEY, createdUsers);
     const open = async (admin: Admin, role: string) => {
-      const session = await openBackendConfigRxdb({
+      const session = await openBackendConfigAiaoRx({
         dbName: `aiao-media-config-${role}-${randomUUID()}`,
         supabaseUrl: url,
         supabaseAnonKey: env.ANON_KEY,
@@ -156,12 +156,12 @@ runLocalSupabaseTest(
       []
     );
     const ownerLog = await owner.client
-      .from('rxdb_change')
+      .from('rx_change')
       .select('id')
       .eq('entity', 'MediaPromptTemplate')
       .eq('entityId', template.id);
     const peerLog = await peer.client
-      .from('rxdb_change')
+      .from('rx_change')
       .select('id')
       .eq('entity', 'MediaPromptTemplate')
       .eq('entityId', template.id);
@@ -206,7 +206,7 @@ runLocalSupabaseTest(
       ]
     });
     // 投影由服务端推进状态：客户端经 PostgREST 写 prepared 与变更，再标记 synced（触发器核对完整性）；
-    // 读取走 RxDB 查询缓存。Supabase 适配器不提供查询缓存的远端写。
+    // 读取走 AiaoRx 查询缓存。Supabase 适配器不提供查询缓存的远端写。
     const author = owner.userId;
     const insertedCommit = await owner.client.from('media_config_projection_commits').insert({
       id: envelope.commit.id,

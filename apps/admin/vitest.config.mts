@@ -16,10 +16,10 @@ export default defineConfig({
     reporters: ['default'],
     server: {
       deps: {
-        // @aiao/rxdb-model 的发布产物直接 import @visactor/vtable-editors 的 es/ 目录，而该包 package.json
+        // @aiao/rx-model 的发布产物直接 import @visactor/vtable-editors 的 es/ 目录，而该包 package.json
         // 没声明 "type": "module"，Node 原生加载会报 "Cannot use import statement outside a module"。
         // 两者都交给 Vite 转换，不走 Node 原生 ESM 加载。
-        inline: ['@aiao/rxdb-model', '@visactor/vtable-editors']
+        inline: ['@aiao/rx-model', '@visactor/vtable-editors']
       }
     }
   }

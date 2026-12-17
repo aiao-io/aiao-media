@@ -4,9 +4,9 @@
 
 Local-first 图片创作应用：发现灵感 → Tiptap 编辑提示词 → 使用自己的供应商生成 → 本机保存、下载和备份。
 
-默认 Angular 入口已切换到本地版本，无需登录、业务 API、PostgreSQL 或 Supabase。应用数据使用 RxDB / SQLite / IndexedDB，原图使用 storage plugin / OPFS；可选 Supabase 注册/登录和会话恢复已实现；账号绑定、原生 RxDB 多副本同步和业务后台已在真实本地服务接线验证。旧账号命名空间保留，不会自动删除或合并。当前优先桌面能力与跨用户业务后台，移动端验收暂缓；绑定和后台方案见[实施计划](../../requirements/plans/README.md)。
+默认 Angular 入口已切换到本地版本，无需登录、业务 API、PostgreSQL 或 Supabase。应用数据使用 AiaoRX / SQLite / IndexedDB，原图使用 storage plugin / OPFS；可选 Supabase 注册/登录和会话恢复已实现；账号绑定、原生 AiaoRX 多副本同步和业务后台已在真实本地服务接线验证。旧账号命名空间保留，不会自动删除或合并。当前优先桌面能力与跨用户业务后台，移动端验收暂缓；绑定和后台方案见[实施计划](../../requirements/plans/README.md)。
 
-迁入来源与兼容验证见[迁移验收](../../requirements/plans/rxdb-import-verification.md)。应用需求在本目录内独立维护，平台需求位于 aiao-io/rxdb 仓库根。
+迁入来源与兼容验证见[迁移验收](../../requirements/plans/rxdb-import-verification.md)。应用需求在本目录内独立维护，平台需求位于 aiao-io/aiao 仓库根。
 
 当前平台免费，平台图片服务、积分购买和计费后台已移除，`/api/platform/*` 返回 404；未来提供收费功能时再评审。桌面安装版与统一平台账号同步的实现及未验边界见[产品交付计划](../../requirements/plans/product-completion-20261030.md)。本地安装说明见 [Tauri](../desktop/src-tauri/README.md)，平台配置见[服务部署](../../deploy/supabase/platform-services.md)。
 
@@ -40,7 +40,7 @@ pnpm nx run aiao-media:serve
 - 前端是 Angular 开发服务器，改源码自动刷新。首次运行会先构建依赖包和 wasm 资源，之后命中缓存。
 - 后端是 [proxy.conf.mjs](proxy.conf.mjs) 在同一进程内启动的 Worker，代理全部 `/api/**`，包括 `/api/models`、`/api/installation`、`/api/templates` 和任务接口；未配置的产品服务返回 JSON 错误，不会落到前端 HTML。此入口不启动 Supabase；需要本地账号、后台和完整平台服务时，使用 `pnpm nx run aiao-media:dev`。
 - 数据保存在浏览器的 OPFS / IndexedDB，不需要数据库或 `.env`。
-- 开发构建自动接入 RxDB DevTools 浏览器扩展，检查当前工作区的媒体数据库；切换工作区时连接随之切换。生产和桌面构建使用空实现，产物不包含 `@aiao/rxdb-devtools`。
+- 开发构建自动接入 AiaoRX DevTools 浏览器扩展，检查当前工作区的媒体数据库；切换工作区时连接随之切换。生产和桌面构建使用空实现，产物不包含 `@aiao/rx-devtools`。
 - 未配置 `AIAO_SUPABASE_URL` 和 `AIAO_SUPABASE_ANON_KEY` 时不显示注册/登录入口。完整本地环境由 `pnpm nx dev aiao-media` 自动注入公开 Supabase 配置。
 
 ### 无 Supabase：生产形态预览
@@ -172,7 +172,7 @@ pnpm nx run aiao-media:requirements-check
 pnpm nx run aiao-media:deploy-check
 ```
 
-静态产物为 `apps/web/dist/browser`，不生成 SSR server bundle。浏览器测试使用真实 Chrome、RxDB、WASM、IndexedDB 和 OPFS，供应商使用 fixture，不消耗真实模型额度；也可通过 `AIAO_PLAYWRIGHT_CHANNEL` 选择已安装渠道。
+静态产物为 `apps/web/dist/browser`，不生成 SSR server bundle。浏览器测试使用真实 Chrome、AiaoRx、WASM、IndexedDB 和 OPFS，供应商使用 fixture，不消耗真实模型额度；也可通过 `AIAO_PLAYWRIGHT_CHANNEL` 选择已安装渠道。
 
 ```sh
 # 生产形态本地预览：静态资源 + 可选无状态代理
@@ -201,7 +201,7 @@ pnpm nx run aiao-media:deploy --skipRemoteCache
 
 ## 旧构建升级验收
 
-用已冻结的 RxDB 0.0.26 旧构建目录执行：
+用已冻结的 AiaoRX 0.0.26 旧构建目录执行：
 
 ```sh
 AIAO_MEDIA_BASELINE=/absolute/path/to/previous/browser pnpm nx run aiao-media-e2e:upgrade-e2e

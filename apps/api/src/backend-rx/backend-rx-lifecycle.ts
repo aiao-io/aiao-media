@@ -1,20 +1,20 @@
-import { RxDBIdentityMismatchError, RxDBPartialSyncError, type RxDB, type SyncResult } from '@aiao/rxdb';
-import { SupabaseDataError } from '@aiao/rxdb-adapter-supabase';
-import { RemoteBackendMismatchError } from '@aiao/rxdb-plugin-sync';
-import { BackendRxdbAccessError } from './backend-rxdb-auth.ts';
-import type { BackendRxdbSession } from './backend-rxdb.ts';
+import { AiaoRxIdentityMismatchError, AiaoRxPartialSyncError, type AiaoRx, type SyncResult } from '@aiao/rx';
+import { SupabaseDataError } from '@aiao/rx-adapter-supabase';
+import { RemoteBackendMismatchError } from '@aiao/rx-plugin-sync';
+import { BackendAiaoRxAccessError } from './backend-rx-auth.ts';
+import type { BackendAiaoRxSession } from './backend-rx.ts';
 
-export type BackendRxdbLifecycleState = 'idle' | 'starting' | 'online' | 'paused' | 'retrying' | 'closed' | 'error';
+export type BackendAiaoRxLifecycleState = 'idle' | 'starting' | 'online' | 'paused' | 'retrying' | 'closed' | 'error';
 
-export interface BackendRxdbLifecycleOptions {
+export interface BackendAiaoRxLifecycleOptions {
   syncIntervalMs?: number;
   retryDelayMs?: number;
   maxRetryDelayMs?: number;
-  onStateChange?: (state: BackendRxdbLifecycleState) => void;
+  onStateChange?: (state: BackendAiaoRxLifecycleState) => void;
   onError?: (error: unknown) => void;
 }
 
-export interface BackendRxdbSyncResult {
+export interface BackendAiaoRxSyncResult {
   branches: unknown;
   sync: SyncResult;
 }
@@ -25,35 +25,35 @@ const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 
 function needsIntervention(error: unknown): boolean {
   if (error instanceof AggregateError) return error.errors.some(needsIntervention);
-  if (error instanceof RxDBPartialSyncError) return needsIntervention(error.cause);
+  if (error instanceof AiaoRxPartialSyncError) return needsIntervention(error.cause);
   if (error instanceof SupabaseDataError)
     return ['42501', 'PT401', 'PT403', 'PT409', 'PGRST301', 'PGRST303'].includes(error.code ?? '');
   return (
-    error instanceof BackendRxdbAccessError ||
+    error instanceof BackendAiaoRxAccessError ||
     error instanceof RemoteBackendMismatchError ||
-    error instanceof RxDBIdentityMismatchError
+    error instanceof AiaoRxIdentityMismatchError
   );
 }
 
-export class BackendRxdbLifecycle {
-  #state: BackendRxdbLifecycleState = 'idle';
+export class BackendAiaoRxLifecycle {
+  #state: BackendAiaoRxLifecycleState = 'idle';
   #timer: ReturnType<typeof setTimeout> | null = null;
-  #syncPromise: Promise<BackendRxdbSyncResult> | null = null;
+  #syncPromise: Promise<BackendAiaoRxSyncResult> | null = null;
   #retryDelayMs: number;
   #closed = false;
 
   readonly #syncIntervalMs: number;
   readonly #maxRetryDelayMs: number;
-  readonly #onStateChange?: (state: BackendRxdbLifecycleState) => void;
+  readonly #onStateChange?: (state: BackendAiaoRxLifecycleState) => void;
   readonly #onError?: (error: unknown) => void;
 
-  readonly #session: BackendRxdbSession;
+  readonly #session: BackendAiaoRxSession;
 
-  get state(): BackendRxdbLifecycleState {
+  get state(): BackendAiaoRxLifecycleState {
     return this.#state;
   }
 
-  constructor(session: BackendRxdbSession, options: BackendRxdbLifecycleOptions = {}) {
+  constructor(session: BackendAiaoRxSession, options: BackendAiaoRxLifecycleOptions = {}) {
     this.#session = session;
     this.#syncIntervalMs = positiveDuration(options.syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS, 'syncIntervalMs');
     this.#retryDelayMs = positiveDuration(options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS, 'retryDelayMs');
@@ -64,15 +64,15 @@ export class BackendRxdbLifecycle {
     this.#onError = options.onError;
   }
 
-  async start(): Promise<BackendRxdbSyncResult> {
-    if (this.#closed) throw new Error('backend RxDB lifecycle is closed');
+  async start(): Promise<BackendAiaoRxSyncResult> {
+    if (this.#closed) throw new Error('backend AiaoRx lifecycle is closed');
     if (this.#state === 'online') return this.syncNow();
     if (this.#state === 'starting' && this.#syncPromise) return this.#syncPromise;
     this.#setState('starting');
     return this.#cycle();
   }
 
-  async syncNow(): Promise<BackendRxdbSyncResult> {
+  async syncNow(): Promise<BackendAiaoRxSyncResult> {
     this.#assertActive();
     if (this.#syncPromise) return this.#syncPromise;
     const sync = this.#runSync();
@@ -94,8 +94,8 @@ export class BackendRxdbLifecycle {
     this.#setState('paused');
   }
 
-  async resume(): Promise<BackendRxdbSyncResult> {
-    if (this.#closed) throw new Error('backend RxDB lifecycle is closed');
+  async resume(): Promise<BackendAiaoRxSyncResult> {
+    if (this.#closed) throw new Error('backend AiaoRx lifecycle is closed');
     if (this.#state === 'paused') await this.#syncPromise?.catch(() => undefined);
     return this.start();
   }
@@ -109,7 +109,7 @@ export class BackendRxdbLifecycle {
     await this.#session.close();
   }
 
-  async #runSync(): Promise<BackendRxdbSyncResult> {
+  async #runSync(): Promise<BackendAiaoRxSyncResult> {
     const db = this.#session.db;
     await this.#session.assertSyncAccess();
     this.#assertActive();
@@ -123,10 +123,10 @@ export class BackendRxdbLifecycle {
     if (failures.length > 1)
       throw new AggregateError(
         failures.map(failure => failure.error),
-        'backend RxDB sync failed'
+        'backend AiaoRx sync failed'
       );
-    if (sync.pushResult.rejected) throw new Error(`backend RxDB push rejected: ${sync.pushResult.rejected}`);
-    if (sync.pushResult.failed) throw new Error(`backend RxDB push failed: ${sync.pushResult.failed}`);
+    if (sync.pushResult.rejected) throw new Error(`backend AiaoRx push rejected: ${sync.pushResult.rejected}`);
+    if (sync.pushResult.failed) throw new Error(`backend AiaoRx push failed: ${sync.pushResult.failed}`);
     return { branches, sync };
   }
 
@@ -140,11 +140,11 @@ export class BackendRxdbLifecycle {
   }
 
   #assertActive(): void {
-    if (this.#closed) throw new Error('backend RxDB lifecycle is closed');
-    if (this.#state === 'paused') throw new Error('backend RxDB lifecycle is paused');
+    if (this.#closed) throw new Error('backend AiaoRx lifecycle is closed');
+    if (this.#state === 'paused') throw new Error('backend AiaoRx lifecycle is paused');
   }
 
-  async #cycle(): Promise<BackendRxdbSyncResult> {
+  async #cycle(): Promise<BackendAiaoRxSyncResult> {
     try {
       const result = await this.syncNow();
       this.#assertActive();
@@ -167,7 +167,7 @@ export class BackendRxdbLifecycle {
     this.#timer = null;
   }
 
-  #setState(state: BackendRxdbLifecycleState): void {
+  #setState(state: BackendAiaoRxLifecycleState): void {
     if (this.#state === state) return;
     this.#state = state;
     this.#onStateChange?.(state);
@@ -179,11 +179,11 @@ function positiveDuration(value: number, name: string): number {
   return value;
 }
 
-export function createBackendRxdbLifecycleSession(
-  session: BackendRxdbSession,
-  options?: BackendRxdbLifecycleOptions
-): BackendRxdbLifecycle {
-  return new BackendRxdbLifecycle(session, options);
+export function createBackendAiaoRxLifecycleSession(
+  session: BackendAiaoRxSession,
+  options?: BackendAiaoRxLifecycleOptions
+): BackendAiaoRxLifecycle {
+  return new BackendAiaoRxLifecycle(session, options);
 }
 
-export type BackendRxdbLifecycleDb = Pick<RxDB, 'syncManager'>;
+export type BackendAiaoRxLifecycleDb = Pick<AiaoRx, 'syncManager'>;

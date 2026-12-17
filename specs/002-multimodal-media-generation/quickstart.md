@@ -97,7 +97,7 @@ pnpm nx run aiao-media:supabase-migrate
 pnpm nx run aiao-media:credits-local-test
 pnpm nx run aiao-media:product-test
 pnpm nx run aiao-media-e2e:product-e2e
-pnpm nx run aiao-media:backend-rxdb-local-test
+pnpm nx run aiao-media:backend-rx-local-test
 ```
 
 该层证明本地 Auth、RLS、积分、任务 API 和本机交付可以组合工作。受控 provider fixture 不能关闭正式供应商验收。

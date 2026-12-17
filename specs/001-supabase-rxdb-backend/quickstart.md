@@ -85,7 +85,7 @@ env -u PNPM_HOME pnpm nx run aiao-media:requirements-check
 env -u PNPM_HOME pnpm nx run aiao-media-api:lint --output-style=static
 env -u PNPM_HOME pnpm nx run aiao-media-api:typecheck --output-style=static
 env -u PNPM_HOME pnpm nx run aiao-media-api:test --output-style=static
-env -u PNPM_HOME AIAO_MEDIA_RUN_LOCAL_SUPABASE=1 pnpm nx run aiao-media:backend-rxdb-local-test --output-style=static
+env -u PNPM_HOME AIAO_MEDIA_RUN_LOCAL_SUPABASE=1 pnpm nx run aiao-media:backend-rx-local-test --output-style=static
 env -u PNPM_HOME pnpm nx run aiao-media:production-bundle-test --output-style=static
 env -u PNPM_HOME pnpm exec playwright test -c apps/web-e2e/local-product.config.ts --reporter=line -g 后台
 env -u PNPM_HOME pnpm nx run aiao-media-admin:lint --output-style=static
