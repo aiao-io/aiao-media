@@ -1,4 +1,4 @@
-import { getEntityMetadata } from '@aiao/rxdb';
+import { getEntityMetadata } from '@aiao/rx';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,12 +8,12 @@ import {
   AdminConfigDatabaseHost,
   adminConfigDatabaseName,
   normalizeAdminUserId
-} from './admin-rxdb';
+} from './admin-rx';
 
-describe('Admin RxDB 配置工作区', () => {
+describe('Admin AiaoRx 配置工作区', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('只注册媒体配置实体与领域投影，不把 RxDB 系统实体作为业务同步契约', () => {
+  it('只注册媒体配置实体与领域投影，不把 AiaoRx 系统实体作为业务同步契约', () => {
     expect(ADMIN_CONFIG_ENTITIES.map(entity => getEntityMetadata(entity).name)).toEqual([
       'MediaPromptTemplate',
       'MediaProviderPolicy',

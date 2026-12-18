@@ -1,18 +1,18 @@
-import { RxDBPartialSyncError, type RxDB, type SyncResult } from '@aiao/rxdb';
-import { SupabaseDataError } from '@aiao/rxdb-adapter-supabase';
-import { RemoteBackendMismatchError } from '@aiao/rxdb-plugin-sync';
+import { AiaoRxPartialSyncError, type AiaoRx, type SyncResult } from '@aiao/rx';
+import { SupabaseDataError } from '@aiao/rx-adapter-supabase';
+import { RemoteBackendMismatchError } from '@aiao/rx-plugin-sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BackendRxdbLifecycle } from './backend-rxdb-lifecycle.ts';
-import type { BackendRxdbSession } from './backend-rxdb.ts';
+import { BackendAiaoRxLifecycle } from './backend-rx-lifecycle.ts';
+import type { BackendAiaoRxSession } from './backend-rx.ts';
 import {
-  BackendRxdbAuthProvider,
-  assertBackendRxdbAuth,
+  BackendAiaoRxAuthProvider,
+  assertBackendAiaoRxAuth,
   assertBackendWorkspaceId,
-  createBackendRxdbSyncConfig,
+  createBackendAiaoRxSyncConfig,
   createBackendSupabaseHeaders
-} from './backend-rxdb.ts';
+} from './backend-rx.ts';
 
 const token = (role: string) => `header.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.signature`;
 const auth = (expiresAt = Date.now() + 60000) => ({ accessToken: token('authenticated'), userId: 'owner', expiresAt });
@@ -37,7 +37,7 @@ function fakeSession(
   result = emptySync,
   syncError?: unknown
 ): {
-  session: BackendRxdbSession;
+  session: BackendAiaoRxSession;
   calls: { close: number };
 } {
   const calls = { close: 0 };
@@ -54,7 +54,7 @@ function fakeSession(
           return result;
         }
       }
-    } as unknown as RxDB,
+    } as unknown as AiaoRx,
     supabase: {} as SupabaseClient,
     assertSyncAccess: async () => undefined,
     close: async () => {
@@ -64,15 +64,16 @@ function fakeSession(
   return { session, calls };
 }
 
-test('backend RxDB rejects service role tokens as sync identities', () => {
+test('backend AiaoRx rejects service role tokens as sync identities', () => {
   assert.throws(
-    () => assertBackendRxdbAuth({ accessToken: token('service_role'), userId: 'owner', expiresAt: Date.now() + 60000 }),
+    () =>
+      assertBackendAiaoRxAuth({ accessToken: token('service_role'), userId: 'owner', expiresAt: Date.now() + 60000 }),
     /service role/
   );
-  assert.doesNotThrow(() => assertBackendRxdbAuth(auth()));
+  assert.doesNotThrow(() => assertBackendAiaoRxAuth(auth()));
 });
 
-test('backend RxDB headers carry only the ordinary JWT and publishable key', () => {
+test('backend AiaoRx headers carry only the ordinary JWT and publishable key', () => {
   assert.throws(() => createBackendSupabaseHeaders(token('service_role'), 'ordinary-token'), /publishable/);
   assert.deepEqual(createBackendSupabaseHeaders('publishable-key', 'ordinary-token'), {
     apikey: 'publishable-key',
@@ -83,7 +84,7 @@ test('backend RxDB headers carry only the ordinary JWT and publishable key', () 
 test('backend workspace sync uses a fixed entity filter and never changes the ordinary JWT boundary', () => {
   const entity = class MediaRecord {};
   const workspaceId = '10000000-0000-4000-8000-000000000001';
-  const config = createBackendRxdbSyncConfig({ entities: [entity], workspaceId });
+  const config = createBackendAiaoRxSyncConfig({ entities: [entity], workspaceId });
   assert.equal(config.sync.type, 'full');
   assert.equal(config.syncOverrides?.length, 1);
   const filtered = config.syncOverrides?.[0]?.sync;
@@ -107,23 +108,23 @@ test('backend workspace IDs reject values that cannot be used as an RLS filter',
   assert.throws(() => assertBackendWorkspaceId('other-workspace'), /workspaceId must be a UUID/);
 });
 
-test('backend RxDB rejects expired or incomplete identities before opening a database', () => {
+test('backend AiaoRx rejects expired or incomplete identities before opening a database', () => {
   assert.throws(
-    () => assertBackendRxdbAuth({ accessToken: '', userId: 'owner', expiresAt: Date.now() + 60000 }),
+    () => assertBackendAiaoRxAuth({ accessToken: '', userId: 'owner', expiresAt: Date.now() + 60000 }),
     /access token/
   );
   assert.throws(
-    () => assertBackendRxdbAuth({ accessToken: token('authenticated'), userId: '', expiresAt: Date.now() + 60000 }),
+    () => assertBackendAiaoRxAuth({ accessToken: token('authenticated'), userId: '', expiresAt: Date.now() + 60000 }),
     /user ID/
   );
   assert.throws(
-    () => assertBackendRxdbAuth({ accessToken: token('authenticated'), userId: 'owner', expiresAt: Date.now() - 1 }),
+    () => assertBackendAiaoRxAuth({ accessToken: token('authenticated'), userId: 'owner', expiresAt: Date.now() - 1 }),
     /expired/
   );
 });
 
 test('backend auth provider refreshes an expired ordinary JWT and still rejects service role', async () => {
-  const provider = new BackendRxdbAuthProvider(auth(Date.now() - 1), async () => ({
+  const provider = new BackendAiaoRxAuthProvider(auth(Date.now() - 1), async () => ({
     ...auth(),
     accessToken: token('authenticated-refreshed')
   }));
@@ -134,13 +135,13 @@ test('backend auth provider refreshes an expired ordinary JWT and still rejects 
   );
 });
 
-test('backend RxDB lifecycle deduplicates sync, supports pause/resume and closes once', async () => {
+test('backend AiaoRx lifecycle deduplicates sync, supports pause/resume and closes once', async () => {
   let syncCalls = 0;
   const { session, calls } = fakeSession(async () => {
     syncCalls++;
   });
   const states: string[] = [];
-  const lifecycle = new BackendRxdbLifecycle(session, {
+  const lifecycle = new BackendAiaoRxLifecycle(session, {
     syncIntervalMs: 1000,
     onStateChange: state => states.push(state)
   });
@@ -179,7 +180,7 @@ test('后台同步期间手动暂停会阻止下一阶段写入，并保留暂�
     entered();
     await barrier;
   });
-  const lifecycle = new BackendRxdbLifecycle(session);
+  const lifecycle = new BackendAiaoRxLifecycle(session);
   try {
     const running = lifecycle.start();
     await inBranches;
@@ -202,7 +203,7 @@ test('推送的部分失败可观察，权限错误会暂停，临时网络故�
     result.pushResult.failures.push({ error });
     const { session } = fakeSession(async () => undefined, result);
     const observed: unknown[] = [];
-    const lifecycle = new BackendRxdbLifecycle(session, { onError: failure => observed.push(failure) });
+    const lifecycle = new BackendAiaoRxLifecycle(session, { onError: failure => observed.push(failure) });
     try {
       await assert.rejects(lifecycle.start(), error);
       assert.equal(lifecycle.state, expectedState);
@@ -218,10 +219,10 @@ test('部分同步包装的权限或远端身份错误按需要人工干预暂�
     new SupabaseDataError('permission denied', { code: '42501' }),
     new RemoteBackendMismatchError('remote-now', ['bound-before'])
   ]) {
-    const partial = new RxDBPartialSyncError(structuredClone(emptySync), cause);
+    const partial = new AiaoRxPartialSyncError(structuredClone(emptySync), cause);
     const { session } = fakeSession(async () => undefined, emptySync, partial);
     const observed: unknown[] = [];
-    const lifecycle = new BackendRxdbLifecycle(session, { onError: failure => observed.push(failure) });
+    const lifecycle = new BackendAiaoRxLifecycle(session, { onError: failure => observed.push(failure) });
     try {
       await assert.rejects(lifecycle.start(), partial);
       assert.equal(lifecycle.state, 'paused');

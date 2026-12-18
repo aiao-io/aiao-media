@@ -1,40 +1,40 @@
 import {
-  RxDB,
+  AiaoRx,
   SyncType,
   type EntitySyncOverride,
   type EntityType,
   type MigrationType,
   type SyncOptions
-} from '@aiao/rxdb';
-import { RxDBAdapterPGlite } from '@aiao/rxdb-adapter-pglite';
-import { RxDBAdapterSupabase } from '@aiao/rxdb-adapter-supabase';
-import { rxDBPluginHistory } from '@aiao/rxdb-plugin-history';
-import { rxDBPluginQueryCache } from '@aiao/rxdb-plugin-querycache';
-import { rxDBPluginSync } from '@aiao/rxdb-plugin-sync';
-import { rxDBPluginWorkingTree } from '@aiao/rxdb-plugin-working-tree';
+} from '@aiao/rx';
+import { AiaoRxAdapterPGlite } from '@aiao/rx-adapter-pglite';
+import { AiaoRxAdapterSupabase } from '@aiao/rx-adapter-supabase';
+import { aiaoRxPluginHistory } from '@aiao/rx-plugin-history';
+import { aiaoRxPluginQueryCache } from '@aiao/rx-plugin-querycache';
+import { aiaoRxPluginSync } from '@aiao/rx-plugin-sync';
+import { aiaoRxPluginWorkingTree } from '@aiao/rx-plugin-working-tree';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  assertBackendRxdbAuth,
-  BackendRxdbAccessError,
+  assertBackendAiaoRxAuth,
+  BackendAiaoRxAccessError,
   isBackendServiceKey,
-  type BackendRxdbAuth
-} from './backend-rxdb-auth.ts';
+  type BackendAiaoRxAuth
+} from './backend-rx-auth.ts';
 
-type RxdbSupabaseClient = NonNullable<ConstructorParameters<typeof RxDBAdapterSupabase>[1]['client']>;
+type AiaoRxSupabaseClient = NonNullable<ConstructorParameters<typeof AiaoRxAdapterSupabase>[1]['client']>;
 
-export { assertBackendRxdbAuth, BackendRxdbAuthProvider } from './backend-rxdb-auth.ts';
-export type { BackendRxdbAuth } from './backend-rxdb-auth.ts';
+export { assertBackendAiaoRxAuth, BackendAiaoRxAuthProvider } from './backend-rx-auth.ts';
+export type { BackendAiaoRxAuth } from './backend-rx-auth.ts';
 
-export interface BackendRxdbOptions {
+export interface BackendAiaoRxOptions {
   dbName: string;
   entities: EntityType[];
   supabaseUrl: string;
   supabaseAnonKey: string;
-  auth: BackendRxdbAuth;
+  auth: BackendAiaoRxAuth;
   /** 为业务实体启用固定工作区过滤，避免后台节点把其他工作区带入本地库。 */
   workspaceId?: string;
   /** 默认所有传入实体都按 workspaceId 过滤；传入该列表可显式收窄范围。 */
@@ -60,8 +60,8 @@ export const BACKEND_CONFIG_RLS_TABLES: ReadonlyArray<{ schema: string; table: s
   { schema: 'public', table: 'media_config_projection_changes' }
 ]);
 
-export interface BackendRxdbSession {
-  readonly db: RxDB;
+export interface BackendAiaoRxSession {
+  readonly db: AiaoRx;
   readonly supabase: SupabaseClient;
   assertSyncAccess(): Promise<void>;
   close(): Promise<void>;
@@ -83,8 +83,8 @@ export function assertBackendWorkspaceId(value: string): string {
 }
 
 /** 为后台同步节点生成普通 JWT 可用的同步配置。 */
-export function createBackendRxdbSyncConfig(
-  options: Pick<BackendRxdbOptions, 'entities' | 'workspaceId' | 'workspaceScopedEntities'>
+export function createBackendAiaoRxSyncConfig(
+  options: Pick<BackendAiaoRxOptions, 'entities' | 'workspaceId' | 'workspaceScopedEntities'>
 ): { sync: SyncOptions; syncOverrides?: readonly { entity: EntityType; sync: SyncOptions }[] } {
   const sync: SyncOptions = {
     type: SyncType.Full,
@@ -140,29 +140,29 @@ function acquireReplica(lease: DatabaseSync): string {
   );
   lease.prepare('INSERT OR IGNORE INTO replica VALUES (1, ?)').run(randomUUID());
   const clientId = lease.prepare('SELECT client_id FROM replica WHERE singleton=1').get()?.['client_id'];
-  if (typeof clientId !== 'string' || !clientId) throw new Error('backend RxDB replica identity is missing');
+  if (typeof clientId !== 'string' || !clientId) throw new Error('backend AiaoRx replica identity is missing');
   lease.exec('COMMIT');
   return clientId;
 }
 
-export async function openBackendRxdb(options: BackendRxdbOptions): Promise<BackendRxdbSession> {
+export async function openBackendAiaoRx(options: BackendAiaoRxOptions): Promise<BackendAiaoRxSession> {
   const auth = { ...options.auth };
-  assertBackendRxdbAuth(auth);
+  assertBackendAiaoRxAuth(auth);
   if (options.dataRoot !== undefined && (!options.dataRoot.trim() || options.store))
     throw new Error('dataRoot requires a directory and cannot be combined with store');
-  const syncConfig = options.syncPlan ?? createBackendRxdbSyncConfig(options);
+  const syncConfig = options.syncPlan ?? createBackendAiaoRxSyncConfig(options);
   const url = supabaseUrl(options.supabaseUrl);
   const headers = createBackendSupabaseHeaders(options.supabaseAnonKey, auth.accessToken);
   const supabase = createClient(url, options.supabaseAnonKey, {
     accessToken: async () => {
-      assertBackendRxdbAuth(auth);
+      assertBackendAiaoRxAuth(auth);
       return auth.accessToken;
     },
     global: { headers }
   });
   const workspaceId = options.workspaceId === undefined ? undefined : assertBackendWorkspaceId(options.workspaceId);
   const assertSyncAccess = async () => {
-    assertBackendRxdbAuth(auth);
+    assertBackendAiaoRxAuth(auth);
     if (!workspaceId) return;
     const { data, error, status } = await supabase
       .from('media_workspaces')
@@ -170,19 +170,19 @@ export async function openBackendRxdb(options: BackendRxdbOptions): Promise<Back
       .eq('id', workspaceId)
       .maybeSingle();
     if (status === 401 || status === 403 || (!error && !data))
-      throw new BackendRxdbAccessError('backend RxDB workspace access denied');
+      throw new BackendAiaoRxAccessError('backend AiaoRx workspace access denied');
     if (error) throw error;
   };
 
   const replicaId = JSON.stringify([url, auth.userId, workspaceId, options.dbName]);
   const root = options.dataRoot && resolve(options.dataRoot, createHash('sha256').update(replicaId).digest('hex'));
   if (root) await mkdir(root, { recursive: true, mode: 0o700 });
-  const localAdapter = (database: RxDB) => {
-    if (!root) return new RxDBAdapterPGlite(database, { store: options.store ?? 'memory' });
+  const localAdapter = (database: AiaoRx) => {
+    if (!root) return new AiaoRxAdapterPGlite(database, { store: options.store ?? 'memory' });
     const dataDir = resolve(root, createHash('sha256').update(database.config.dbName).digest('hex'));
-    return new RxDBAdapterPGlite(database, { dataDir });
+    return new AiaoRxAdapterPGlite(database, { dataDir });
   };
-  const db = new RxDB({
+  const db = new AiaoRx({
     dbName: options.dbName,
     ...(root ? { multiInstance: false, identity: { scope: url, subject: auth.userId } } : {}),
     context: { userId: auth.userId },
@@ -191,16 +191,16 @@ export async function openBackendRxdb(options: BackendRxdbOptions): Promise<Back
     sync: syncConfig.sync,
     syncOverrides: syncConfig.syncOverrides
   });
-  db.use(rxDBPluginHistory);
-  db.use(rxDBPluginSync);
-  if (usesQueryCache(syncConfig)) db.use(rxDBPluginQueryCache);
-  db.use(rxDBPluginWorkingTree, { worktrees: { adapter: localAdapter } });
+  db.use(aiaoRxPluginHistory);
+  db.use(aiaoRxPluginSync);
+  if (usesQueryCache(syncConfig)) db.use(aiaoRxPluginQueryCache);
+  db.use(aiaoRxPluginWorkingTree, { worktrees: { adapter: localAdapter } });
   db.adapter('pglite', localAdapter);
   db.adapter(
     'supabase',
     database =>
-      new RxDBAdapterSupabase(database, {
-        client: supabase as unknown as RxdbSupabaseClient,
+      new AiaoRxAdapterSupabase(database, {
+        client: supabase as unknown as AiaoRxSupabaseClient,
         rlsCheck: {
           failureMode: 'throw',
           tables: options.rlsTables ?? [{ schema: 'public', table: 'media_sync_records' }]
@@ -234,9 +234,9 @@ export async function openBackendRxdb(options: BackendRxdbOptions): Promise<Back
   };
 }
 
-/** {@link openBackendConfigRxdb} 的输入：配置同步固定实体与适配器，只需身份与工作区。 */
-export type BackendConfigRxdbOptions = Omit<
-  BackendRxdbOptions,
+/** {@link openBackendConfigAiaoRx} 的输入：配置同步固定实体与适配器，只需身份与工作区。 */
+export type BackendConfigAiaoRxOptions = Omit<
+  BackendAiaoRxOptions,
   'entities' | 'workspaceScopedEntities' | 'syncPlan' | 'rlsTables' | 'migrations'
 > & {
   workspaceId: string;
@@ -246,15 +246,15 @@ export type BackendConfigRxdbOptions = Omit<
  * 打开配置同步节点：配置实体按工作区双向同步，提交投影按查询缓存读写。
  *
  * @remarks
- * 实体集合固定为领域白名单，RxDB 内部系统实体（含工作树提交图）由领域层拒绝进入同步。
+ * 实体集合固定为领域白名单，AiaoRx 内部系统实体（含工作树提交图）由领域层拒绝进入同步。
  * 领域包使用装饰器，Node 原生类型剥离无法直接加载，因此在调用时动态导入。
  */
-export async function openBackendConfigRxdb(options: BackendConfigRxdbOptions): Promise<BackendRxdbSession> {
+export async function openBackendConfigAiaoRx(options: BackendConfigAiaoRxOptions): Promise<BackendAiaoRxSession> {
   const { templateAttributionMigration, MEDIA_CONFIG_SYNC_ENTITIES, createMediaConfigSyncOptions } =
     await import('@aiao-media/domain');
   const workspaceId = assertBackendWorkspaceId(options.workspaceId);
   const plan = createMediaConfigSyncOptions({ workspaceId, adapters: { local: 'pglite', remote: 'supabase' } });
-  return openBackendRxdb({
+  return openBackendAiaoRx({
     ...options,
     workspaceId,
     entities: [...MEDIA_CONFIG_SYNC_ENTITIES],

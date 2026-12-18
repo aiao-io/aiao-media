@@ -1,4 +1,4 @@
-import { getEntityMetadata } from '@aiao/rxdb';
+import { getEntityMetadata } from '@aiao/rx';
 import { describe, expect, it } from 'vitest';
 import {
   MediaConfigCommit,
@@ -18,8 +18,8 @@ import {
 
 type EntityConstructor<T extends object> = new (initData?: Partial<T>) => T;
 
-const entityManagerSymbol = Symbol.for('@aiao/rxdb/ɵEntityManager');
-const proxySymbol = Symbol.for('@aiao/rxdb/ɵProxy');
+const entityManagerSymbol = Symbol.for('@aiao/rx/ɵEntityManager');
+const proxySymbol = Symbol.for('@aiao/rx/ɵProxy');
 
 function instantiateWithoutDatabase<T extends object>(EntityType: EntityConstructor<T>): T {
   const prototype = EntityType.prototype as object;
@@ -35,7 +35,7 @@ function instantiateWithoutDatabase<T extends object>(EntityType: EntityConstruc
 }
 
 describe('media configuration domain contracts', () => {
-  it('exposes RxDB entities with the shared workspace and revision fields', () => {
+  it('exposes AiaoRx entities with the shared workspace and revision fields', () => {
     expect(getEntityMetadata(MediaPromptTemplate).properties.map(property => property.name)).toContain('workspaceId');
     expect(getEntityMetadata(MediaProviderPolicy).properties.map(property => property.name)).toContain('providers');
     expect(getEntityMetadata(MediaPlatformModel).properties.map(property => property.name)).toContain('modelId');
@@ -313,7 +313,7 @@ describe('media configuration domain contracts', () => {
     expect(await createMediaConfigCommitFingerprint({ ...input, message: '内容变化' })).not.toBe(prepared);
   });
 
-  it('accepts the UUID v7 identities that RxDB and the working tree generate', () => {
+  it('accepts the UUID v7 identities that AiaoRx and the working tree generate', () => {
     const v7 = '01a1e4ab-2eb4-74ac-8053-9f223ad0bf50';
     expect(() =>
       assertValidMediaConfigCommit({

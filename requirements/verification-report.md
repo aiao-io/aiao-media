@@ -2,7 +2,7 @@
 
 2026-12-06，303 的 6 项隔离浏览器用例全部通过，含扣住真实复制回包再换账号；110 的真实 PGMQ、私有 Storage 与积分账本通过中断恢复、并发、领取及过期清理；005 已验新资料启动、坏包回退、升级和移除后重装；111 的四类模拟供应商生成与作品回查通过。详见 [303](stories/local-first/MEDIA-US-303-sync-targets.md#2026-12-06-隔离验收)、[110](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md#2026-12-06-隔离队列验收)、[005](stories/platform/MEDIA-US-005-tauri-desktop.md#2026-12-06-本地安装与重装) 和 [111](stories/generation/MEDIA-US-111-multimodal-generation.md#当前验收证据)。
 
-2026-12-06，MEDIA-US-306 通过 8 条隔离功能验收，进入 In Review。Web 和后台在同一工作区交换草稿，写入前断进程和提交后丢回执均只产生一条远端日志。另验 Realtime 断线补拉、并发修订冲突、权限撤销与恢复、Edge 权限和远端身份更换。双区域正式验证待完成。见[后台同步隔离验收](stories/local-first/MEDIA-US-306-backend-rxdb-sync.md#2026-12-06-隔离验收)。
+2026-12-06，MEDIA-US-306 通过 8 条隔离功能验收，进入 In Review。Web 和后台在同一工作区交换草稿，写入前断进程和提交后丢回执均只产生一条远端日志。另验 Realtime 断线补拉、并发修订冲突、权限撤销与恢复、Edge 权限和远端身份更换。双区域正式验证待完成。见[后台同步隔离验收](stories/local-first/MEDIA-US-306-backend-rx-sync.md#2026-12-06-隔离验收)。
 
 2026-12-06，MEDIA-US-102 补齐 AC1、7、8、9。隔离任务服务实际发送 GPT Image 生成、multipart 编辑和 Gemini Interactions 请求，6 张原图的任务与积分流水逐笔对应。浏览器另验总预算不足、第二张失败和首张关页重开。9/9 条 AC 通过，等待评审。见[图片生成隔离验收](stories/generation/MEDIA-US-102-image-generation.md#2026-12-06-隔离验收)。
 
@@ -10,7 +10,7 @@
 
 2026-12-06 MEDIA-US-308 进入 In Review。9 条 AC 已验，隔离浏览器补验覆盖配置分支合并、模板显式发布、访客读取，以及回滚应答丢失后的重试和刷新恢复。见[配置同步交付记录](plans/config-sync-delivery-20261116.md#2026-12-06-分支发布与回滚验收)。
 
-2026-11-16 后台配置同步与提交工作流通过本地真实验收：配置实体经 RxDB 变更日志按工作区双向同步，提交投影改用 RxDB 形状的新表与查询缓存（迁移 023）；真实 RxDB 工作树、真实本地 Supabase 与真实浏览器 e2e 覆盖断网编辑、刷新恢复、提交、应用、冲突、回滚与 WCAG 2.1 AA，修复父提交指向系统基线、指纹含状态、UUID v7、CAS 预期值与冲突码重试等缺陷。MEDIA-US-307 进入 In Review，MEDIA-US-308 通过 8/9 AC，见[配置同步交付记录](plans/config-sync-delivery-20261116.md)。
+2026-11-16 后台配置同步与提交工作流通过本地真实验收：配置实体经 AiaoRX 变更日志按工作区双向同步，提交投影改用 AiaoRX 形状的新表与查询缓存（迁移 023）；真实 AiaoRX 工作树、真实本地 Supabase 与真实浏览器 e2e 覆盖断网编辑、刷新恢复、提交、应用、冲突、回滚与 WCAG 2.1 AA，修复父提交指向系统基线、指纹含状态、UUID v7、CAS 预期值与冲突码重试等缺陷。MEDIA-US-307 进入 In Review，MEDIA-US-308 通过 8/9 AC，见[配置同步交付记录](plans/config-sync-delivery-20261116.md)。
 
 2026-11-16 完成原样 24 小时期满终验：真实 alarm 在期限后 304 ms 删除 `received` 任务行与 R2 对象，核对先于产品状态读取，随后状态与结果接口均为 404、上游计数仍为 1；临时生命周期 Worker 与临时域名已删除，正式 deployment 不变。MEDIA-US-109 AC9 转为通过，累计 10/12，双标签页和桌面来源继续待验，见[Cloudflare 实测](plans/relay-cloudflare-verification-20261115.md#2026-11-16-期满终验结果)。
 
@@ -18,7 +18,7 @@
 
 2026-11-14 补齐真实私有 Storage 传输层与原生应用复验：修复 CORS 续传头、重复对象回执和桌面 HTML 入口；7 MiB 原图续传与摘要、原生启动/保存/备份、满盘失败后重试及重开通过。旧产物整包签名失败已修复，构建目录及 DMG/ZIP 内应用严格验证通过，但仅为本地 ad-hoc。验证层级和剩余外部条件见[需求收口记录](plans/requirements-completion-20261114.md)。此轮 Storage 与原生证据不关闭 Web/Tauri 跨设备或签名发行；后续双区域平台生图证据另见下文。
 
-2026-11-14 续轮另修复正文导航与短暂禁用的焦点竞态，以及原生 `window.confirm()` 不显示导致备份自动取消的问题。焦点回归 28/28、原 Chromium 用例连续 20/20；原生确认 6 条回归先红后绿。最新覆盖率 61 文件、1010/1010，语句/分支/函数/行 86.84%/81.42%/89.87%/90.50%；最新真实本地账号 11/11、完整 Chromium 59/59。真实系统中文 IME 正文/字段、跨自动保存组字、粘贴、撤销重做、焦点、桌面布局及刷新恢复通过，MEDIA-US-106 进入 In Review。新桌面包已实际验过 Web 备份确认/取消、独立工作区导入、原库切回、原图字节与退出重开，MEDIA-US-005 AC3/4 通过；正式签名和干净系统仍未验。该阶段源码已完成单一 `--parallel=1` 的 118 项目/487 任务验证（429 缓存，6 分 52 秒），包含原生确认修复与异步测试接线；八类 targets 全保留。Nx 仍标记 `rxdb-adapter-electron:test` 为历史 flaky，本轮实际成功，详见[收口记录](plans/requirements-completion-20261114.md)。
+2026-11-14 续轮另修复正文导航与短暂禁用的焦点竞态，以及原生 `window.confirm()` 不显示导致备份自动取消的问题。焦点回归 28/28、原 Chromium 用例连续 20/20；原生确认 6 条回归先红后绿。最新覆盖率 61 文件、1010/1010，语句/分支/函数/行 86.84%/81.42%/89.87%/90.50%；最新真实本地账号 11/11、完整 Chromium 59/59。真实系统中文 IME 正文/字段、跨自动保存组字、粘贴、撤销重做、焦点、桌面布局及刷新恢复通过，MEDIA-US-106 进入 In Review。新桌面包已实际验过 Web 备份确认/取消、独立工作区导入、原库切回、原图字节与退出重开，MEDIA-US-005 AC3/4 通过；正式签名和干净系统仍未验。该阶段源码已完成单一 `--parallel=1` 的 118 项目/487 任务验证（429 缓存，6 分 52 秒），包含原生确认修复与异步测试接线；八类 targets 全保留。Nx 仍标记 `rx-adapter-electron:test` 为历史 flaky，本轮实际成功，详见[收口记录](plans/requirements-completion-20261114.md)。
 
 2026-11-14 后续发布阶段已将海外与国内生产库按 `10 → 11 → 13 → 16` 顺序升级，原 21 / 8 行产品数据核对一致，并分别发布当前平台模型与积分版本。两侧正式模型目录、原初始化、管理员权限与零余额接口已实测通过；国内保留原 Auth/Storage/Caddy 和持久化目录。发布身份、静态摘要、备份限制与增量回执见[双生产升级与发布](plans/requirements-completion-20261114.md#双生产升级与发布)。真实生图、积分消费及 R2 领取与期限回收按独立验收记录关闭，发布冒烟本身没有调用生成供应商。
 
@@ -28,16 +28,16 @@
 
 > 本页回答「每项能力的证据来自哪一层、还缺哪一层」。故事状态与关闭条件只在[状态概览](status-overview.md)维护；带日期的执行记录在[计划与验收记录](plans/README.md)。
 
-同仓迁入后的复验与旧构建升级证据见[RxDB 迁入验收](plans/rxdb-import-verification.md)。
+同仓迁入后的复验与旧构建升级证据见[AiaoRX 迁入验收](plans/rxdb-import-verification.md)。
 
 ## 证据分层
 
-| 层                          | 典型入口                                                                               | 能证明                                                          | 不能证明                         |
-| --------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------- |
-| 单元与契约                  | `aiao-media:test`、`aiao-media:coverage`、各 `*-check` 脚本测试                        | 状态机、契约、序列化、错误分类与验收工具守卫                    | 浏览器存储、真实网络             |
-| 真实浏览器 + fixture 供应商 | `aiao-media-e2e:local-first-e2e`、`offline-update-e2e`、`provider-acceptance-fixture`  | 生产静态产物在真实 Chrome、RxDB、WASM、IndexedDB、OPFS 上的行为 | 真实供应商在正式 origin 可用     |
-| 真实本地服务                | `aiao-media:product-test`、`aiao-media-e2e:product-e2e`、`aiao-media-e2e:supabase-e2e` | 本地 Supabase 的 Auth、RLS、原生复制、后台与上报                | 生产项目已启用                   |
-| 正式环境                    | `aiao-media-e2e:public-origin-smoke`、`aiao-media-e2e:provider-acceptance`             | `https://media.aiao.io` 上的发布、离线与真实供应商交付          | 未覆盖的供应商、设备或系统输入法 |
+| 层                          | 典型入口                                                                               | 能证明                                                            | 不能证明                         |
+| --------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------- |
+| 单元与契约                  | `aiao-media:test`、`aiao-media:coverage`、各 `*-check` 脚本测试                        | 状态机、契约、序列化、错误分类与验收工具守卫                      | 浏览器存储、真实网络             |
+| 真实浏览器 + fixture 供应商 | `aiao-media-e2e:local-first-e2e`、`offline-update-e2e`、`provider-acceptance-fixture`  | 生产静态产物在真实 Chrome、AiaoRX、WASM、IndexedDB、OPFS 上的行为 | 真实供应商在正式 origin 可用     |
+| 真实本地服务                | `aiao-media:product-test`、`aiao-media-e2e:product-e2e`、`aiao-media-e2e:supabase-e2e` | 本地 Supabase 的 Auth、RLS、原生复制、后台与上报                  | 生产项目已启用                   |
+| 正式环境                    | `aiao-media-e2e:public-origin-smoke`、`aiao-media-e2e:provider-acceptance`             | `https://media.aiao.io` 上的发布、离线与真实供应商交付            | 未覆盖的供应商、设备或系统输入法 |
 
 合成 composition 事件只验证编辑器状态机，不替代真实系统 IME；视口模拟不替代移动真机；fixture 的 URL 结果只验证请求约束，不替代真实跨 origin 原图；dry-run 不代表已发布。
 
@@ -122,7 +122,7 @@
 
 在本批续传改动前，完整产品浏览器回归 57/57、平台三画幅验收 fixture、公开烟测、账号更新与 13 项更新控制器检查通过；桌面 Rust 测试 3/3 和 `cargo check` 通过。当前宿主为 x86_64，macOS Apple Silicon 的打包守卫拒绝执行；正式签名、公证与安装升级不记为通过。
 
-此前仓库 `pnpm test-all` 未全绿：`rxdb-plugin-board:coverage` 在并行负载下种子测试超时，随后独立串行 167/167 通过，四项覆盖率为 96.34%/90.68%/99.29%/97.91%，Nx 标记为 flaky；`dev-rxdb-electron:electron-package-dir` 的二进制下载长时间无进展后终止。本批尚未取得仓库完整门禁通过的证据。
+此前仓库 `pnpm test-all` 未全绿：`rx-plugin-board:coverage` 在并行负载下种子测试超时，随后独立串行 167/167 通过，四项覆盖率为 96.34%/90.68%/99.29%/97.91%，Nx 标记为 flaky；`dev-rx-electron:electron-package-dir` 的二进制下载长时间无进展后终止。本批尚未取得仓库完整门禁通过的证据。
 
 范围确认补齐后，完整覆盖率为 54 文件、906/906，语句/分支/函数/行 89.21%/82.85%/92.34%/92.92%。[固定范围实现与测试记录](plans/image-sync-resume-20261114.md#上传范围预览与固定确认名单)覆盖每页 24 张、默认不选、目标/费用/未知容量提示、取消无写入、固定原图身份与整批入队；磁盘写失败保留预览并保持原开关。真实本地 Supabase Auth/数据库原图双设备用例再次 1/1 通过，Storage 字节由 fixture 提供；不以该证据关闭真实云 Storage 或 Web/Tauri AC。
 

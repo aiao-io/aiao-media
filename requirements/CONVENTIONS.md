@@ -3,8 +3,8 @@
 `requirements/` 全域的统一约定：**命名规范、状态定义、写作规范、模板位置**。
 这里是唯一真相源，各子目录 README 与模板只做指引，不重复定义。
 
-本项目的编号 `MEDIA-US-XXX` 属于 Aiao Media，独立于 aiao-io/rxdb 仓库根平台需求的 `US-XXX`。
-平台能力引用使用 `rxdb:US-203` 等标识，写在故事的 `capabilities` 中；应用内部前置继续写在 `dependsOn`。底层 Done 不代表应用已接线或验收。
+本项目的编号 `MEDIA-US-XXX` 属于 Aiao Media，独立于 aiao-io/aiao 仓库根平台需求的 `US-XXX`。
+平台能力引用使用 `rx:US-203` 等标识，写在故事的 `capabilities` 中；应用内部前置继续写在 `dependsOn`。底层 Done 不代表应用已接线或验收。
 
 ## 文档类型与编号段
 
@@ -120,7 +120,7 @@ inherited_acs:
 - 当前事实写源码路径、符号或可复验命令；仅凭设计推断的说法标明「推断」。优先链接文件与符号，避免易漂移的行号。
 - 不用需求正文记录「第几轮复核」「以前怎么做」之类过程；当前结论就地覆盖，历史由 Git 保存。
 - 文档说「支持」必须区分 **UI 可选 / API 契约或 schema 存在 / 服务实际可用 / 桌面可发行**；矩阵见 [能力矩阵](capability-matrix.md)。
-- 上游能力以 aiao-io/rxdb 的平台故事（本仓库镜像为 [external/rxdb-platform-stories.json](external/rxdb-platform-stories.json)）及实际包 API 为准；本项目的 adapter 接线、持久化和跨进程测试必须在本仓验收。
+- 上游能力以 aiao-io/aiao 的平台故事（本仓库镜像为 [external/rx-platform-stories.json](external/rx-platform-stories.json)）及实际包 API 为准；本项目的 adapter 接线、持久化和跨进程测试必须在本仓验收。
 
 ### 结论必须写出复验方式
 
@@ -181,7 +181,7 @@ PR 描述加 `## Related Stories` 小节列出关联 story。
 - 按 story 派生并核对 Epic 状态/目标勾选、状态概览的数量/索引、需求索引与验收记录的汇总数字。
 - 检查本仓 Markdown 的本地链接/标题锚点；只跳过 fenced 示例和模板的明确占位路径。
 - 校验上表四份模板存在、编号占位用本产品前缀（review 为 `RV-<uuid>`、code-scanning 为 `CS-XXX`），故事模板带齐门禁检查的字段与章节；故事与 review 模板的相对链接按复制后的位置（`stories/<domain>/`、`reviews/<projectKey>/`）解析；模板本身不计入故事与史诗统计。
-- 需求文档（含模板、frontmatter、代码块）里出现的每一处 `github.com/aiao-io/rxdb` 或 `raw.githubusercontent.com/aiao-io/rxdb` 都会被检查，不论写法、也不论 GitHub 是否把它渲染成链接。门禁在原文上逐行扫描：先解码 HTML 字符实体、把 `\` 换成 `/`、把 `%XX` 里的字母数字与 `-._~` 解码回原字符，再按位置逐处查找主机（`github.com`、`www.github.com`、`raw.githubusercontent.com`，协议有无都算）加 `/aiao-io/rxdb`，每一处单独判定，判不了就报错。主机、owner、repo 之间允许多个 `/`，连续的空段折叠；每段一直读到边界字符（`/`、空白、`?`、`#` 与 ``< > " ' ` ( ) [ ] { } |``）为止，段里的非 ASCII 字符与 `%` 都算在段内，判定前逐段百分号解码——所以裸 URL 后面紧跟中文时（如 `pull/275，已合并`）会被判为无法识别，和 GitHub 渲染出的坏链接一致，在 URL 后加空格即可。路径任何位置出现 `.` 或 `..` 段就报错。文件引用（`blob`、`tree`、`raw`、`blame` 与 `raw.githubusercontent.com`）必须钉 40 位提交 SHA，且该 SHA 登记在 [external/rxdb-pinned-commits.json](external/rxdb-pinned-commits.json)；只校验提交，不核实路径（CI 里没有 rxdb 检出）。放行的页面限定段数、子页写死：仓库根、`pull/<N>`（及 `files`、`checks`、`commits`、`commits/<40 位 SHA>`）、`issues/<N>`、`commit/<40 位 SHA>`、`actions/runs/<N>`（及 `job/<N>`、`attempts/<N>`）；其余写法报「无法识别」。只有模板文件允许 ref 写成占位符（`<…>` 或 `XXX`）。报错给出文件:行号、原文片段与修正提示。
+- 需求文档（含模板、frontmatter、代码块）里出现的每一处指向平台仓库的 `github.com/aiao-io/aiao`、`raw.githubusercontent.com/aiao-io/aiao`（以及迁移前的 `aiao-io/rxdb`）都会被检查，不论写法、也不论 GitHub 是否把它渲染成链接。门禁在原文上逐行扫描：先解码 HTML 字符实体、把 `\` 换成 `/`、把 `%XX` 里的字母数字与 `-._~` 解码回原字符，再按位置逐处查找主机（`github.com`、`www.github.com`、`raw.githubusercontent.com`，协议有无都算）加 `/aiao-io/aiao` 或 `/aiao-io/rxdb`，每一处单独判定，判不了就报错。主机、owner、repo 之间允许多个 `/`，连续的空段折叠；每段一直读到边界字符（`/`、空白、`?`、`#` 与 ``< > " ' ` ( ) [ ] { } |``）为止，段里的非 ASCII 字符与 `%` 都算在段内，判定前逐段百分号解码——所以裸 URL 后面紧跟中文时（如 `pull/275，已合并`）会被判为无法识别，和 GitHub 渲染出的坏链接一致，在 URL 后加空格即可。路径任何位置出现 `.` 或 `..` 段就报错。文件引用（`blob`、`tree`、`raw`、`blame` 与 `raw.githubusercontent.com`）必须钉 40 位提交 SHA，且该 SHA 连同仓库登记在 [external/pinned-commits.json](external/pinned-commits.json)；只校验提交，不核实路径（CI 里没有平台仓库的检出）。放行的页面限定段数、子页写死：仓库根、`pull/<N>`（及 `files`、`checks`、`commits`、`commits/<40 位 SHA>`）、`issues/<N>`、`commit/<40 位 SHA>`、`actions/runs/<N>`（及 `job/<N>`、`attempts/<N>`）；其余写法报「无法识别」。只有模板文件允许 ref 写成占位符（`<…>` 或 `XXX`）。报错给出文件:行号、原文片段与修正提示。
 
 脚本见 [`check-requirements.mjs`](../scripts/check-requirements.mjs)。结构检查通过**不证明**真实供应商、公网部署、历史迁移或正式发行；这些仍须逐条 AC 的真实环境证据。
 

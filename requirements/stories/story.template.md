@@ -8,9 +8,9 @@ created: YYYY-MM-DD
 updated: YYYY-MM-DD
 dependsOn: [] # 关闭本故事前必须先 Done 的 MEDIA-US-XXX（硬依赖）
 tags: []
-# 平台能力引用（对照 external/rxdb-platform-stories.json 校验），没有就删除：
+# 平台能力引用（对照 external/rx-platform-stories.json 校验），没有就删除：
 # capabilities:
-#   - ref: rxdb:US-XXX
+#   - ref: rx:US-XXX
 #     integration: pending # pending / verified
 # 仅当本 story 承接来自其他 story 的延期 AC 时使用：
 # inherited_acs:

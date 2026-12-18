@@ -1,5 +1,5 @@
 import type { InstallationStatus } from '@aiao-media/api-contracts';
-import { AdminLayoutComponent, AdminPageDirective } from '@aiao/rxdb-admin-angular';
+import { AdminLayoutComponent, AdminPageDirective } from '@aiao/rx-admin-angular';
 import { DOCUMENT } from '@angular/common';
 import { Component, computed, DestroyRef, effect, inject, OnInit, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -14,7 +14,7 @@ import { AdminSupabaseAuth, type AdminSession } from './admin-auth';
 import { AdminConfigModelComponent } from './admin-config-model';
 import { AdminConsole } from './admin-console';
 import { AdminPlatformConfigComponent } from './admin-platform-config';
-import { AdminConfigDatabaseHost } from './admin-rxdb';
+import { AdminConfigDatabaseHost } from './admin-rx';
 import { ADMIN_MENU, bindAdminNavigator, tabFromUrl } from './admin-shell';
 import { ProductClient } from './product-client';
 

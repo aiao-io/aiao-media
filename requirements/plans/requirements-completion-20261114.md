@@ -124,13 +124,13 @@ NX_NO_CLOUD=true NX_DAEMON=false pnpm test-all:log --parallel=1 --style=static -
 
 ## 全仓 OPFS 验收准备竞态
 
-单一 `--parallel=1` 的首轮全仓门禁用时 11 分 36 秒，405/467 命中本地缓存；唯一失败为 `dev-rxdb-react-e2e:e2e` 的两条取消操作用例（其余 223 条通过），19 项因 `--nxBail` 未运行，不能记为全仓通过。隔离原样复跑 2/2 通过后，增加临时只读诊断，20 次中复现 1 次：地址栏已进入新目录，页面仍是根目录，直接给隐藏文件输入赋值使文件落在根目录；随后目录提交使文件行消失。证据位于 Git 忽略的 `aiao-media/tmp/react-opfs-preparation-20261114/`。
+单一 `--parallel=1` 的首轮全仓门禁用时 11 分 36 秒，405/467 命中本地缓存；唯一失败为 `dev-rx-react-e2e:e2e` 的两条取消操作用例（其余 223 条通过），19 项因 `--nxBail` 未运行，不能记为全仓通过。隔离原样复跑 2/2 通过后，增加临时只读诊断，20 次中复现 1 次：地址栏已进入新目录，页面仍是根目录，直接给隐藏文件输入赋值使文件落在根目录；随后目录提交使文件行消失。证据位于 Git 忽略的 `aiao-media/tmp/react-opfs-preparation-20261114/`。
 
 修正只涉及原取消用例的准备步骤：确认 URL 和目录表格已切换，再通过可见上传按钮与真实 filechooser 选文件；取消断言不变，未修改 React 产品实现或公共包。两条取消用例与两条既有导航竞态回归各重复 10 次，40/40 通过（41.4 秒）；临时诊断文件已删除。
 
 随后一次全仓尝试在浏览器启动前遇到手工 IME 预览服务占用 4398 端口；停止该服务并把手工入口移到独立 4412 端口后，重新执行相同完整门禁。端口冲突不作为产品断言失败，也不记为通过。
 
-随后完整串行门禁通过：118 项目、487 任务，411 项本地缓存命中，39 分钟；React 225/225、Vue 208/208、Angular 230/230、产品 Chromium 59/59 等通过。Nx 另标记 `rxdb-adapter-electron:test` 为历史 flaky，本轮实际退出成功；未因此改动公共包。该轮启动早于原生确认修复，不能作为该修复的最终门禁，最终源码按同一入口再次复验并通过：118 项目、487 任务，429 项命中本地缓存，用时 6 分 52 秒；八类 targets 全部保留，原生确认修复与异步测试接线已包含在内。Nx 仍列出 `rxdb-adapter-electron:test` 的历史 flaky 标记，本轮任务成功；未启用 Nx Cloud 或提高并行度。脱敏终端回执位于 `/tmp/aiao-media-test-all-final3-20261114.log`。
+随后完整串行门禁通过：118 项目、487 任务，411 项本地缓存命中，39 分钟；React 225/225、Vue 208/208、Angular 230/230、产品 Chromium 59/59 等通过。Nx 另标记 `rx-adapter-electron:test` 为历史 flaky，本轮实际退出成功；未因此改动公共包。该轮启动早于原生确认修复，不能作为该修复的最终门禁，最终源码按同一入口再次复验并通过：118 项目、487 任务，429 项命中本地缓存，用时 6 分 52 秒；八类 targets 全部保留，原生确认修复与异步测试接线已包含在内。Nx 仍列出 `rx-adapter-electron:test` 的历史 flaky 标记，本轮任务成功；未启用 Nx Cloud 或提高并行度。脱敏终端回执位于 `/tmp/aiao-media-test-all-final3-20261114.log`。
 
 ## 发布前 Cloudflare 只读复核
 
@@ -145,7 +145,7 @@ R2 配置证据不能替代真实任务断开续接、结果密文、领取即�
 
 ## CI 与平台配置复验
 
-桌面独立 build 补回公共包 `^build` 依赖，实际任务图包含 `rxdb-adapter-tauri:build`；临时移走已生成的适配器 dist 后，26 个任务按依赖链恢复并成功构建。产品 CI 同时补齐 Linux Tauri 系统库与 Rust 工具链、显式公开 Storage 配置，并在部署时关闭自动 `.env` 加载。
+桌面独立 build 补回公共包 `^build` 依赖，实际任务图包含 `rx-adapter-tauri:build`；临时移走已生成的适配器 dist 后，26 个任务按依赖链恢复并成功构建。产品 CI 同时补齐 Linux Tauri 系统库与 Rust 工具链、显式公开 Storage 配置，并在部署时关闭自动 `.env` 加载。
 
 `@prisma/config@6` 的传递依赖 `deepmerge-ts` 从 7.1.5 升为 8.0.2，frozen install、Prisma 6.19.3 配置加载、普通合并与循环引用合并冒烟通过。此前已修复的 `giget@1` → `tar@7.5.22` 保留；依赖安全审查的远程结论须以新提交检查为准。
 
@@ -223,21 +223,21 @@ MEDIA-US-108 全部 7 条、MEDIA-US-206 全部 5 条 AC 通过并进入 In Revi
 
 同日补齐真实 Cloudflare 实例重置和 4/24 MiB 官方 CPU，MEDIA-US-109 AC6 通过、累计 9/12；原样 24 小时验收已启动，终验前继续保留 AC9 部分通过。详细指标、上游 fixture 边界与临时资源回收见[Cloudflare 实测](relay-cloudflare-verification-20261115.md)。
 
-## 2026-11-15 Supabase-first 后台与 RxDB 收口
+## 2026-11-15 Supabase-first 后台与 AiaoRX 收口
 
-本轮 Spec Kit 特性 `001-supabase-rxdb-backend` 已完成代码实现和关键本地验收。权限边界固定为：普通业务表与 RPC 由 Admin/后台使用 Supabase 直连；Auth Admin API、封禁/解禁用户及所有 service role 操作只经 `admin-api` Edge Function。浏览器 bundle 安全扫描通过，未发现 service role、secret、静态 JWT 或旧 Admin 登录调用方。
+本轮 Spec Kit 特性 `001-supabase-rx-backend` 已完成代码实现和关键本地验收。权限边界固定为：普通业务表与 RPC 由 Admin/后台使用 Supabase 直连；Auth Admin API、封禁/解禁用户及所有 service role 操作只经 `admin-api` Edge Function。浏览器 bundle 安全扫描通过，未发现 service role、secret、静态 JWT 或旧 Admin 登录调用方。
 
-后台 Node 服务已经接入 RxDB 本地 PGlite、Supabase remote adapter、history、sync、working-tree 和生命周期管理。后台同步使用普通 JWT，拒绝 service role 作为同步身份，并固定 workspace/entity filter。真实本地 Supabase 集成验证了普通 JWT RLS、Pull/Push、重复批次、两个后台节点的 Realtime、Realtime 断线后的 REST 恢复、revision 冲突和删除 tombstone；冲突与断线日志是预期测试信号，测试最终通过。
+后台 Node 服务已经接入 AiaoRX 本地 PGlite、Supabase remote adapter、history、sync、working-tree 和生命周期管理。后台同步使用普通 JWT，拒绝 service role 作为同步身份，并固定 workspace/entity filter。真实本地 Supabase 集成验证了普通 JWT RLS、Pull/Push、重复批次、两个后台节点的 Realtime、Realtime 断线后的 REST 恢复、revision 冲突和删除 tombstone；冲突与断线日志是预期测试信号，测试最终通过。
 
 PGMQ 只作为隔离 PoC 实施：最小消息、事务入队、匿名/普通身份拒绝、service role metrics、失败回滚、visibility timeout、幂等结果、task revision CAS、provider 成功后 ack 前崩溃恢复、consumer restart/backlog/cleanup/dead-letter operational drill 均已通过。当前生产生成链路保持 Durable Object，未因为 PoC 改变生产路由。
 
-配置方向已实现 domain projection、fingerprint、补偿扫描、apply/rollback RPC 和 Admin 本地 working-tree projection。但 RxDB 内部 Commit/CommitChangeSet 没有直接作为 Supabase 公共同步契约；完整配置实体与 projection 接入 `sync/syncBranches`、完整 branch/working-tree/commit 集成、后台提交状态 UI、Playwright/WCAG 验收仍保留为后续任务。
+配置方向已实现 domain projection、fingerprint、补偿扫描、apply/rollback RPC 和 Admin 本地 working-tree projection。但 AiaoRX 内部 Commit/CommitChangeSet 没有直接作为 Supabase 公共同步契约；完整配置实体与 projection 接入 `sync/syncBranches`、完整 branch/working-tree/commit 集成、后台提交状态 UI、Playwright/WCAG 验收仍保留为后续任务。
 
 本轮验证结果：
 
 - `aiao-media:requirements-check`：17 tests passed。
 - `aiao-media-api:lint`、`typecheck`、`test`：通过；API Node tests 18 passed、1 skipped，Vitest 配置测试 4 passed，2 个本地集成测试按环境跳过。
-- `aiao-media:backend-rxdb-local-test`：PGMQ 本地集成 2 passed；后台 RxDB 本地 Supabase 集成 2 passed。
+- `aiao-media:backend-rx-local-test`：PGMQ 本地集成 2 passed；后台 AiaoRX 本地 Supabase 集成 2 passed。
 - Admin lint、domain lint/typecheck/test、domain coverage gate 和 Admin bundle security scan：通过；domain coverage statements 84.52%、branches 98.03%、functions 93.33%、lines 83.78%。
 
 当时仍未关闭的 T035、T036、T041、T044、T046、T051、T052 已于 2026-11-16 完成，见[配置同步交付记录](config-sync-delivery-20261116.md)；正式双区域与生产切换验收仍待完成。

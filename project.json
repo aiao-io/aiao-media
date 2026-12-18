@@ -17,12 +17,12 @@
         "command": "node --test scripts/ci/*.spec.mjs scripts/audit/*.spec.mjs scripts/*.spec.mjs"
       }
     },
-    "rxdb-release-check": {
+    "rx-release-check": {
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
         "cwd": ".",
-        "command": "node scripts/ci/rxdb-version.mjs --verify-tag"
+        "command": "node scripts/ci/rx-version.mjs --verify-tag"
       }
     }
   }

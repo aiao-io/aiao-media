@@ -44,11 +44,11 @@ updates:
       # 升级必须同时重做补丁并改 override，手工进行。
       - dependency-name: typescript
     groups:
-      # @aiao/* 由 aiao-io/rxdb 同批发版，彼此是精确版本的 peer，必须一起升。
-      # 这一组的 PR 会先红，要在同一个 PR 里手工补齐另外三处（scripts/ci/rxdb-version.mjs）：
-      #   - 离线（根项目 test）：Cargo.toml / Cargo.lock 的 aiao-rxdb-tauri tag、docker/README.md 记录的 SQL 来源版本
+      # @aiao/* 由 aiao-io/aiao 同批发版，彼此是精确版本的 peer，必须一起升。
+      # 这一组的 PR 会先红，要在同一个 PR 里手工补齐另外三处（scripts/ci/rx-version.mjs）：
+      #   - 离线（根项目 test）：Cargo.toml / Cargo.lock 的 aiao-rx-tauri tag、docker/README.md 记录的 SQL 来源版本
       #     与 @aiao/* 版本一致，Cargo.lock、docker/README.md、requirements/external 记录的提交彼此相同；
-      #   - 联网（desktop-native job 的 rxdb-release-check）：v<版本> 在 aiao-io/rxdb 上实际指向的就是这个提交。
+      #   - 联网（desktop-native job 的 rx-release-check）：v<版本> 在 aiao-io/aiao 上实际指向的就是这个提交。
       aiao:
         patterns: ['@aiao/*']
       # Angular 各包版本必须对齐。
@@ -94,8 +94,8 @@ updates:
       day: monday
       time: '05:00'
     ignore:
-      # git 依赖钉在 aiao-io/rxdb 的发版 tag 上，必须与 npm 的 @aiao/* 同版本，随 aiao 组手工升级。
-      - dependency-name: aiao-rxdb-tauri
+      # git 依赖钉在 aiao-io/aiao 的发版 tag 上，必须与 npm 的 @aiao/* 同版本，随 aiao 组手工升级。
+      - dependency-name: aiao-rx-tauri
     groups:
       tauri:
         patterns: ['tauri', 'tauri-*']

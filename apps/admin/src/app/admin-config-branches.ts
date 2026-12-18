@@ -1,5 +1,5 @@
-import { assertUsableBranchId, type RxDBBranch } from '@aiao/rxdb';
-import type { MergePreview } from '@aiao/rxdb-plugin-history';
+import { assertUsableBranchId, type AiaoRxBranch } from '@aiao/rx';
+import type { MergePreview } from '@aiao/rx-plugin-history';
 
 /** 校验后台允许创建的本地配置分支标识。 */
 export function normalizeAdminConfigBranchId(value: string): string {
@@ -37,8 +37,8 @@ export interface AdminConfigBranchView {
   readonly createdAt: Date | null;
 }
 
-/** 从 RxDB 系统分支行提取不会暴露系统关系的展示模型。 */
-export function toAdminConfigBranchView(branch: RxDBBranch): AdminConfigBranchView {
+/** 从 AiaoRx 系统分支行提取不会暴露系统关系的展示模型。 */
+export function toAdminConfigBranchView(branch: AiaoRxBranch): AdminConfigBranchView {
   return {
     id: branch.id,
     parentId: branch.parentId ?? null,

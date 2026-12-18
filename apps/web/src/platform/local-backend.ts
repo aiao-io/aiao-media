@@ -1,5 +1,5 @@
-import type { RxDB } from '@aiao/rxdb';
-import type { StorageFilesystem } from '@aiao/rxdb-plugin-storage';
+import type { AiaoRx } from '@aiao/rx';
+import type { StorageFilesystem } from '@aiao/rx-plugin-storage';
 
 export const nativeBackend = false;
 export const localAdapterName = 'wa-sqlite';
@@ -26,12 +26,12 @@ export function persistNativeProfile(profileId: string): Promise<void> {
   return Promise.resolve();
 }
 /** 浏览器构建只注册浏览器数据库，不加载原生桥接。 */
-export async function configureLocalAdapter(db: RxDB): Promise<void> {
-  const { RxDBAdapterWaSqlite } = await import('@aiao/rxdb-adapter-wa-sqlite');
+export async function configureLocalAdapter(db: AiaoRx): Promise<void> {
+  const { AiaoRxAdapterWaSqlite } = await import('@aiao/rx-adapter-wa-sqlite');
   db.adapter(
     localAdapterName,
     host =>
-      new RxDBAdapterWaSqlite(host, {
+      new AiaoRxAdapterWaSqlite(host, {
         vfs: 'IDBBatchAtomicVFS',
         async: true,
         wasmPath: '/wa-sqlite/wa-sqlite-async.wasm'
@@ -40,7 +40,7 @@ export async function configureLocalAdapter(db: RxDB): Promise<void> {
 }
 /** 原图根标识沿用现有 OPFS 布局。 */
 export async function localFilesystem(rootDir: string): Promise<StorageFilesystem> {
-  const { OpfsStorageFilesystem } = await import('@aiao/rxdb-plugin-storage');
+  const { OpfsStorageFilesystem } = await import('@aiao/rx-plugin-storage');
   return new OpfsStorageFilesystem(rootDir);
 }
 /** 浏览器兼容标记由工作区锁内的现有存储维护。 */

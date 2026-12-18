@@ -3,11 +3,11 @@ import { once } from 'node:events';
 import { firstValueFrom } from 'rxjs';
 import { capabilityApiUrl } from '../../../scripts/supabase/supabase-local.mjs';
 import {
-  BackendRxdbLifecycle,
+  BackendAiaoRxLifecycle,
   MediaSyncRecord,
-  openBackendConfigRxdb,
-  openBackendRxdb
-} from '../../api/dist-node/backend-rxdb.mjs';
+  openBackendAiaoRx,
+  openBackendConfigAiaoRx
+} from '../../api/dist-node/backend-rx.mjs';
 
 const [input] = await once(process, 'message');
 assert.equal(input.options.supabaseUrl, capabilityApiUrl());
@@ -15,7 +15,7 @@ const request = globalThis.fetch;
 let beforeMutation;
 globalThis.fetch = async (resource, init) => {
   const url = new URL(resource instanceof Request ? resource.url : resource);
-  if (beforeMutation && url.pathname === '/rest/v1/rpc/rxdb_mutations') {
+  if (beforeMutation && url.pathname === '/rest/v1/rpc/rx_mutations') {
     if (input.committed) {
       const response = await request(resource, init);
       assert.ok(response.ok, '服务端必须已提交');
@@ -35,8 +35,8 @@ async function checkpoint(stage) {
 }
 
 const options = { ...input.options, entities: [MediaSyncRecord] };
-const session = await openBackendRxdb(options);
-const lifecycle = new BackendRxdbLifecycle(session);
+const session = await openBackendAiaoRx(options);
+const lifecycle = new BackendAiaoRxLifecycle(session);
 try {
   const repo = session.db.entityManager.getRepository(MediaSyncRecord);
   const read = async () =>
@@ -49,7 +49,7 @@ try {
     )[0];
   const status = () => session.db.syncManager.getRepositorySyncStatus('public', 'MediaSyncRecord');
   if (input.phase === 'interrupt') {
-    await assert.rejects(openBackendRxdb(options), /database is locked/);
+    await assert.rejects(openBackendAiaoRx(options), /database is locked/);
     await lifecycle.start();
     const row = await read();
     for (const [key, value] of Object.entries(input.record)) assert.deepEqual(row[key], value, key);
@@ -94,8 +94,8 @@ try {
     directory.data.users.map(user => user.id),
     [input.options.auth.userId]
   );
-  const config = await openBackendConfigRxdb({ ...input.options, dbName: 'media-backend-config' });
-  const configNode = new BackendRxdbLifecycle(config);
+  const config = await openBackendConfigAiaoRx({ ...input.options, dbName: 'media-backend-config' });
+  const configNode = new BackendAiaoRxLifecycle(config);
   try {
     await configNode.start();
     assert.equal(configNode.state, 'online');

@@ -1,5 +1,5 @@
 import { AUDIO_TEXT_MAX_LENGTH, validateMediaCapabilityCatalog } from '@aiao-media/api-contracts';
-import { structuralEqual } from '@aiao/rxdb-model/headless';
+import { structuralEqual } from '@aiao/rx-model/headless';
 import { Component, effect, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminCapabilityEditorComponent, type CapabilityCommand } from './admin-capability-editor';

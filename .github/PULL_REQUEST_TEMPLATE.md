@@ -24,7 +24,7 @@
 - [ ] 动了浏览器行为：跑过相关 e2e（如 `aiao-media-e2e:e2e`、`offline-update-e2e`、`multimodal-e2e`）。
 - [ ] 动了 Supabase 迁移、同步或积分：跑过本地栈的 `product-test` / `product-e2e` / `supabase-test` 等，或说明为什么不需要。
 - [ ] 动了桌面壳：`aiao-media-desktop:desktop-format-check` / `desktop-check` / `desktop-test` 通过。
-- [ ] 升级了 `@aiao/*`：`aiao-rxdb-tauri` tag、`docker/sql`、`requirements/external` 已同步（`node scripts/ci/rxdb-version.mjs --verify-tag`）。
+- [ ] 升级了 `@aiao/*`：`aiao-rx-tauri` tag、`docker/sql`、`requirements/external` 已同步（`node scripts/ci/rx-version.mjs --verify-tag`）。
 - [ ] 不能在 CI 验证的部分（真机、正式环境、真实供应商）写明了验证方式或待验项。
 
 ## Breaking change details

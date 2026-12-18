@@ -169,7 +169,7 @@ test('有效会话在同步预览期间恢复焦点，确认范围仍保留且�
   }
 });
 
-test('两台独立设备通过原生 RxDB 同步草稿，登录/退出与 A→B→A 保留独立副本', async ({ page, browser, baseURL }) => {
+test('两台独立设备通过原生 AiaoRx 同步草稿，登录/退出与 A→B→A 保留独立副本', async ({ page, browser, baseURL }) => {
   const user = await account(),
     other = await account();
   await page.goto('/images');
@@ -307,7 +307,7 @@ test('同步管理：导出、配额与逻辑删除保留本机草稿、历史�
   const draft = json.records.find(record => record.kind === 'draft')!;
   expect(draft.payload).toContain(text);
   expect(JSON.stringify(json)).not.toMatch(/access_token|refresh_token|data:image/);
-  const history = () => admin.from('rxdb_change').select('id').eq('entityId', draft.id).order('id').throwOnError();
+  const history = () => admin.from('rx_change').select('id').eq('entityId', draft.id).order('id').throwOnError();
   const before = (await history()).data!;
   expect(before.length).toBeGreaterThan(0);
 
@@ -357,7 +357,7 @@ for (const operation of ['导出远端元数据', '重新扫描远程记录']) {
     const release = deferredSignal();
     const finished = deferredSignal();
     const rescan = operation === '重新扫描远程记录';
-    const pattern = rescan ? '**/rest/v1/rxdb_change?**' : '**/rest/v1/rpc/media_export_sync';
+    const pattern = rescan ? '**/rest/v1/rx_change?**' : '**/rest/v1/rpc/media_export_sync';
     await page.route(pattern, async route => {
       if (rescan && new URL(route.request().url()).searchParams.get('id') !== 'gt.0') return route.continue();
       try {
@@ -1032,7 +1032,7 @@ test('明确重新扫描重放旧日志，保留未上传修订和删除冲突�
     const scans: string[] = [];
     second.on('request', request => {
       const url = new URL(request.url());
-      if (url.pathname === '/rest/v1/rxdb_change' && url.searchParams.get('id') === 'gt.0') scans.push(url.pathname);
+      if (url.pathname === '/rest/v1/rx_change' && url.searchParams.get('id') === 'gt.0') scans.push(url.pathname);
     });
     second.once('dialog', dialog => dialog.dismiss());
     await second.getByRole('button', { name: '重新扫描远程记录', exact: true }).click();
@@ -1251,7 +1251,7 @@ test('后台 P0 回归：真实配置表格、中文弹窗及切页和窗口尺�
   adminDrafts.add(key);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAdmin(page, 'templates');
-  const list = page.locator('app-admin-config-model rxdb-entity-list');
+  const list = page.locator('app-admin-config-model rx-entity-list');
   await expect(list).toBeVisible();
   const canvas = list.locator('canvas').first();
   await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
@@ -1419,7 +1419,7 @@ test('后台直连与兼容：模板与策略页面读取同一组已保存草�
       const rows = await (await drafts).json();
       expect(rows).toContainEqual(expect.objectContaining({ kind, key, payload }));
       expect(rows).toEqual(old.drafts);
-      await expect(page.locator('app-admin-config-model rxdb-entity-list')).toBeVisible();
+      await expect(page.locator('app-admin-config-model rx-entity-list')).toBeVisible();
     }
   } finally {
     const cleaned = await admin.from('media_content_drafts').delete().eq('key', key);
@@ -1656,7 +1656,7 @@ async function workspaceTemplates(ownerId: string) {
 /** 进入配置页并等到本机库打开、权限确认、首轮同步完成。 */
 async function openTemplates(page: Page) {
   const config = page.locator('app-admin-config-model');
-  await expect(config.locator('rxdb-entity-list')).toBeVisible({ timeout: 30000 });
+  await expect(config.locator('rx-entity-list')).toBeVisible({ timeout: 30000 });
   await expect(
     config
       .locator('app-admin-config-state')
@@ -1676,11 +1676,11 @@ async function createTemplate(
   attribution?: { image: string; alt: string; author: string; source: string; rights: keyof typeof rightsLabels }
 ) {
   await page
-    .locator('app-admin-config-model rxdb-entity-list')
+    .locator('app-admin-config-model rx-entity-list')
     .getByRole('button', { name: '+ 新增', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  // 模型表单把标签放在字段组上，输入框本身没有关联标签（rxdb-model-angular 的可访问性缺口），按字段组定位。
+  // 模型表单把标签放在字段组上，输入框本身没有关联标签（rx-model-angular 的可访问性缺口），按字段组定位。
   const field = (label: string) => dialog.getByRole('group', { name: `${label} *`, exact: true }).getByRole('textbox');
   await field('标识').fill(values.key);
   await field('标题').fill(values.title);
@@ -1697,7 +1697,7 @@ async function createTemplate(
     const rights = dialog.getByRole('combobox', { name: '使用依据', exact: true });
     await rights.click();
     await page.getByRole('option', { name: rightsLabels[attribution.rights], exact: true }).click();
-    await expect(rights).toHaveAttribute('data-rxdb-value', attribution.rights);
+    await expect(rights).toHaveAttribute('data-rx-value', attribution.rights);
   }
   if (enable) await dialog.getByRole('switch', { name: '启用', exact: true }).check();
   await dialog.getByRole('button', { name: '保存', exact: true }).click();

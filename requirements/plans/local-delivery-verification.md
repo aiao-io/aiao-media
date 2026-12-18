@@ -6,7 +6,7 @@
 
 - 私有原图、供应商凭据和本机集合继续使用原数据库、profile key 和 OPFS 路径，保持 `SyncType.None`。全局本机注册表只存身份归属、选择和绑定回执，不存会话或 Key。
 - 登录不绑定、不上传。用户确认后才持久化 pending 绑定、幂等创建/加入远程工作区。加入已有工作区时建立独立副本；退出保留当前本机内容，A/B 切换恢复各自副本。
-- DTO 副本使用本仓 `@aiao/rxdb-adapter-supabase`、history 和 sync 插件。原生插件维护推拉、出站日志和检查点。产品额外保存已确认的业务 revision，供服务端 CAS 检查；连续离线编辑不会把尚未确认的 revision 当作服务端版本。
+- DTO 副本使用本仓 `@aiao/rx-adapter-supabase`、history 和 sync 插件。原生插件维护推拉、出站日志和检查点。产品额外保存已确认的业务 revision，供服务端 CAS 检查；连续离线编辑不会把尚未确认的 revision 当作服务端版本。
 - 传输白名单固定为草稿、供应商公开配置和作品信息；稳定记录 UUID 按 workspace/kind/sourceId 派生。Key、原图、路径、句柄和可解引用的本机文件标识不传输。另一副本显示“本机无原图”，不提供下载。
 - 冲突先持久化双方版本，再让原生拉取继续处理其它记录；有冲突的私有投影暂停。用户明确选择本机或同步端版本后才继续，归档副本不自动删除。删除使用 tombstone，不按时间选胜者、不部署 TTL。
 - 草稿检查点等待在途保存，并验证当前输入已经持久化；保存失败/冲突阻止切换。账号变更立即停止旧复制，隐藏不匹配账号的内容；在途生成结束后仍保存到原副本，随后才切换。
@@ -17,7 +17,7 @@
 
 ## 单测与真实浏览器数据层
 
-`aiao-media:coverage` 将 244 项单测与 15 项真实 Chromium 数据层测试一起执行；[GitHub 应用专项](https://github.com/aiao-io/rxdb/actions/runs/40071897399)已复验通过。浏览器测试使用实际 RxDB、SQLite WASM、IndexedDB 和 OPFS，覆盖旧集合的事务迁移、CAS 回滚、全局注册表别名、提交日志/冲突重开、参考图在途保留、原图/WAV 幂等保存与精确回读、写入失败恢复、锁定撤销预览和 DTO 私有投影。
+`aiao-media:coverage` 将 244 项单测与 15 项真实 Chromium 数据层测试一起执行；[GitHub 应用专项](https://github.com/aiao-io/rxdb/actions/runs/40071897399)已复验通过。浏览器测试使用实际 AiaoRX、SQLite WASM、IndexedDB 和 OPFS，覆盖旧集合的事务迁移、CAS 回滚、全局注册表别名、提交日志/冲突重开、参考图在途保留、原图/WAV 幂等保存与精确回读、写入失败恢复、锁定撤销预览和 DTO 私有投影。
 
 当前 244+15 的四项合并数据：statements 75.26%、branches 68.06%、functions 79.82%、lines 85.25%。不把单一行指标称为四项覆盖率通过；应用不属于可发布包覆盖率门禁范围。界面与原生 Supabase 复制仍由独立的真实产品 e2e 验证，不把它们折算进这份 Vitest 数字。
 
@@ -61,7 +61,7 @@ Supabase SDK 在锁文件去重到 2.117.3，无全局版本 override。同步�
 
 `pnpm nx affected -t lint typecheck test test-memory test-browser build audit-lazy-backend e2e --base=main --exclude=website,benchmarks --output-style=static --skipRemoteCache --parallel=1 --nxBail` 通过：82 个项目、344 个任务，耗时 2 分 17 秒，310/344 命中本地缓存（90%）。本轮显式设置 `NX_NO_CLOUD=true`，禁用远程缓存，包含新增的正式验收 fixture 和配置 guard。范围按分支与锁文件由 Nx 计算；没有修改 packages 源码。
 
-此前基线的首次并发执行遇到 `rxdb-model-react:typecheck` 的 TS6305 测试夹具声明产物缺失。通过该 target 的 `--force` 串行重建、清理其本地增量记录后，全量串行通过；本轮无该失败，Nx 仍保留其历史 flaky 提示。未修改包源码或放宽检查。e2e 生成的三个性能报告保存在忽略的应用 tmp 目录，未混入产品提交。
+此前基线的首次并发执行遇到 `rx-model-react:typecheck` 的 TS6305 测试夹具声明产物缺失。通过该 target 的 `--force` 串行重建、清理其本地增量记录后，全量串行通过；本轮无该失败，Nx 仍保留其历史 flaky 提示。未修改包源码或放宽检查。e2e 生成的三个性能报告保存在忽略的应用 tmp 目录，未混入产品提交。
 
 此前提交 `a5abd39b` 的 GitHub CI 全通过、CodeQL 未修复告警 0、10 个评审线程全部解决。本轮恢复入口的 244 单测、应用/e2e lint 与类型检查、7 个真实产品场景通过；新增正式验收 runner 的 10 个 guard、6 个通道/画幅组合和错误尺寸/产物变化/失败不重发负例已通过。`provider-acceptance-fixture` 纳入默认 e2e；正式 live 入口只在明确 opt-in、正式 origin、发布 version UUID 与审核 manifest 摘要都有效时运行。正式发布等待[执行条件](release-completion-tasks.md)，不把未执行项目写成完成。
 

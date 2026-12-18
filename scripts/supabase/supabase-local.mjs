@@ -10,7 +10,7 @@ export const workspaceRoot = resolve(import.meta.dirname, '../..');
 const directory = resolve(workspaceRoot, 'infra/supabase');
 const envFile = resolve(directory, '.env');
 const portsFile = resolve(directory, 'ports.env');
-/** capability / 后端 RxDB / 同步管理验收用的一次性栈的固定端口，与开发栈（ports.env）错开。 */
+/** capability / 后端 AiaoRx / 同步管理验收用的一次性栈的固定端口，与开发栈（ports.env）错开。 */
 export const capabilityPortsFile = resolve(directory, 'capability-ports.env');
 
 /** 一次性验收栈的 Supabase API 地址；各处「必须是隔离栈」的守卫都以它为准。 */
@@ -186,11 +186,14 @@ async function main(action) {
   } else if (action === 'logs' || action === 'logs-follow') {
     await compose(['--profile', 'studio', 'logs', '--tail', '60', ...(action === 'logs-follow' ? ['--follow'] : [])]);
   } else if (action === 'migrate') {
+    // 改名升级打头：0.0.30 之前建的本地库还是 rxdb_* 旧名，先原地改名，后面的新名参考 SQL 才不会另建一套空表；
+    // 新库与已改名的库上它是空操作。整批同一事务，提交前由它核对 02 / 04 / 权限脚本都已重放
     const core = [
-      '01-rxdb-system-tables.sql',
-      '02-rxdb-sync-functions.sql',
-      '04-rxdb-utils-functions.sql',
-      'production/rxdb-change-grants.sql'
+      'production/rx-rename-upgrade.sql',
+      '01-rx-system-tables.sql',
+      '02-rx-sync-functions.sql',
+      '04-rx-utils-functions.sql',
+      'production/rx-change-grants.sql'
     ];
     const files = [
       ...core.map(name => resolve(workspaceRoot, 'docker/sql', name)),

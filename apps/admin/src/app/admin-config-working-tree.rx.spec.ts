@@ -4,10 +4,10 @@ import {
   MediaProviderPolicy,
   type MediaConfigCommitEnvelope
 } from '@aiao-media/domain';
-import { RxDB, SyncType, type UUID } from '@aiao/rxdb';
-import { RxDBAdapterPGlite } from '@aiao/rxdb-adapter-pglite';
-import { rxDBPluginHistory } from '@aiao/rxdb-plugin-history';
-import { rxDBPluginWorkingTree, type WorkingTreeCommitEvent } from '@aiao/rxdb-plugin-working-tree';
+import { AiaoRx, SyncType, type UUID } from '@aiao/rx';
+import { AiaoRxAdapterPGlite } from '@aiao/rx-adapter-pglite';
+import { aiaoRxPluginHistory } from '@aiao/rx-plugin-history';
+import { aiaoRxPluginWorkingTree, type WorkingTreeCommitEvent } from '@aiao/rx-plugin-working-tree';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -40,10 +40,10 @@ function projectionServer(): AdminConfigProjectionClient & { readonly saved: Map
   };
 }
 
-describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与分支', () => {
-  let rxdb: RxDB;
+describe('Admin 配置在真实 AiaoRx 工作树上的捕获、提交、投影与分支', () => {
+  let rx: AiaoRx;
 
-  const templates = () => rxdb.entityManager.getRepository(MediaPromptTemplate);
+  const templates = () => rx.entityManager.getRepository(MediaPromptTemplate);
   const readTemplate = async (id: UUID) =>
     (
       await firstValueFrom(
@@ -56,8 +56,8 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
     return row ? { ...row } : null;
   };
   const commit = async (message: string) => {
-    const status = await rxdb.workingTree.status();
-    const result = await rxdb.workingTree.commit(message, {
+    const status = await rx.workingTree.status();
+    const result = await rx.workingTree.commit(message, {
       expectedBranch: { branchId: status.branchId, activationRevision: status.activationRevision },
       expectedHeadRevision: status.headRevision,
       expectedWorkingTreeRevision: status.workingTreeRevision,
@@ -68,28 +68,28 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
     return result.commitId;
   };
   const project = (commitId: string) =>
-    createMediaConfigCommitEnvelopeFromWorkingTree(rxdb.workingTree, { commitId, workspaceId, authorId, readEntity });
+    createMediaConfigCommitEnvelopeFromWorkingTree(rx.workingTree, { commitId, workspaceId, authorId, readEntity });
 
   beforeAll(async () => {
-    // jsdom 的 crypto 桩没有 getRandomValues，File/Blob 没有 arrayBuffer；PGlite 与 RxDB 需要 Node 的实现。
+    // jsdom 的 crypto 桩没有 getRandomValues，File/Blob 没有 arrayBuffer；PGlite 与 AiaoRx 需要 Node 的实现。
     vi.stubGlobal('crypto', webcrypto);
     vi.stubGlobal('Blob', NodeBlob);
     vi.stubGlobal('File', NodeFile);
-    rxdb = new RxDB({
+    rx = new AiaoRx({
       dbName: `admin-config-working-tree-${Date.now()}`,
       context: { userId: authorId as UUID },
       entities: [MediaPromptTemplate, MediaProviderPolicy, MediaPlatformModel],
       sync: { type: SyncType.None, local: { adapter: 'pglite' } }
     });
-    rxdb.use(rxDBPluginHistory);
-    rxdb.use(rxDBPluginWorkingTree);
-    rxdb.adapter('pglite', database => new RxDBAdapterPGlite(database, { store: 'memory' }));
-    await rxdb.connect('pglite');
-    await rxdb.workingTree.enable();
+    rx.use(aiaoRxPluginHistory);
+    rx.use(aiaoRxPluginWorkingTree);
+    rx.adapter('pglite', database => new AiaoRxAdapterPGlite(database, { store: 'memory' }));
+    await rx.connect('pglite');
+    await rx.workingTree.enable();
   });
 
   afterAll(async () => {
-    await rxdb.destroy();
+    await rx.destroy();
     vi.unstubAllGlobals();
   });
 
@@ -98,7 +98,7 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
 
   it('配置编辑进入工作树，提交只发一次事件并留下以系统基线为父的可达历史', async () => {
     const created = await templates().create(
-      rxdb.entityManager.instantiate(MediaPromptTemplate, {
+      rx.entityManager.instantiate(MediaPromptTemplate, {
         workspaceId,
         branchId: 'main',
         revision: 1,
@@ -110,24 +110,24 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
       })
     );
     hero = created.id;
-    const dirty = await rxdb.workingTree.status();
+    const dirty = await rx.workingTree.status();
     expect(dirty.clean).toBe(false);
-    const diff = await rxdb.workingTree.diff();
+    const diff = await rx.workingTree.diff();
     expect(diff.entries.map(entry => [entry.namespace, entry.entity, entry.operation, entry.origin])).toEqual([
       ['public', 'MediaPromptTemplate', 'insert', 'local']
     ]);
 
     const events: WorkingTreeCommitEvent[] = [];
-    const subscription = rxdb.workingTree.commits$.subscribe(event => events.push(event));
+    const subscription = rx.workingTree.commits$.subscribe(event => events.push(event));
     first = await commit('新增首页模板');
     subscription.unsubscribe();
     expect(events.map(event => event.commitId)).toEqual([first]);
-    expect((await rxdb.workingTree.status()).clean).toBe(true);
-    const history = await rxdb.workingTree.listCommits();
+    expect((await rx.workingTree.status()).clean).toBe(true);
+    const history = await rx.workingTree.listCommits();
     const head = history.entries.find(entry => entry.commitId === first);
     expect(head?.kind).toBe('normal');
     expect(history.entries.find(entry => entry.commitId === head?.parentIds[0])?.kind).toBe('baseline');
-    expect((await rxdb.workingTree.commitChanges(first)).entries).toHaveLength(1);
+    expect((await rx.workingTree.commitChanges(first)).entries).toHaveLength(1);
   });
 
   it('投影跳过系统基线父提交，只带白名单字段，插入不带 CAS 预期值', async () => {
@@ -148,7 +148,7 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
     const server = projectionServer();
     const store = createAdminConfigProjectionStore(server);
     const running = createAdminConfigProjection({
-      workingTree: rxdb.workingTree,
+      workingTree: rx.workingTree,
       workspaceId,
       authorId,
       store,
@@ -170,7 +170,7 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
     const third = await commit('修改提示词');
     expect(server.saved.has(third)).toBe(false);
     const restarted = createAdminConfigProjection({
-      workingTree: rxdb.workingTree,
+      workingTree: rx.workingTree,
       workspaceId,
       authorId,
       store,
@@ -185,9 +185,9 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
   });
 
   it('从提交建配置分支：分支上的提交投影到所属分支，父提交穿过分支基线指向分叉点', async () => {
-    const head = (await rxdb.workingTree.listCommits()).headCommitId!;
-    await rxdb.workingTree.createBranchFromCommit('config-draft', head);
-    await rxdb.versionManager.switchBranch('config-draft');
+    const head = (await rx.workingTree.listCommits()).headCommitId!;
+    await rx.workingTree.createBranchFromCommit('config-draft', head);
+    await rx.versionManager.switchBranch('config-draft');
     await templates().update((await readTemplate(hero))!, { title: '分支标题' });
     const branchCommit = await commit('分支改标题');
     const envelope = await project(branchCommit);
@@ -196,16 +196,16 @@ describe('Admin 配置在真实 RxDB 工作树上的捕获、提交、投影与�
   });
 
   it('两个分支改同一字段时，合并预览暴露覆盖冲突，双方提交都保留在各自历史中可恢复', async () => {
-    await rxdb.versionManager.switchBranch('main');
+    await rx.versionManager.switchBranch('main');
     await templates().update((await readTemplate(hero))!, { title: '主线标题' });
     const mainCommit = await commit('主线改标题');
-    const preview = await rxdb.versionManager.previewMerge('config-draft');
+    const preview = await rx.versionManager.previewMerge('config-draft');
     const conflicted = preview.entries.find(entry => entry.entity === 'MediaPromptTemplate' && entry.entityId === hero);
     expect(conflicted?.conflict).toEqual({ kind: 'overwrite', fields: ['title'] });
-    expect((await rxdb.workingTree.listCommits()).entries.some(entry => entry.commitId === mainCommit)).toBe(true);
+    expect((await rx.workingTree.listCommits()).entries.some(entry => entry.commitId === mainCommit)).toBe(true);
     expect((await readTemplate(hero))?.title).toBe('主线标题');
-    await rxdb.versionManager.switchBranch('config-draft');
+    await rx.versionManager.switchBranch('config-draft');
     expect((await readTemplate(hero))?.title).toBe('分支标题');
-    await rxdb.versionManager.switchBranch('main');
+    await rx.versionManager.switchBranch('main');
   });
 });

@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@aiao/rxdb": "0.0.29",
-    "@aiao/rxdb-adapter-tauri": "0.0.29",
-    "@aiao/rxdb-plugin-storage": "0.0.29",
+    "@aiao/rx": "0.0.30",
+    "@aiao/rx-adapter-tauri": "0.0.30",
+    "@aiao/rx-plugin-storage": "0.0.30",
     "@angular/common": "22.3.3",
     "@angular/compiler": "22.3.3",
     "@angular/core": "22.3.3",

@@ -19,7 +19,7 @@ gitShallowHosts:
   - gitlab.com
   - bitbucket.org
 overrides:
-  '@aiao/rxdb-client-generator>glob': 14.0.9
+  '@aiao/rx-client-generator>glob': 14.0.9
   'minimatch@11': ^11.0.12
   '@babel/core@7': ^7.29.7
   '@visactor/vtable>lodash': ^4.18.1
@@ -45,5 +45,5 @@ overrides:
 patchedDependencies:
   typescript@6.0.3: patches/typescript@6.0.3.patch
 strictPeerDependencies: false
-# 已发布的 @aiao/rxdb-adapter-wa-sqlite 以 URL 依赖 wa-sqlite（rxdb 单仓里它是工作区包，不触发这条限制）。
+# 已发布的 @aiao/rx-adapter-wa-sqlite 以 URL 依赖 wa-sqlite（aiao-io/aiao 单仓里它是工作区包，不触发这条限制）。
 blockExoticSubdeps: false

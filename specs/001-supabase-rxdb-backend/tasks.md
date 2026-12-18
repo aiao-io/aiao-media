@@ -16,7 +16,7 @@ description: 'Supabase-first 后台与 RxDB 同步架构的实施任务'
 
 - [x] T001 [P] 验证 `specs/001-supabase-rxdb-backend/` 下 spec、plan、research、data-model、contracts、quickstart 和 checklist 结构完整。
 - [x] T002 [P] 在 `infra/supabase/functions/` 建立 Edge Function 本地开发入口、环境变量示例和部署说明，不提交任何真实 secret。
-- [x] T003 [P] 在 `apps/api/src/` 建立 backend-rxdb 与 pgmq consumer 的测试占位和最小配置类型，保持 Node/Worker 构建可区分。
+- [x] T003 [P] 在 `apps/api/src/` 建立 backend-rx 与 pgmq consumer 的测试占位和最小配置类型，保持 Node/Worker 构建可区分。
 - [x] T004 [P] 在 `packages/domain/src/` 盘点现有领域实体、命名和导出边界，确定新增实体不会与现有 API contracts 重名。
 - [x] T005 [P] 将 [quickstart.md](quickstart.md) 中的验证命令映射到 Nx project target，记录无法在本地执行的真实 Supabase/双区域步骤。
 
@@ -70,15 +70,15 @@ description: 'Supabase-first 后台与 RxDB 同步架构的实施任务'
 
 ### Tests for User Story 2
 
-- [x] T025 [P] [US2] 为后台 RxDB 实例创建、远端身份/RLS 自检和关闭生命周期补测试，文件 `apps/api/src/backend-rxdb/backend-rxdb.test.ts`。
+- [x] T025 [P] [US2] 为后台 RxDB 实例创建、远端身份/RLS 自检和关闭生命周期补测试，文件 `apps/api/src/backend-rx/backend-rx.test.ts`。
 - [x] T026 [P] [US2] 为普通 JWT、workspace 边界、同步游标恢复、重复推送和远端 backend mismatch 补 integration tests。
 - [x] T027 [P] [US2] 为 Realtime 断线、重复通知、revision 冲突和删除 tombstone 补同步回归测试。
 
 ### Implementation for User Story 2
 
-- [x] T028 [US2] 在 `apps/api/src/backend-rxdb/backend-rxdb.ts` 实现本地 adapter、Supabase adapter、history、sync 和 working-tree 的后台装配。
-- [x] T029 [US2] 在 `apps/api/src/backend-rxdb/backend-rxdb-auth.ts` 实现普通 JWT/专用服务账号注入和过期处理，拒绝 service role 作为普通同步身份。
-- [x] T030 [US2] 在 `apps/api/src/backend-rxdb/backend-rxdb-lifecycle.ts` 实现启动、pull/push、Realtime、重试、暂停、恢复和优雅关闭。
+- [x] T028 [US2] 在 `apps/api/src/backend-rx/backend-rx.ts` 实现本地 adapter、Supabase adapter、history、sync 和 working-tree 的后台装配。
+- [x] T029 [US2] 在 `apps/api/src/backend-rx/backend-rx-auth.ts` 实现普通 JWT/专用服务账号注入和过期处理，拒绝 service role 作为普通同步身份。
+- [x] T030 [US2] 在 `apps/api/src/backend-rx/backend-rx-lifecycle.ts` 实现启动、pull/push、Realtime、重试、暂停、恢复和优雅关闭。
 - [x] T031 [US2] 在 `packages/domain/src/` 定义第一批共享媒体配置实体和 RxDB schema，补 workspace、revision、createdBy、updatedBy、branchId 字段。
 - [x] T032 [US2] 在 `apps/api/src/` 增加后台同步节点的 Node 运行入口和配置校验，禁止把凭据写入日志或本地业务实体。
 - [x] T033 [US2] 用本地 Supabase contract 和 API 入口验证后台节点与前端共享实体、RLS 和冲突语义。
@@ -117,7 +117,7 @@ description: 'Supabase-first 后台与 RxDB 同步架构的实施任务'
 ### Tests for User Story 4
 
 - [x] T043 [P] [US4] 为 `MediaConfigCommit`/`MediaConfigCommitChange` projection 生成、唯一键、fingerprint 和补偿扫描补测试。
-- [x] T044 [P] [US4] 为 branch/working-tree/commit 捕获、提交状态和分支合并补 working-tree integration tests。（2026-11-16：`admin-config-working-tree.rxdb.spec.ts` 在真实 RxDB 工作树上覆盖捕获、提交事件、补偿、配置分支与合并预览冲突）
+- [x] T044 [P] [US4] 为 branch/working-tree/commit 捕获、提交状态和分支合并补 working-tree integration tests。（2026-11-16：`admin-config-working-tree.rx.spec.ts` 在真实 RxDB 工作树上覆盖捕获、提交事件、补偿、配置分支与合并预览冲突）
 - [x] T045 [P] [US4] 为 `apply_media_config_commit` 的完整性、parent、revision、幂等、部分失败回滚和审计补 Supabase integration tests。
 - [x] T046 [P] [US4] 为后台 UI 显示 branch、commit、sync、apply、release 和 rejection 状态补组件测试。（2026-11-16：`admin-config-status.spec.ts` 用真实模板覆盖分支、提交、同步、应用、发布、拒绝与回滚确认）
 
@@ -125,9 +125,9 @@ description: 'Supabase-first 后台与 RxDB 同步架构的实施任务'
 
 - [x] T047 [US4] 在 `packages/domain/src/` 增加 `MediaConfigCommit`、`MediaConfigCommitChange` schema、repository 和状态转换。
 - [x] T048 [US4] 在 `apps/admin/src/app/` 监听 working-tree commit，生成领域 projection，支持启动补偿扫描和唯一 operationId。
-- [x] T049 [US4] 在 `apps/api/src/backend-rxdb/` 拉取、校验和缓存完整 commit envelope，拒绝不完整或 fingerprint 不匹配的提交。
+- [x] T049 [US4] 在 `apps/api/src/backend-rx/` 拉取、校验和缓存完整 commit envelope，拒绝不完整或 fingerprint 不匹配的提交。
 - [x] T050 [US4] 实现 `apply_media_config_commit` migration/RPC，在同一事务中应用配置、写审计、更新 commit 状态和返回 revision。
-- [x] T051 [US4] 将 branch metadata、配置实体和 projection 接入现有 sync/syncBranches，禁止同步 RxDB 内部系统实体。（2026-11-16：迁移 `023-config-rxdb-sync.sql`、领域同步计划与后台节点 `openBackendConfigRxdb`；配置实体 Filter 双向同步、投影 QueryCache 读取，系统实体被领域层拒绝；远端分支仍只开放 main）
+- [x] T051 [US4] 将 branch metadata、配置实体和 projection 接入现有 sync/syncBranches，禁止同步 RxDB 内部系统实体。（2026-11-16：迁移 `023-config-rx-sync.sql`、领域同步计划与后台节点 `openBackendConfigRxdb`；配置实体 Filter 双向同步、投影 QueryCache 读取，系统实体被领域层拒绝；远端分支仍只开放 main）
 - [x] T052 [US4] 在 Admin 配置详情显示提交状态、操作者、父提交、冲突、应用和发布结果，并支持安全回滚入口。（2026-11-16：`AdminConfigCommitComponent` 显示状态、操作者、全部父提交、冲突、应用与发布时间，安全回滚带页内确认）
 
 **Checkpoint**: US4 可独立验证配置变更的可追踪、幂等、冲突和原子应用。

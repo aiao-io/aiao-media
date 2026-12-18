@@ -11,7 +11,7 @@ interface Checkpoint {
 }
 
 async function runNode(input: object, checkpoint: (message: Checkpoint) => Promise<void>) {
-  const proc = fork(new URL('../scripts/backend-rxdb-process.mjs', import.meta.url), [], {
+  const proc = fork(new URL('../scripts/backend-rx-process.mjs', import.meta.url), [], {
     env: { PATH: process.env['PATH'] },
     execArgv: [],
     stdio: ['ignore', 'inherit', 'inherit', 'ipc']
@@ -92,7 +92,7 @@ for (const committed of [false, true]) {
       const logCount = async () =>
         (
           await admin
-            .from('rxdb_change')
+            .from('rx_change')
             .select('id', { count: 'exact', head: true })
             .eq('entityId', record.data.id)
             .throwOnError()
