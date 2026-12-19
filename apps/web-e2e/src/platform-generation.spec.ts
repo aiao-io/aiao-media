@@ -209,3 +209,57 @@ test('批量生成先验总预算，第二张失败时保留首张并停止第�
   expect(account.reserved).toBe(0);
   expect(account.entries.map(entry => entry.delta)).toEqual([-3]);
 });
+
+test('本机支付必须显式开启，测试结账与生图积分分开，回跳不代表付款', async ({ context, page }) => {
+  const account = await setupPlatform(context, { balance: 7 });
+  const pack = { credits: 20, amount: 500, currency: 'usd' };
+  const orderId = '10000000-0000-4000-8000-000000000006';
+  let purchases = 0;
+  let paid = false;
+  await page.route('**/api/platform/**', route => {
+    const req = route.request();
+    expect(req.headers()['authorization']).toBe('Bearer ' + account.token);
+    switch (new URL(req.url()).pathname) {
+      case '/api/platform/catalog':
+        return route.fulfill({ json: { pack } });
+      case '/api/platform/account':
+        return route.fulfill({
+          json: {
+            credits: paid ? 20 : 0,
+            ledger: paid ? [{ reference: orderId, action: 'purchase', amount: 20, created_at: 1 }] : []
+          }
+        });
+      case '/api/platform/checkout':
+        expect(req.postDataJSON()).toEqual({ requestId: expect.any(String), pack });
+        purchases++;
+        return route.fulfill({ json: { orderId, url: 'https://checkout.stripe.com/c/pay/cs_test_fixture' } });
+      default:
+        throw new Error('测试账本不允许调用其他服务');
+    }
+  });
+  const dialog = page.getByRole('dialog', { name: '我的账号' });
+  const openAccount = async () => {
+    await page.getByRole('button', { name: '我的账号', exact: true }).click();
+    await expect(dialog).toContainText('可用积分 7');
+  };
+  await platformAccount(page);
+  await openAccount();
+  const reload = dialog.getByRole('button', { name: '刷新测试账本' });
+  await expect(reload).toHaveCount(0);
+  await page.goto('/providers?billing=test&payment=returned');
+  await openAccount();
+  await reload.click();
+  await expect(dialog).toContainText('测试余额 0 积分');
+  const create = dialog.getByRole('button', { name: /创建测试订单/ });
+  await create.click();
+  const checkout = dialog.getByRole('link', { name: '前往 Stripe 测试结账' });
+  await expect(checkout).toHaveAttribute('href', 'https://checkout.stripe.com/c/pay/cs_test_fixture');
+  await expect(create).toBeDisabled();
+  paid = true;
+  await reload.click();
+  await expect(dialog).toContainText('测试余额 20 积分');
+  await expect(dialog).toContainText('可用积分 7');
+  await expect(checkout).toHaveCount(0);
+  await expect(create).toBeEnabled();
+  expect(purchases).toBe(1);
+});

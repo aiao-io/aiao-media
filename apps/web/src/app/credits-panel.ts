@@ -75,6 +75,7 @@ import type { ProductClient } from './product-client';
 export class CreditsPanel {
   private generation = 0;
   private checkoutId?: string;
+  private orderId?: string;
   readonly preview = localBillingPreview(new URL(location.href));
   readonly billing = signal<{ account: BillingAccount; pack: BillingPack | null } | null>(null);
   readonly checkoutUrl = signal<string | null>(null);
@@ -92,6 +93,7 @@ export class CreditsPanel {
         this.snapshot.set(null);
         this.billing.set(null);
         this.checkoutId = undefined;
+        this.orderId = undefined;
         this.checkoutUrl.set(null);
         this.message.set('');
         this.busy.set(false);
@@ -109,22 +111,25 @@ export class CreditsPanel {
     this.busy.set(true);
     this.message.set('');
     try {
-      const [catalog, account] = await Promise.all([
+      const [catalog, response] = await Promise.all([
         this.client().billing(this.identity(), 'catalog'),
         this.client().billing(this.identity(), 'account')
       ]);
       if (generation !== this.generation) return;
       const { pack } = catalog as { pack: BillingPack | null };
+      const account = response as BillingAccount;
       const previous = this.billing()?.pack;
       if (
+        account.ledger.some(entry => entry.action === 'purchase' && entry.reference === this.orderId) ||
         pack?.credits !== previous?.credits ||
         pack?.amount !== previous?.amount ||
         pack?.currency !== previous?.currency
       ) {
         this.checkoutId = undefined;
+        this.orderId = undefined;
         this.checkoutUrl.set(null);
       }
-      this.billing.set({ account: account as BillingAccount, pack });
+      this.billing.set({ account, pack });
     } catch {
       if (generation === this.generation) {
         this.billing.set(null);
@@ -144,16 +149,20 @@ export class CreditsPanel {
     this.message.set('');
     this.checkoutId ??= crypto.randomUUID();
     try {
-      const { url } = (await this.client().billing(this.identity(), 'checkout', {
+      const { url, orderId } = (await this.client().billing(this.identity(), 'checkout', {
         requestId: this.checkoutId,
         pack
       })) as {
         url: string;
+        orderId: string;
       };
       const destination = new URL(url);
       if (destination.origin !== 'https://checkout.stripe.com' || destination.username || destination.password)
         throw new Error();
-      if (generation === this.generation) this.checkoutUrl.set(destination.href);
+      if (generation === this.generation) {
+        this.orderId = orderId;
+        this.checkoutUrl.set(destination.href);
+      }
     } catch {
       if (generation === this.generation) this.message.set('测试订单未确认。请刷新报价或使用同一订单重试。');
     } finally {

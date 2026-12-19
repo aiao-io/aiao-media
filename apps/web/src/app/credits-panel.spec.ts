@@ -77,7 +77,7 @@ it('本地结账保留首次确认的价格和请求号，账号切换后清除�
   const billing = vi.spyOn(component.client(), 'billing').mockImplementation(async (_, path) => {
     if (path === 'account') return { credits: 10, ledger: [] };
     if (path === 'catalog') return { pack };
-    return { url: 'https://checkout.stripe.com/c/pay/cs_test_fixture' };
+    return { orderId: 'test-order', url: 'https://checkout.stripe.com/c/pay/cs_test_fixture' };
   });
   await component.loadBilling();
   billing.mockRejectedValueOnce(new Error('未确认'));

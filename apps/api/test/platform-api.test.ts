@@ -143,6 +143,8 @@ test('隔离结账、调价、异步入账、退款与后台复核经真实路�
       }
       if (dest.pathname === '/v1/refunds') {
         refunds.push(form);
+        if (form.get('payment_intent') === 'pi_second')
+          return Response.json({ payment_intent: 'pi_second', currency: 'eur', amount: 900, status: 'succeeded' });
         return new Response(null, { status: 503 });
       }
     }
@@ -250,4 +252,32 @@ test('隔离结账、调价、异步入账、退款与后台复核经真实路�
   assert.equal(dashboard.jobs[0].id, job.id);
   assert.equal(dashboard.budget[0].used, 10);
   assert.doesNotMatch(JSON.stringify(dashboard), /pi_fixture|sk_test_|webhook-secret|私有内容|private-key/);
+
+  const another = await send('checkout', { requestId: crypto.randomUUID(), pack: price.pack });
+  const { orderId: second } = (await another.json()) as { orderId: string };
+  const paid = {
+    ...session,
+    client_reference_id: second,
+    payment_intent: 'pi_second',
+    currency: 'eur',
+    amount_total: 900
+  };
+  assert.equal((await notify({ ...event, id: 'evt_paid2', data: { object: paid } })).status, 200);
+  assert.equal(await balance(), 60);
+  for (let i = 0; i < 2; i++) {
+    const result = await send('admin/refund', { orderId: second, note: '全额退款复验' });
+    assert.deepEqual(await result.json(), { status: 'succeeded' });
+    assert.equal(await balance(), 20);
+  }
+  assert.equal(refunds.length, 2);
+  const receipt = {
+    ...received,
+    status: 'succeeded',
+    payment_intent: 'pi_second',
+    currency: 'eur',
+    amount: 900,
+    metadata: { media_order: second, media_request: refunds[1].get('metadata[media_request]') }
+  };
+  assert.equal((await notify({ id: 'evt_refund2', type: 'refund.created', data: { object: receipt } })).status, 200);
+  assert.equal(await balance(), 20);
 });

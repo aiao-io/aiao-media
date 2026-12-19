@@ -50,9 +50,10 @@ tags: [product-completion]
 
 ### 隔离验收与复验
 
-- `node --test apps/api/test/platform*.test.ts` 使用本机 Worker 路由、内存 SQLite、模拟 Auth 和 Stripe。无需账号或商户配置。AC1–2 核对原价重试、过时报价拒绝、原始字节验签、时间窗、金额、异步付款与重放。AC3 核对先冻结、未知时保持冻结、成功结清、失败退回和重复回执。AC4–5 核对禁用、撤权、操作人、流水、预算预占与私有字段隔离。
+- `node --test apps/api/test/platform*.test.ts` 使用本机 Worker 路由、内存 SQLite、模拟 Auth 和 Stripe。无需账号或商户配置。AC1–2 核对原价重试、过时报价拒绝、原始字节验签、时间窗、金额、异步付款、支付凭证唯一归属与重放。AC3 核对先冻结、未知时保持冻结、同步成功后异步重复通知、失败退回和重复回执。AC4–5 核对禁用、撤权、操作人、流水、预算预占与私有字段隔离。
 - `pnpm nx run-many -t test -p aiao-media aiao-media-admin --parallel=1` 复验账号切换后丢弃旧入口、同一请求重试、后台退款确认、撤权与客户端上报分栏。
-- 验收界面只在回环地址带 `?billing=test` 时显示。登录隔离账号后从 `/providers?billing=test` 打开「我的账号」，后台使用 `/admin/tasks?billing=test`，手动刷新测试账本。Worker 需同时设置 `MEDIA_BILLING_MODE=test`、测试商户配置和测试通知签名配置。仅服务端读取配置。本轮使用测试替身，未连接 Stripe。
+- 本地浏览器回归 `pnpm exec playwright test -c apps/web-e2e/local-first.config.ts --grep 本机支付必须显式开启` 在构建离线资产后执行。模拟账号和商户，核对跳转不入账、已入账订单移除结账链接、生图积分不变。
+- 验收界面只在回环地址带 `?billing=test` 时显示。登录隔离账号后从 `/providers?billing=test` 打开「我的账号」，后台使用 `/admin/tasks?billing=test`，手动刷新测试账本。使用带 `MEDIA_PLATFORM` 绑定的本地 Wrangler Worker，连接隔离账号服务。Worker 需同时设置 `MEDIA_BILLING_MODE=test`、测试商户配置 `MEDIA_STRIPE_SECRET_KEY` 和测试通知签名配置 `MEDIA_STRIPE_WEBHOOK_SECRET`。仅服务端读取配置。本轮使用测试替身，未连接 Stripe。
 - 测试命名空间 `billing-test-v1` 与历史订单分离。跳转不入账，通知核对订单后入账。退款结果未知时按原单查看状态，等待匹配回执，不重发。真实商户对账、生产授权与生图账本衔接均未验收。
 
 ## 实现文件

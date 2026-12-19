@@ -169,3 +169,33 @@ test('调价保留订单快照，拒绝已付订单再次结账，退款结果�
   assert.equal(engine.prepareRefund(other, order.id, '用户申请退款').dispatch, false);
   assert.equal(engine.account(owner).credits, 0);
 });
+
+test('测试账本与生成模型配置独立，不能把同一支付凭证记到两张订单', async t => {
+  const pack = { credits: 20, amount: 500, currency: 'usd' };
+  const { engine, db } = setup({
+    MEDIA_CREDIT_PACK: JSON.stringify(pack),
+    MEDIA_BILLING_MODE: 'test',
+    MEDIA_PLATFORM_MODELS: JSON.stringify([{ id: 'relay-only' }])
+  });
+  t.after(() => db.close());
+  const catalog = await engine.fetch(
+    new Request('https://platform.internal/catalog', { headers: { 'x-media-owner': owner } })
+  );
+  assert.equal(catalog.status, 200);
+  assert.deepEqual(await catalog.json(), { pack });
+  const first = engine.order(owner, crypto.randomUUID());
+  const second = engine.order(other, crypto.randomUUID());
+  const receipt = { amount: 500, currency: 'usd', paid: true, paymentIntent: 'pi_same' };
+  engine.creditPayment('evt_first', first.id, receipt);
+  assert.throws(() => engine.creditPayment('evt_second', second.id, receipt), /支付凭证/);
+  assert.throws(
+    () => engine.creditPayment('evt_third', first.id, { ...receipt, paymentIntent: 'pi_different' }),
+    /支付凭证/
+  );
+  assert.equal(engine.account(other).credits, 0);
+  const refund = engine.prepareRefund(other, first.id, '确认整单退款');
+  engine.finishRefund(other, first.id, refund.requestId, 'succeeded');
+  engine.finishRefund(other, first.id, refund.requestId, 'failed');
+  assert.equal(engine.account(owner).credits, 0);
+  assert.equal(engine.account(owner).ledger.length, 3);
+});

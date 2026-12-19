@@ -158,10 +158,7 @@ export class PlatformCoordinator {
     return {
       ...policy,
       models: models(this.env).map(m => ({ id: m.id, name: m.name ?? m.id, credits: m.credits, sizes })),
-      pack:
-        this.env.MEDIA_CREDIT_PACK || this.rows<{ id: number }>('SELECT id FROM platform_policy WHERE id=2').length ?
-          this.pack()
-        : null,
+      pack: this.configuredPack(),
       fairness: '按接单顺序处理，免费与付费同序；未知结果保留预占，核对后结算。'
     };
   }
@@ -457,6 +454,17 @@ export class PlatformCoordinator {
       const pack = JSON.parse(order.payload) as OrderPayload;
       if (receipt.amount !== pack.amount || receipt.currency !== pack.currency || receipt.paid !== true)
         reject(400, '支付金额、币种或状态不匹配。');
+      if (order.paid && (pack.paymentIntent ?? null) !== (receipt.paymentIntent ?? null))
+        reject(409, '订单已绑定其他支付凭证。');
+      if (
+        receipt.paymentIntent &&
+        !order.paid &&
+        this.rows<{ id: string }>(
+          "SELECT id FROM platform_orders WHERE paid=1 AND json_extract(payload,'$.paymentIntent')=? LIMIT 1",
+          receipt.paymentIntent
+        ).length
+      )
+        reject(409, '支付凭证已用于其他订单。');
       const event = this.rows<{ id: string; order_id: string }>('SELECT * FROM platform_events WHERE id=?', eventId)[0];
       if (event && event.order_id !== orderId) reject(409, '支付事件归属冲突。');
       this.sql.exec('INSERT INTO platform_events VALUES (?,?) ON CONFLICT DO NOTHING', eventId, orderId);
@@ -677,7 +685,8 @@ export class PlatformCoordinator {
         return this.refundReceipt('stripe', p);
       }
       if (!uuid(owner)) reject(401, '账号无效。');
-      if (url.pathname === '/catalog') return this.catalog();
+      if (url.pathname === '/catalog')
+        return this.env.MEDIA_BILLING_MODE === 'test' ? { pack: this.configuredPack() } : this.catalog();
       if (url.pathname === '/account') return this.account(owner);
       if (url.pathname === '/jobs' && request.method === 'POST')
         return this.submit(owner, await body<PlatformInput>(request, 16384));
@@ -693,7 +702,7 @@ export class PlatformCoordinator {
       if (url.pathname === '/admin' && request.method === 'GET')
         return {
           policy: this.policy(),
-          pack: this.catalog().pack,
+          pack: this.configuredPack(),
           jobs: this.rows<PlatformJobRow>('SELECT * FROM platform_jobs ORDER BY created_at DESC LIMIT 100').map(
             row => ({
               ...this.publicJob(row, false),
@@ -736,6 +745,11 @@ export class PlatformCoordinator {
       }
       reject(404, '平台接口不存在。');
     });
+  }
+  private configuredPack() {
+    return this.env.MEDIA_CREDIT_PACK || this.rows<{ id: number }>('SELECT id FROM platform_policy WHERE id=2').length ?
+        this.pack()
+      : null;
   }
   private refundReceipt(actor: string, receipt: RefundReceipt) {
     const row = this.rows<PlatformOrderRow>('SELECT * FROM platform_orders WHERE id=?', receipt.orderId)[0];
