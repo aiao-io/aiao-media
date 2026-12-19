@@ -813,6 +813,13 @@ test('两标签页并发点击不会重复付费请求', async ({ page, context 
   expect(calls).toBe(1);
 });
 
+// 测试账号没有远端工作区。等本机工作区选定、草稿可写后再开始编辑。
+async function waitForLocalWorkspace(page: Page) {
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  await page.getByRole('button', { name: '启用同步', exact: true, disabled: false }).waitFor();
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+}
+
 async function verifySaveRetry(page: Page) {
   const png = await sharp({
     create: { width: 64, height: 64, channels: 3, background: '#8a9c62' }
@@ -827,6 +834,7 @@ async function verifySaveRetry(page: Page) {
     };
   });
   await platformAccount(page);
+  await waitForLocalWorkspace(page);
   await prompt(page);
   await page.evaluate(() => {
     const prototype = FileSystemDirectoryHandle.prototype;
@@ -872,6 +880,7 @@ test.describe('移动触控隔离验收', () => {
       return { json: { data: [{ b64_json: png.toString('base64') }] } };
     });
     await page.goto('/');
+    await waitForLocalWorkspace(page);
     await page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true }).tap();
     await page.getByRole('button', { name: '用这个灵感创作' }).tap();
     const product = page.getByRole('textbox', { name: '模板参数：产品' });
@@ -890,6 +899,11 @@ test.describe('移动触控隔离验收', () => {
     await expect(product).toHaveValue('桂花拿铁');
     await expect(page.locator('.draft-status')).toHaveText('输入已保存到本机');
     await page.reload();
+    // 编辑器会先挂载空文档，草稿恢复后才会有模板字段。
+    await page
+      .locator('.draft-status')
+      .filter({ hasText: /输入会自动保存到本机|输入已保存到本机/ })
+      .waitFor();
     await expect(product).toHaveValue('桂花拿铁');
     await page.getByRole('button', { name: '✧ 生成图片' }).tap();
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
