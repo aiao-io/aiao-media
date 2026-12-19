@@ -54,13 +54,14 @@ inherited_acs:
 
 ## 技术笔记
 
-2026-12-20 使用 390 × 844 的 Chromium 触控上下文和模拟生成服务，3 项隔离回归通过。
+2026-12-20 使用 390 × 844 的 Chromium 触控上下文和模拟生成服务，4 项隔离回归通过。
 
 - 正文通过浏览器输入协议模拟候选词跨自动保存、选词和提交。原先输入「山谷」后立即粘贴「，雾气弥漫」，撤销会清空整句。现已隔开粘贴前后的编辑操作，单步撤销保留「山谷」，重做和重开后预览与唯一一次生成的正文相同。粘贴事件由测试构造，只取纯文本。单元测试另验剪贴板无文字时保留选区并提示。
 - 模板参数使用合成组字事件，修复提交后同值 input 多写一条撤销记录的问题。核对焦点、撤销重做、刷新后参数、单次请求、断网重开作品库与下载字节。
 - 模拟 OPFS 拒绝后保留结果和下载入口，恢复权限后重试保存，生成请求总数为一次。
+- 在独立 Chromium 上下文中分别禁止原图和 ZIP 备份下载。两次浏览器均报告取消，目录中均未新增文件。修复后，Web 提示查看下载记录，只有桌面端确认文件写入后才显示已导出。允许下载后重试，PNG 和 ZIP 内的原图字节与生成结果一致，备份含原草稿，生成请求总数为一次。详见[下载反馈复核](../../reviews/aiao-media/RV-01a29034f65671e2b52230189766e55d-browser-download-feedback.md)。
 
-复验先运行 `pnpm nx run aiao-media:offline-assets`，再运行 `pnpm exec playwright test -c apps/web-e2e/local-first.config.ts --grep 移动触控隔离验收`。合成事件仅覆盖编辑器状态，三项都保留真机验收。
+复验先运行 `pnpm nx run aiao-media:offline-assets`，再运行 `pnpm exec playwright test -c apps/web-e2e/local-first.config.ts --grep 移动触控隔离验收`。输入、存储与下载仍需在真机上核对。
 
 ### 真机记录要求
 
