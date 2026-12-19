@@ -1296,15 +1296,22 @@ test('后台 P0 回归：时间选择器同时约束任务列表与用量请求'
 });
 
 /**
- * 等配置页这一轮同步结束再继续：已同步（或最近提交已应用）才算完成。
- * 页面一旦出现失败提示就立刻带出原因，与「同步太慢」（等不到状态而超时）区分开。
+ * 先核对工作区拉取后的草稿响应，再等导入、推送与页面同步完成。任何阶段的错误都要带出原因。
  */
-async function configSyncSettled(page: Page) {
+async function openSyncedConfig(page: Page, tab: string) {
   const state = page.locator('app-admin-config-model app-admin-config-state');
+  const alert = state.getByRole('alert');
+  const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
+  drafts.catch(() => undefined);
+  await page.goto('/admin/' + tab);
+  const response = await Promise.race([drafts, alert.waitFor()]);
+  if (!response) throw new Error('配置页读取失败：' + (await alert.allTextContents()).join(' '));
+  expect(response.ok()).toBe(true);
   const settled = state.getByText(/同步状态：(已与工作区同步|最近提交已应用)/);
-  await settled.or(state.getByRole('alert')).first().waitFor();
-  expect(await state.getByRole('alert').allTextContents(), '配置页同步失败').toEqual([]);
+  await settled.or(alert).first().waitFor();
+  expect(await alert.allTextContents(), '配置页同步失败').toEqual([]);
   await expect(settled).toBeVisible();
+  return response.json();
 }
 
 async function legacyAdmin(request: APIRequestContext, origin: string, user: { email: string; password: string }) {
@@ -1410,13 +1417,7 @@ test('后台直连与兼容：模板与策略页面读取同一组已保存草�
   try {
     const old = await legacy('content');
     for (const { kind, tab, payload } of fixtures) {
-      const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
-      // 草稿请求排在整轮同步的中段；结局以页面同步状态为准，这里只防止它在等待状态期间成为未处理的拒绝。
-      drafts.catch(() => undefined);
-      await page.goto('/admin/' + tab);
-      // 这一轮同步（导入旧草稿并推送）结束后才离开本页，否则下一页会在推送到一半的同一本机库上再同步。
-      await configSyncSettled(page);
-      const rows = await (await drafts).json();
+      const rows = await openSyncedConfig(page, tab);
       expect(rows).toContainEqual(expect.objectContaining({ kind, key, payload }));
       expect(rows).toEqual(old.drafts);
       await expect(page.locator('app-admin-config-model rx-entity-list')).toBeVisible();
@@ -1442,10 +1443,8 @@ test('后台直连与兼容：同步进行中切到另一配置页，下一页�
   await page.goto('/admin/templates');
   // 模板页刚取到旧草稿、正要导入并推送时立刻离开：用户切页不会等同步结束。
   await drafts;
-  await page.goto('/admin/policies');
-  await configSyncSettled(page);
-  await page.goto('/admin/templates');
-  await configSyncSettled(page);
+  await openSyncedConfig(page, 'policies');
+  await openSyncedConfig(page, 'templates');
 });
 
 test('后台直连与兼容：按模型查询同一条真实任务与用量', async ({ page, request }) => {

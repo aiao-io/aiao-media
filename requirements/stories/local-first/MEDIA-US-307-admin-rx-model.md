@@ -6,7 +6,7 @@ status: In Review
 priority: High
 epic: MEDIA-EPIC-004
 created: 2026-11-15
-updated: 2026-11-16
+updated: 2026-12-20
 dependsOn: [MEDIA-US-208, MEDIA-US-306]
 tags: [rx, rx-model, admin, angular, forms]
 ---
@@ -56,6 +56,8 @@ tags: [rx, rx-model, admin, angular, forms]
 
 ## 当前实现证据
 
+- 2026-12-20 在隔离浏览器从模板页重开策略页时观察到本机 SQLite 初始化提交被锁定。配置库仅在本地连接或启用工作树遇到锁占用时，销毁失败实例并重开同一个库一次。持续占用时提示重新读取，其他存储错误直接报告。关闭期间返回的实例不会再挂到当前账号。`pnpm --dir apps/admin exec vitest run --config vitest.config.mts src/app/admin-rx.spec.ts` 的 7 项测试通过，含锁冲突、磁盘错误和退出期间迟到的打开结果。未重放业务提交或更换库名。
+
 - 2026-11-16 全部 AC 通过，进入 In Review；证据与边界见[配置同步交付记录](../../plans/config-sync-delivery-20261116.md)。
 - 页面以当前账号独立的本地 AiaoRX 为显示与编辑状态，先打开本机库再同步；配置实体经 AiaoRX 变更日志按工作区双向同步（AC1、AC3、AC7）。
 - 新增与编辑进入工作树，页面显示未提交修改数并提供提交入口；必填与格式错误在提交前可见，系统字段由页面固定且只读（AC2、AC4）。
@@ -74,7 +76,7 @@ tags: [rx, rx-model, admin, angular, forms]
 
 ## 技术笔记
 
-相关公共包为 [@aiao/rxdb-model](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model/README.md) 和 [@aiao/rxdb-model-angular](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular/README.md)。当前 Admin 主要由 [admin-console.ts](../../../apps/admin/src/app/admin-console.ts) 手写 signals、模板和远端请求状态；迁移时先把模板、策略和平台模型抽成 RxDB entity，再接入 Entity List/Detail/Form。
+模板和策略页从 [app.html](../../../apps/admin/src/app/app.html) 挂载配置编辑组件，通过 `@aiao/rx-model-angular` 的 Entity List 读取当前工作区的配置实体。媒体平台目录另有独立维护页面。
 
 `rx-model` 只负责模型驱动的显示、编辑和交互，不改变 Supabase RLS、RPC 或 Edge Function 的权限边界。
 
@@ -82,8 +84,8 @@ tags: [rx, rx-model, admin, angular, forms]
 
 - [`aiao-io/rxdb: packages/rxdb-model/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model) — 跨框架实体模型和字段能力。
 - [`aiao-io/rxdb: packages/rxdb-model-angular/`](https://github.com/aiao-io/rxdb/tree/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular) — Angular 组件绑定。
-- `apps/admin/src/app/admin-console.ts` — 当前 Admin 配置入口，迁移目标。
-- `packages/domain/` — Aiao Media 共享领域实体目标目录。
+- [配置编辑器](../../../apps/admin/src/app/admin-config-model.ts)和[本机配置库](../../../apps/admin/src/app/admin-rx.ts)。
+- [共享配置实体](../../../packages/domain/src/media-config.ts)和[同步规则](../../../packages/domain/src/config-sync.ts)。
 
 ## References
 

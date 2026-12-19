@@ -1,7 +1,8 @@
-import { getEntityMetadata } from '@aiao/rx';
+import { getEntityMetadata, type AiaoRx } from '@aiao/rx';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as config from './admin-config-database';
 import { ADMIN_CONFIG_ENTITIES } from './admin-config-database';
 import {
   ADMIN_CONFIG_DB_PREFIX,
@@ -11,7 +12,78 @@ import {
 } from './admin-rx';
 
 describe('Admin AiaoRx 配置工作区', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const options = {
+    userId: '10000000-0000-4000-8000-000000000001',
+    workspaceId: '20000000-0000-4000-8000-000000000001',
+    supabase: {} as SupabaseClient
+  };
+  const locked = new Error('sqlite-wasm execute() failed for SQL "\nCOMMIT;": database is locked');
+  const localDatabase = () => ({
+    connect: vi.fn().mockResolvedValue(undefined),
+    workingTree: { enable: vi.fn().mockResolvedValue(undefined) },
+    destroy: vi.fn().mockResolvedValue(undefined)
+  });
+
+  it('打开本机库时遇到短暂锁冲突，释放旧连接后只恢复同一工作区一次', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const first = localDatabase();
+    first.connect.mockRejectedValueOnce(locked);
+    const next = localDatabase();
+    const create = vi
+      .spyOn(config, 'createAdminConfigDatabase')
+      .mockReturnValueOnce(first as unknown as AiaoRx)
+      .mockImplementation(() => {
+        expect(first.destroy).toHaveBeenCalledTimes(1);
+        return next as unknown as AiaoRx;
+      });
+    const host = new AdminConfigDatabaseHost();
+    const opening = host.open(options);
+    expect(host.open(options)).toBe(opening);
+    await expect(opening).resolves.toBe(next);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    expect(first.workingTree.enable).not.toHaveBeenCalled();
+    expect(next.connect.mock.calls).toEqual([['sqlite-wasm']]);
+    expect(next.workingTree.enable).toHaveBeenCalledTimes(1);
+    expect(host.require()).toBe(next);
+    await host.close();
+  });
+
+  it('持续锁定或存储故障时清理连接，明确失败，不循环打开或重放业务请求', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const db = localDatabase();
+    db.connect.mockRejectedValue(locked);
+    const create = vi.spyOn(config, 'createAdminConfigDatabase').mockReturnValue(db as unknown as AiaoRx);
+    const host = new AdminConfigDatabaseHost();
+    await expect(host.open(options)).rejects.toThrow('本机配置库正忙');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(db.destroy).toHaveBeenCalledTimes(2);
+    expect(host.isOpen()).toBe(false);
+    db.connect.mockRejectedValue(new Error('disk I/O error'));
+    await expect(host.open(options)).rejects.toThrow('disk I/O error');
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(db.destroy).toHaveBeenCalledTimes(3);
+    expect(host.isOpen()).toBe(false);
+  });
+
+  it('关闭期间迟到的打开结果不能重新挂载旧账号的本机库', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const db = localDatabase();
+    const host = new AdminConfigDatabaseHost();
+    vi.spyOn(config, 'createAdminConfigDatabase').mockReturnValue(db as unknown as AiaoRx);
+    db.connect.mockImplementationOnce(async () => {
+      void host.close();
+    });
+    await expect(host.open(options)).rejects.toThrow('配置库已关闭');
+    expect(db.destroy).toHaveBeenCalledTimes(1);
+    expect(db.workingTree.enable).not.toHaveBeenCalled();
+    expect(() => host.require()).toThrow('配置库尚未打开');
+  });
 
   it('只注册媒体配置实体与领域投影，不把 AiaoRx 系统实体作为业务同步契约', () => {
     expect(ADMIN_CONFIG_ENTITIES.map(entity => getEntityMetadata(entity).name)).toEqual([
