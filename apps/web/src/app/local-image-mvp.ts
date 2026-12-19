@@ -2527,7 +2527,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       reasons.push(`有 ${summary.remoteRemoved} 张图片的远端原图版本已删除，或作品已从同步图库移除。本机原图保留。`);
     if (summary.sourceFailures)
       reasons.push(`有 ${summary.sourceFailures} 张本机原图无法读取或与入队时不一致，请恢复所选原图后重试。`);
-    if (summary.paused) reasons.push('授权或容量受限，图片队列已暂停；处理后点击重试，本机原图保留。');
+    if (summary.paused) {
+      const reason =
+        summary.pauseReason ?
+          {
+            'read-only': '平台处于只读状态',
+            'file-limit': '原图超过存储服务的单文件限制',
+            authorization: '账号或存储权限受限',
+            quota: '远端存储空间不足'
+          }[summary.pauseReason]
+        : '授权或容量受限';
+      reasons.push(`${reason}，图片队列已暂停。本机原图保留，限制解除后请点击“重试图片队列”。`);
+    }
     if (reasons.length) {
       this.imageSyncMessage.set(reasons.join(' '));
       return;

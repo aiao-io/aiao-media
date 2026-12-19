@@ -1,5 +1,5 @@
 import type { LocalMediaStore, LocalPreferenceChange } from './browser-media';
-import { ImageTransferError, RemovedImageError } from './image-transfer-error';
+import { type ImagePauseReason, ImageTransferError, RemovedImageError } from './image-transfer-error';
 import { LocalImageSourceError } from './local-media-error';
 
 interface QueueScope {
@@ -43,6 +43,7 @@ export interface ImageQueueSummary {
   lastSuccessAt: number | null;
   nextAttemptAt: number | null;
   paused: boolean;
+  pauseReason?: ImagePauseReason;
 }
 type QueueStore = Pick<
   LocalMediaStore,
@@ -338,8 +339,8 @@ export class ImageUploadQueue {
     return next;
   }
   private failure(entry: QueueEntry, error: unknown): QueueEntry {
-    if (error instanceof ImageTransferError && [401, 403, 413, 507].includes(error.status))
-      return { ...entry, status: 'paused', error: '授权或容量受限，队列已暂停，请处理后明确重试。' };
+    if (error instanceof ImageTransferError && error.pauseReason)
+      return { ...entry, status: 'paused', error: error.pauseReason };
     if (error instanceof LocalImageSourceError) return { ...entry, status: 'failed', error: sourceError };
     if (error instanceof RemovedImageError) return { ...entry, status: 'failed', error: remoteRemovalError };
     const transient =
@@ -356,6 +357,11 @@ export class ImageUploadQueue {
     return { ...entry, status: 'failed', error: '原图传输未确认完成，请检查后重试。' };
   }
   private countFailure(summary: ImageQueueSummary, entry: QueueEntry): void {
+    if (entry.status === 'paused') {
+      const reason = entry.error;
+      if (reason === 'read-only' || reason === 'file-limit' || reason === 'authorization' || reason === 'quota')
+        summary.pauseReason = reason;
+    }
     if (entry.error === sourceError) summary.sourceFailures++;
     if (entry.error === remoteRemovalError) summary.remoteRemoved++;
   }

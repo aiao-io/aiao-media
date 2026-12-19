@@ -56,6 +56,7 @@ export async function storageAcceptanceEnvironment(browserOrigin) {
   );
   services.auth.environment.GOTRUE_SITE_URL = browserOrigin;
   services.auth.environment.GOTRUE_URI_ALLOW_LIST = `${browserOrigin}/**`;
+  services.rest.environment.PGRST_DB_PRE_REQUEST = 'storage_acceptance.before_request';
   services.kong.depends_on = {
     'kong-config': { condition: 'service_completed_successfully' },
     auth: { condition: 'service_healthy' },
@@ -110,18 +111,35 @@ export async function storageAcceptanceEnvironment(browserOrigin) {
       );
     });
   }
+  const execute = sql =>
+    compose(['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], sql);
+  // 验收库专用。由 PostgreSQL 拒绝只读事务内的写入，Storage 自行执行桶的大小限制。
+  const setImageWriteMode = mode =>
+    execute(`
+    CREATE OR REPLACE FUNCTION storage_acceptance.before_request() RETURNS void LANGUAGE plpgsql AS $$
+    BEGIN
+      IF ${mode === 'read-only' ? 'true' : 'false'} AND current_setting('request.path', true) = '/media_file_records' THEN
+        SET LOCAL transaction_read_only = on;
+      END IF;
+    END; $$;
+    UPDATE storage.buckets SET file_size_limit = ${mode === 'file-limit' ? 1 : 16777216} WHERE id = 'aiao-media-images';
+    DROP POLICY IF EXISTS storage_acceptance_deny_insert ON storage.objects;
+    ${mode === 'denied' ? 'CREATE POLICY storage_acceptance_deny_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (false);' : ''}
+  `);
   return {
     url,
     env,
     directory,
+    setImageWriteMode,
     async start() {
       console.log('Starting isolated PostgreSQL, Auth, Storage and Kong.');
       await compose(['up', '-d', '--wait', '--wait-timeout', '180']);
       const { sql } = await buildProductionBundle(resolve(directory, 'bootstrap.sql'));
-      await compose(
-        ['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
-        sql
+      await execute(sql);
+      await execute(
+        'CREATE SCHEMA storage_acceptance; GRANT USAGE ON SCHEMA storage_acceptance TO anon, authenticated, service_role;'
       );
+      await setImageWriteMode('normal');
     },
     async restartStorage() {
       await compose(['restart', '--no-deps', 'storage']);

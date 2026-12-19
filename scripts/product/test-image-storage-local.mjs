@@ -7,7 +7,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { verifyImageAccountSwitch } from '../../apps/web-e2e/scripts/image-account-switch-local.mjs';
+import {
+  verifyImageAccountSwitch,
+  verifyImageWriteRecovery
+} from '../../apps/web-e2e/scripts/image-account-switch-local.mjs';
 import { storageAcceptanceEnvironment } from '../supabase/storage-acceptance-environment.mjs';
 
 process.umask(0o077);
@@ -130,6 +133,13 @@ try {
   const page = await browser.newPage();
   await page.goto(browserOrigin + '/transport');
   await page.waitForFunction(() => typeof globalThis.imageStorageAcceptance === 'function');
+  await verifyImageWriteRecovery(browser, browserOrigin, environment, admin, [
+    png(1, 1, Buffer.from([0, 255, 0, 0])),
+    png(1, 1, Buffer.from([0, 0, 255, 0]))
+  ]);
+  evidence.checks.push(
+    'read-only records, bucket file limit and access denial pause the queue; local downloads survive reload and explicit retry restores both private objects byte-for-byte'
+  );
   const sourceId = randomUUID();
   const first = await page.evaluate(input => globalThis.imageStorageAcceptance(input), {
     ...settings,
