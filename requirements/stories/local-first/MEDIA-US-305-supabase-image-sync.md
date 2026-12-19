@@ -23,7 +23,7 @@ tags: [supabase, storage, image, sync, local-first]
 
 ## 当前问题
 
-14 条验收标准已核对，11 条通过。上传、按需取回、离线读取、三种删除和升级兼容均有隔离验收证据。正式 Supabase schema 16 缺少当前客户端首次同步所需的身份函数和日志列。AC5 等待托管续传会话自然过期，AC6 等待实际只读或配额回执，AC14 等待正式云 Web 与 macOS 安装版双物理设备联验。正式库增量 SQL 已暂缓。[逐条验收与剩余条件](../../plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)
+14 条验收标准已核对，11 条通过。上传、按需取回、离线读取、三种删除和升级兼容均有隔离验收证据。正式 Supabase schema 16 缺少当前客户端首次同步所需的身份函数和日志列。AC5 等待托管续传会话自然过期，AC6 等待正式平台只读或配额回执，AC14 等待正式云 Web 与 macOS 安装版双物理设备联验。正式库增量 SQL 已暂缓。[逐条验收与剩余条件](../../plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)
 
 ## 范围边界
 
@@ -148,6 +148,8 @@ tags: [supabase, storage, image, sync, local-first]
 ## 2026-12-20 隔离复验
 
 本地 `image-storage-test` 通过 PNG/JPEG、丢回执、服务重启、传输一半时同标签换账号和精确续传。PGlite 复验四种日志布局与已补身份的 16 → 29 → 30 增量链。正式库仍暂停，保留 AC5/6/14。
+
+AC6 的[双图拒写回归](../../../apps/web-e2e/scripts/image-account-switch-local.mjs)已纳入 `pnpm nx run aiao-media:image-storage-test`。本机 PostgreSQL 在只读事务下拒绝文件记录写入，私有 Storage 分别按单文件限制和上传权限拒绝对象。三次均显示具体原因、失败 1 张、待传 1 张。刷新保留暂停状态，本机两张图片下载字节与导入文件相同。解除限制并手动重试后，普通账号可读两条已确认文件记录，两份私有对象逐字节匹配。正式项目配额耗尽或只读及恢复仍待验，详见[问题复核](../../reviews/aiao-media/RV-01a29022c1f37c8b990f397dd233c640-image-queue-write-refusal.md)。
 
 ## References
 

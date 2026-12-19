@@ -66,7 +66,7 @@
 | [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)  | 3–6         | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。                                                                                             |
 | [205 支付退款](stories/account/MEDIA-US-205-platform-billing.md)        | 6           | 正式商户、生产账本及真实购买、消费、退款、对账。需要另外授权。                                                                                                 |
 | [303 平台同步](stories/local-first/MEDIA-US-303-sync-targets.md)        | 5、6        | 同一账号两台物理设备、正式 Web 与 macOS Tauri、平台授权、配额及恢复。                                                                                          |
-| [305 原图同步](stories/local-first/MEDIA-US-305-supabase-image-sync.md) | 5、6、14    | 托管会话自然过期、真实只读或配额限制、正式双设备双向原图联验。正式库升级暂停，见[交接记录](plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)。 |
+| [305 原图同步](stories/local-first/MEDIA-US-305-supabase-image-sync.md) | 5、6、14    | 托管会话自然过期、正式平台只读或配额限制、双物理设备原图联验。正式库升级暂停，见[交接记录](plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)。 |
 
 另有三条功能 AC 全部通过，仍须满足硬依赖。306 依赖 303，307 依赖 306，308 依赖 306 和 307。双区域发布与隔离测试单独记录，见[后台同步](stories/local-first/MEDIA-US-306-backend-rx-sync.md#2026-12-06-隔离验收)及[配置发布](plans/config-sync-delivery-20261116.md#2026-12-06-分支发布与回滚验收)。
 
