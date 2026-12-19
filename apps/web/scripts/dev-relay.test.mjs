@@ -4,6 +4,7 @@ import { request } from 'node:http';
 import { test } from 'node:test';
 import { startDevRelay } from '../../api/scripts/dev-relay.mjs';
 import { fixtureProvider, platformFixture } from '../../api/scripts/fixtures/platform-fixture.ts';
+import { fixtureWav } from '../../api/src/media-fixtures.ts';
 
 const imageRequest = { model: 'standard', prompt: 'test forest', n: 1, size: '1024x1024' };
 async function withRelay(context, run) {
@@ -21,7 +22,7 @@ async function withRelay(context, run) {
     await relay.close();
   }
 }
-function send(relay, method, path, headers = {}) {
+function send(relay, method, path, headers = {}, body) {
   return new Promise((resolve, reject) => {
     const outgoing = request(
       new URL(path, relay.url),
@@ -44,7 +45,7 @@ function send(relay, method, path, headers = {}) {
       }
     );
     outgoing.on('error', reject);
-    outgoing.end(method === 'PUT' ? JSON.stringify(imageRequest) : undefined);
+    outgoing.end(method === 'PUT' ? JSON.stringify(imageRequest) : body);
   });
 }
 test('开发入口移除旧 Key 代理，拒绝跨源和用户供应商 Key', async context => {
@@ -86,4 +87,15 @@ test('旧开发代理配置仍下线无状态入口，未配置模型服务明�
   const { default: proxy } = await import('../../web/proxy.conf.mjs');
   const response = await fetch(new URL('/api/relay', proxy['/api/**'].target));
   assert.equal(response.status, 404);
+});
+
+test('开发代理允许上传和主动删除未提交的转写输入', async context => {
+  await withRelay(context, async (relay, calls) => {
+    const response = await send(relay, 'POST', '/api/media/inputs', { 'content-type': 'audio/wav' }, fixtureWav(200));
+    assert.equal(response.status, 201);
+    const input = JSON.parse(response.text);
+    assert.equal(input.durationMs, 200);
+    assert.equal((await send(relay, 'DELETE', '/api/media/inputs/' + input.id)).status, 204);
+    assert.equal(calls.length, 0);
+  });
 });

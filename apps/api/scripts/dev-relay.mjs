@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import worker from '../src/local-first-worker.ts';
+import { nodeMediaInputs } from '../src/node-media-inputs.ts';
 import { RelayTask } from '../src/relay-task.ts';
 import { durableObjectNamespace, r2Bucket } from './cloudflare-stand-ins.mjs';
 
@@ -32,9 +33,11 @@ async function send(response, outgoing) {
  * `allowedProviders` supplies an offline fixture allow-list for tests.
  */
 export async function startDevRelay({ allowedProviders, environment = process.env } = {}) {
+  const inputs = nodeMediaInputs();
   const env = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => name.startsWith('MEDIA_'))),
     ...(allowedProviders ? { ALLOWED_PROVIDER_BASE_URLS: JSON.stringify(allowedProviders) } : {}),
+    MEDIA_INPUTS: inputs.store,
     RELAY_RESULTS: r2Bucket()
   };
   env.RELAY_TASKS = durableObjectNamespace(ctx => new RelayTask(ctx, env));
@@ -69,7 +72,10 @@ export async function startDevRelay({ allowedProviders, environment = process.en
     url: `http://127.0.0.1:${server.address().port}`,
     close: () =>
       new Promise(resolve => {
-        server.close(resolve);
+        server.close(() => {
+          inputs.close();
+          resolve();
+        });
         server.closeAllConnections();
       })
   };

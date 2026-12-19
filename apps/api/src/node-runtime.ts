@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:f
 import { open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { nodeMediaInputs } from './node-media-inputs.ts';
 import { uuid } from './product-http.ts';
 import { missingRelayTask, RelayTask, relayTaskLimits } from './relay-task.ts';
 import type {
@@ -85,6 +86,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   private readonly entries = new Map<string, Entry>();
   private readonly pending = new Set<Promise<unknown>>();
   private readonly results: FileResults;
+  private readonly inputs = nodeMediaInputs();
   private lease?: DatabaseSync;
   private reservations = 0;
   private closing = false;
@@ -112,8 +114,8 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
       else await entry.task.ensureWatchdog();
     }
   }
-  bindings(): { RELAY_TASKS: RelayTaskNamespace; RELAY_RESULTS: RelayResultStore } {
-    return { RELAY_TASKS: this, RELAY_RESULTS: this.results };
+  bindings(): { RELAY_TASKS: RelayTaskNamespace; RELAY_RESULTS: RelayResultStore; MEDIA_INPUTS: RelayResultStore } {
+    return { RELAY_TASKS: this, RELAY_RESULTS: this.results, MEDIA_INPUTS: this.inputs.store };
   }
   idFromName(name: string) {
     return `relay-task:${identifier(name.replace(/^relay-task:/, ''))}`;
@@ -150,6 +152,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
       entry.db.close();
     }
     this.entries.clear();
+    this.inputs.close();
     this.lease?.close();
     this.lease = undefined;
   }
@@ -211,7 +214,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
         void pending.finally(() => this.pending.delete(pending));
       }
     };
-    entry.task = new RelayTask(context, { ...this.options.env, RELAY_RESULTS: this.results }, this.options.request);
+    entry.task = new RelayTask(context, { ...this.options.env, ...this.bindings() }, this.options.request);
     this.entries.set(id, entry);
     return entry;
   }

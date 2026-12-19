@@ -8,6 +8,8 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { platformFixture } from '../scripts/fixtures/platform-fixture.ts';
 import worker from '../src/local-first-worker.ts';
+import { fixtureMediaEnvironment, fixtureWav } from '../src/media-fixtures.ts';
+import { nodeMediaInputs } from '../src/node-media-inputs.ts';
 import { NodeRelayRuntime } from '../src/node-runtime.ts';
 import type { WorkerRequest } from '../src/worker-env.ts';
 
@@ -27,7 +29,7 @@ async function fixture(
   const id = crypto.randomUUID();
   const token = createRelayTaskToken();
   const env = { ...platform.env, ...runtime.bindings(), ALLOWED_PROVIDER_BASE_URLS: JSON.stringify([provider]) };
-  const send = (method: string, suffix = '', taskId = id, taskToken = token) =>
+  const send = (method: string, suffix = '', taskId = id, taskToken = token, payload: unknown = body) =>
     worker.fetch(
       new Request(`${origin}/api/relay/tasks/${taskId}${suffix}`, {
         method,
@@ -38,7 +40,7 @@ async function fixture(
           'x-provider-base': provider,
           'x-relay-task-token': taskToken
         },
-        ...(method === 'PUT' ? { body: JSON.stringify(body) } : {})
+        ...(method === 'PUT' ? { body: JSON.stringify(payload) } : {})
       }),
       env
     );
@@ -217,4 +219,72 @@ test('重启清理写入中断的临时文件及逾期密文，磁盘预算不�
   } finally {
     await t.dispose();
   }
+});
+
+test('国内 ASR 上传、派发、领取与结算共用临时输入，消费后不保留 WAV', async context => {
+  const wav = fixtureWav(200);
+  const calls: RequestInit[] = [];
+  const t = await fixture(context, async (_url, init) => {
+    calls.push(init);
+    return Response.json({ text: '转写结果' });
+  });
+  try {
+    Object.assign(t.platform.env, fixtureMediaEnvironment());
+    Object.assign(t.env, t.platform.env);
+    const uploaded = await worker.fetch(
+      new Request(origin + '/api/media/inputs', {
+        method: 'POST',
+        headers: { origin, authorization: 'Bearer fixture-session', 'content-type': 'audio/wav' },
+        body: wav
+      }),
+      t.env
+    );
+    assert.equal(uploaded.status, 201);
+    const input = (await uploaded.json()) as { id: string };
+    const data = {
+      kind: 'audio',
+      operation: 'speech-to-text',
+      providerInstanceId: '10000000-0000-4000-8000-000000000002',
+      providerRevision: 1,
+      modelId: 'fixture-asr',
+      language: 'zh-CN',
+      input
+    };
+    assert.equal((await t.send('PUT', '', t.id, t.token, data)).status, 202);
+    await t.runtime.settled();
+    assert.equal(calls.length, 1);
+    const form = calls[0].body;
+    assert.ok(form instanceof FormData);
+    const file = form.get('file');
+    assert.ok(file instanceof Blob);
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), wav);
+    assert.equal((await t.send('GET', '/result')).status, 200);
+    assert.equal((await t.send('POST', '/confirm')).status, 204);
+    assert.equal(t.platform.ledger.charges, 1);
+    assert.equal(await t.env.MEDIA_INPUTS!.head('inputs/' + input.id), null);
+    assert.equal((await t.send('PUT', '', crypto.randomUUID(), t.token, data)).status, 400);
+    assert.equal(calls.length, 1);
+  } finally {
+    await t.dispose();
+  }
+});
+
+test('无任务的临时 WAV 到期自动回收容量，关闭时丢弃剩余输入', async context => {
+  const now = Date.now();
+  context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+  const inputs = nodeMediaInputs(4);
+  const store = inputs.store;
+  const put = (key: string) =>
+    store.put(key, new Uint8Array(4), {
+      httpMetadata: { contentType: 'audio/wav' },
+      customMetadata: { ownerId: 'fixture', expiresAt: new Date(Date.now() + 600000).toISOString() }
+    });
+  await put('first');
+  await assert.rejects(put('second'), /已满/);
+  context.mock.timers.tick(600000);
+  await put('second');
+  assert.equal(await store.get('first'), null);
+  assert.equal((await store.head('second'))?.size, 4);
+  inputs.close();
+  assert.equal(await store.head('second'), null);
 });
