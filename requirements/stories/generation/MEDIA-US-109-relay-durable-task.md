@@ -2,11 +2,11 @@
 id: MEDIA-US-109
 product: aiao-media
 title: 平台生图服务端任务与刷新续接
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-03
-updated: 2026-12-03
+updated: 2026-12-20
 dependsOn: [MEDIA-US-004]
 tags: [relay, durable-object, r2, generation]
 ---
@@ -117,6 +117,8 @@ tags: [relay, durable-object, r2, generation]
 当晚用同一目标重新打包，发行 ZIP 的 SHA-256 为 `188ea817a51536da1ffad52f5f26b27aa1839761312cceb95dd8290b7830ffed`。解包并严格校验签名后，正式安装版提交 1 张方图。在界面显示平台正在生成时退出应用，重开后同一任务自动保存 PNG。原图为 1024 × 1024、1,338,567 字节，SHA-256 为 `56f0aa92bc7db0c2c92c8a9de26ed39c2875295a7f8aa3c64767a2474ae06040`。原图文件名中的任务标识与新增消费流水一致。本次提交前余额 9，结清后余额 8、预占 0，新增一笔 1 积分消费。结合 `relay-task.test.mjs` 中缺少 R2 绑定时返回 503 且上游调用 0 次的回归，AC11 通过。
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [实施计划](../../plans/relay-durable-tasks.md)
 - [D-15 本站代理生图改为服务端任务](../../decisions.md#d-15本站代理生图改为服务端任务)

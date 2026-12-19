@@ -7,12 +7,12 @@
 | D-01 | 已确定：正式域名 `media.aiao.io`                    | 正式 origin 为 `https://media.aiao.io`；用该 origin 验证生成、CSP、离线安装/更新及存储。旧 workers.dev 数据经备份导出/导入迁移                                                                                                                                                                                                             | MEDIA-US-004；MEDIA-US-102/105/202 正式验收 |
 | D-02 | 历史阶段：本机 Key 直连验证，已由 D-19 取代         | 原口径：应用私有 `.env` 提供真实供应商测试额度，直连/主动代理分别留证，Key 不进入 Git、静态包或报告。D-19 起用户不再配置供应商，模型与凭据由平台统一托管                                                                                                                                                                                   | MEDIA-US-102 AC 7；MEDIA-US-105（已出范围） |
 | D-03 | 已确定：使用本机已登录的部署/管理账户               | 优先复用本机授权；实际需要项目、zone、公开账号配置或服务端凭据时再获取。登录部署平台不等于获得产品管理员角色；服务端管理凭据不进入浏览器                                                                                                                                                                                                   | MEDIA-US-004；MEDIA-US-201；MEDIA-US-203    |
-| D-04 | 已确定：移动端暂缓，优先能力验证与跨用户业务后台    | 当前验收以桌面浏览器为目标。后台覆盖用户、模板、任务和用量，见 [MEDIA-US-203](stories/account/MEDIA-US-203-business-admin.md)；积分管理见 [MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)。移动验收保留在 [MEDIA-US-107](stories/generation/MEDIA-US-107-mobile-verification.md)，不阻断当前桌面工作                          | MEDIA-US-102/106/301；MEDIA-US-203          |
+| D-04 | 2026-12-20 已按 D-21 恢复移动验收                   | 先做触控和存储隔离测试，再用真实移动设备核对系统输入法、存储和下载。保留独立的 [MEDIA-US-107](stories/generation/MEDIA-US-107-mobile-verification.md)，不阻断桌面与后台。                                                                                                                                                                  | MEDIA-US-102/106/107/301                    |
 | D-05 | 已确定：本机独立工作区 + 显式绑定 + 按账号隔离复制  | 退出继续本机使用，切账号不复用另一账号的绑定副本。登录不上传，首次确认后才复制；流程见[账号与工作区计划](plans/account-workspace-binding.md)                                                                                                                                                                                               | MEDIA-US-201 阶段 B；MEDIA-US-302 阶段 A/B  |
 | D-06 | 已确定：无限期保留，不启用 TTL 或自动清理           | 保留 tombstone、冲突原始双方和同步变更日志，不重置远程序列。检查点不按时间过期；异常恢复采用用户明确触发的重新扫描，保留本机未确认改动、业务 revision 和推送水位，由现有 CAS/冲突流程处理重放。后续 GC 必须另做安全回收协议与离线设备恢复验收                                                                                              | MEDIA-US-302 阶段 C                         |
 | D-07 | 已确定：只承诺已验证的迁移与安全回退范围            | 支持 0.0.26 基线升级；新版库不降级给旧引擎，拒绝打开后恢复新版数据仍在。未验证历史库不承诺自动迁移；未知/更高 schema marker 拒绝访问并保留原数据。线上回退仅选择认识 schema marker 且通过同库验收的构建，不用清库解决回退                                                                                                                  | MEDIA-US-301 AC 8；MEDIA-US-004 AC 4        |
 | D-08 | 历史阶段：Supabase 仅本地，已由 D-16 的正式启用扩展 | 图片首发阶段只做本地账号/同步验证、正式产物关闭账号配置；2026-11-06 已按 D-16 初始化平台项目并发布。真实云 API/RLS/Storage 结果及公众注册邮件限制见[平台发布记录](plans/platform-supabase-release-20261106.md)，原本地证据不扩大为全部生产验收                                                                                             | MEDIA-US-004；MEDIA-US-201/203/303/305      |
-| D-09 | 历史阶段：真实桌面 IME 曾暂缓，2026-11-14 已补验    | 原脚本因 `IME_FOCUS_LOST` 中止的记录保留，不用粘贴或合成 composition 事件冒充通过。后续经原生 UI 工具向 macOS 简体拼音发送真实物理按键，正文/字段跨自动保存组字、粘贴、撤销重做、焦点和刷新恢复均已通过，MEDIA-US-106 AC7 已验，见[收口记录](plans/requirements-completion-20261114.md#真实系统中文输入法)。移动真机继续按 D-04 暂缓       | MEDIA-US-106 AC7；MEDIA-US-107              |
+| D-09 | 历史阶段：真实桌面 IME 曾暂缓，2026-11-14 已补验    | 原脚本因 `IME_FOCUS_LOST` 中止的记录保留，不用粘贴或合成 composition 事件冒充通过。后续经原生 UI 工具向 macOS 简体拼音发送真实物理按键，正文/字段跨自动保存组字、粘贴、撤销重做、焦点和刷新恢复均已通过，MEDIA-US-106 AC7 已验，见[收口记录](plans/requirements-completion-20261114.md#真实系统中文输入法)。移动验收见 D-21                | MEDIA-US-106 AC7；MEDIA-US-107              |
 | D-10 | 已确定：本地作品检索与真实视口按需预览              | 独立 prompt/model 原生字面 contains、大小写敏感 AND；本地整日，createdAt/实体 id 稳定倒序，每页 24。仅 IO 相交卡片预览并回收失效 URL；ready 冷启动不读原图，saving 完整验证后提交，显式读取不改写历史保存事实；全库 metadata 未知时不推断无副本。无 schema/packages 改动；验收分层见[实施清单](plans/library-search-tasks.md)              | MEDIA-US-204                                |
 | D-11 | 已确定：全部 AC 已验的七条故事在合并前记为 Done     | MEDIA-US-004/201/202/203/204/301/302 按当前分支验收结果结项，评审/合并单独跟踪。仅这七条采用此口径，其他故事保留默认关闭条件，未验 AC 不计为通过                                                                                                                                                                                           | 七条已验故事及派生视图                      |
 | D-12 | 已确定：原图扩展为 PNG/JPEG                         | 依据原始字节确认 MIME、尺寸和解码，JPEG 原样保存与下载，PNG 路径和数据库结构保留。首次保存 JPEG 原图或投影 JPEG 元数据前，在工作区锁内先将兼容标记升为 2，旧版本拒绝访问；新版兼容标记 1/2，禁止降低标记回退。备份版本仍为 1、从原图识别格式；作品同步只增加 JPEG MIME，SQL 007 前向扩展，仅本地验证。真实生成仍逐项单次、未知结果保留锁定 | MEDIA-US-102/105/202/301/302                |
@@ -21,7 +21,7 @@
 
 ### D-13：未来功能与目录演进
 
-已确定的产品方向：继续优化 Web；提供 Tauri 本地安装程序；在海外 Cloudflare、国内自建 Node 运行安全代理及管理 API；同步方向统一按 D-16 使用平台 Supabase。平台生图按 D-19 改为登录+积分，充值收费仍按 D-17 暂缓。
+已确定的产品方向：继续优化 Web；提供 Tauri 本地安装程序；在海外 Cloudflare、国内自建 Node 运行安全代理及管理 API；同步方向统一按 D-16 使用平台 Supabase。平台生图按 D-19 改为登录+积分，支付按 D-21 仅验本机测试账本。
 
 首阶段已进入实施，技术选择和证据见[产品交付计划](plans/product-completion-20261030.md)。完整范围与共同数据边界见[未来功能需求与目录规划](future-requirements.md)。方向确定不等于验收完成；平台账号与同步的实际启用见 D-16 和正式发布记录，D-06 的同步保留规则与既有故事验收状态保持不变。
 
@@ -49,7 +49,7 @@
 
 2026-11-06 用户确定当前平台免费，移除创作页“平台图片服务”和后台“平台生图与计费”，关闭 `/api/platform/` 对外 API；2026-11-13 按 D-19 恢复平台生图（登录+积分、模型由平台托管）。模型价格、积分购买与消费对账等计费范围仍退出当前产品；积分由后台发放（[MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)）。
 
-[MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 继续 Backlog，待未来收费需求明确后重新评审范围、实现和验收。保留后端历史实现与验收证据，存量任务、订单、流水和原图不删除；保留代码不表示服务仍对外开放。
+[MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 在该阶段进入 Backlog，2026-12-20 按 D-21 重新评审并恢复隔离开发。保留后端历史实现与验收证据，存量任务、订单、流水和原图不删除；保留代码不表示服务仍对外开放。
 
 平台生图、平台账号、元数据和私有原图同步继续按各自故事推进，不依赖平台计费。平台免费不代表基础设施或模型调用没有成本。
 
@@ -63,7 +63,7 @@
 
 2026-11-13 用户确定：改版后用户不再配置供应商，模型与凭据由平台在服务端统一托管。生成入口为登录平台账号且有可用积分；未登录保留本机工作区（灵感浏览、提示词草稿与本机作品），登录+积分只作为生成与跨设备同步的门槛。
 
-积分由后台管理发放，支持增加与减少用户积分并记录流水（[MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)）；充值、退款与价格体系不在本次范围（[MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 继续按 D-17 暂缓）。
+积分由后台管理发放，支持增加与减少用户积分并记录流水（[MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)）；充值、退款与价格体系不在本次范围（[MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 现按 D-21 在本机隔离验收）。
 
 移除用户端供应商配置、直连生成与按请求 Key 的入口与代码：MEDIA-US-105 出范围；MEDIA-US-102 收缩为本机交付；D-02 的本机 Key 验证口径由本决策取代。服务端生成任务与刷新续接复用 [MEDIA-US-109](stories/generation/MEDIA-US-109-relay-durable-task.md) 已实现机制，上游 Key 改由平台凭据，无状态 `/api/relay` 随本次改版移除。
 
@@ -80,6 +80,14 @@
 
 2026-12-06 已在隔离环境从后台分支与合并界面验至访客读取公开模板。只有合并到 main 后才能应用并显式发布。见[配置同步交付记录](plans/config-sync-delivery-20261116.md#2026-12-06-分支发布与回滚验收)。
 
+### D-21：移动与支付的隔离验收
+
+2026-12-20 用户确认恢复 [移动设备验收](stories/generation/MEDIA-US-107-mobile-verification.md)和[平台支付与退款](stories/account/MEDIA-US-205-platform-billing.md)的开发及隔离验收，更新 D-04 和 D-17 的排期。本次仅限本地验证和 PR。禁止生产变更、收费调用及真实交易，后续另批。
+
+- 移动端先用触控、合成组字和存储故障复现问题。最终结果按实测的设备、系统、输入法和浏览器记录。
+- 支付先保留一次性积分包、价格快照、通知验签、整单退款、审计和独立流水。测试订单不进入生成账本。暂不确定商业定价、生产支付商户或切换时间。
+- 保留 D-19 的正式积分来源。对外支付 API 和历史任务入口保持关闭，不删存量数据。真实购买、消费、退款和对账按 AC6 独立验收。
+
 ## 当前执行条件
 
 - 平台模型凭据：保存在服务端受保护配置，不进入 Web/桌面产物、任务响应或管理页面（D-19）。原本机 `.env` 真实供应商验收口径（未知记录不删除、不覆盖，不因更换发布、产物或 Key 解锁）已由 D-19 取代，历史记录见[收尾清单](plans/release-completion-tasks.md#真实供应商自动验收入口)。
@@ -90,7 +98,7 @@
 
 ## 版本与证据
 
-应用已迁入 AiaoRX 工作区，依赖本仓 `0.0.28` 的 AiaoRX、wa-sqlite adapter 和 storage plugin；Supabase JS 使用工作区 `^2.117.3`。本机持久化、旧 0.0.26 数据升级和真实本地 Auth 已通过[迁入验收](plans/rxdb-import-verification.md)。
+独立仓库已升级到 AiaoRX `0.0.30`，Supabase JS 使用工作区 `^2.120.0`。新客户端要求[平台对象改名](../deploy/supabase/platform-services.md#平台对象改名schema-30)。本机持久化、旧 0.0.26 数据升级和真实本地 Auth 已通过[迁入验收](plans/rxdb-import-verification.md)。
 
 最小同步已消费本仓 Supabase adapter、history 与 sync plugin，产品绑定、DTO/RLS 和双独立副本已通过[本地产品验收](plans/local-delivery-verification.md)；本地通过不代表正式服务已上线。原仓基线和依赖版本见[导入清单](plans/source-import.json)，不再以同级仓库软链接或另装 0.0.26 作为构建前置。
 

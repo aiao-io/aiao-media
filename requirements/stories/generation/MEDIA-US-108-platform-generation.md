@@ -2,11 +2,11 @@
 id: MEDIA-US-108
 product: aiao-media
 title: 平台积分生图与额度
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-10-30
-updated: 2026-11-14
+updated: 2026-12-20
 dependsOn: [MEDIA-US-004, MEDIA-US-109, MEDIA-US-201, MEDIA-US-206]
 tags: [credits, platform, generation, local-first]
 ---
@@ -34,7 +34,7 @@ tags: [credits, platform, generation, local-first]
 
 ### Out of Scope
 
-- 充值、退款、价格体系与支付渠道（[MEDIA-US-205](../account/MEDIA-US-205-platform-billing.md) 继续按 D-17 暂缓）。
+- 充值、退款、价格体系与支付渠道（[MEDIA-US-205](../account/MEDIA-US-205-platform-billing.md) 按 D-21 在独立测试账本验收）。
 - 用户自配供应商、浏览器直连与按请求 Key（D-19 已移除）。
 - 连续提交多张、服务端排队与任务列表。
 - 把 D-17 移除前的平台 API 历史实现当作当前服务（保留代码与存量数据不代表服务仍开放）。
@@ -66,17 +66,19 @@ tags: [credits, platform, generation, local-first]
 需求按 [D-19](../../decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 实施。2026-11-13 已完成服务端平台凭据、公开模型、真实账号授权、积分预占/确认/释放，以及前端登录/余额门禁、流水、任务续接和移除用户供应商入口。AC1–5 由真实本地账本、服务端状态机、应用测试与 57 项浏览器 fixture 覆盖，见[接线与验收记录](../../plans/platform-relay-credits-20261113.md)；该轮未用 fixture 关闭 AC6–7，后续正式证据见下。
 
 服务端任务与刷新续接见 [MEDIA-US-109](MEDIA-US-109-relay-durable-task.md)，本机交付见 [MEDIA-US-102](MEDIA-US-102-image-generation.md)，账本、发放/回收与流水见 [MEDIA-US-206](../account/MEDIA-US-206-credit-admin.md)。
-D-17 移除前的历史实现（`platform-coordinator.ts` / `platform-api.ts` 及 `/api/platform/`）与验收证据见[产品交付计划](../../plans/product-completion-20261030.md)，不作为当前服务的依据；恢复时按重新评审的范围实现与验收。
+D-17 移除前的历史实现（`platform-coordinator.ts` / `platform-api.ts` 及 `/api/platform/`）与验收证据见[产品交付计划](../../plans/product-completion-20261030.md)，不作为当前服务的依据；D-21 仅允许独立的本地测试入口。
 
-2026-11-14 海外与国内各完成三画幅真实平台任务：每任务仅一次接单、`n: 1`、消费一积分；后台发放/回收、余额与流水、原图保存、刷新回读和精确下载一致。海外另完成生成中刷新、关页后结果完成并等待五分钟续接，以及真实 R2 对象领取前密文一致、领取后不存在。AC6–7 通过，全部 7 条 AC 已验，故事进入 In Review。临时管理员已撤权、刷新会话已注销，两侧验收余额与预占均为零；见[双区域真实积分与三画幅验收](../../plans/requirements-completion-20261114.md#双区域真实积分与三画幅验收)。
+2026-11-14 海外与国内各完成三画幅真实平台任务：每任务仅一次接单、`n: 1`、消费一积分；后台发放/回收、余额与流水、原图保存、刷新回读和精确下载一致。海外另完成生成中刷新、关页后结果完成并等待五分钟续接，以及真实 R2 对象领取前密文一致、领取后不存在。AC6–7 通过，全部 7 条 AC 已验。临时管理员已撤权、刷新会话已注销，两侧验收余额与预占均为零；见[双区域真实积分与三画幅验收](../../plans/requirements-completion-20261114.md#双区域真实积分与三画幅验收)。
 
 ## 实现文件
 
-- [platform-coordinator.ts](../../../apps/api/src/platform-coordinator.ts) 与 [platform-api.ts](../../../apps/api/src/platform-api.ts) — D-17 移除前的历史实现，恢复时重新评审。
+- [platform-coordinator.ts](../../../apps/api/src/platform-coordinator.ts) 与 [platform-api.ts](../../../apps/api/src/platform-api.ts) — D-21 本机测试账本使用，生产生成经 RelayTask。
 - [relay-task.ts](../../../apps/api/src/relay-task.ts) 与 [local-image-mvp.ts](../../../apps/web/src/app/local-image-mvp.ts) — 任务执行与本机交付接入点。
 - 积分账本、服务端消费与前端接线已通过本地验证；schema 归 [MEDIA-US-206](../account/MEDIA-US-206-credit-admin.md)。
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [MEDIA-US-102 图片生成与本机交付](MEDIA-US-102-image-generation.md)
 - [MEDIA-US-109 平台生图服务端任务与刷新续接](MEDIA-US-109-relay-durable-task.md)

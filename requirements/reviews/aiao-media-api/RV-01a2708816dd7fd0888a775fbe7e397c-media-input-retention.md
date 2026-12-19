@@ -19,7 +19,7 @@ found_snapshot: 'f291a9f5978706ad18a54c3488e35c8df93b8057'
 found_range: branch
 found_base: '04f53175653a98918b585e2093b3fa13c2744880'
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-20
 pr: https://github.com/aiao-io/rxdb/pull/275
 ---
 
@@ -84,3 +84,15 @@ pr: https://github.com/aiao-io/rxdb/pull/275
   - 新增 `apps/api/scripts/r2-lifecycle-docs.test.mjs`（随 `script-test` 运行）：读 `wrangler.json` 顶层与各环境绑定的全部 R2 bucket，逐个断言发布文档里有建 bucket 与 `--expire-days 1` 的生命周期命令，以后新增 bucket 漏写规则会直接失败。
 - 验证：新用例修复前失败（`aiao-media-relay-inputs 缺少创建命令`），修复后通过。`aiao-media-api` 的 `script-test` 77/77、`relay-coverage` 77/77、`relay-test` 40/40、`platform-relay-test` 16/16、`node-test` 7/7、`credits-test` 4/4、`test`（node 36 通过、1 跳过，vitest 17 通过、3 跳过）、`lint`、`typecheck` 通过。
 - 剩余事项：线上 bucket 要账号所有者执行文档里的 `wrangler r2 bucket lifecycle add aiao-media-relay-inputs relay-inputs-1d --expire-days 1` 才生效。本次没有连 Cloudflare 核对或修改线上 bucket，真实 R2 回收未验证。
+
+### EV-01a28fd1264f754aa4f2ea4d21a2b381：复核
+
+- 时间：2026-12-20T03:39:38+0800
+- 操作：verify
+- 执行者：ai，OpenAI GPT-6，Codex 会话 01a28f85-f8f2-7b52-a0af-2ccbaf83cddf
+- 输入快照：`78a4e499b3d80cb378d2c1e139ba7c66f155a92a`
+- 输出快照：同输入
+- 状态：Fixed → Fixed（保留待验）
+- 结论：发布说明已指定孤立 WAV 的一天清理规则。引用十分钟后失效，实际对象回收仍取决于 bucket 生命周期。Node 的独立内存回收不证明 R2 已设置。
+- 验证：`deploy/cloudflare/local-first-pages.md:89` 与 `apps/api/scripts/r2-lifecycle-docs.test.mjs:15` 对应，script-test 通过。`apps/api/test/node-runtime.test.ts:224`、`:275` 的消费后清理、容量与过期回归通过。
+- 剩余事项：正式环境另批后核对输入桶的规则，并用无任务引用的测试对象实测物理回收。本次未访问或修改正式 R2。

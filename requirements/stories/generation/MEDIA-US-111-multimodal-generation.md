@@ -6,7 +6,7 @@ status: In Review
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-20
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-108, MEDIA-US-109, MEDIA-US-202, MEDIA-US-301]
 tags: [tts, asr, music, video, generation, local-first, credits]
 ---
@@ -92,6 +92,10 @@ tags: [tts, asr, music, video, generation, local-first, credits]
 - `apps/web/src/app/media-generation/`、`local-data/browser-media.ts`、`local-data/media-submissions.ts`：四类媒体入口、本机保存、恢复、幂等 journal 和删除生命周期。
 - `packages/api-contracts/src/contracts/`：能力目录、任务请求、结果 manifest 和验证契约。
 - `apps/web-e2e/src/multimodal-generation.spec.mts`：fixture 浏览器闭环证据。
+
+## 2026-12-20 隔离复验
+
+补齐 Node 与开发代理的临时 WAV 输入。单进程最多 256 条、合计 64 MiB，核对所有者与过期时间，任务清理或到期回收。重启后尚未提交的引用失效，需要重新上传。Node 测试 9 项、开发代理 4 项、多模态浏览器 7 项通过。未使用正式供应商。
 
 ## References
 

@@ -2,7 +2,7 @@
 id: RV-01a270b2634d7805b747d67e7a5229cf
 title: 'MiniMax 原生接口路径允许尾斜杠但 native 协议判断会失效'
 project: 'aiao-media-api'
-status: Fixed
+status: Resolved
 severity: 'P2'
 anchors:
   [
@@ -19,7 +19,7 @@ found_snapshot: 'f291a9f5978706ad18a54c3488e35c8df93b8057'
 found_range: branch
 found_base: '04f53175653a98918b585e2093b3fa13c2744880'
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-20
 pr: https://github.com/aiao-io/rxdb/pull/275
 ---
 
@@ -80,3 +80,15 @@ pr: https://github.com/aiao-io/rxdb/pull/275
   - 选规范化而不是只放宽原生判断：MiniMax 的接口不带末尾斜杠，只放宽判断会按原生协议把请求发到 `/t2a_v2/`。
 - 验证：`apps/api/scripts/relay-task.test.mjs` 新增 TTS、ASR 带末尾斜杠各一个用例，500 秒检查改成两种路径各跑一遍；修复前 3 个失败（请求发到带斜杠的地址、超长 WAV 被接单），修复后通过，`relay-test` 40/40。`apps/admin/src/app/admin-platform-config.spec.ts` 新增用例：路径填 `/speech_to_text/`、时长上限 600000 时被拦，改回 500000 后保存的 `path` 是 `/speech_to_text`；修复前失败（照常保存），修复后 `aiao-media-admin:test` 18 个文件、222 个用例通过。`aiao-media-api`、`aiao-media-admin` 的 `lint`、`typecheck` 通过。
 - 剩余事项：没有用真实 MiniMax 账号核对；Worker 实际请求只在单测与本地 relay 替身里验证。
+
+### EV-01a28fd126507aabba32edcf6caac3f8：复核
+
+- 时间：2026-12-20T03:39:38+0800
+- 操作：verify
+- 执行者：ai，OpenAI GPT-6，Codex 会话 01a28f85-f8f2-7b52-a0af-2ccbaf83cddf
+- 输入快照：`78a4e499b3d80cb378d2c1e139ba7c66f155a92a`
+- 输出快照：同输入
+- 状态：Fixed → Resolved
+- 结论：配置进入执行层前已去掉尾斜杠。服务端 `apps/api/src/media-capabilities.ts:42` 和后台 `apps/admin/src/app/admin-capability-editor.ts:213`、`:237` 一致处理路径，保留原生协议与 ASR 时长限制。
+- 验证：`apps/api/scripts/relay-task.test.mjs:205`、`:270` 的两条协议回归与 `apps/admin/src/app/admin-platform-config.spec.ts:339` 通过。复跑 relay-coverage 和后台测试均通过。
+- 剩余事项：本问题已关闭。真实供应商验收仍归 MEDIA-US-111。

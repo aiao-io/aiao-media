@@ -2,11 +2,11 @@
 id: MEDIA-US-207
 product: aiao-media
 title: 后台管理员账户资料与身份菜单
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-003
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-20
 dependsOn: [MEDIA-US-201, MEDIA-US-203]
 tags: [admin, account, profile, supabase, ux]
 ---
@@ -103,9 +103,11 @@ Supabase Auth 的系统身份字段保留在 `auth.users`，产品可编辑资�
 - `aiao-media:production-bundle-test` 22/22，验证普通 JWT/RLS、匿名/普通用户/撤权/禁用拒绝、CAS、幂等审计及 21 → 22 升级和重放。
 - `aiao-media-e2e:product-e2e --grep='后台账户：'` 使用真实本地 Supabase 验证保存、直接刷新、退出重登、多页面冲突、响应丢失后的重新读取，以及资料失败不清会话、撤权后拒绝保存。
 - 账户 4 个场景与既有后台 P0 3 个场景合计 7/7；追加 WCAG 2 A/AA、2.1 AA 的账户页与展开菜单 Axe 检查为 0 违规，并覆盖 390px 小屏菜单与键盘 Space/方向键/Escape。
-- 生产 Admin 构建、相关 lint/typecheck 和 `bundle-security` 通过；需求总校验仅余原有 4 处失效锚点。故事进入 In Review，尚未合并或部署。
+- 生产 Admin 构建、相关 lint/typecheck 和 `bundle-security` 通过；后续需求门禁已修复失效锚点。部署另行核验。
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [需求约定](../../CONVENTIONS.md)
 - [跨用户业务后台管理](MEDIA-US-203-business-admin.md)

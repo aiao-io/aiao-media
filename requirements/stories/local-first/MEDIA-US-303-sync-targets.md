@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-004
 created: 2026-10-30
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-302]
 tags: [product-completion, supabase, platform, sync]
 ---
@@ -63,6 +63,10 @@ AC5 的隔离浏览器证据和同机 Web/Tauri 证据可复验。独立物理�
 - [sync-target-settings.ts](../../../apps/web/src/app/account/sync-target-settings.ts)
 - [supabase-auth.ts](../../../apps/web/src/app/supabase-auth.ts)
 - [009-sync-data-management.sql](../../../infra/supabase/migrations/009-sync-data-management.sql)
+
+## 2026-12-20 隔离复验
+
+隔离 Supabase 的 `sync-management-supabase-e2e` 6 项通过。复验[旧名与新名诊断](../../plans/desktop-sync-schema-check.sql)和 030 改名后身份延续，未查询或修改正式项目。仍缺独立设备与正式服务证据。
 
 ## References
 

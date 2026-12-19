@@ -18,8 +18,8 @@ owner: jimmy
 - [x] Cloudflare 静态部署与平台生成入口、正式域名验证（[MEDIA-US-004](../stories/platform/MEDIA-US-004-cloudflare-edge-deployment.md)）
 
 - [ ] Tauri 本地安装版（[MEDIA-US-005](../stories/platform/MEDIA-US-005-tauri-desktop.md)）
-- [ ] 国内自建服务与 IP HTTPS 部署（[MEDIA-US-006](../stories/platform/MEDIA-US-006-self-hosted-deployment.md)）
-- [ ] 首次访问后台初始化（[MEDIA-US-007](../stories/platform/MEDIA-US-007-installation.md)）
+- [x] 国内自建服务与 IP HTTPS 部署（[MEDIA-US-006](../stories/platform/MEDIA-US-006-self-hosted-deployment.md)）
+- [x] 首次访问后台初始化（[MEDIA-US-007](../stories/platform/MEDIA-US-007-installation.md)）
 
 ## 故事
 
@@ -39,4 +39,4 @@ owner: jimmy
 
 ## 进展
 
-MEDIA-US-004 的正式 `https://media.aiao.io`、四路由/WASM/CSP/旧 API 404、allowlist/任务入口、完整离线内容及官方真实 A→B→A 更新/回退已验，最终恢复 B；Workers Free 当前套餐与活动订阅已核对，不代表全账户零账单。全 AC 为 ✅，故事按 D-11 记为 Done，PR 尚未合并，目标按故事状态勾选；证据见[正式交付验收](../plans/public-delivery-verification.md)。按 D-19，按请求 Key 的无状态代理由平台生图任务接口取代，见 MEDIA-US-108/109。
+MEDIA-US-004 的正式 `https://media.aiao.io`、四路由/WASM/CSP/旧 API 404、allowlist/任务入口、完整离线内容及官方真实 A→B→A 更新/回退已验，最终恢复 B；Workers Free 当前套餐与活动订阅已核对，不代表全账户零账单。全 AC 为 ✅，故事按 D-11 记为 Done，目标按故事状态勾选；证据见[正式交付验收](../plans/public-delivery-verification.md)。按 D-19，按请求 Key 的无状态代理由平台生图任务接口取代，见 MEDIA-US-108/109。

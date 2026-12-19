@@ -6,7 +6,7 @@ status: In Progress
 priority: Medium
 epic: MEDIA-EPIC-002
 created: 2026-11-15
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-108, MEDIA-US-109]
 tags: [pgmq, queue, generation, idempotency, supabase]
 ---
@@ -95,6 +95,10 @@ PoC 优先使用 Node consumer。Edge Function 只有在目标套餐和实际 pr
 - `apps/api/src/pgmq-consumer.ts` — 目标 Node consumer。
 - `apps/api/scripts/pgmq-poc-drill.mjs` — 重启、ack 中断、归档和结果清理演练。
 - `requirements/plans/pgmq-durable-object-comparison-20261115.md` — PGMQ 与 Durable Object 对比和回退门槛。
+
+## 2026-12-20 隔离复验
+
+本地 PGMQ 重投时让模拟上游持续等待请求取消，确认两个超时尝试都进入看门狗。Node 耗时 185.691 秒，续租 112 次，积压为 0，3 项进入死信。180 秒场景在本地 Edge Runtime 约 60 秒被中断。保留 Durable Object，AC5/9/10 仍待目标环境复验和切换评审。
 
 ## References
 
