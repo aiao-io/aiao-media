@@ -7,6 +7,7 @@ import { installation } from './installation.ts';
 import { configuredMediaCapabilityCatalog } from './media-capabilities.ts';
 import { deleteMediaInput, uploadMediaInput } from './media-input-api.ts';
 import { apiRoutes, openApiDocument } from './openapi.ts';
+import { handlePlatform } from './platform-api.ts';
 import { platformCatalog } from './platform-models.ts';
 import { publishedTemplates } from './product-content.ts';
 import { endpoint } from './product-http.ts';
@@ -148,6 +149,30 @@ app.post('/api/media/inputs', c => withConfiguredEnvironment(c.env, env => uploa
 app.delete('/api/media/inputs/:inputId', c =>
   withConfiguredEnvironment(c.env, env => deleteMediaInput(c.req.raw, env, c.req.param('inputId')))
 );
+// 只允许本机显式启用的 Stripe 测试账本。现行生图继续使用 RelayTask 和 Supabase 积分。
+const billingPaths = new Set([
+  'catalog',
+  'account',
+  'checkout',
+  'webhook',
+  'admin',
+  'admin/policy',
+  'admin/price',
+  'admin/resolve',
+  'admin/refund'
+]);
+app.all('/api/platform/*', c => {
+  const url = new URL(c.req.url);
+  if (
+    c.env.MEDIA_BILLING_MODE !== 'test' ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+    !c.env.MEDIA_STRIPE_SECRET_KEY?.startsWith('sk_test_') ||
+    !c.env.MEDIA_STRIPE_WEBHOOK_SECRET ||
+    !billingPaths.has(url.pathname.slice('/api/platform/'.length))
+  )
+    return json(404, 'Unknown API');
+  return withConfiguredEnvironment(c.env, env => handlePlatform(c.req.raw, env));
+});
 app.all('/api/credits', c => withConfiguredEnvironment(c.env, env => handleCredits(c.req.raw, env)));
 app.all('/api/admin/*', c => withConfiguredEnvironment(c.env, env => handleAdmin(c.req.raw, env)));
 app.get('/api/templates', c => withConfiguredEnvironment(c.env, env => endpoint(() => publishedTemplates(env))));

@@ -208,6 +208,89 @@
       }
 
       @if (tab() === 'tasks') {
+        @if (preview) {
+          <section class="filter-card" aria-label="测试账本">
+            <div class="filter-card-header">
+              <div>
+                <h2>测试账本</h2>
+                <p>仅显示本机测试订单。预算预占与实际账单分开，客户端上报见下方任务与用量。</p>
+              </div>
+              <button class="btn btn-sm" [disabled]="busy()" (click)="loadBilling()" type="button">刷新测试账本</button>
+            </div>
+            @if (billing(); as data) {
+              <div class="form-grid form-grid-three">
+                <label class="form-field">
+                  积分数
+                  <input class="input" [(ngModel)]="pack.credits" max="100000" min="1" type="number" />
+                </label>
+                <label class="form-field">
+                  价格（分）
+                  <input class="input" [(ngModel)]="pack.amount" max="10000000" min="50" type="number" />
+                </label>
+                <label class="form-field">
+                  币种
+                  <select class="select" [(ngModel)]="pack.currency">
+                    @for (currency of ['usd', 'eur', 'cny', 'gbp', 'hkd']; track currency) {
+                      <option [value]="currency">{{ currency.toUpperCase() }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="form-field">
+                  调价或退款原因
+                  <input class="input" [(ngModel)]="billingNote" maxlength="500" />
+                </label>
+                <button
+                  class="btn btn-sm"
+                  [disabled]="busy() || !pack.amount || !pack.credits || billingNote.trim().length < 2"
+                  (click)="savePrice()"
+                  type="button"
+                >
+                  保存测试价格
+                </button>
+              </div>
+              <h3>订单和退款</h3>
+              @for (order of data.orders; track order.id) {
+                <p>
+                  {{ order.id }} · {{ order.owner }} · {{ order.credits }} 积分 · {{ order.currency.toUpperCase() }}
+                  {{ (order.amount / 100).toFixed(2) }} · {{ order.paid ? '已支付' : '待付款' }}
+                  @if (order.refundStatus) {
+                    退款状态 {{ order.refundStatus }}
+                  } @else if (order.paid) {
+                    <button
+                      class="btn btn-sm"
+                      [disabled]="busy() || billingNote.trim().length < 4"
+                      (click)="refund(order.id)"
+                      type="button"
+                    >
+                      全额退款
+                    </button>
+                  }
+                </p>
+              } @empty {
+                <p>暂无测试订单</p>
+              }
+              <h3>平台流水</h3>
+              @for (row of data.ledger; track $index) {
+                <p>{{ row.reference }} · {{ row.action }} · {{ row.amount }} 积分</p>
+              } @empty {
+                <p>暂无流水</p>
+              }
+              <h3>平台任务和预算预占</h3>
+              @for (job of data.jobs; track job.id) {
+                <p>{{ job.id }} · {{ job.status }} · {{ job.credits }} 积分</p>
+              }
+              @for (day of data.budget; track day.day) {
+                <p>{{ day.day }} · {{ day.used }} 微单位</p>
+              } @empty {
+                <p>暂无预算预占</p>
+              }
+              <h3>操作记录</h3>
+              @for (entry of data.audit; track entry.id) {
+                <p>{{ entry.actor }} · {{ entry.action }} · {{ entry.target }}</p>
+              }
+            }
+          </section>
+        }
         <section aria-labelledby="tasks-title">
           <div class="section-heading">
             <div>

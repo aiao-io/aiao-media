@@ -292,6 +292,17 @@ export class ProductClient {
     };
   }
 
+  /** 测试账本只走本机同源入口，避免转发到桌面配置的远端 API。 */
+  async billing(identity: string, path: 'admin' | 'admin/price' | 'admin/refund', payload?: unknown): Promise<unknown> {
+    const access = await this.authorize();
+    if (access.userId !== identity) throw new Error('当前账号已切换，请重新确认。');
+    return this.request(`/api/platform/${path}`, {
+      method: payload === undefined ? 'GET' : 'POST',
+      headers: { authorization: `Bearer ${access.session.access_token}`, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
+    });
+  }
+
   async admin(path: string, method = 'GET', payload?: unknown): Promise<unknown> {
     if (!/^[a-z0-9/?=&,._%:+-]+$/i.test(path) || path.startsWith('/')) throw new Error('管理请求路径无效。');
     const access = await this.authorize();

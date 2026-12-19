@@ -28,7 +28,8 @@ async function rig(status = 'signed-in', render = false) {
     if (method !== 'GET') return { content: { revision: 5 }, account: { auth_state: 'applied' } };
     if (path.startsWith('users?')) return { users: [user] };
     if (path === 'audit') return { entries: [{ id: 1, action: 'publish' }] };
-    if (path.startsWith('tasks?')) return { reports: [{ id: 'task-report' }] };
+    if (path.startsWith('tasks?'))
+      return { reports: [{ id: 'task-report', model: 'task-report', payload: { source: 'application' } }] };
     if (path.startsWith('usage?')) return usage;
     return {};
   });
@@ -43,6 +44,7 @@ async function rig(status = 'signed-in', render = false) {
 afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
+  history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
 
@@ -156,7 +158,9 @@ describe('administrative content and state changes', () => {
     component.filter.status = 'completed';
     await component.selectTab('tasks');
     expect(admin).toHaveBeenCalledWith('tasks?model=model%2Fa+%2B+b&status=completed&page=1');
-    expect(component.taskRows()).toEqual([{ id: 'task-report' }]);
+    expect(component.taskRows()).toEqual([
+      { id: 'task-report', model: 'task-report', payload: { source: 'application' } }
+    ]);
     expect(component.usage()).toEqual(usage);
     await component.changePage(1);
     expect(component.taskPage()).toBe(2);
@@ -394,4 +398,33 @@ it('读取更早流水后能返回最新流水，空历史页也保留返回入�
   fixture.detectChanges();
   expect(component.credits()?.entries[0]?.id).toBe(51);
   expect(element.textContent).not.toContain('返回最新流水');
+});
+
+it('测试订单与显式上报分开显示，退款后重新核对状态，撤权清空订单', async () => {
+  history.replaceState(null, '', '/admin/tasks?billing=test');
+  const { component, fixture } = await rig('signed-in', true);
+  const api = vi.spyOn(component.client(), 'billing').mockResolvedValue({
+    pack: { credits: 30, amount: 900, currency: 'eur' },
+    orders: [{ id: 'order-test', credits: 20, amount: 500, currency: 'usd', paid: true }],
+    ledger: [],
+    budget: [],
+    jobs: [],
+    audit: []
+  });
+  await component.selectTab('tasks');
+  await component.loadBilling();
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).toContain('order-test');
+  expect(fixture.nativeElement.textContent).toContain('task-report');
+  expect(component.pack.amount).toBe(900);
+  expect(component.billing()?.orders[0].id).toBe('order-test');
+  component.billingNote = '申请全额退款';
+  await component.refund('order-test');
+  expect(api).toHaveBeenCalledWith('fixture-admin', 'admin/refund', { orderId: 'order-test', note: '申请全额退款' });
+  expect(api).toHaveBeenLastCalledWith('fixture-admin', 'admin');
+  api.mockRejectedValueOnce(new ProductRequestError(403, '已撤权'));
+  await component.loadBilling();
+  fixture.detectChanges();
+  expect(component.billing()).toBeNull();
+  expect(component.allowed()).toBe(false);
 });

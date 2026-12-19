@@ -159,3 +159,12 @@ it('积分查询逐次验证当前会话，只传流水游标并禁止缓存', a
     })
   );
 });
+
+it('授权期间切换账号会停止测试账本写入，同一账号只请求本机同源 API', async () => {
+  const client = new ProductClient(async () => access);
+  respond({ ok: true });
+  await expect(client.billing('previous-user', 'checkout', {})).rejects.toThrow('账号');
+  expect(fetch).not.toHaveBeenCalled();
+  await client.billing(userId, 'checkout', {});
+  expect(fetch).toHaveBeenCalledWith('/api/platform/checkout', expect.objectContaining({ method: 'POST' }));
+});

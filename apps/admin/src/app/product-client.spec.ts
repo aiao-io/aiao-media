@@ -655,3 +655,12 @@ describe('管理员自己的资料', () => {
     await expect(client.adminProfile()).rejects.toThrow();
   });
 });
+
+it('授权期间切换账号会停止测试账本写入，同一账号只请求本机同源 API', async () => {
+  const client = new ProductClient(async () => access);
+  respond({ ok: true });
+  await expect(client.billing('previous-user', 'admin/refund', {})).rejects.toThrow('账号');
+  expect(fetch).not.toHaveBeenCalled();
+  await client.billing(userId, 'admin/refund', {});
+  expect(fetch).toHaveBeenCalledWith('/api/platform/admin/refund', expect.objectContaining({ method: 'POST' }));
+});
