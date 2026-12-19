@@ -58,13 +58,18 @@ export function interceptDownload(
   void [_event, _url, _name, _source];
   return Promise.resolve();
 }
-/** 浏览器通过下载链接导出本机备份。 */
-export async function saveDownload(blob: Blob, name: string): Promise<boolean> {
+/** 浏览器只能发起下载，无法确认文件落盘。桌面适配器才会返回已保存或已取消。 */
+export async function saveDownload(blob: Blob, name: string): Promise<'requested' | boolean> {
   const url = URL.createObjectURL(blob),
     link = document.createElement('a');
   link.href = url;
   link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 15000);
-  return true;
+  try {
+    link.click();
+    return 'requested';
+  } catch {
+    throw new Error('未能发起下载，请允许本站下载后重试。本机数据保留。');
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  }
 }

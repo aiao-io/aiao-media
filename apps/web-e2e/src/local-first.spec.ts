@@ -1,6 +1,6 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
 import sharp from 'sharp';
 import {
   backupText,
@@ -870,6 +870,62 @@ test.describe('移动触控隔离验收', () => {
 
   test('存储被拒绝后保留结果与下载入口，重试不重复生成', async ({ page }) => {
     await verifySaveRetry(page);
+  });
+
+  test('浏览器拒绝下载时不宣称成功，恢复后可重试原图和 ZIP 备份', async ({ page, context }, testInfo) => {
+    const png = await pngFixture();
+    const text = '雾中的山林';
+    let requests = 0;
+    await taskFixture(page, () => {
+      requests++;
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await platformAccount(page);
+    await waitForLocalWorkspace(page);
+    await prompt(page, text);
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+
+    // 只修改本用例的独立浏览器上下文。下载被拒绝时，网页本身收不到操作系统的保存回执。
+    const session = await context.newCDPSession(page);
+    const {
+      targetInfo: { browserContextId }
+    } = await session.send('Target.getTargetInfo');
+    if (!browserContextId) throw new Error('缺少隔离的浏览器上下文。');
+    const downloadPath = testInfo.outputPath('downloads');
+    await mkdir(downloadPath, { recursive: true });
+    const download = async (control: Locator, behavior: 'deny' | 'allow') => {
+      await session.send('Browser.setDownloadBehavior', {
+        behavior,
+        browserContextId,
+        downloadPath,
+        eventsEnabled: true
+      });
+      const [file] = await Promise.all([page.waitForEvent('download'), control.tap()]);
+      expect(await file.failure()).toBe(behavior === 'deny' ? 'canceled' : null);
+      return file.suggestedFilename();
+    };
+    const image = page.getByRole('region', { name: '生成结果' }).getByRole('link', { name: '下载图片' });
+    await download(image, 'deny');
+    expect(await readdir(downloadPath)).toEqual([]);
+    await expect.soft(page.locator('#toast')).toContainText('下载记录');
+    const original = await download(image, 'allow');
+    expect(await readFile(testInfo.outputPath('downloads', original))).toEqual(png);
+
+    await page.goto('/providers#data');
+    const backup = page.getByRole('button', { name: '导出本机备份' });
+    await download(backup, 'deny');
+    expect(await readdir(downloadPath)).toEqual([original]);
+    const notice = page.getByRole('status').filter({ hasText: 'ZIP 备份' });
+    await expect(notice).not.toContainText('已导出');
+    await expect(notice).toContainText('下载记录');
+    const archive = await download(backup, 'allow');
+    const bytes = await readFile(testInfo.outputPath('downloads', archive));
+    const manifest = JSON.parse(backupText(bytes));
+    expect(JSON.stringify(manifest.draft)).toContain(text);
+    expect(manifest.images).toHaveLength(1);
+    expect(Buffer.from(unzipSync(bytes)[manifest.images[0].path])).toEqual(png);
+    expect(requests).toBe(1);
   });
 
   test('正文组字跨自动保存，紧接粘贴可单独撤销，恢复后按预览生成一次', async ({ page, context }) => {

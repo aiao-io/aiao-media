@@ -204,6 +204,7 @@ const hashTab = (hash: string): SettingsTab =>
   : hash === '#display' ? 'display'
   : 'providers';
 const displaySessionOnly = '无法写入当前浏览器的存储，显示设置仅在本次打开期间生效。';
+const downloadHint = '请查看浏览器下载记录。若被拦截，请允许本站下载后重试。';
 const ratioSizes: Record<ImageAspectRatio, string> = {
   square: '1024 × 1024',
   landscape: '1536 × 1024',
@@ -1529,6 +1530,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (blob) return blob;
         throw new Error('原图暂不可读。');
       });
+      if (!nativeBackend) this.notify(downloadHint);
     } catch {
       this.notify('文件保存未完成，请重试；原图保留。');
     }
@@ -1547,13 +1549,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (!this.store) throw new Error('本机工作区不可用。');
         const imageTasks = this.history().filter((task): task is ImageLocalTask => task.request.kind === 'image');
         const blob = await createLocalBackup(this.store, this.legacyProviders, this.legacyDefaultId, imageTasks);
-        if (!(await saveDownload(blob, `aiao-backup-${new Date().toISOString().slice(0, 10)}.zip`))) {
+        const saved = await saveDownload(blob, `aiao-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+        if (saved === false) {
           this.dataMessage.set('已取消导出，原数据保留。');
           return;
         }
-        this.dataMessage.set(
-          'ZIP 备份已导出，包含全部已保存原图和 backup.json（草稿、配置及任务记录），不含 API Key。'
-        );
+        const status = saved === true ? 'ZIP 备份已导出。' : `ZIP 备份已打包。${downloadHint}`;
+        this.dataMessage.set(`${status}备份包含全部已保存原图和 backup.json（草稿、配置及任务记录），不含 API Key。`);
       });
     } catch (e) {
       this.dataMessage.set(e instanceof Error ? e.message : '导出失败，原数据未更改。');
