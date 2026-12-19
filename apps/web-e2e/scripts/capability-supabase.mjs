@@ -64,6 +64,9 @@ try {
   const config = JSON.parse(await readFile(join(media, 'apps/api/wrangler.json'), 'utf8'));
   const asr = randomBytes(24).toString('hex');
   const tts = randomBytes(24).toString('hex');
+  const billing = !process.argv.includes('--backend-rx') && !process.argv.includes('--sync-management');
+  const merchant = 'sk_test_' + randomBytes(24).toString('hex');
+  const webhook = randomBytes(32).toString('hex');
   const color = { width: 96, height: 54, channels: 3, background: '#527482' };
   const png = (await sharp({ create: color }).png().toBuffer()).toString('base64');
   const jpeg = (await sharp({ create: color }).jpeg().toBuffer()).toString('base64');
@@ -79,6 +82,7 @@ try {
       FIXTURE_IMAGE_PNG: JSON.stringify(png),
       FIXTURE_IMAGE_JPEG: JSON.stringify(jpeg),
       ASR_CREDENTIAL_HASH: JSON.stringify(digest(asr)),
+      MERCHANT_CREDENTIAL_HASH: JSON.stringify(digest(merchant)),
       TTS_CREDENTIAL_HASH: JSON.stringify(digest(tts))
     }
   };
@@ -87,6 +91,9 @@ try {
   await writeFile(
     join(temporary, '.dev.vars'),
     [
+      ...(billing ?
+        ['MEDIA_BILLING_MODE=test', 'MEDIA_STRIPE_SECRET_KEY=' + merchant, 'MEDIA_STRIPE_WEBHOOK_SECRET=' + webhook]
+      : []),
       'MEDIA_SUPABASE_URL=' + local.url,
       'MEDIA_SUPABASE_ANON_KEY=' + local.env.ANON_KEY,
       'MEDIA_SUPABASE_SERVICE_ROLE_KEY=' + local.env.SERVICE_ROLE_KEY
@@ -155,6 +162,7 @@ try {
   }
   await child('pnpm', ['exec', 'playwright', 'test', '-c', 'capability.config.ts'], {
     ...fixture,
+    ...(billing ? { AIAO_FIXTURE_WEBHOOK: webhook } : {}),
     AIAO_FIXTURE_SYNC_MANAGEMENT: process.argv.includes('--sync-management') ? '1' : '0',
     AIAO_FIXTURE_BACKEND_RX: backend ? '1' : '0'
   }).done;
