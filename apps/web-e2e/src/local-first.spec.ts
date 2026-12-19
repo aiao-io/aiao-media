@@ -872,6 +872,57 @@ test.describe('移动触控隔离验收', () => {
     await verifySaveRetry(page);
   });
 
+  test('正文组字跨自动保存，紧接粘贴可单独撤销，恢复后按预览生成一次', async ({ page, context }) => {
+    const png = await pngFixture();
+    const prompts: string[] = [];
+    await taskFixture(page, request => {
+      prompts.push(request.postDataJSON().prompt);
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await platformAccount(page);
+    await waitForLocalWorkspace(page);
+    await page.getByRole('link', { name: '生成图片', exact: true }).tap();
+    const editor = page.getByRole('textbox', { name: '创意描述', exact: true });
+    const saved = page.locator('.draft-status');
+    await expect(saved).toHaveText('输入会自动保存到本机');
+    await editor.tap();
+    const session = await context.newCDPSession(page);
+    const candidate = 'shangu';
+    await session.send('Input.imeSetComposition', {
+      text: candidate,
+      selectionStart: candidate.length,
+      selectionEnd: candidate.length
+    });
+    await expect(editor).toHaveText(candidate);
+    await expect(saved).toHaveText('输入已保存到本机');
+    await expect(editor).toBeFocused();
+    await session.send('Input.insertText', { text: '山谷' });
+    await expect(editor).toHaveText('山谷');
+    await expect(editor).toBeFocused();
+    // 不触碰主机剪贴板，交给编辑器处理浏览器粘贴事件中的纯文本。
+    await editor.evaluate(element => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', '，雾气弥漫');
+      clipboardData.setData('text/html', '<b>忽略格式</b>');
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    const expected = '山谷，雾气弥漫';
+    await expect(editor).toHaveText(expected);
+    await expect(editor).toBeFocused();
+    await page.getByRole('button', { name: '撤销', exact: true }).tap();
+    await expect(editor).toHaveText('山谷');
+    await page.getByRole('button', { name: '重做', exact: true }).tap();
+    await expect(editor).toHaveText(expected);
+    await expect(saved).toHaveText('输入已保存到本机');
+    await page.reload();
+    await expect(editor).toHaveText(expected);
+    await page.getByRole('button', { name: '预览最终提示词' }).tap();
+    await expect(page.getByLabel('最终提示词预览')).toHaveText(expected);
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    expect(prompts).toEqual([expected]);
+  });
+
   test('中文组字后一次撤销和重做，生成参数、离线作品和下载字节一致', async ({ page, context }) => {
     const png = await pngFixture();
     const prompts: string[] = [];
