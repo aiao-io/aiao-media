@@ -813,7 +813,7 @@ test('两标签页并发点击不会重复付费请求', async ({ page, context 
   expect(calls).toBe(1);
 });
 
-test('本机写入失败时保留可下载结果，重试保存不再生成', async ({ page }) => {
+async function verifySaveRetry(page: Page) {
   const png = await sharp({
     create: { width: 64, height: 64, channels: 3, background: '#8a9c62' }
   })
@@ -851,4 +851,58 @@ test('本机写入失败时保留可下载结果，重试保存不再生成', as
   await page.getByRole('button', { name: '重试保存' }).click();
   await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
   expect(calls).toBe(1);
+}
+
+test('本机写入失败时保留可下载结果，重试保存不再生成', async ({ page }) => {
+  await verifySaveRetry(page);
+});
+
+test.describe('移动触控隔离验收', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('存储被拒绝后保留结果与下载入口，重试不重复生成', async ({ page }) => {
+    await verifySaveRetry(page);
+  });
+
+  test('中文组字后一次撤销和重做，生成参数、离线作品和下载字节一致', async ({ page, context }) => {
+    const png = await pngFixture();
+    const prompts: string[] = [];
+    await taskFixture(page, request => {
+      prompts.push(request.postDataJSON().prompt);
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true }).tap();
+    await page.getByRole('button', { name: '用这个灵感创作' }).tap();
+    const product = page.getByRole('textbox', { name: '模板参数：产品' });
+    await product.tap();
+    await product.evaluate((field: HTMLInputElement) => {
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      field.value = '桂花拿铁';
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: field.value }));
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    await expect(product).toBeFocused();
+    await page.getByRole('button', { name: '撤销', exact: true }).tap();
+    await expect(product).toHaveValue('手冲咖啡');
+    await page.getByRole('button', { name: '重做', exact: true }).tap();
+    await expect(product).toHaveValue('桂花拿铁');
+    await expect(page.locator('.draft-status')).toHaveText('输入已保存到本机');
+    await page.reload();
+    await expect(product).toHaveValue('桂花拿铁');
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('桂花拿铁');
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await context.setOffline(true);
+    await page.close();
+    const reopened = await context.newPage();
+    expect((await reopened.goto('/library'))?.fromServiceWorker()).toBe(true);
+    const card = reopened.locator('.library-card').filter({ hasText: '桂花拿铁' });
+    await expect(card.getByAltText('本机生成作品')).toBeVisible();
+    await verifyImageDownload(reopened, card, png);
+    expect(prompts).toHaveLength(1);
+  });
 });

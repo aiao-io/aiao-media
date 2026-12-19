@@ -126,6 +126,8 @@ describe('prompt editor behavior', () => {
     input.dispatchEvent(new Event('input'));
     expect(r.changed).not.toHaveBeenCalled();
     input.dispatchEvent(new Event('compositionend'));
+    // Some mobile keyboards emit a final input with the same committed text.
+    input.dispatchEvent(new Event('input'));
     expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '新的主体' } }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
     expect(input.value).toBe('猫');

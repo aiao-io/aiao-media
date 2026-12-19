@@ -168,12 +168,18 @@ export class PromptInput implements AfterViewInit, OnDestroy {
               if (this.disabled()) return;
               const transaction = editor.state.tr;
               editor.state.doc.descendants((current, pos) => {
-                if (current.type.name === 'templateField' && current.attrs['fieldId'] === fieldId)
+                if (
+                  current.type.name === 'templateField' &&
+                  current.attrs['fieldId'] === fieldId &&
+                  current.attrs['value'] !== input.value
+                )
                   transaction.setNodeMarkup(pos, undefined, {
                     ...current.attrs,
                     value: input.value
                   });
               });
+              // 组字结束后的同值 input 不能再创建一条撤销记录。
+              if (!transaction.docChanged) return;
               editor.view.dispatch(closeHistory(transaction));
               editor.view.dispatch(closeHistory(editor.state.tr));
             };
