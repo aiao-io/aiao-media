@@ -115,6 +115,20 @@ test('注释中的 check 和 exit 不参与结果判定', async () => {
   );
 });
 
+test('汇总脚本只打印 exit 1 时仍须报错', async () => {
+  const text = await read('ci.yml');
+  const printed = text.replace('exit 1\n          fi', 'echo exit 1\n          fi');
+  assert.ok(gateProblems(printed).some(issue => issue.includes('exit 1')));
+});
+
+test('长日志中的重复 echo 不影响后续退出命令的判定', async () => {
+  const text = await read('ci.yml');
+  const log = 'echo ' + 'echo '.repeat(1000);
+  const withLog = text.replace('exit 1\n          fi', `${log}\n            exit 1\n          fi`);
+  assert.deepEqual(gateProblems(withLog), []);
+  assert.ok(gateProblems(withLog.replace('exit 1', 'true')).some(issue => issue.includes('exit 1')));
+});
+
 test('跳过的步骤不能提供 gate 的检查', async () => {
   const text = (await read('ci.yml')).replace(
     'name: Assert all jobs green',

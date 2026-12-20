@@ -49,6 +49,23 @@ export function workflowJobIds(text) {
   });
 }
 
+// 逐行识别失败分支，避免跨行正则在重复的 echo 上回溯，也避免把打印的文字当作退出命令。
+function exitsOnFailure(script) {
+  const condition = 'if [ ${#failed[@]} -gt 0 ]; then';
+  const lines = script
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === `${condition} exit 1; fi`) return true;
+    if (lines[i] !== condition) continue;
+    let next = i + 1;
+    while (next < lines.length && /^echo(?:[ \t]|$)/.test(lines[next])) next++;
+    if ((lines[next] === 'exit 1' || lines[next] === 'exit 1;') && lines[next + 1] === 'fi') return true;
+  }
+  return false;
+}
+
 /**
  * 找出 `gate` job 不符合约定的地方。
  *
@@ -82,7 +99,6 @@ export function gateProblems(text) {
   const handlesSuccess = /^[ \t]*(?:check\(\) \{ )?case "\$2" in\s+success \| skipped\)/m.test(script);
   const recordsFailure = /^[ \t]*(?:check\(\) \{ case [^#\n]*\*\) )?failed\+=\("\$1"\)/m.test(script);
   if (!handlesSuccess || !recordsFailure) problems.push('gate 的脚本没有把 success / skipped 之外的结果判为失败');
-  if (!/^[ \t]*if \[ \$\{#failed\[@\]\} -gt 0 \]; then\s+(?:echo[^\n]*\s+)*exit 1;?\s+fi[ \t]*$/m.test(script))
-    problems.push('gate 的脚本没有在有 job 失败时 exit 1');
+  if (!exitsOnFailure(script)) problems.push('gate 的脚本没有在有 job 失败时 exit 1');
   return problems;
 }
