@@ -1685,7 +1685,7 @@
             </button>
           </div>
           @if (remoteQuota()) {
-            <p>{{ remoteQuota() }}</p>
+            <p role="status">{{ remoteQuota() }}</p>
           }
           <p class="sync-state" [attr.data-state]="sync().status" role="status">{{ syncLabel() }} · 平台账号</p>
           @if (lastSyncedAt()) {

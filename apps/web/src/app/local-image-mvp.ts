@@ -246,6 +246,25 @@ function formatTime(value: string | undefined, format: Intl.DateTimeFormat): str
 function formatBytes(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+function formatSyncQuota(value: unknown): string {
+  if (!value || typeof value !== 'object') throw new Error('配额回执无效');
+  const { records, active, bytes, recordLimit, byteLimit, metadataOnly, retention } = value as Record<string, unknown>;
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (
+    metadataOnly !== true ||
+    retention !== 'manual-with-tombstones' ||
+    !count(records) ||
+    !count(active) ||
+    active > records ||
+    !count(bytes) ||
+    !count(recordLimit) ||
+    !count(byteLimit)
+  )
+    throw new Error('配额回执无效');
+  return `远端当前记录 ${records}/${recordLimit}（有效 ${active}），正文 ${Math.ceil(bytes / 1024)} KiB / ${byteLimit / 1024 / 1024} MiB。历史、冲突和删除标记持续保留；此配额仅统计元数据，原图存储单独计算。`;
+}
+
 const emptyLibrary = (): LibraryState => ({
   works: [],
   total: null,
@@ -289,6 +308,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 图片传输的作用域：同步目标、项目账号或本机工作区一变就中止，旧传输的迟到结果不进入新目标。 */
   private imageSyncScope = new AbortController();
   private metadataScope = new AbortController();
+  private quotaRequest?: AbortController;
   private readonly removedImageSources = new Set<string>();
   private imageQueueRun: { signal: AbortSignal; promise: Promise<void> } | null = null;
   private imageQueueRequested = false;
@@ -2098,21 +2118,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       await this.product?.reportTasks();
   }
   async inspectRemoteQuota() {
-    const signal = this.metadataScope.signal;
+    this.quotaRequest?.abort();
+    this.quotaRequest = new AbortController();
+    const signal = AbortSignal.any([this.metadataScope.signal, this.quotaRequest.signal]);
+    this.remoteQuota.set('正在查询远端配额…');
     try {
-      const data = (await this.adminApi.manageSync('status', undefined, signal)) as {
-        records: number;
-        active: number;
-        bytes: number;
-        recordLimit: number;
-        byteLimit: number;
-      };
-      if (signal.aborted) return;
-      this.remoteQuota.set(
-        `远端当前记录 ${data.records}/${data.recordLimit}（有效 ${data.active}），正文 ${Math.ceil(data.bytes / 1024)} KiB / ${data.byteLimit / 1024 / 1024} MiB。历史、冲突和删除标记持续保留；此配额仅统计元数据，原图存储单独计算。`
-      );
+      const data = await this.adminApi.manageSync('status', undefined, signal);
+      if (!signal.aborted) this.remoteQuota.set(formatSyncQuota(data));
     } catch {
-      if (!signal.aborted) this.authMessage.set('平台同步配额暂不可读，请稍后重试或联系服务方。');
+      if (!signal.aborted) this.remoteQuota.set('平台同步配额暂不可读，请稍后重试或联系服务方。');
     }
   }
   async exportRemoteMetadata() {
