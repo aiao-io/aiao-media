@@ -1110,10 +1110,11 @@ footer {
   background: var(--canvas);
 }
 .media-stage img {
+  --image-limit: min(82dvh, 760px);
   display: block;
-  width: auto;
-  max-width: 100%;
-  max-height: min(82dvh, 760px);
+  width: min(100%, var(--image-limit) * var(--cover-ratio));
+  aspect-ratio: var(--cover-ratio);
+  max-height: var(--image-limit);
   object-fit: contain;
 }
 .media-stage .empty-state {
@@ -2797,7 +2798,7 @@ footer {
     max-width: 1180px;
   }
   .media-stage img {
-    max-height: min(82dvh, 960px);
+    --image-limit: min(82dvh, 960px);
   }
   .viewer-panel {
     max-width: min(1560px, 90vw);
@@ -3170,7 +3171,7 @@ footer {
     min-height: 220px;
   }
   .media-stage img {
-    max-height: 46dvh;
+    --image-limit: 46dvh;
   }
   .media-stage .empty-state {
     min-height: 220px;

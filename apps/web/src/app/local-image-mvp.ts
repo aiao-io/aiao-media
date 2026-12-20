@@ -146,6 +146,12 @@ type TaskState = {
 };
 type ImageLocalTask = GenerationJobSummary & TaskState;
 type LocalTask = MediaGenerationJobSummary & TaskState;
+// 瀑布流变更列数时，原卡片可能已被另一列中同一模板的新节点替换。
+function templateCard(trigger: HTMLElement | null) {
+  if (trigger?.isConnected) return trigger;
+  return trigger?.id ? document.getElementById(trigger.id) : null;
+}
+
 const mediaPages: Record<MediaView, { operation: MediaOperation; title: string; intro: string }> = {
   tts: {
     operation: 'text-to-speech',
@@ -321,6 +327,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private readonly localWorkIds = computed(() => new Set(this.works().map(work => work.jobId)));
   private toastTimer?: ReturnType<typeof setTimeout>;
   private dialogTrigger: HTMLElement | null = null;
+  private readonly pendingTemplateFocus = signal<HTMLElement | null>(null);
   private resultBlob: Blob | null = null;
   /** Device-only relay tickets from the last journal read, keyed by task id. */
   private tickets: Record<string, RelayTicket> = {};
@@ -720,6 +727,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         panel.showModal();
       }
     });
+    afterRenderEffect(() => {
+      const card = this.pendingTemplateFocus();
+      if (!card) return;
+      // 首次加载可能在弹窗关闭后才切换工作区。主区恢复前不能聚焦，也不能抢走用户已移动的焦点。
+      if (this.localStatus() === 'opening' || this.workspaceSwitching() || this.identityBlocked()) return;
+      this.pendingTemplateFocus.set(null);
+      if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
+        templateCard(card)?.focus();
+    });
   }
   ngOnInit() {
     const initialPath = location.pathname;
@@ -849,6 +865,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     document.getElementById(`settings-tab-${next}`)?.focus();
   }
   openTemplate(template: PromptTemplate, event: Event) {
+    this.pendingTemplateFocus.set(null);
     const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     this.transitionTemplate(template, trigger);
   }
@@ -2264,18 +2281,22 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.authPasswordVisible.set(false);
   }
   private transitionTemplate(template: PromptTemplate | null, trigger: HTMLElement | null) {
+    const blockedAtClose = !template && (this.workspaceSwitching() || this.identityBlocked());
     const detailImage = () => document.querySelector<HTMLImageElement>('.template-panel .media-stage img');
-    const coverImage = () => trigger?.querySelector<HTMLImageElement>('.feed-cover img') ?? null;
+    const coverImage = () => templateCard(trigger)?.querySelector<HTMLImageElement>('.feed-cover img') ?? null;
     const source = template ? coverImage() : detailImage();
     void transitionImage(source, () => {
       if (!template) document.querySelector<HTMLDialogElement>('.template-panel')?.close();
-      this.dialogTrigger = trigger;
+      this.dialogTrigger = template ? trigger : null;
       this.detail.set(template);
       return new Promise(resolve => {
         afterNextRender({ read: () => resolve(template ? detailImage() : coverImage()) }, { injector: this.injector });
       });
     }).then(() => {
-      if (!template && trigger?.isConnected) trigger.focus();
+      if (template || this.disposed || !trigger || document.querySelector('dialog[open]')) return;
+      const blocked = blockedAtClose || this.workspaceSwitching() || this.identityBlocked();
+      if (!blocked) templateCard(trigger)?.focus();
+      if (blocked || this.localStatus() === 'opening') this.pendingTemplateFocus.set(trigger);
     });
   }
   private backupIdentity(): string | null {

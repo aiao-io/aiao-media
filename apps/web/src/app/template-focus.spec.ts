@@ -49,3 +49,30 @@ it.each([
 
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+
+it('等待工作区恢复时用户已选其他控件，不再补焦到卡片', async () => {
+  vi.spyOn(LocalImageMvp.prototype, 'ngOnInit').mockImplementation(() => undefined);
+  TestBed.overrideComponent(LocalImageMvp, { set: { template: '' } });
+  const fixture = TestBed.createComponent(LocalImageMvp);
+  const component = fixture.componentInstance;
+  component.localStatus.set('ready');
+  const card = document.createElement('button');
+  const another = document.createElement('button');
+  document.body.append(card, another);
+  vi.mocked(transitionImage).mockImplementation(async (_source, change) => {
+    const rendered = change();
+    fixture.detectChanges();
+    await rendered;
+  });
+  card.addEventListener('click', event => component.openTemplate(component.templates()[0], event));
+  card.click();
+  await fixture.whenStable();
+  component.workspaceSwitching.set(true);
+  component.closeTemplate();
+  await fixture.whenStable();
+  expect(document.activeElement).not.toBe(card);
+  another.focus();
+  component.workspaceSwitching.set(false);
+  await fixture.whenStable();
+  expect(document.activeElement).toBe(another);
+});
