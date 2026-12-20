@@ -2,11 +2,11 @@
 id: MEDIA-US-206
 product: aiao-media
 title: 后台积分管理
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-003
 created: 2026-11-13
-updated: 2026-11-14
+updated: 2026-12-20
 dependsOn: [MEDIA-US-201, MEDIA-US-203]
 tags: [credits, admin, platform, billing]
 ---
@@ -33,7 +33,7 @@ tags: [credits, admin, platform, billing]
 
 ### Out of Scope
 
-- 充值、退款、价格体系与支付渠道（[MEDIA-US-205](MEDIA-US-205-platform-billing.md) 继续按 D-17 暂缓）。
+- 充值、退款、价格体系与支付渠道（[MEDIA-US-205](MEDIA-US-205-platform-billing.md) 按 D-21 在独立测试账本验收）。
 - 批量导入导出、积分有效期/过期回收策略、自动发放规则。
 - 把积分用作生成以外的通用货币；仅用于平台生图消费。
 
@@ -59,7 +59,7 @@ tags: [credits, admin, platform, billing]
 
 ## 技术笔记
 
-2026-11-13 已完成积分账本、后台发放/回收、用户余额与流水及权限校验。AC1–4 通过 PGlite、真实本地 Supabase Auth/PostgreSQL 与 UI 单测验证，包含真实并发幂等、负余额保护、RLS 和即时撤权，见[交付证据](../../plans/credits-delivery-20261113.md)。生成消费已接入 MEDIA-US-109/108 的同一账本，登录、确认扣费、释放与本人流水通过本地浏览器验收，见[平台接线记录](../../plans/platform-relay-credits-20261113.md)；2026-11-14 海外与国内已分别完成真实后台发放 5、回收 1、同 requestId 重放、三画幅各消费 1，并回收最后 1 积分；普通用户/跨站返回 403、负余额返回 402，余额与预占归零。AC5 通过，全部 5 条 AC 已验，故事进入 In Review，见[双区域真实积分与三画幅验收](../../plans/requirements-completion-20261114.md#双区域真实积分与三画幅验收)。本轮临时管理员已撤权且实测管理 API 返回 403；原管理员不变。账本与生成消费同源；管理员授权与审计沿用 [MEDIA-US-203](MEDIA-US-203-business-admin.md)。供应商策略管理随 D-19 移除，不进入本故事范围。
+2026-11-13 已完成积分账本、后台发放/回收、用户余额与流水及权限校验。AC1–4 通过 PGlite、真实本地 Supabase Auth/PostgreSQL 与 UI 单测验证，包含真实并发幂等、负余额保护、RLS 和即时撤权，见[交付证据](../../plans/credits-delivery-20261113.md)。生成消费已接入 MEDIA-US-109/108 的同一账本，登录、确认扣费、释放与本人流水通过本地浏览器验收，见[平台接线记录](../../plans/platform-relay-credits-20261113.md)；2026-11-14 海外与国内已分别完成真实后台发放 5、回收 1、同 requestId 重放、三画幅各消费 1，并回收最后 1 积分；普通用户/跨站返回 403、负余额返回 402，余额与预占归零。AC5 通过，全部 5 条 AC 已验，见[双区域真实积分与三画幅验收](../../plans/requirements-completion-20261114.md#双区域真实积分与三画幅验收)。本轮临时管理员已撤权且实测管理 API 返回 403；原管理员不变。账本与生成消费同源；管理员授权与审计沿用 [MEDIA-US-203](MEDIA-US-203-business-admin.md)。供应商策略管理随 D-19 移除，不进入本故事范围。
 
 ## 实现文件
 
@@ -69,6 +69,8 @@ tags: [credits, admin, platform, billing]
 - [数据库契约](../../../scripts/product/credits-contract.test.mjs)、[真实本地验收](../../../scripts/product/test-credits-local.mjs)。
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [MEDIA-US-108 平台积分生图与额度](../generation/MEDIA-US-108-platform-generation.md)
 - [MEDIA-US-203 跨用户业务后台管理](MEDIA-US-203-business-admin.md)

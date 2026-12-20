@@ -35,10 +35,11 @@ const provider = createServer(async (request, response) => {
   calls.set(key, (calls.get(key) ?? 0) + 1);
   if (prompt === 'permanent') return response.writeHead(422).end();
   if ((prompt === 'retry' && calls.get(key) === 1) || prompt === 'exhaust') return response.writeHead(503).end();
+  // 每次都等消费者的看门狗断开。复用已完成的延迟 Promise 会让重投变成成功响应。
+  if (prompt === 'timeout') return;
   if (!outputs.has(key)) {
     const duration =
       prompt === 'long' ? 180000
-      : prompt === 'timeout' ? 2500
       : prompt === 'parallel' ? 1000
       : 0;
     outputs.set(key, delay(duration, jpg));
@@ -191,7 +192,8 @@ try {
       await delay(1100);
       step = await runWorker({ maxReads: 2, watchdog: prompt === 'timeout' ? 250 : 200000 });
     }
-    assert.equal(step.state, code ? 'archived' : 'processed');
+    assert.equal(step.state, code ? 'archived' : 'processed', prompt);
+    if (prompt === 'timeout') assert.equal(calls.get(resultKey(job)), 2);
     const view = await status(owner.user, job);
     if (code) {
       assert.equal(view.error, code);

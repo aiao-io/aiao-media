@@ -6,7 +6,7 @@ status: Blocked
 priority: High
 epic: MEDIA-EPIC-004
 created: 2026-10-30
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-301, MEDIA-US-303]
 tags: [supabase, storage, image, sync, local-first]
 ---
@@ -23,7 +23,7 @@ tags: [supabase, storage, image, sync, local-first]
 
 ## 当前问题
 
-14 条验收标准已核对，11 条通过。上传、按需取回、离线读取、三种删除和升级兼容均有隔离验收证据。正式 Supabase schema 16 缺少当前客户端首次同步所需的身份函数和日志列。AC5 等待托管续传会话自然过期，AC6 等待实际只读或配额回执，AC14 等待正式云 Web 与 macOS 安装版双物理设备联验。正式库增量 SQL 已暂缓。[逐条验收与剩余条件](../../plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)
+14 条验收标准已核对，11 条通过。上传、按需取回、离线读取、三种删除和升级兼容均有隔离验收证据。正式 Supabase schema 16 缺少当前客户端首次同步所需的身份函数和日志列。AC5 等待托管续传会话自然过期，AC6 等待正式平台只读或配额回执，AC14 等待正式云 Web 与 macOS 安装版双物理设备联验。正式库增量 SQL 已暂缓。[逐条验收与剩余条件](../../plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)
 
 ## 范围边界
 
@@ -119,7 +119,7 @@ tags: [supabase, storage, image, sync, local-first]
 
 12 月 4 日用与桌面端相同的账号在正式 Web 验证，已能读取工作区，首次同步在读取数据库身份时收到 HTTP 404（PostgREST `PGRST202`）。安装版复验同样显示“同步未完成”。
 
-12 月 6 日正式库只读核对确认，schema 16 缺少首次同步需要的 `rx_backend_id()`，同步日志也缺少当前桌面客户端读取的 `bucket` 列。增量 SQL 已在隔离库验证，暂缓修改和执行。正式 Web 与 Tauri 双向原图联验待恢复。[核对结果与恢复步骤](../../plans/desktop-sync-production-follow-up-20261204.md)
+12 月 6 日正式库只读核对确认，schema 16 缺少当时首次同步需要的 `rxdb_backend_id()`，同步日志也缺少当前桌面客户端读取的 `bucket` 列。增量 SQL 已在隔离库验证，暂缓修改和执行。正式 Web 与 Tauri 双向原图联验待恢复。[核对结果与恢复步骤](../../plans/desktop-sync-production-follow-up-20261204.md)
 
 12 月 6 日在隔离环境使用产品客户端与真实本机 Supabase 完成以下验收。
 
@@ -144,6 +144,12 @@ tags: [supabase, storage, image, sync, local-first]
 - [image-sync-selection.ts](../../../apps/web/src/local-data/image-sync-selection.ts)、[image-upload-queue.ts](../../../apps/web/src/local-data/image-upload-queue.ts) — 确认范围预览、固定原图身份、事务入队与恢复。
 - [platform](../../../apps/web/src/platform/) — Web/Tauri 本机文件差异。
 - [infra/supabase/migrations](../../../infra/supabase/migrations/) — 待扩展的文件版本/关联/权限与兼容迁移归属。
+
+## 2026-12-20 隔离复验
+
+本地 `image-storage-test` 通过 PNG/JPEG、丢回执、服务重启、传输一半时同标签换账号和精确续传。PGlite 复验四种日志布局与已补身份的 16 → 29 → 30 增量链。正式库仍暂停，保留 AC5/6/14。
+
+AC6 的[双图拒写回归](../../../apps/web-e2e/scripts/image-account-switch-local.mjs)已纳入 `pnpm nx run aiao-media:image-storage-test`。本机 PostgreSQL 在只读事务下拒绝文件记录写入，私有 Storage 分别按单文件限制和上传权限拒绝对象。三次均显示具体原因、失败 1 张、待传 1 张。刷新保留暂停状态，本机两张图片下载字节与导入文件相同。解除限制并手动重试后，普通账号可读两条已确认文件记录，两份私有对象逐字节匹配。正式项目配额耗尽或只读及恢复仍待验，详见[问题复核](../../reviews/aiao-media/RV-01a29022c1f37c8b990f397dd233c640-image-queue-write-refusal.md)。
 
 ## References
 

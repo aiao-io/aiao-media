@@ -1692,3 +1692,49 @@ test('已有 schema 29 的旧名库经 rx-rename 升到 30：旧名全无，数�
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('305 只读诊断可区分旧名、改名和混合布局，增量链保留远端身份', async () => {
+  const db = await historicalProject(16);
+  const sql = await readFile(resolve(application, 'requirements/plans/desktop-sync-schema-check.sql'), 'utf8');
+  const inspect = async () => (await db.query(sql)).rows[0];
+  try {
+    await db.exec('BEGIN; ALTER TABLE public.rxdb_change RENAME TO absent_log');
+    const missing = await inspect();
+    assert.equal(missing.layout, 'missing');
+    assert.equal(missing.identity_rpc, null);
+    await db.exec('ROLLBACK');
+    const before = await inspect();
+    assert.equal(before.change_log, 'rxdb_change');
+    assert.equal(before.identity_rpc, 'rxdb_backend_id()');
+    assert.equal(before.can_execute, true);
+    assert.equal(before.layout, 'legacy');
+    assert.equal(before.log_rls, true);
+    const id = (await db.query('SELECT public.rxdb_backend_id() AS id')).rows[0].id;
+    await db.exec('BEGIN; CREATE TABLE public.rx_change(id integer)');
+    assert.equal((await inspect()).layout, 'mixed');
+    await db.exec('ROLLBACK');
+    for (const step of [
+      'supabase-first-admin-rx',
+      'admin-account-profile',
+      'config-rx-sync',
+      'platform-configuration',
+      'template-publication',
+      'template-attribution',
+      'template-release-audit',
+      'partial-platform-configuration',
+      'platform-capability',
+      'rx-rename'
+    ])
+      await apply(db, (await productionUpgrade(step)).sql);
+    const after = await inspect();
+    assert.equal(after.app_schema, 'aiao-media schema 30');
+    assert.equal(after.layout, 'current');
+    assert.equal(after.change_log, 'rx_change');
+    assert.equal(after.identity_rpc, 'rx_backend_id()');
+    assert.equal(after.can_execute, true);
+    assert.equal(after.log_rls, true);
+    assert.equal((await db.query('SELECT public.rx_backend_id() AS id')).rows[0].id, id);
+  } finally {
+    await db.close();
+  }
+});

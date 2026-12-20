@@ -2,11 +2,11 @@
 id: MEDIA-US-007
 product: aiao-media
 title: 首次访问后台初始化
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-20
 dependsOn: [MEDIA-US-004, MEDIA-US-006, MEDIA-US-203]
 tags: [installation, admin, auth, self-hosted, cloudflare]
 ---
@@ -65,5 +65,7 @@ tags: [installation, admin, auth, self-hosted, cloudflare]
 - [用户端安装配置](../../../apps/web/src/app/installation.ts)
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [部署与首次安装](../../../deploy/installation.md)

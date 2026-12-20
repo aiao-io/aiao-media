@@ -16,6 +16,7 @@ export interface WorkerEnv {
   MEDIA_INSTALLATION_DISABLED?: string;
   MEDIA_INSTALLATION?: RelayTaskNamespace;
   MEDIA_PUBLIC_SUPABASE_URL?: string;
+  MEDIA_BILLING_MODE?: 'test';
   MEDIA_STRIPE_SECRET_KEY?: string;
   MEDIA_STRIPE_WEBHOOK_SECRET?: string;
   MEDIA_PLATFORM_MODELS?: string;

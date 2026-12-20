@@ -1,6 +1,6 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
 import sharp from 'sharp';
 import {
   backupText,
@@ -813,7 +813,14 @@ test('两标签页并发点击不会重复付费请求', async ({ page, context 
   expect(calls).toBe(1);
 });
 
-test('本机写入失败时保留可下载结果，重试保存不再生成', async ({ page }) => {
+// 测试账号没有远端工作区。等本机工作区选定、草稿可写后再开始编辑。
+async function waitForLocalWorkspace(page: Page) {
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  await page.getByRole('button', { name: '启用同步', exact: true, disabled: false }).waitFor();
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+}
+
+async function verifySaveRetry(page: Page) {
   const png = await sharp({
     create: { width: 64, height: 64, channels: 3, background: '#8a9c62' }
   })
@@ -827,6 +834,7 @@ test('本机写入失败时保留可下载结果，重试保存不再生成', as
     };
   });
   await platformAccount(page);
+  await waitForLocalWorkspace(page);
   await prompt(page);
   await page.evaluate(() => {
     const prototype = FileSystemDirectoryHandle.prototype;
@@ -851,4 +859,171 @@ test('本机写入失败时保留可下载结果，重试保存不再生成', as
   await page.getByRole('button', { name: '重试保存' }).click();
   await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
   expect(calls).toBe(1);
+}
+
+test('本机写入失败时保留可下载结果，重试保存不再生成', async ({ page }) => {
+  await verifySaveRetry(page);
+});
+
+test.describe('移动触控隔离验收', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('存储被拒绝后保留结果与下载入口，重试不重复生成', async ({ page }) => {
+    await verifySaveRetry(page);
+  });
+
+  test('浏览器拒绝下载时不宣称成功，恢复后可重试原图和 ZIP 备份', async ({ page, context }, testInfo) => {
+    const png = await pngFixture();
+    const text = '雾中的山林';
+    let requests = 0;
+    await taskFixture(page, () => {
+      requests++;
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await platformAccount(page);
+    await waitForLocalWorkspace(page);
+    await prompt(page, text);
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+
+    // 只修改本用例的独立浏览器上下文。下载被拒绝时，网页本身收不到操作系统的保存回执。
+    const session = await context.newCDPSession(page);
+    const {
+      targetInfo: { browserContextId }
+    } = await session.send('Target.getTargetInfo');
+    if (!browserContextId) throw new Error('缺少隔离的浏览器上下文。');
+    const downloadPath = testInfo.outputPath('downloads');
+    await mkdir(downloadPath, { recursive: true });
+    const download = async (control: Locator, behavior: 'deny' | 'allow') => {
+      await session.send('Browser.setDownloadBehavior', {
+        behavior,
+        browserContextId,
+        downloadPath,
+        eventsEnabled: true
+      });
+      const [file] = await Promise.all([page.waitForEvent('download'), control.tap()]);
+      expect(await file.failure()).toBe(behavior === 'deny' ? 'canceled' : null);
+      return file.suggestedFilename();
+    };
+    const image = page.getByRole('region', { name: '生成结果' }).getByRole('link', { name: '下载图片' });
+    await download(image, 'deny');
+    expect(await readdir(downloadPath)).toEqual([]);
+    await expect.soft(page.locator('#toast')).toContainText('下载记录');
+    const original = await download(image, 'allow');
+    expect(await readFile(testInfo.outputPath('downloads', original))).toEqual(png);
+
+    await page.goto('/providers#data');
+    const backup = page.getByRole('button', { name: '导出本机备份' });
+    await download(backup, 'deny');
+    expect(await readdir(downloadPath)).toEqual([original]);
+    const notice = page.getByRole('status').filter({ hasText: 'ZIP 备份' });
+    await expect(notice).not.toContainText('已导出');
+    await expect(notice).toContainText('下载记录');
+    const archive = await download(backup, 'allow');
+    const bytes = await readFile(testInfo.outputPath('downloads', archive));
+    const manifest = JSON.parse(backupText(bytes));
+    expect(JSON.stringify(manifest.draft)).toContain(text);
+    expect(manifest.images).toHaveLength(1);
+    expect(Buffer.from(unzipSync(bytes)[manifest.images[0].path])).toEqual(png);
+    expect(requests).toBe(1);
+  });
+
+  test('正文组字跨自动保存，紧接粘贴可单独撤销，恢复后按预览生成一次', async ({ page, context }) => {
+    const png = await pngFixture();
+    const prompts: string[] = [];
+    await taskFixture(page, request => {
+      prompts.push(request.postDataJSON().prompt);
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await platformAccount(page);
+    await waitForLocalWorkspace(page);
+    await page.getByRole('link', { name: '生成图片', exact: true }).tap();
+    const editor = page.getByRole('textbox', { name: '创意描述', exact: true });
+    const saved = page.locator('.draft-status');
+    await expect(saved).toHaveText('输入会自动保存到本机');
+    await editor.tap();
+    const session = await context.newCDPSession(page);
+    const candidate = 'shangu';
+    await session.send('Input.imeSetComposition', {
+      text: candidate,
+      selectionStart: candidate.length,
+      selectionEnd: candidate.length
+    });
+    await expect(editor).toHaveText(candidate);
+    await expect(saved).toHaveText('输入已保存到本机');
+    await expect(editor).toBeFocused();
+    await session.send('Input.insertText', { text: '山谷' });
+    await expect(editor).toHaveText('山谷');
+    await expect(editor).toBeFocused();
+    // 不触碰主机剪贴板，交给编辑器处理浏览器粘贴事件中的纯文本。
+    await editor.evaluate(element => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', '，雾气弥漫');
+      clipboardData.setData('text/html', '<b>忽略格式</b>');
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    const expected = '山谷，雾气弥漫';
+    await expect(editor).toHaveText(expected);
+    await expect(editor).toBeFocused();
+    await page.getByRole('button', { name: '撤销', exact: true }).tap();
+    await expect(editor).toHaveText('山谷');
+    await page.getByRole('button', { name: '重做', exact: true }).tap();
+    await expect(editor).toHaveText(expected);
+    await expect(saved).toHaveText('输入已保存到本机');
+    await page.reload();
+    await expect(editor).toHaveText(expected);
+    await page.getByRole('button', { name: '预览最终提示词' }).tap();
+    await expect(page.getByLabel('最终提示词预览')).toHaveText(expected);
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    expect(prompts).toEqual([expected]);
+  });
+
+  test('中文组字后一次撤销和重做，生成参数、离线作品和下载字节一致', async ({ page, context }) => {
+    const png = await pngFixture();
+    const prompts: string[] = [];
+    await taskFixture(page, request => {
+      prompts.push(request.postDataJSON().prompt);
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    await page.goto('/');
+    await waitForLocalWorkspace(page);
+    await page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true }).tap();
+    await page.getByRole('button', { name: '用这个灵感创作' }).tap();
+    const product = page.getByRole('textbox', { name: '模板参数：产品' });
+    await product.tap();
+    await product.evaluate((field: HTMLInputElement) => {
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      field.value = '桂花拿铁';
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: field.value }));
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    await expect(product).toBeFocused();
+    await page.getByRole('button', { name: '撤销', exact: true }).tap();
+    await expect(product).toHaveValue('手冲咖啡');
+    await page.getByRole('button', { name: '重做', exact: true }).tap();
+    await expect(product).toHaveValue('桂花拿铁');
+    await expect(page.locator('.draft-status')).toHaveText('输入已保存到本机');
+    await page.reload();
+    // 编辑器会先挂载空文档，草稿恢复后才会有模板字段。
+    await page
+      .locator('.draft-status')
+      .filter({ hasText: /输入会自动保存到本机|输入已保存到本机/ })
+      .waitFor();
+    await expect(product).toHaveValue('桂花拿铁');
+    await page.getByRole('button', { name: '✧ 生成图片' }).tap();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('桂花拿铁');
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await context.setOffline(true);
+    await page.close();
+    const reopened = await context.newPage();
+    expect((await reopened.goto('/library'))?.fromServiceWorker()).toBe(true);
+    const card = reopened.locator('.library-card').filter({ hasText: '桂花拿铁' });
+    await expect(card.getByAltText('本机生成作品')).toBeVisible();
+    await verifyImageDownload(reopened, card, png);
+    expect(prompts).toHaveLength(1);
+  });
 });

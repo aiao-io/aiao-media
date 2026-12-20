@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { setup } from '../scripts/fixtures/platform-coordinator.ts';
 import { PlatformCoordinator } from '../src/platform-coordinator.ts';
-import type { WorkerEnv, WorkerRequest } from '../src/worker-env.ts';
+import type { WorkerEnv } from '../src/worker-env.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -13,59 +13,6 @@ const input = () => ({
   size: '1024x1024',
   billing: 'free'
 });
-function setup(
-  overrides: Record<string, unknown> = {},
-  request: WorkerRequest = async () => new Response('failure', { status: 500 })
-) {
-  const db = new DatabaseSync(':memory:');
-  const storage = {
-    sql: {
-      exec<Row extends Record<string, SqlStorageValue>>(query: string, ...params: SqlStorageValue[]): Row[] {
-        const stmt = db.prepare(query);
-        return stmt.columns().length ?
-            (stmt.all(...(params as SQLInputValue[])) as Row[])
-          : (stmt.run(...(params as SQLInputValue[])), []);
-      }
-    },
-    transactionSync<T>(operation: () => T): T {
-      db.exec('BEGIN');
-      try {
-        const result = operation();
-        db.exec('COMMIT');
-        return result;
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    },
-    async setAlarm() {
-      return undefined;
-    }
-  };
-  const env = {
-    MEDIA_PLATFORM_MODELS: JSON.stringify([
-      {
-        id: 'test',
-        name: '测试模型',
-        baseUrl: 'https://api.example.com/v1',
-        model: 'test-image',
-        secret: 'TEST_PROVIDER_KEY',
-        credits: 2,
-        costMicros: 10
-      }
-    ]),
-    MEDIA_PLATFORM_FREE_DAILY: '2',
-    MEDIA_PLATFORM_DAILY_BUDGET_MICROS: '100',
-    TEST_PROVIDER_KEY: 'private-key',
-    MEDIA_RESULTS: {
-      async put() {
-        return undefined;
-      }
-    },
-    ...overrides
-  };
-  return { engine: new PlatformCoordinator({ storage }, env as unknown as WorkerEnv, request), db, storage, env };
-}
 test('原子预占：并发第三笔免费请求被拒，重复提交返回原任务且参数不能变化', async () => {
   const { engine } = setup();
   const request = input();
@@ -206,4 +153,49 @@ test('真实并发提交在同一事务域中受免费额度限制', async () =>
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 2);
   assert.equal(results.filter(result => result.status === 'rejected').length, 1);
   assert.equal(engine.account(owner).freeRemaining, 0);
+});
+
+test('调价保留订单快照，拒绝已付订单再次结账，退款结果未知时再次查询不重复发起', () => {
+  const { engine } = setup({ MEDIA_CREDIT_PACK: JSON.stringify({ credits: 20, amount: 500, currency: 'usd' }) });
+  const request = crypto.randomUUID();
+  const order = engine.order(owner, request);
+  engine.setPack(other, { credits: 30, amount: 600, currency: 'eur' }, '调整价格');
+  assert.deepEqual(engine.order(owner, request), order);
+  assert.equal(engine.order(owner, crypto.randomUUID()).currency, 'eur');
+  engine.creditPayment('evt_paid', order.id, { amount: 500, currency: 'usd', paid: true, paymentIntent: 'pi_example' });
+  assert.throws(() => engine.order(owner, request), /已支付/);
+  const prepared = engine.prepareRefund(other, order.id, '用户申请退款');
+  assert.equal(prepared.dispatch, true);
+  assert.equal(engine.prepareRefund(other, order.id, '用户申请退款').dispatch, false);
+  assert.equal(engine.account(owner).credits, 0);
+});
+
+test('测试账本与生成模型配置独立，不能把同一支付凭证记到两张订单', async t => {
+  const pack = { credits: 20, amount: 500, currency: 'usd' };
+  const { engine, db } = setup({
+    MEDIA_CREDIT_PACK: JSON.stringify(pack),
+    MEDIA_BILLING_MODE: 'test',
+    MEDIA_PLATFORM_MODELS: JSON.stringify([{ id: 'relay-only' }])
+  });
+  t.after(() => db.close());
+  const catalog = await engine.fetch(
+    new Request('https://platform.internal/catalog', { headers: { 'x-media-owner': owner } })
+  );
+  assert.equal(catalog.status, 200);
+  assert.deepEqual(await catalog.json(), { pack });
+  const first = engine.order(owner, crypto.randomUUID());
+  const second = engine.order(other, crypto.randomUUID());
+  const receipt = { amount: 500, currency: 'usd', paid: true, paymentIntent: 'pi_same' };
+  engine.creditPayment('evt_first', first.id, receipt);
+  assert.throws(() => engine.creditPayment('evt_second', second.id, receipt), /支付凭证/);
+  assert.throws(
+    () => engine.creditPayment('evt_third', first.id, { ...receipt, paymentIntent: 'pi_different' }),
+    /支付凭证/
+  );
+  assert.equal(engine.account(other).credits, 0);
+  const refund = engine.prepareRefund(other, first.id, '确认整单退款');
+  engine.finishRefund(other, first.id, refund.requestId, 'succeeded');
+  engine.finishRefund(other, first.id, refund.requestId, 'failed');
+  assert.equal(engine.account(owner).credits, 0);
+  assert.equal(engine.account(owner).ledger.length, 3);
 });

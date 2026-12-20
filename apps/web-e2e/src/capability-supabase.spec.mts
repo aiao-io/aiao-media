@@ -75,7 +75,11 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
     return result.data?.map(entry => entry.delta);
   };
 
-  await login(page, administrator.credentials, true);
+  const [configuration] = await Promise.all([
+    page.waitForResponse('**/rpc/media_admin_platform_configuration_self_read'),
+    login(page, administrator.credentials, true)
+  ]);
+  expect(configuration.status()).toBe(200);
   const add = page.getByRole('button', { name: '新增能力' });
   await expect(add).toBeVisible();
   await add.click();
@@ -116,6 +120,13 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
     serviceWorkers: 'block'
   });
   await login(web, member.credentials, false);
+  const generateAndConfirm = async () => {
+    const [confirmation] = await Promise.all([
+      web.waitForResponse('**/api/relay/tasks/*/confirm'),
+      web.getByRole('button', { name: '生成媒体' }).click()
+    ]);
+    expect(confirmation.status()).toBe(204);
+  };
   await web.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: 'ASR 转写', exact: true }).click();
   await expect(web).toHaveURL(/\/asr$/);
   await expect(web.getByText('本次 3 积分')).toBeVisible();
@@ -125,7 +136,7 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   await expect(web.getByRole('alert').filter({ hasText: /重新导出完整的 PCM WAV/ })).toBeVisible();
   await expect(web.getByRole('button', { name: '生成媒体' })).toBeDisabled();
   await web.locator('#media-audio-file').setInputFiles({ name: 'short.wav', mimeType: 'audio/wav', buffer: asrWav() });
-  await web.getByRole('button', { name: '生成媒体' }).click();
+  await generateAndConfirm();
   await expect(web.getByLabel('识别文本')).toHaveValue(transcript);
   await expect(web.getByRole('status').filter({ hasText: '已保存到本机' })).toBeVisible();
   await web.getByRole('button', { name: '复制文本' }).click();
@@ -173,7 +184,7 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   await expect(web.getByRole('status').filter({ hasText: /尚未配置语音转文字能力/ })).toBeVisible();
   await web.goto('/tts');
   await web.locator('#media-prompt').fill('检验原有配音');
-  await web.getByRole('button', { name: '生成媒体' }).click();
+  await generateAndConfirm();
   await expect(web.getByRole('status').filter({ hasText: '已保存到本机' })).toBeVisible();
   const audio = web.getByRole('region', { name: '媒体结果' }).locator('audio');
   await expect(audio).toBeVisible();

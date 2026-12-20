@@ -4,19 +4,11 @@
 
 ### 1. 在正式 Supabase 核对首次同步所需的函数
 
-打开 `media.aiao.io` 当前使用的 Supabase 项目。在 SQL Editor 运行下面的只读查询，记录四列结果即可。查询可以在业务持续运行时执行。
+正式库升级仍暂停。经单独批准后再核对正式项目。使用[只读诊断](desktop-sync-schema-check.sql)，记录 `app_schema`、`layout`、日志列、策略、触发器与身份函数权限。先看日志布局，再解读函数是否存在。
 
-```sql
-SELECT
-  to_regclass('public.rx_backend') AS identity_table,
-  to_regprocedure('public.rx_backend_id()') AS identity_rpc,
-  has_function_privilege(
-    'authenticated',
-    to_regprocedure('public.rx_backend_id()')::oid,
-    'EXECUTE'
-  ) AS can_execute,
-  to_regprocedure('public.rx_caller_buckets()') AS buckets_rpc;
-```
+- `legacy` 对应 030 改名前的 `rxdb_*`，`current` 对应改名后的 `rx_*`。对照应用版本与 schema 版本。
+- `mixed` 或 `missing` 表示两张日志表并存或都不存在。此时诊断不会选择函数前缀，停止升级，保留只读结果核对基线。
+- 2026-12-20 在 PGlite 用已具备旧名身份函数的 schema 16 验证四种布局，并按顺序运行 16 到 29 和 29 到 30 的增量包。远端 UUID 一致，日志 RLS 与 authenticated 执行权限保留。该测试不覆盖正式库的缺失函数修补。见[增量回归](../../scripts/supabase/build-production-supabase-bundle.test.mjs)。
 
 | 查询结果                                   | 下一步                                                                                                                                                               |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,13 +17,13 @@ SELECT
 | 三项都正常，客户端仍返回 `PGRST202`        | 核对当前项目、函数签名和 Data API 暴露的 schema。由运维刷新 PostgREST schema 缓存，再用正式 Web 的「启用同步」复验。                                                 |
 | `buckets_rpc` 为 NULL                      | 同时记录该差异。较新的桌面客户端曾在读取分区时收到 404，是否需要分区升级应按目标客户端版本核对。                                                                     |
 
-本机产品测试库已执行同一查询，依次返回 `rxdb_backend`、`rxdb_backend_id()`、`true`、`rxdb_caller_buckets()`。正式库的两次查询结果见下节。已有站点只执行评审过的增量升级，空库初始化包用于新站点。[平台服务运维说明](../../deploy/supabase/platform-services.md) · [现网基线的身份表](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/01-rxdb-system-tables.sql#L109-L116) · [身份函数和触发器](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/02-rxdb-sync-functions.sql#L172-L202)
+12 月 6 日前的本机产品测试库曾执行旧名查询，依次返回 `rxdb_backend`、`rxdb_backend_id()`、`true`、`rxdb_caller_buckets()`。正式库的两次查询结果见下节。已有站点只执行评审过的增量升级，空库初始化包用于新站点。[平台服务运维说明](../../deploy/supabase/platform-services.md) · [现网基线的身份表](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/01-rxdb-system-tables.sql#L109-L116) · [身份函数和触发器](https://github.com/aiao-io/rxdb/blob/6a11934e62fa2d99b54488a709dc99fb831d9358/docker/sql/02-rxdb-sync-functions.sql#L172-L202)
 
 #### 12 月 6 日查询结果
 
 运维返回的首轮查询中，`identity_table`、`identity_rpc`、`can_execute` 和 `buckets_rpc` 全部为 NULL。前两项表明查询的库缺少身份表与零参数身份函数，能解释首次同步的 404。函数缺失时权限检查返回 NULL。桌面版本读取的零参数分区函数也缺失。
 
-第二轮[只读查询](desktop-sync-schema-check.sql)返回 `aiao-media schema 16`。`media_sync_records`、`media_file_records` 和 `rx_change` 均存在。日志有 16 列，缺少 `bucket`；RLS 已启用，唯一策略为 `media_owned_changes`，唯一用户触发器为 `update_rx_change_updated_at`。所查签名中已有六参数推送、六参数拉取和版本查询。
+第二轮旧名只读查询返回 `aiao-media schema 16`。`media_sync_records`、`media_file_records` 和 `rxdb_change` 均存在。日志有 16 列，缺少 `bucket`；RLS 已启用，唯一策略为 `media_owned_changes`，唯一用户触发器为 `update_rxdb_change_updated_at`。所查签名中已有六参数推送、六参数拉取和版本查询。
 
 #### 12 月 6 日决定：暂缓正式库升级
 
@@ -41,7 +33,8 @@ SELECT
 
 1. 确认正式项目有可用备份，在 [Supabase SQL Editor](https://supabase.com/dashboard/project/ormkzbdvjuikszgzdnno/sql/new) 整段执行[已有 schema 16 的 305 增量 SQL](../../deploy/supabase/upgrade-schema16-image-sync.sql)。脚本以单个事务补远端身份、日志写入排序、身份轮换触发器，以及桌面客户端显式读取和统计日志所需的列、实体登记和只读函数。等待日志表锁最多 5 秒。若锁超时可择低峰整段重跑。遇到对象冲突或基线检查失败请保留原始错误，由开发对照现场结构。
 2. 成功后另开查询，执行[升级后只读核验 SQL](../../deploy/supabase/verify-schema16-image-sync.sql)，记录一行结果。预期版本仍是 `aiao-media schema 16`，`backend_id` 是 UUID，各检查项为 true。重复运行核验应返回同一个 UUID。若 `legacy_web_publication_ok` 为 false，需单独核对现役 Web 的 Realtime publication。
-3. 使用同一账号完成下节的 Web 与 Tauri 原图双向联验。此增量沿用现有产品日志读取策略和旧 Web 的 publication。Tauri 端按账号隔离的 Realtime Broadcast 通知仍需单独验证；首次同步与手动拉取可以先验。
+3. 旧名身份补齐后，按[平台对象改名](../../deploy/supabase/platform-services.md#平台对象改名schema-30)先逐包升级至 schema 29，再执行 030。核对布局为 `current`、`rx_backend_id()` 可执行、远端身份与改名前相同，再发布配套的 0.0.30 客户端。单独补齐 schema 16 不能支持新版客户端。
+4. 使用同一账号完成下节的 Web 与 Tauri 原图双向联验。schema 16 补丁沿用旧 Web 的 publication，030 后旧客户端需更新。Tauri 端按账号隔离的 Realtime Broadcast 通知仍需单独验证；首次同步与手动拉取可以先验。
 
 ### 2. 在安排后台样式上线时使用正式 Cloudflare 发布账号
 
@@ -53,7 +46,7 @@ SELECT
 
 12 月 3 日，安装版已完成一次正式生图、退出后续接、原图落盘和单笔扣费。后续同步复验可直接使用已有 PNG 和专用大图，不需要再次发起收费生图。[桌面生图记录](../stories/generation/MEDIA-US-109-relay-durable-task.md#2026-12-03-安装版验收)
 
-正式 Web 与 Tauri 已使用同一账号。Web 在确认已有工作区后，`media_ensure_workspace`、工作区读取、`media_sync_capabilities` 和 `rx_check_rls` 均返回 200，随后 `POST /rest/v1/rpc/rx_backend_id` 返回 404、错误码 `PGRST202`。这表明 Data API 当时找不到可调用的零参数函数。桌面端也停在「同步未完成」。原图传输尚未开始。
+正式 Web 与 Tauri 已使用同一账号。Web 在确认已有工作区后，`media_ensure_workspace`、工作区读取、`media_sync_capabilities` 和 `rxdb_check_rls` 均返回 200，随后 `POST /rest/v1/rpc/rxdb_backend_id` 返回 404、错误码 `PGRST202`。这表明 Data API 当时找不到可调用的零参数函数。桌面端也停在「同步未完成」。原图传输尚未开始。
 
 正式 Data API 恢复后，由开发完成以下验收。
 
@@ -75,7 +68,7 @@ SELECT
 
 12 月 6 日在两个独立 Chrome 浏览器上下文和新建的本机 Supabase、私有 Storage 中补验 AC8/AC11 的部分场景。接收端取回原图后断网、关闭页面，再新开图库。页面由已激活的 Service Worker 提供，安装接口请求因断网失败；图库下载的 PNG 仍与源文件逐字节摘要一致。联网后在接收端选择“仅删本机”，刷新后本机副本为零，远端卡片显示“本机无原图”。发送端仍可下载，私有 Storage 文件记录仍为 `uploaded`；接收端再次显式取回后，三处文件与源文件同为 7,081,647 字节，SHA-256 均为 `ae86c109a81bde3fa6881851f5bf6fee63da4aa46987e801b7a70b37911acf40`。本机回执位于验收工作树的 `aiao-media/tmp/desktop-sync-dec03/offline-local-deletion-receipt.json`。
 
-同日在隔离库用旧版 AiaoRX SQL 和产品迁移还原 schema 16，升级前从已登录的 Data API 复现 `rx_backend_id()` 缺失的 `PGRST202`。整段升级后，预置旧日志的字段值、日志 ID 和序列、产品日志策略表达式、旧 Web publication 均保留。再次执行迁移被前置检查拦截，读取的远端 UUID 保持一致。使用当前客户端代码的浏览器上传原图，另一浏览器和旧 Web 发行构建均显式取回 7,081,647 字节，SHA-256 与源图一致。所有者会话统计到 1 条产品日志，另一独立账号统计为 0、直接读取也为 0 行。本机结果记录在 `aiao-media/tmp/desktop-sync-dec03/sql305-upgrade-receipt.json`。正式库执行结果和 Tauri 安装版仍待联验。
+同日在隔离库用旧版 AiaoRX SQL 和产品迁移还原 schema 16，升级前从已登录的 Data API 复现 `rxdb_backend_id()` 缺失的 `PGRST202`。整段升级后，预置旧日志的字段值、日志 ID 和序列、产品日志策略表达式、旧 Web publication 均保留。再次执行迁移被前置检查拦截，读取的远端 UUID 保持一致。使用当前客户端代码的浏览器上传原图，另一浏览器和旧 Web 发行构建均显式取回 7,081,647 字节，SHA-256 与源图一致。所有者会话统计到 1 条产品日志，另一独立账号统计为 0、直接读取也为 0 行。本机结果记录在 `aiao-media/tmp/desktop-sync-dec03/sql305-upgrade-receipt.json`。正式库执行结果和 Tauri 安装版仍待联验。
 
 桌面任务续接后曾出现积分显示仍有预占、同步入口禁用。修复后会在原工作区结清时重新读取积分并恢复账号状态。新增的回归能在修复前稳定复现，修复后 Web 的 990 个测试、lint 和类型检查通过，API 和协议包的测试、lint 和类型检查通过。最终 macOS ZIP 的 SHA-256 为 `f409d8ba6330d0d107934282065e9f65e5f912f731f9573293c795a045267963`，解包后的本地签名校验通过，已保存的 PNG 在重开后仍可读取。
 
@@ -177,7 +170,7 @@ Web 重连后导出的 PNG、Tauri 原生目录里的 PNG，以及删除前从�
 | 3 上传完整性      | ✅   | 真实私有 Storage 回读 JPEG（960 × 1200，188,156 字节）与 PNG（1536 × 1536，7,081,647 字节）。两种 MIME、尺寸、字节和 SHA-256 都与原件相同。损坏、超限文件的筛选与远端同长度错摘要的拒绝有回归测试。                                                                                                                                                                                                                 |
 | 4 并发与回执      | ✅   | 两个独立 Chrome 资料同时读到同一版本尚无文件记录，再并发上传。修复前，大图末分片返回 409 的一方会抢先把记录改成待核对。修复后双方均回读完整对象，核对摘要，再按修订确认。JPEG、分片 PNG 各只有 1 个对象和 1 条文件记录，双方均取得同一回执。同长度但摘要错误时拒绝确认。对象或关联应答丢失后的恢复另有[真实 Storage 记录](image-sync-resume-20261114.md)。                                                          |
 | 5 队列与续传      | ⚠️   | 安装版进程中断后从 6 MiB 继续，多个任务中的过期会话只重传该图。源文件丢失或变更后能单独修复。待托管 Storage 自然到期后的实际续传回执。                                                                                                                                                                                                                                                                              |
-| 6 容量与拒写      | ⚠️   | 隔离桶真实拒写，重开后队列及本机原图保留，恢复权限后手动重试成功。额度未知有界面证据，401、403、413、507 的暂停行为有队列测试。待正式平台只读或配额耗尽及恢复后的实际回执。                                                                                                                                                                                                                                         |
+| 6 容量与拒写      | ⚠️   | 2026-12-20 [双图隔离复验](../stories/local-first/MEDIA-US-305-supabase-image-sync.md#2026-12-20-隔离复验)覆盖数据库只读、桶单文件超限和拒写，重开后保留队列、诊断和本机下载。恢复后手动重试，两份私有文件均与原图字节相同。额度未知有界面证据。正式平台只读或配额耗尽及恢复仍待实测。                                                                                                                               |
 | 7 按需预览        | ✅   | 53 张真实私有图分为 24、24、5 张。两条预览被占用期间未启动第 3 条。滚动、翻页与离开共读到 10 张不同原图，回收 11 个临时 URL，显式保存 1 张。                                                                                                                                                                                                                                                                        |
 | 8 取回及离线      | ✅   | 在真实原图响应中翻转 1 字节，再单独令图片解码失败，两次均未产生本机副本。重试恢复 7,081,647 字节，SHA-256 一致，远端文件 ID 与修订保持原值。写入失败重试和双端离线冷启动见上文。                                                                                                                                                                                                                                    |
 | 9 账号与访问边界  | ✅   | 既有真实 Storage 验证覆盖第二账号和匿名访问拒绝，原图保持原摘要。工作区归属与文件创建者不可变有数据库契约验证。另用本机 Auth 签发 8 秒会话，本人读取数据库和私有 JPEG 均为 200；自然到期后数据库返回 401，Storage 返回 HTTP 400 和令牌过期错误。客户端仅配置受限凭据，续传地址校验目标源。                                                                                                                          |

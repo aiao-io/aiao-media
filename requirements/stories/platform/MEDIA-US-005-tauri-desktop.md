@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-10-30
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-301]
 tags: [product-completion]
 ---
@@ -64,3 +64,7 @@ tags: [product-completion]
 在已有开发工具的 Apple Silicon Mac 上运行 `pnpm nx run aiao-media-desktop:desktop-local-install-test`。当前源码使用新应用标识和 ad-hoc 签名打包，首次启动创建工作区指针并打开两份原生 SQLite。只移除安装副本，再安装、启动，工作区指针及两份数据库文件名相同。验收包限制网络连接，使用独立数据目录。
 
 另用带作品的 QA 安装包进行 0.1.0 → 0.1.1 手动升级。损坏的候选包未通过严格签名检查，旧包仍能打开原库。升级后及移除应用、重新安装 0.1.1 后均实测启动，原生进程打开同一工作区 SQLite。四次核对的 PNG 均为 7,081,647 字节，SHA-256 为 `ae86c109a81bde3fa6881851f5bf6fee63da4aa46987e801b7a70b37911acf40`。AC1 仍缺干净 macOS；AC5 仍缺 Developer ID 签名、公证与正式发行包验收。
+
+## 2026-12-20 本机重装复验
+
+独立仓库的安装目标原先缺少 `tauri` 命令。在桌面项目中固定 CLI 开发依赖后，`pnpm nx run aiao-media-desktop:desktop-local-install-test` 通过。Apple Silicon 开发机使用独立应用标识和目录，限制联网，严格校验 ad-hoc 签名。启动后创建新资料及两份原生 SQLite，移除测试应用再安装后工作区指针与两份数据库一致。仍需干净系统和正式签名公证。

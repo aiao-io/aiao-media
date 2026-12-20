@@ -44,18 +44,25 @@ const sha256 = async (bytes: ArrayBuffer): Promise<string> =>
 // fetch 是 Window 的方法：存成属性再以 this.request() 调用，浏览器会抛 Illegal invocation。
 const windowFetch: Request = (input, init) => fetch(input, init);
 
-async function existingStorageObject(response: Response): Promise<boolean> {
-  if (response.status === 409) return true;
-  if (response.status !== 400) return false;
-  const payload: unknown = await response.json().catch(() => null);
-  return (
-    payload !== null &&
-    typeof payload === 'object' &&
-    'statusCode' in payload &&
-    payload.statusCode === '409' &&
-    'error' in payload &&
-    payload.error === 'Duplicate'
-  );
+/** 小图接口会将部分 Storage 拒绝原因放在 HTTP 400 的正文中。 */
+async function checkObjectResponse(response: Response, operation: 'read' | 'write'): Promise<void> {
+  if (response.ok || (operation === 'write' && response.status === 409)) return;
+  if (response.status === 400) {
+    const payload: { statusCode?: unknown; code?: unknown; error?: unknown } | null = await response
+      .json()
+      .catch(() => null);
+    if (operation === 'write' && payload?.statusCode === '409' && payload.error === 'Duplicate') return;
+    if (payload?.code === 'AccessDenied' && (payload.statusCode === '403' || payload.statusCode === 403))
+      throw new ImageTransferError(response.status, '存储服务拒绝访问原图。', 'authorization');
+    if (
+      operation === 'write' &&
+      payload?.code === 'EntityTooLarge' &&
+      (payload.statusCode === '413' || payload.statusCode === 413)
+    )
+      throw new ImageTransferError(response.status, '原图超过存储服务的单文件限制。', 'file-limit');
+  }
+  if (operation === 'read') throw new ImageTransferError(response.status, '远端图片原字节读取失败；本机原图保留。');
+  throw new ImageTransferError(response.status, '远端图片上传失败，本机原图保留。');
 }
 
 class RecordRequestError extends ImageTransferError {
@@ -298,7 +305,11 @@ export class ImageSyncController {
       progress(file.bytes);
       return record.status === 'uploaded' ? record : await this.commit(record, file);
     } catch (error) {
-      if (!(error instanceof RemovedImageError)) await this.markNeedsReview(record);
+      if (
+        !(error instanceof RemovedImageError) &&
+        !(error instanceof ImageTransferError && error.pauseReason === 'read-only')
+      )
+        await this.markNeedsReview(record);
       throw error;
     }
   }
@@ -315,7 +326,7 @@ export class ImageSyncController {
     if (!Number.isSafeInteger(length) || length < 1 || length > MAX_BYTES)
       throw new Error('远端图片完整性记录超出文件限制。');
     const response = await this.storage(`/object/authenticated/aiao-media-images/${path}`);
-    if (!response.ok) throw new ImageTransferError(response.status, '远端图片原字节读取失败；本机原图保留。');
+    await checkObjectResponse(response, 'read');
     if (!response.body) throw new Error('远端图片完整性校验失败：响应为空。');
     const reader = response.body.getReader();
     const bytes = new Uint8Array(length);
@@ -353,8 +364,7 @@ export class ImageSyncController {
         body: bytes.slice().buffer as ArrayBuffer
       });
       // Storage 的 HTTP 409 或 HTTP 400/Duplicate 仅表示路径已占用，仍须回读原字节。
-      if (!result.ok && !(await existingStorageObject(result)))
-        throw new ImageTransferError(result.status, '远端图片上传失败；本机原图保留。');
+      await checkObjectResponse(result, 'write');
       if (result.ok) progress(bytes.byteLength);
       return;
     }
@@ -469,6 +479,11 @@ export class ImageSyncController {
       signal
     });
     signal.throwIfAborted();
+    if (response.status === 405) {
+      const payload: { code?: unknown } | null = await response.json().catch(() => null);
+      if (payload?.code === '25006')
+        throw new ImageTransferError(response.status, '平台处于只读状态，本机原图保留。', 'read-only');
+    }
     if (!response.ok) throw new RecordRequestError(response.status);
     return response.status === 204 ? null : response.json();
   }

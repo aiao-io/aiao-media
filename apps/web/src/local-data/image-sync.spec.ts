@@ -406,7 +406,64 @@ describe('平台 Supabase 图片同步', () => {
   });
 
   it.each([
+    { code: '25006', pauseReason: 'read-only' },
+    { code: 'PGRST101', pauseReason: undefined }
+  ])('仅数据库的只读回执暂停队列，其他 405 保留普通失败：$code', async ({ code, pauseReason }) => {
+    const { calls, request } = remote(call =>
+      call.method === 'POST' ? Response.json({ code }, { status: 405 }) : Response.json([])
+    );
+    await expect(
+      new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
+    ).rejects.toMatchObject({ status: 405, pauseReason });
+    expect(calls.every(isRecords)).toBe(true);
+  });
+
+  it('原字节已确认但关联提交遇到只读时停止写入，避免再发一次待核对更新', async () => {
+    const pending = await fileRecord();
+    const { calls, request } = remote(call => {
+      if (!isRecords(call)) return new Response(png);
+      if (call.method === 'PATCH') return Response.json({ code: '25006' }, { status: 405 });
+      return Response.json([pending]);
+    });
+    await expect(
+      new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
+    ).rejects.toMatchObject({ status: 405, pauseReason: 'read-only' });
+    expect(calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it.each([
+    { statusCode: '413', code: 'EntityTooLarge', pauseReason: 'file-limit' },
+    { statusCode: '403', code: 'AccessDenied', pauseReason: 'authorization' }
+  ])('存储桶拒绝小图时保留 400 的真实状态及 $code 的暂停原因', async ({ statusCode, code, pauseReason }) => {
+    const pending = await fileRecord();
+    const { calls, request } = remote(call =>
+      isRecords(call) ? Response.json([pending]) : Response.json({ statusCode, code }, { status: 400 })
+    );
+    await expect(
+      new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
+    ).rejects.toMatchObject({ status: 400, pauseReason });
+    expect(calls.filter(call => !isRecords(call)).map(call => call.method)).toEqual(['POST']);
+    expect(calls.at(-1)?.body).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('上传后校验原字节遇到权限撤销时暂停，不把未验证文件标为成功', async () => {
+    const pending = await fileRecord();
+    const { request, calls } = remote(call => {
+      if (isRecords(call)) return Response.json([pending]);
+      if (call.method === 'GET') return Response.json({ code: 'AccessDenied', statusCode: 403 }, { status: 400 });
+      return new Response(null, { status: 200 });
+    });
+    await expect(
+      new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
+    ).rejects.toMatchObject({ status: 400, pauseReason: 'authorization' });
+    expect(calls.at(-1)?.body).toMatchObject({ status: 'needs_review' });
+  });
+
+  it.each([
     { statusCode: '400', error: 'InvalidRequest' },
+    { statusCode: '413', code: 'InvalidRequest' },
+    { statusCode: '400', code: 'EntityTooLarge' },
+    { statusCode: '409', code: 'AccessDenied' },
     { statusCode: '409', error: 'AccessDenied' },
     { statusCode: '403', error: 'Duplicate' },
     null
@@ -419,7 +476,7 @@ describe('平台 Supabase 图片同步', () => {
     });
     await expect(
       new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ status: 400, pauseReason: undefined });
     expect(calls.some(call => call.url.includes('/object/authenticated/'))).toBe(false);
     expect(
       calls

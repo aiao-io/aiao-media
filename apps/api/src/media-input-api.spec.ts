@@ -53,12 +53,14 @@ describe('ASR 临时输入所有权', () => {
     };
     await store.put(`inputs/${reference.id}`, wav, {
       httpMetadata: { contentType: 'audio/wav' },
-      customMetadata: { ownerId: '10000000-0000-4000-8000-000000000011' }
+      customMetadata: { ownerId: '10000000-0000-4000-8000-000000000011', expiresAt: reference.expiresAt }
     });
     await expect(readMediaInput(env, reference, '10000000-0000-4000-8000-000000000011')).resolves.toHaveLength(
       wav.length
     );
     await expect(readMediaInput(env, reference, '10000000-0000-4000-8000-000000000012')).rejects.toThrow('不存在');
+    const extended = { ...reference, expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    await expect(readMediaInput(env, extended, '10000000-0000-4000-8000-000000000011')).rejects.toThrow('不一致');
     await removeStoredMediaInput(env, reference.id, '10000000-0000-4000-8000-000000000012');
     await expect(store.head(`inputs/${reference.id}`)).resolves.not.toBeNull();
     await removeStoredMediaInput(env, reference.id, '10000000-0000-4000-8000-000000000011');

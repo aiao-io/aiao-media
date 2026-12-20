@@ -145,10 +145,11 @@ export async function readMediaInput(
   reference: MediaInputReference,
   ownerId: string
 ): Promise<Uint8Array<ArrayBuffer>> {
-  if (Date.parse(reference.expiresAt) <= Date.now()) reject(400, 'ASR 输入已过期，请重新上传。');
+  if (!(Date.parse(reference.expiresAt) > Date.now())) reject(400, 'ASR 输入已过期，请重新上传。');
   const object = await store(env).get(`inputs/${reference.id}`);
   if (!object) reject(400, 'ASR 输入已过期，请重新上传。');
   if (!ownerMetadata(object, ownerId)) reject(404, '媒体输入不存在。');
+  if (object.customMetadata?.['expiresAt'] !== reference.expiresAt) reject(400, 'ASR 输入引用与对象有效期不一致。');
   const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
   if (bytes.byteLength > ASR_AUDIO_MAX_BYTES) reject(400, 'ASR 输入超过大小限制。');
   const parsed = parseWav(bytes);

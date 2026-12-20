@@ -3,11 +3,11 @@ id: MEDIA-US-106
 legacyId: aiao-media:US-106
 product: aiao-media
 title: 图片提示词灵感库与一键套用
-status: In Review
+status: Done
 priority: Medium
 epic: MEDIA-EPIC-002
 created: 2026-10-02
-updated: 2026-11-14
+updated: 2026-12-20
 dependsOn: []
 tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 ---
@@ -62,7 +62,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 
 ## 技术笔记
 
-当前复用 Tiptap `3.31.3` 最小扩展与同源运行时。`aiao-media:test` 中的提示词状态、焦点与草稿会话测试覆盖序列化及编辑状态；`aiao-media-e2e:local-first-e2e` 验证字段撤销/重做、画幅与字段刷新恢复、模板替换后清空旧撤销历史、真实双标签草稿冲突保留/载入选择，以及图片失败提示与编辑器失败后重试保留输入；见[可靠性验收](../../plans/local-reliability-verification.md)。自身保存回执不重置编辑器另有 `studio-draft-session.spec.ts` 状态机证据。2026-11-14 已通过 macOS 简体拼音与 Chrome 无痕窗口的真实物理按键验收：正文和模板参数均在 `zhong` 组字后跨过自动保存周期，再继续 `guo` 并用空格提交为“中国”；粘贴、撤销/重做、焦点保持、最终文本预览、刷新恢复和桌面布局均通过。正文恢复“中国，正文粘贴验收”，产品字段恢复“中国·字段粘贴验收”，横向画幅保留。见[真实系统输入法记录](../../plans/requirements-completion-20261114.md#真实系统中文输入法)。此前脚本因 `IME_FOCUS_LOST` 中止的记录保留，未计为通过；本次使用原生 UI 工具操作真实系统输入法，没有发送合成 composition 事件。移动端不作为当前关闭条件。全部 9 条 AC 已验，按默认关闭条件进入 In Review，评审/合入仍待完成。
+当前复用 Tiptap `3.31.3` 最小扩展与同源运行时。`aiao-media:test` 中的提示词状态、焦点与草稿会话测试覆盖序列化及编辑状态；`aiao-media-e2e:local-first-e2e` 验证字段撤销/重做、画幅与字段刷新恢复、模板替换后清空旧撤销历史、真实双标签草稿冲突保留/载入选择，以及图片失败提示与编辑器失败后重试保留输入；见[可靠性验收](../../plans/local-reliability-verification.md)。自身保存回执不重置编辑器另有 `studio-draft-session.spec.ts` 状态机证据。2026-11-14 已通过 macOS 简体拼音与 Chrome 无痕窗口的真实物理按键验收：正文和模板参数均在 `zhong` 组字后跨过自动保存周期，再继续 `guo` 并用空格提交为“中国”；粘贴、撤销/重做、焦点保持、最终文本预览、刷新恢复和桌面布局均通过。正文恢复“中国，正文粘贴验收”，产品字段恢复“中国·字段粘贴验收”，横向画幅保留。见[真实系统输入法记录](../../plans/requirements-completion-20261114.md#真实系统中文输入法)。此前脚本因 `IME_FOCUS_LOST` 中止的记录保留，未计为通过；本次使用原生 UI 工具操作真实系统输入法，没有发送合成 composition 事件。移动端不作为当前关闭条件。全部 9 条 AC 已验。
 
 首页瀑布流由 [inspiration-feed.spec.ts](../../../apps/web/src/app/inspiration-feed.spec.ts)（封面比例逐张对照 `public/` 下的图片文件、分列算法）、[element-width.directive.spec.ts](../../../apps/web/src/app/element-width.directive.spec.ts) 和 [discover-feed.spec.ts](../../../apps/web/src/app/discover-feed.spec.ts)（分列、卡片标注、详情、加载失败态、创作页不再含瀑布流）覆盖；`aiao-media-e2e:local-first-e2e` 另验证多列并排、Esc 关闭后焦点回到卡片、离线冷开后六张参考图可解码和手机宽度无横向溢出。
 
@@ -82,6 +82,8 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 - [本地应用](../../../apps/web/src/app/local-image-mvp.ts)
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [MEDIA-US-102 图片生成与本机交付](MEDIA-US-102-image-generation.md)
 - [MEDIA-US-301 浏览器本地草稿与图片持久化](../local-first/MEDIA-US-301-browser-persistence.md)

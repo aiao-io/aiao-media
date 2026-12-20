@@ -168,12 +168,18 @@ export class PromptInput implements AfterViewInit, OnDestroy {
               if (this.disabled()) return;
               const transaction = editor.state.tr;
               editor.state.doc.descendants((current, pos) => {
-                if (current.type.name === 'templateField' && current.attrs['fieldId'] === fieldId)
+                if (
+                  current.type.name === 'templateField' &&
+                  current.attrs['fieldId'] === fieldId &&
+                  current.attrs['value'] !== input.value
+                )
                   transaction.setNodeMarkup(pos, undefined, {
                     ...current.attrs,
                     value: input.value
                   });
               });
+              // 组字结束后的同值 input 不能再创建一条撤销记录。
+              if (!transaction.docChanged) return;
               editor.view.dispatch(closeHistory(transaction));
               editor.view.dispatch(closeHistory(editor.state.tr));
             };
@@ -228,11 +234,18 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             if (this.disabled()) return true;
             event.preventDefault();
             const text = event.clipboardData?.getData('text/plain') ?? '';
+            if (!text) {
+              this.message.set('未读取到可粘贴的文字，原输入已保留');
+              return true;
+            }
             if (text.length > 30000) {
               this.message.set('粘贴超过安全上限，原输入已保留');
               return true;
             }
-            view.dispatch(view.state.tr.insertText(text));
+            this.message.set('');
+            // 一次粘贴独立撤销，保留紧邻的组字提交和后续输入。
+            view.dispatch(closeHistory(view.state.tr.insertText(text)));
+            view.dispatch(closeHistory(view.state.tr));
             return true;
           },
           handleDrop: () => true

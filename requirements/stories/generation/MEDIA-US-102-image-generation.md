@@ -3,11 +3,11 @@ id: MEDIA-US-102
 legacyId: aiao-media:US-102
 product: aiao-media
 title: 图片生成与本机交付
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-09-26
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-108, MEDIA-US-109, MEDIA-US-202, MEDIA-US-301]
 tags: [image, text-to-image, local-first, credits]
 ---
@@ -73,7 +73,7 @@ tags: [image, text-to-image, local-first, credits]
 
 ## 2026-12-06 隔离验收
 
-9 条 AC 已通过，故事保持 In Review。生产版 Web 连接一次性 Supabase 和本地 Worker，供应商使用固定响应。验收覆盖产品发出的协议、真实积分流水与浏览器保存的原图。正式供应商可用性沿用对应发布记录。
+9 条 AC 已通过。生产版 Web 连接一次性 Supabase 和本地 Worker，供应商使用固定响应。验收覆盖产品发出的协议、真实积分流水与浏览器保存的原图。正式供应商可用性沿用对应发布记录。
 
 | 验收项                  | 操作与结果                                                                                                                                                                                                                                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -92,6 +92,8 @@ tags: [image, text-to-image, local-first, credits]
 - [真实应用浏览器测试](../../../apps/web-e2e/src/local-first.spec.ts)
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [MEDIA-US-106 图片提示词灵感库与一键套用](MEDIA-US-106-prompt-gallery.md)
 - [MEDIA-US-108 平台积分生图与额度](MEDIA-US-108-platform-generation.md)

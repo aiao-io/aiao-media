@@ -1,4 +1,9 @@
-import type { CreditSnapshot, TaskReport } from '@aiao-media/api-contracts';
+import {
+  localBillingPreview,
+  type BillingOverview,
+  type CreditSnapshot,
+  type TaskReport
+} from '@aiao-media/api-contracts';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -114,6 +119,14 @@ export class AdminConsole {
   readonly audit = signal<AuditEntry[]>([]);
   readonly page = signal(1);
   userSearch = '';
+  readonly preview = localBillingPreview(new URL(location.href));
+  readonly billing = signal<BillingOverview | null>(null);
+  billingNote = '';
+  pack: { credits: number | null; amount: number | null; currency: string } = {
+    credits: null,
+    amount: null,
+    currency: 'usd'
+  };
   readonly taskPage = signal(1);
   readonly userDetail = signal<AdminUser | null>(null);
   readonly credits = signal<CreditSnapshot | null>(null);
@@ -149,6 +162,17 @@ export class AdminConsole {
       await this.client().admin('session');
       return this.readTab();
     });
+  }
+  async loadBilling() {
+    await this.run(() => this.readBilling(this.identity()), true);
+  }
+  async savePrice() {
+    if (this.billingNote.trim().length < 2) return;
+    await this.changeBilling('admin/price', { pack: { ...this.pack }, note: this.billingNote.trim() });
+  }
+  async refund(orderId: string) {
+    if (this.billingNote.trim().length < 4 || !confirm('确认冻结该订单的测试积分并申请全额退款？')) return;
+    await this.changeBilling('admin/refund', { orderId, note: this.billingNote.trim() });
   }
   async selectTab(tab: AdminTab): Promise<void> {
     if (this.busy()) return;
@@ -267,6 +291,23 @@ export class AdminConsole {
     );
   }
 
+  private async changeBilling(path: 'admin/refund' | 'admin/price', payload: unknown) {
+    const identity = this.identity();
+    await this.run(async () => {
+      await this.client().billing(identity, path, payload);
+      return this.readBilling(identity);
+    }, true);
+  }
+
+  private async readBilling(identity: string): Promise<() => void> {
+    const snapshot = (await this.client().billing(identity, 'admin')) as BillingOverview;
+    return () => {
+      this.billingNote = '';
+      this.pack = snapshot.pack ? { ...snapshot.pack } : { credits: null, amount: null, currency: 'usd' };
+      this.billing.set(snapshot);
+    };
+  }
+
   private async run(operation: () => Promise<() => void>, preserve = false): Promise<void> {
     if (this.busy() || this.status() !== 'signed-in') return;
     const generation = this.generation;
@@ -329,6 +370,8 @@ export class AdminConsole {
   private clear(): void {
     this.users.set([]);
     this.taskRows.set([]);
+    this.billing.set(null);
+    this.billingNote = '';
     this.usage.set(null);
     this.audit.set([]);
     this.userDetail.set(null);

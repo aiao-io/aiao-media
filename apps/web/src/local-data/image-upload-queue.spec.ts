@@ -305,21 +305,37 @@ describe('设备原图持久队列', () => {
     await queue.retry();
     expect(await queue.run(r.uploaded)).toMatchObject({ succeeded: 1, failed: 0 });
   });
-  it.each([401, 403, 413, 507])('HTTP %s 暂停整个范围，重开不继续上传其他文件', async status => {
+  it.each([
+    new ImageTransferError(401, '登录失效'),
+    new ImageTransferError(403, '授权失效'),
+    new ImageTransferError(413, '文件过大'),
+    new ImageTransferError(507, '容量不足'),
+    new ImageTransferError(405, '平台只读', 'read-only'),
+    new ImageTransferError(400, '超出桶限制', 'file-limit')
+  ])('HTTP $status 暂停整个范围，重开保留原因且不继续上传其他文件', async error => {
     const r = rig();
     const queue = await ImageUploadQueue.open(r.store, scope, new AbortController().signal);
     await queue.enqueue(first, 'existing');
     await queue.enqueue(second, 'existing');
     const fail = vi.fn(async () => {
-      throw new ImageTransferError(status, '存储拒绝');
+      throw error;
     });
     expect(await queue.run(fail)).toMatchObject({ paused: true, failed: 1, pending: 1 });
     expect(fail).toHaveBeenCalledOnce();
     const reopened = await ImageUploadQueue.open(r.store, scope, new AbortController().signal);
-    await reopened.run(r.uploaded);
+    expect(await reopened.run(r.uploaded)).toMatchObject({ paused: true, pauseReason: error.pauseReason, pending: 1 });
     expect(r.uploaded).not.toHaveBeenCalled();
     await reopened.retry();
     expect(await reopened.run(r.uploaded)).toMatchObject({ succeeded: 2, paused: false });
+    expect((await reopened.snapshot()).pauseReason).toBeUndefined();
+  });
+  it('普通 405 只标记当前文件失败，其他文件继续上传', async () => {
+    const r = rig();
+    const queue = await ImageUploadQueue.open(r.store, scope, new AbortController().signal);
+    await queue.enqueue(first, 'existing');
+    await queue.enqueue(second, 'existing');
+    r.uploaded.mockRejectedValueOnce(new ImageTransferError(405, '不支持此操作'));
+    expect(await queue.run(r.uploaded)).toMatchObject({ succeeded: 1, failed: 1, paused: false });
   });
   it('源文件被替换时保留失败记录，不上传新字节，也不覆盖原任务', async () => {
     const r = rig();

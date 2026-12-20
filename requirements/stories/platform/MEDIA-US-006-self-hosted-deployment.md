@@ -2,11 +2,11 @@
 id: MEDIA-US-006
 product: aiao-media
 title: 国内自建服务与 IP HTTPS 部署
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-20
 dependsOn: [MEDIA-US-001]
 tags: [deployment, self-hosted, caddy, supabase]
 ---
@@ -64,9 +64,11 @@ tags: [deployment, self-hosted, caddy, supabase]
 
 ## References
 
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
+
 - [需求约定](../../CONVENTIONS.md)
 - [代理任务原有合同](../generation/MEDIA-US-109-relay-durable-task.md)
 
 ## 验收证据
 
-2026-11-09 [国内发布记录](../../plans/self-hosted-release-20261109.md)记录全部八项范围内验收，故事保持 `In Review` 等待代码评审与合入。真实 Storage 通过公网 IP 完成 PNG/JPEG/TUS 字节校验，浏览器完成登录、四路由和离线重开，整机重启后再次核对数据与任务封存。Node 的真实 SQLite 测试覆盖未知任务恢复与密文边界；未调用付费供应商，不替代 MEDIA-US-109/305 的真实模型与 Web/Tauri 全流程验收。
+2026-11-09 [国内发布记录](../../plans/self-hosted-release-20261109.md)记录全部八项范围内验收。真实 Storage 通过公网 IP 完成 PNG/JPEG/TUS 字节校验，浏览器完成登录、四路由和离线重开，整机重启后再次核对数据与任务封存。Node 的真实 SQLite 测试覆盖未知任务恢复与密文边界；未调用付费供应商，不替代 MEDIA-US-109/305 的真实模型与 Web/Tauri 全流程验收。

@@ -36,6 +36,14 @@ export interface AdminConfigOpenOptions {
   readonly supabase: SupabaseClient;
 }
 
+// 适配器在事务开始时提供错误码，在提交阶段可能只给出 SQLite 的原始错误。
+function localDatabaseBusy(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (('code' in error && error.code === 'lock_timeout') || /\bdatabase is locked\b/i.test(error.message))
+  );
+}
+
 /**
  * 当前账号的配置库宿主：根注入器里的 `AiaoRx` 经它解析，列表与弹窗拿到同一个实例。
  *
@@ -49,6 +57,7 @@ export class AdminConfigDatabaseHost {
   #owner: string | null = null;
   #opening: Promise<AiaoRx> | null = null;
   #remote: Promise<void> | null = null;
+  #generation = 0;
 
   /** 是否已为某个账号打开过配置库（含正在打开）。 */
   isOpen(): boolean {
@@ -68,26 +77,36 @@ export class AdminConfigDatabaseHost {
       return Promise.reject(new Error('已打开其他账号的配置库，请退出后重新登录再切换账号。'));
     }
     this.#owner = owner;
+    const generation = this.#generation;
+    const ensureCurrent = () => {
+      if (generation !== this.#generation) throw new Error('配置库已关闭。');
+    };
     this.#opening ??= (async () => {
       const { createAdminConfigDatabase } = await import('./admin-config-database');
-      const database = createAdminConfigDatabase({
-        dbName: await adminConfigDatabaseName(options.userId),
-        userId: options.userId,
-        workspaceId: options.workspaceId,
-        supabase: options.supabase
-      });
-      try {
-        await database.connect('sqlite-wasm');
-        await database.workingTree.enable();
-      } catch (error) {
-        await database.destroy();
-        throw error;
+      const dbName = await adminConfigDatabaseName(options.userId);
+      // 只恢复尚未交给业务层的本机连接。先释放失败的实例，不重放同步或用户提交。
+      for (let attempt = 0; ; attempt++) {
+        ensureCurrent();
+        const database = createAdminConfigDatabase({ ...options, dbName });
+        try {
+          await database.connect('sqlite-wasm');
+          ensureCurrent();
+          await database.workingTree.enable();
+          ensureCurrent();
+          this.#database = database;
+          return database;
+        } catch (error) {
+          await database.destroy();
+          ensureCurrent();
+          if (!localDatabaseBusy(error)) throw error;
+          if (attempt > 0) throw new Error('本机配置库正忙，请稍后重新读取。', { cause: error });
+        }
       }
-      this.#database = database;
-      return database;
     })().catch(error => {
-      this.#opening = null;
-      this.#owner = null;
+      if (generation === this.#generation) {
+        this.#opening = null;
+        this.#owner = null;
+      }
       throw error;
     });
     return this.#opening;
@@ -99,7 +118,7 @@ export class AdminConfigDatabaseHost {
     this.#remote ??= database.connect('supabase').then(
       () => undefined,
       error => {
-        this.#remote = null;
+        if (database === this.#database) this.#remote = null;
         throw error;
       }
     );
@@ -116,6 +135,7 @@ export class AdminConfigDatabaseHost {
 
   /** 关闭配置库；退出登录时调用，之后页面重新加载。 */
   async close(): Promise<void> {
+    this.#generation++;
     const database = this.#database;
     this.#database = null;
     this.#owner = null;

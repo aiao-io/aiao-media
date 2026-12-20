@@ -100,6 +100,32 @@ describe('prompt editor behavior', () => {
     expect(r.component.message()).toContain('安全上限');
   });
 
+  it('undoes a paste separately from text entered immediately before or after it', async () => {
+    const r = await rig(plainPrompt(''));
+    r.editor.commands.insertContent('山谷');
+    paste(r.element, '，雾气弥漫');
+    r.editor.commands.insertContent('。');
+    expect(r.editor.getText()).toBe('山谷，雾气弥漫。');
+    r.component.undo();
+    expect(r.editor.getText()).toBe('山谷，雾气弥漫');
+    r.component.undo();
+    expect(r.editor.getText()).toBe('山谷');
+    r.component.redo();
+    expect(r.editor.getText()).toBe('山谷，雾气弥漫');
+  });
+
+  it('keeps the selected text when the clipboard has no plain text', async () => {
+    const r = await rig();
+    r.editor.commands.selectAll();
+    paste(r.element, '');
+    expect(r.editor.getText()).toBe('初始正文');
+    expect(r.component.message()).toContain('原输入已保留');
+    expect(r.changed).not.toHaveBeenCalled();
+    paste(r.element, '新正文');
+    expect(r.editor.getText()).toBe('新正文');
+    expect(r.component.message()).toBe('');
+  });
+
   it('keeps native fields and editor content disabled while a generation is active', async () => {
     const r = await rig(fields);
     r.fixture.componentRef.setInput('disabled', true);
@@ -126,6 +152,8 @@ describe('prompt editor behavior', () => {
     input.dispatchEvent(new Event('input'));
     expect(r.changed).not.toHaveBeenCalled();
     input.dispatchEvent(new Event('compositionend'));
+    // Some mobile keyboards emit a final input with the same committed text.
+    input.dispatchEvent(new Event('input'));
     expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '新的主体' } }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
     expect(input.value).toBe('猫');

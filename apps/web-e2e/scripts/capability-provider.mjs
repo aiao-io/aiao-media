@@ -8,6 +8,8 @@ globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   if (url.origin === FIXTURE_SUPABASE_ORIGIN) return original(request);
+  if (url.origin === 'https://api.stripe.com' && request.method === 'POST')
+    return merchantResponse(request, url.pathname);
   if (url.origin !== 'https://fixture-media.example.test' || request.method !== 'POST')
     return new Response(null, { status: 403 });
   if (['/v1/images/edits', '/v1/images/generations', '/v1/interactions'].includes(url.pathname))
@@ -35,6 +37,42 @@ globalThis.fetch = async (input, init) => {
   }
   return new Response(null, { status: 400 });
 };
+
+// 只模拟商户协议。与其他替身一样，任何不匹配的请求都留在本机并报错。
+async function merchantResponse(request, path) {
+  const token = request.headers.get('authorization')?.match(/^Bearer (sk_test_\w+)$/)?.[1];
+  if (
+    !token ||
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toHex() !==
+      MERCHANT_CREDENTIAL_HASH
+  )
+    return new Response(null, { status: 403 });
+  const key = request.headers.get('idempotency-key');
+  const form = await request.formData();
+  if (
+    path === '/v1/checkout/sessions' &&
+    key &&
+    key === form.get('client_reference_id') &&
+    key === form.get('payment_intent_data[metadata][media_order]') &&
+    form.get('mode') === 'payment' &&
+    form.get('line_items[0][price_data][unit_amount]') === '500' &&
+    form.get('line_items[0][price_data][currency]') === 'usd' &&
+    form.get('line_items[0][quantity]') === '1'
+  )
+    return Response.json({ url: 'https://checkout.stripe.com/c/pay/cs_test_fixture' });
+  const order = form.get('metadata[media_order]');
+  const intent = form.get('payment_intent');
+  if (
+    path === '/v1/refunds' &&
+    key &&
+    key === form.get('metadata[media_request]') &&
+    typeof order === 'string' &&
+    intent === 'pi_' + order.replaceAll('-', '') &&
+    !form.has('amount')
+  )
+    return Response.json({ payment_intent: intent, amount: 500, currency: 'usd', status: 'succeeded' });
+  return new Response(null, { status: 400 });
+}
 
 async function imageResponse(request, path) {
   if (path === '/v1/interactions') {

@@ -1,4 +1,4 @@
-import type { ImageMimeType, ImageResponseProtocol } from '@aiao-media/api-contracts';
+import type { BillingPack as CreditPack, ImageMimeType, ImageResponseProtocol } from '@aiao-media/api-contracts';
 import { imageGenerationRequest, imageMetadata, isMiniMaxImageProvider } from '@aiao-media/api-contracts';
 import { body, bounded, endpoint, fields, reject, uuid } from './product-http.ts';
 import type { PlatformContext, WorkerEnv, WorkerRequest, WorkerSql } from './worker-env.ts';
@@ -20,7 +20,6 @@ type PlatformPolicy = {
   freeDaily: number;
   dailyBudgetMicros: number;
 };
-type CreditPack = { credits: number; amount: number; currency: string };
 type PlatformInput = { requestId: string; model: string; prompt: string; size: string; billing: 'free' | 'credits' };
 type PlatformJobRow = {
   id: string;
@@ -56,7 +55,14 @@ type ImageEnvelope = {
   base_resp?: { status_code: number };
   data?: { image_base64?: string[]; length?: number; 0?: { b64_json?: string } };
 };
-type RefundReceipt = { orderId: string; requestId: string; status: string };
+type RefundReceipt = {
+  orderId: string;
+  requestId: string;
+  status: string;
+  amount: number;
+  currency: string;
+  paymentIntent: string;
+};
 
 const sizes = ['1024x1024', '1536x1024', '1024x1536'];
 const integer = (value: unknown, min: number, max: number): value is number =>
@@ -152,10 +158,7 @@ export class PlatformCoordinator {
     return {
       ...policy,
       models: models(this.env).map(m => ({ id: m.id, name: m.name ?? m.id, credits: m.credits, sizes })),
-      pack:
-        this.env.MEDIA_CREDIT_PACK || this.rows<{ id: number }>('SELECT id FROM platform_policy WHERE id=2').length ?
-          this.pack()
-        : null,
+      pack: this.configuredPack(),
       fairness: '按接单顺序处理，免费与付费同序；未知结果保留预占，核对后结算。'
     };
   }
@@ -420,7 +423,7 @@ export class PlatformCoordinator {
       return value;
     });
   }
-  order(owner: string, requestId: unknown) {
+  order(owner: string, requestId: unknown, quote?: CreditPack) {
     if (!uuid(requestId)) reject(400, '订单标识无效。');
     return this.atomic(() => {
       const previous = this.rows<PlatformOrderRow>(
@@ -428,9 +431,12 @@ export class PlatformCoordinator {
         owner,
         requestId
       )[0];
-      if (previous) return { id: previous.id, ...(JSON.parse(previous.payload) as OrderPayload) };
-      const pack = this.pack(),
-        id = crypto.randomUUID();
+      if (previous?.paid) reject(409, '订单已支付，请刷新账本。');
+      const pack = previous ? (JSON.parse(previous.payload) as OrderPayload) : this.pack();
+      if (quote && (quote.credits !== pack.credits || quote.amount !== pack.amount || quote.currency !== pack.currency))
+        reject(409, '价格已变化，请刷新报价。');
+      if (previous) return { id: previous.id, ...pack };
+      const id = crypto.randomUUID();
       this.sql.exec(
         'INSERT INTO platform_orders(id,owner,request_id,payload) VALUES (?,?,?,?)',
         id,
@@ -448,6 +454,17 @@ export class PlatformCoordinator {
       const pack = JSON.parse(order.payload) as OrderPayload;
       if (receipt.amount !== pack.amount || receipt.currency !== pack.currency || receipt.paid !== true)
         reject(400, '支付金额、币种或状态不匹配。');
+      if (order.paid && (pack.paymentIntent ?? null) !== (receipt.paymentIntent ?? null))
+        reject(409, '订单已绑定其他支付凭证。');
+      if (
+        receipt.paymentIntent &&
+        !order.paid &&
+        this.rows<{ id: string }>(
+          "SELECT id FROM platform_orders WHERE paid=1 AND json_extract(payload,'$.paymentIntent')=? LIMIT 1",
+          receipt.paymentIntent
+        ).length
+      )
+        reject(409, '支付凭证已用于其他订单。');
       const event = this.rows<{ id: string; order_id: string }>('SELECT * FROM platform_events WHERE id=?', eventId)[0];
       if (event && event.order_id !== orderId) reject(409, '支付事件归属冲突。');
       this.sql.exec('INSERT INTO platform_events VALUES (?,?) ON CONFLICT DO NOTHING', eventId, orderId);
@@ -480,7 +497,7 @@ export class PlatformCoordinator {
       if (!order?.paid || typeof note !== 'string' || note.trim().length < 4 || note.length > 500)
         reject(409, '已支付订单及核对原因必填。');
       const p = JSON.parse(order.payload) as OrderPayload;
-      if (p.refund) return { orderId, paymentIntent: p.paymentIntent, ...p.refund };
+      if (p.refund) return { orderId, dispatch: false, ...p.refund };
       if (!/^pi_[a-zA-Z0-9]+$/.test(p.paymentIntent ?? '') || this.account(order.owner).credits < p.credits)
         reject(409, '积分已消费或支付凭证不完整，不能全额退款。');
       p.refund = { requestId: crypto.randomUUID(), status: 'pending' };
@@ -495,7 +512,7 @@ export class PlatformCoordinator {
         Date.now()
       );
       this.audit(actor, 'refund_prepare', orderId, note);
-      return { orderId, paymentIntent: p.paymentIntent, ...p.refund };
+      return { orderId, dispatch: true, paymentIntent: p.paymentIntent, ...p.refund };
     });
   }
   finishRefund(actor: string, orderId: string, requestId: string, status: string) {
@@ -665,22 +682,27 @@ export class PlatformCoordinator {
       }
       if (url.pathname === '/refund-complete') {
         const p = await body<RefundReceipt>(request);
-        return this.finishRefund('stripe', p.orderId, p.requestId, p.status);
+        return this.refundReceipt('stripe', p);
       }
       if (!uuid(owner)) reject(401, '账号无效。');
-      if (url.pathname === '/catalog') return this.catalog();
+      if (url.pathname === '/catalog')
+        return this.env.MEDIA_BILLING_MODE === 'test' ? { pack: this.configuredPack() } : this.catalog();
       if (url.pathname === '/account') return this.account(owner);
       if (url.pathname === '/jobs' && request.method === 'POST')
         return this.submit(owner, await body<PlatformInput>(request, 16384));
       if (url.pathname === '/jobs') return { jobs: this.jobs(owner) };
-      if (url.pathname === '/order')
-        return this.order(owner, (await body<{ requestId: string }>(request, 4096)).requestId);
+      if (url.pathname === '/order') {
+        const order = await body<{ requestId: string; pack?: CreditPack }>(request, 4096);
+        if (!order?.pack) reject(400, '请先确认积分包价格。');
+        return this.order(owner, order.requestId, order.pack);
+      }
       const match = /^\/jobs\/([a-f0-9-]+)(\/cancel)?$/.exec(url.pathname);
       if (match) return match[2] ? this.cancel(owner, match[1]) : this.job(owner, match[1]);
       if (request.headers.get('x-media-admin') !== 'true') reject(403, '需要管理员权限。');
       if (url.pathname === '/admin' && request.method === 'GET')
         return {
           policy: this.policy(),
+          pack: this.configuredPack(),
           jobs: this.rows<PlatformJobRow>('SELECT * FROM platform_jobs ORDER BY created_at DESC LIMIT 100').map(
             row => ({
               ...this.publicJob(row, false),
@@ -694,7 +716,10 @@ export class PlatformCoordinator {
           ),
           orders: this.rows<Pick<PlatformOrderRow, 'id' | 'owner' | 'paid' | 'payload'>>(
             'SELECT id,owner,paid,payload FROM platform_orders ORDER BY rowid DESC LIMIT 100'
-          )
+          ).map(({ id, owner, paid, payload }) => {
+            const { credits, amount, currency, refund } = JSON.parse(payload) as OrderPayload;
+            return { id, owner, paid: Boolean(paid), credits, amount, currency, refundStatus: refund?.status ?? null };
+          })
         };
       if (url.pathname === '/admin/policy') {
         const p = await body<{ policy: unknown; note: unknown }>(request, 4096);
@@ -710,7 +735,7 @@ export class PlatformCoordinator {
       }
       if (url.pathname === '/admin/refund/finish') {
         const p = await body<RefundReceipt>(request, 4096);
-        return this.finishRefund(owner, p.orderId, p.requestId, p.status);
+        return this.refundReceipt(owner, p);
       }
       if (url.pathname === '/admin/resolve') {
         const p = await body<{ id: string; outcome: string; note: unknown }>(request, 4096);
@@ -720,5 +745,28 @@ export class PlatformCoordinator {
       }
       reject(404, '平台接口不存在。');
     });
+  }
+  private configuredPack() {
+    return this.env.MEDIA_CREDIT_PACK || this.rows<{ id: number }>('SELECT id FROM platform_policy WHERE id=2').length ?
+        this.pack()
+      : null;
+  }
+  private refundReceipt(actor: string, receipt: RefundReceipt) {
+    const row = this.rows<PlatformOrderRow>('SELECT * FROM platform_orders WHERE id=?', receipt.orderId)[0];
+    if (!row?.paid) reject(409, '未找到退款订单。');
+    const order = JSON.parse(row.payload) as OrderPayload;
+    if (
+      !order.paymentIntent ||
+      order.paymentIntent !== receipt.paymentIntent ||
+      order.amount !== receipt.amount ||
+      order.currency !== receipt.currency
+    )
+      reject(409, '退款回执与原订单不匹配。');
+    return this.finishRefund(
+      actor,
+      receipt.orderId,
+      receipt.requestId,
+      receipt.status === 'requires_action' ? 'pending' : receipt.status
+    );
   }
 }

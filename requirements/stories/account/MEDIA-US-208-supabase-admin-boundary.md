@@ -2,11 +2,11 @@
 id: MEDIA-US-208
 product: aiao-media
 title: Supabase 后台直连与特权 Edge Function 边界
-status: In Review
+status: Done
 priority: High
 epic: MEDIA-EPIC-003
 created: 2026-11-15
-updated: 2026-12-06
+updated: 2026-12-20
 dependsOn: [MEDIA-US-201, MEDIA-US-203]
 tags: [supabase, auth, admin, edge-function, rls]
 ---
@@ -56,7 +56,7 @@ tags: [supabase, auth, admin, edge-function, rls]
 
 状态符号：⬜ 未开始 / ⚠️ 进行中或有保留 / ✅ 通过。
 
-8 条 AC 已通过，故事进入 In Review。AC2 中的积分直连限于当前管理员本人的账本。读取其他账号的积分、调整任意账号的积分及查询 Auth 用户目录均经过特权 Edge Function。国内与海外正式项目的切换、旧入口下线仍待发布验收。
+8 条 AC 已通过。AC2 中的积分直连限于当前管理员本人的账本。读取其他账号的积分、调整任意账号的积分及查询 Auth 用户目录均经过特权 Edge Function。国内与海外正式项目的切换、旧入口下线仍待发布验收。
 
 ## 交付阶段
 
@@ -87,6 +87,8 @@ Admin 已通过 [app.ts](../../../apps/admin/src/app/app.ts) 和 [admin-auth.ts]
 - `infra/supabase/functions/admin-api/` — 目标特权 Edge Function。
 
 ## References
+
+- 2026-12-20 核对合并记录。上述范围内的实现随[上游 PR #269](https://github.com/aiao-io/rxdb/pull/269)合入，经 `acf9944` 迁入独立仓库。[本仓 PR #13](https://github.com/aiao-io/aiao-media/pull/13) 合入后仍通过集成检查。验收依据见本故事各项记录，发布范围不扩大。
 
 - [架构评审](../../plans/supabase-first-architecture-review-20261115.md#4-后台直接调用-supabase但特权操作必须经过-edge-function)
 - [MEDIA-US-201 Supabase 账号与资源授权](MEDIA-US-201-sessions.md)

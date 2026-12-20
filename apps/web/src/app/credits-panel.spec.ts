@@ -6,6 +6,7 @@ import { ProductClient } from './product-client';
 afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
+  history.replaceState(null, '', '/');
 });
 const snapshot = { account: { balance: 10, reserved: 3, available: 7 }, entries: [] };
 async function rig() {
@@ -67,4 +68,30 @@ it('请求进行中不重复读取，非 Error 失败也给出可重试提示', 
   await pending;
   expect(component.message()).toBe('积分暂不可读，请重试。');
   expect(component.snapshot()).toEqual(snapshot);
+});
+
+it('本地结账保留首次确认的价格和请求号，账号切换后清除付款入口', async () => {
+  history.replaceState(null, '', '/providers?billing=test');
+  const { component, fixture } = await rig();
+  const pack = { credits: 30, amount: 500, currency: 'usd' };
+  const billing = vi.spyOn(component.client(), 'billing').mockImplementation(async (_, path) => {
+    if (path === 'account') return { credits: 10, ledger: [] };
+    if (path === 'catalog') return { pack };
+    return { orderId: 'test-order', url: 'https://checkout.stripe.com/c/pay/cs_test_fixture' };
+  });
+  await component.loadBilling();
+  billing.mockRejectedValueOnce(new Error('未确认'));
+  await component.checkout();
+  await component.checkout();
+  const requests = billing.mock.calls.filter(([, path]) => path === 'checkout');
+  expect(requests).toHaveLength(2);
+  expect(requests[0][2]).toEqual({ requestId: expect.any(String), pack });
+  expect(requests[0][2]).toEqual(requests[1][2]);
+  fixture.detectChanges();
+  expect(fixture.nativeElement.textContent).toContain('前往 Stripe 测试结账');
+  expect(component.checkoutUrl()).toBe('https://checkout.stripe.com/c/pay/cs_test_fixture');
+  fixture.componentRef.setInput('identity', 'user-b');
+  fixture.detectChanges();
+  expect(component.checkoutUrl()).toBeNull();
+  expect(component.billing()).toBeNull();
 });

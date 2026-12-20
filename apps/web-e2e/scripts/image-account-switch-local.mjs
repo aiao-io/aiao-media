@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { importBackup, profile } from '../src/local-first.helpers.ts';
+import { importBackup, profile, verifyImageDownload } from '../src/local-first.helpers.ts';
 import { createUpdateSeed } from './actual-release-update.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -28,19 +28,100 @@ async function logout(page) {
   await expect(page.getByRole('heading', { name: '登录账号', exact: true })).toBeVisible();
 }
 
+async function sessionClient(env, account) {
+  const client = createClient(env.url, env.env.ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  assert.ifError((await client.auth.signInWithPassword(account)).error);
+  return client;
+}
+
+/** 三种拒写均来自一次性服务。重开后只能显式重试，未触发的第二张原图不能丢失。 */
+export async function verifyImageWriteRecovery(browser, origin, env, admin, images) {
+  const account = credentials();
+  const created = await admin.auth.admin.createUser({ ...account, email_confirm: true });
+  assert.ifError(created.error);
+  const backup = JSON.parse(createUpdateSeed(images[0]).backup.toString());
+  backup.images = images.map((png, index) => {
+    const [image] = JSON.parse(createUpdateSeed(png).backup.toString()).images;
+    image.job.id = randomUUID();
+    image.job.request.prompt = `原图恢复验收 ${index + 1}`;
+    return image;
+  });
+  const context = await browser.newContext({ baseURL: origin, serviceWorkers: 'block' });
+  try {
+    await context.route('**/*', route =>
+      [origin, env.url].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort()
+    );
+    const page = await context.newPage();
+    const sync = page.getByRole('article', { name: '图片原图同步' });
+    const retry = button(sync, '重试图片队列');
+    const writes = [];
+    page.on('response', response => {
+      if (response.request().method() !== 'POST') return;
+      const path = new URL(response.url()).pathname;
+      if (path === '/rest/v1/media_file_records' || path.startsWith('/storage/v1/object/'))
+        writes.push(response.status());
+    });
+    await page.goto('/providers#data');
+    await Promise.all([page.waitForEvent('load'), importBackup(page, Buffer.from(JSON.stringify(backup)))]);
+    await login(page, account);
+    await bindWorkspace(page);
+    await button(sync, '设置图片同步范围').click();
+    await page.getByRole('radio', { name: '已有及以后保存的图片', exact: true }).check();
+    await env.setImageWriteMode('read-only');
+    await button(page, '确认并启用图片同步').click();
+    await expect(sync).toContainText('平台处于只读状态');
+    await expect(sync).toContainText('成功 0，待传 1，失败 1');
+    assert.deepEqual(writes, [405]);
+
+    await env.setImageWriteMode('file-limit');
+    await retry.click();
+    await expect(sync).toContainText('超过存储服务的单文件限制');
+    await expect(sync).toContainText('成功 0，待传 1，失败 1');
+    await env.setImageWriteMode('denied');
+    await page.reload();
+    await button(page, '我的账号').click();
+    await expect(sync).toContainText('超过存储服务的单文件限制');
+    await expect(sync).toContainText('已确认 0 字节');
+    await button(page, '关闭账号窗口').click();
+    await page.getByRole('link', { name: '我的图片', exact: true }).click();
+    for (const [index, image] of backup.images.entries()) {
+      const card = page.locator('.library-card').filter({ hasText: image.job.request.prompt });
+      await verifyImageDownload(page, card, images[index]);
+    }
+    await button(page, '我的账号').click();
+    assert.deepEqual(writes, [405, 201, 400]);
+    await retry.click();
+    await expect(sync).toContainText('账号或存储权限受限');
+    await expect(sync).toContainText('成功 0，待传 1，失败 1');
+    assert.deepEqual(writes, [405, 201, 400, 400]);
+    await env.setImageWriteMode('normal');
+    await retry.click();
+    await expect(sync).toContainText('已同步 2 张原图', { timeout: 30000 });
+    const owner = await sessionClient(env, account);
+    const files = await owner.from('media_file_records').select('sourceId,sha256,status,path');
+    assert.ifError(files.error);
+    assert.equal(files.data.length, 2);
+    for (const [index, image] of backup.images.entries()) {
+      const file = files.data.find(row => row.sourceId === image.job.id);
+      assert.equal(file?.status, 'uploaded');
+      assert.equal(file.sha256, image.sha256);
+      const original = await owner.storage.from('aiao-media-images').download(file.path);
+      assert.ifError(original.error);
+      assert.deepEqual(Buffer.from(await original.data.arrayBuffer()), images[index]);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 /** 用两个全新普通账号在同一页面切换，验证新安装库的首次同步、迟到回执和断点续传。 */
 export async function verifyImageAccountSwitch(browser, origin, env, admin, png) {
   const accounts = [credentials(), credentials()];
   for (const account of accounts) {
     assert.ifError((await admin.auth.admin.createUser({ ...account, email_confirm: true })).error);
   }
-  const sessionClient = async account => {
-    const client = createClient(env.url, env.env.ANON_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-    assert.ifError((await client.auth.signInWithPassword(account)).error);
-    return client;
-  };
   const context = await browser.newContext({ baseURL: origin, serviceWorkers: 'block' });
   const release = Promise.withResolvers();
   let acceptedOffset;
@@ -92,7 +173,7 @@ export async function verifyImageAccountSwitch(browser, origin, env, admin, png)
     await expect.poll(() => acceptedOffset, { timeout: 30000 }).toBe('6291456');
     const ownerProfile = await profile(page);
     assert.ok(ownerProfile);
-    const owner = await sessionClient(accounts[0]);
+    const owner = await sessionClient(env, accounts[0]);
     const pending = await owner.from('media_file_records').select('id, path, status').single();
     assert.ifError(pending.error);
     assert.equal(pending.data.status, 'pending');
@@ -111,7 +192,7 @@ export async function verifyImageAccountSwitch(browser, origin, env, admin, png)
     await page.getByRole('radio', { name: '仅以后保存的图片', exact: true }).check();
     await button(page, '确认并启用图片同步').click();
     await expect(imageSync).toContainText(/已选 0 张.*待传 0/);
-    const peer = await sessionClient(accounts[1]);
+    const peer = await sessionClient(env, accounts[1]);
     const logs = await peer.from('rx_change').select('id', { count: 'exact', head: true }).eq('entityId', work.data.id);
     assert.ifError(logs.error);
     assert.equal(logs.count, 0);
