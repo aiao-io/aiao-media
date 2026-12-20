@@ -84,6 +84,7 @@ export async function uploadImageChunks(
   const persist = async (value: UploadSession | null) => {
     revision = await store.savePreference(key, JSON.stringify(value), revision);
   };
+  let restarted = false;
   if (session) {
     const response = await request(sessionLocation(session.location, endpoint), {
       method: 'HEAD',
@@ -92,6 +93,7 @@ export async function uploadImageChunks(
     if (response.status === 404 || response.status === 410) {
       session = null;
       await persist(null);
+      restarted = true;
     } else {
       if (!response.ok)
         throw new ImageTransferError(response.status, '远端续传进度读取失败；本机会话保留，请稍后重试。');
@@ -101,7 +103,7 @@ export async function uploadImageChunks(
       await persist(session);
     }
   }
-  if (!session) {
+  const startSession = async (): Promise<UploadSession | null> => {
     const response = await request(endpoint, {
       method: 'POST',
       headers: {
@@ -110,13 +112,16 @@ export async function uploadImageChunks(
         'upload-metadata': `bucketName ${btoa('aiao-media-images')},objectName ${btoa(path)},contentType ${btoa(mimeType)}`
       }
     });
-    if (response.status === 409) return;
+    if (response.status === 409) return null;
     if (!response.ok) throw new ImageTransferError(response.status, '远端续传初始化失败；本机原图保留。');
     const location = response.headers.get('location');
     if (!location) throw new Error('远端续传回执缺少位置。');
-    session = { version: 1, ...file, location: sessionLocation(location, endpoint), offset: 0 };
-    await persist(session);
-  }
+    const next: UploadSession = { version: 1, ...file, location: sessionLocation(location, endpoint), offset: 0 };
+    await persist(next);
+    return next;
+  };
+  session ??= await startSession();
+  if (!session) return;
   progress(session.offset);
   while (session.offset < bytes.byteLength) {
     const end = Math.min(bytes.byteLength, session.offset + IMAGE_UPLOAD_CHUNK_BYTES);
@@ -131,6 +136,16 @@ export async function uploadImageChunks(
     });
     // 另一设备可能已提交同一路径。保留当前 offset，由调用方回读完整对象核对字节和摘要。
     if (response.status === 409) return;
+    // 在同一份已校验的原图字节上最多重建一次，HEAD 和 PATCH 共用这次机会。
+    if (response.status === 404 || response.status === 410) {
+      await persist(null);
+      if (restarted) throw new ImageTransferError(response.status, '远端续传会话再次过期；本机原图保留，请稍后重试。');
+      restarted = true;
+      session = await startSession();
+      if (!session) return;
+      progress(0);
+      continue;
+    }
     if (!response.ok) throw new ImageTransferError(response.status, '远端续传分片失败；本机会话保留，请稍后重试。');
     if (serverOffset(response, bytes.byteLength) !== end) throw new Error('远端续传分片进度不一致；未确认上传完成。');
     session.offset = end;
