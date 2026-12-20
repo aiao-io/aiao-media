@@ -234,24 +234,23 @@ describe('本机备份格式互通', () => {
   it('压缩包很小时也在解压前拒绝累计超过 64 MiB 的声明内容', async () => {
     const jobs = Array.from({ length: 4 }, imageJob);
     const paths = jobs.map(job => `images/${job.id}.png`);
-    const imageEntries = Object.fromEntries(paths.map(path => [path, Uint8Array.of(0)]));
-    const sizes = Object.fromEntries(paths.map(path => [path, 16 * 1024 * 1024]));
+    // 使用真实可压缩内容，避免解压库先按异常压缩比拒绝伪造的尺寸。
+    const image = new Uint8Array(16 * 1024 * 1024);
+    const imageEntries = Object.fromEntries(paths.map(path => [path, image]));
     const backup = {
       ...backupContent(),
       images: jobs.map((job, index) => ({ job, path: paths[index], sha256: '0'.repeat(64) }))
     };
-    const file = await archiveWithDeclaredSizes(archive(backup, imageEntries), sizes);
-    expect(file.size).toBeLessThan(4096);
+    const file = archive(backup, imageEntries);
+    expect(file.size).toBeLessThan(128 * 1024);
     await expect(readLocalBackup(file)).rejects.toThrow('64 MiB');
   });
   it('压缩包很小时也拒绝单图声明大小超过 16 MiB', async () => {
     const job = imageJob();
     const path = `images/${job.id}.png`;
     const backup = { ...backupContent(), images: [{ job, path, sha256: '0'.repeat(64) }] };
-    const file = await archiveWithDeclaredSizes(archive(backup, { [path]: Uint8Array.of(0) }), {
-      [path]: 16 * 1024 * 1024 + 1
-    });
-    expect(file.size).toBeLessThan(4096);
+    const file = archive(backup, { [path]: new Uint8Array(16 * 1024 * 1024 + 1) });
+    expect(file.size).toBeLessThan(128 * 1024);
     await expect(readLocalBackup(file)).rejects.toThrow('大小限制');
   });
   it('拒绝缺少 backup.json 的 ZIP', async () => {
