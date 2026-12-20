@@ -631,16 +631,16 @@ importers:
         version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
       '@hono/swagger-ui':
         specifier: ^0.6.3
-        version: 0.6.3(hono@4.13.26)
+        version: 0.6.3(hono@4.13.27)
       '@hono/zod-openapi':
         specifier: ^1.6.4
-        version: 1.6.4(hono@4.13.26)(zod@4.6.7)
+        version: 1.6.4(hono@4.13.27)(zod@4.6.7)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
       hono:
-        specifier: ^4.13.26
-        version: 4.13.26
+        specifier: ^4.13.27
+        version: 4.13.27
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -5597,8 +5597,8 @@ packages:
     resolution: {integrity: sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==}
     hasBin: true
 
-  hono@4.13.26:
-    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
+  hono@4.13.27:
+    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
     engines: {node: '>=16.9.0'}
 
   hookified@1.15.1:
@@ -9014,21 +9014,21 @@ snapshots:
   '@harperfast/extended-iterable@1.0.5':
     optional: true
 
-  '@hono/swagger-ui@0.6.3(hono@4.13.26)':
+  '@hono/swagger-ui@0.6.3(hono@4.13.27)':
     dependencies:
-      hono: 4.13.26
+      hono: 4.13.27
 
-  '@hono/zod-openapi@1.6.4(hono@4.13.26)(zod@4.6.7)':
+  '@hono/zod-openapi@1.6.4(hono@4.13.27)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.1(hono@4.13.26)(zod@4.6.7)
-      hono: 4.13.26
+      '@hono/zod-validator': 0.9.1(hono@4.13.27)(zod@4.6.7)
+      hono: 4.13.27
       openapi3-ts: 4.6.3
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.26)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.1(hono@4.13.27)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.26
+      hono: 4.13.27
       zod: 4.6.7
 
   '@humanfs/core@0.19.2':
@@ -11932,7 +11932,7 @@ snapshots:
 
   he@1.2.0: {}
 
-  hono@4.13.26: {}
+  hono@4.13.27: {}
 
   hookified@1.15.1: {}
 
