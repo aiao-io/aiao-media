@@ -104,3 +104,50 @@ test('aiao-media.yml 只负责手动部署，复用 ci.yml 作为部署前置', 
   assert.match(deploy.jobs.deploy.if, /github\.ref == 'refs\/heads\/main'/);
   assert.ok('workflow_call' in parse(await read('ci.yml')).on, 'ci.yml 要能被 aiao-media.yml 以 workflow_call 复用');
 });
+
+test('注释中的 check 和 exit 不参与结果判定', async () => {
+  const text = await read('ci.yml');
+  assert.ok(gateProblems(text.replace('check e2e ', '# check e2e ')).some(issue => issue.includes('e2e')));
+  assert.ok(
+    gateProblems(text.replace('exit 1\n          fi', 'true # exit 1\n          fi')).some(issue =>
+      issue.includes('exit 1')
+    )
+  );
+});
+
+test('汇总脚本只打印 exit 1 时仍须报错', async () => {
+  const text = await read('ci.yml');
+  const printed = text.replace('exit 1\n          fi', 'echo exit 1\n          fi');
+  assert.ok(gateProblems(printed).some(issue => issue.includes('exit 1')));
+});
+
+test('长日志中的重复 echo 不影响后续退出命令的判定', async () => {
+  const text = await read('ci.yml');
+  const log = 'echo ' + 'echo '.repeat(1000);
+  const withLog = text.replace('exit 1\n          fi', `${log}\n            exit 1\n          fi`);
+  assert.deepEqual(gateProblems(withLog), []);
+  assert.ok(gateProblems(withLog.replace('exit 1', 'true')).some(issue => issue.includes('exit 1')));
+});
+
+test('跳过的步骤不能提供 gate 的检查', async () => {
+  const text = (await read('ci.yml')).replace(
+    'name: Assert all jobs green',
+    'name: Assert all jobs green\n        if: false'
+  );
+  assert.ok(gateProblems(text).some(issue => issue.includes('e2e')));
+});
+
+test('gate 不能忽略汇总失败或只在注释中记录失败任务', async () => {
+  const text = await read('ci.yml');
+  assert.ok(gateProblems(text.replace('name: gate\n', 'name: gate\n    continue-on-error: true\n')).length);
+  assert.ok(gateProblems(text.replace('failed+=("$1")', '# failed+=("$1")')).length);
+  assert.ok(
+    gateProblems(text.replace('success | skipped)', 'success | skipped | failure) # success | skipped)')).length
+  );
+});
+
+test('其他步骤中的退出语句不能替代汇总步骤的退出语句', async () => {
+  const text = (await read('ci.yml')).replace('exit 1\n          fi', 'true\n          fi');
+  const extraStep = '      - run: |\n          exit 1\n';
+  assert.ok(gateProblems(text + extraStep).some(issue => issue.includes('exit 1')));
+});

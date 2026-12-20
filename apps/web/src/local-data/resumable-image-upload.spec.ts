@@ -91,6 +91,49 @@ describe('持久 TUS 图片会话', () => {
     expect(patches.every(([url]) => url === `${endpoint}/replacement`)).toBe(true);
     expect(new Headers(patches[0][1].headers).get('upload-offset')).toBe('0');
   });
+  it.each([404, 410])('第二个分片发送时会话过期（%s），仅为同一文件重新从零传输', async status => {
+    const store = journal();
+    const progress = vi.fn();
+    const metadata: string[] = [];
+    const chunks: [string, number, number][] = [];
+    const request = async (url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      if (init.method === 'POST') {
+        metadata.push(headers.get('upload-metadata')!);
+        return new Response(null, { status: 201, headers: { location: `${endpoint}/${metadata.length}` } });
+      }
+      const offset = Number(headers.get('upload-offset'));
+      const length = (init.body as ArrayBuffer).byteLength;
+      chunks.push([url, offset, length]);
+      if (url.endsWith('/1') && offset > 0) return new Response(null, { status });
+      return complete(offset + length);
+    };
+    await uploadImageChunks(store, endpoint, path, bytes, 'image/png', request, progress);
+    const chunk = 6 * 1024 * 1024;
+    expect(metadata).toEqual([expect.stringContaining(btoa(path)), metadata[0]]);
+    expect(chunks).toEqual([
+      [`${endpoint}/1`, 0, chunk],
+      [`${endpoint}/1`, chunk, 11],
+      [`${endpoint}/2`, 0, chunk],
+      [`${endpoint}/2`, chunk, 11]
+    ]);
+    expect(progress.mock.calls.flat()).toEqual([0, chunk, 0, chunk, bytes.length]);
+    expect(JSON.parse(store.row!.payload)).toMatchObject({ location: `${endpoint}/2`, offset: bytes.length });
+  });
+  it.each(['HEAD', 'PATCH'])('首次 %s 过期，替换会话再次过期时清除失效地址并停止', async method => {
+    const store = method === 'HEAD' ? await interrupted() : journal();
+    let posts = 0;
+    const request = async (_url: string, init: RequestInit) => {
+      if (init.method !== 'POST') return new Response(null, { status: 410 });
+      if (++posts > 2) throw new Error('多次重建');
+      return new Response(null, { status: 201, headers: { location: `${endpoint}/${posts}` } });
+    };
+    await expect(uploadImageChunks(store, endpoint, path, bytes, 'image/png', request)).rejects.toMatchObject({
+      status: 410
+    });
+    expect(posts).toBe(method === 'HEAD' ? 1 : 2);
+    expect(JSON.parse(store.row!.payload)).toBeNull();
+  });
   it.each([401, 403, 429, 500])('进度查询 %s 时保留会话且不自动重建', async status => {
     const store = await interrupted();
     const before = store.row!.payload;

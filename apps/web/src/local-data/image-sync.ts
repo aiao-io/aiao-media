@@ -66,8 +66,8 @@ async function checkObjectResponse(response: Response, operation: 'read' | 'writ
 }
 
 class RecordRequestError extends ImageTransferError {
-  constructor(status: number) {
-    super(status, '远端图片记录操作失败，原图保留。');
+  constructor(status: number, message = '远端图片记录操作失败，原图保留。', reason?: 'read-only' | 'quota') {
+    super(status, message, reason);
   }
 }
 
@@ -307,7 +307,7 @@ export class ImageSyncController {
     } catch (error) {
       if (
         !(error instanceof RemovedImageError) &&
-        !(error instanceof ImageTransferError && error.pauseReason === 'read-only')
+        !(error instanceof RecordRequestError && (error.pauseReason === 'read-only' || error.pauseReason === 'quota'))
       )
         await this.markNeedsReview(record);
       throw error;
@@ -479,10 +479,13 @@ export class ImageSyncController {
       signal
     });
     signal.throwIfAborted();
-    if (response.status === 405) {
+    if (response.status === 405 || response.status >= 500) {
       const payload: { code?: unknown } | null = await response.json().catch(() => null);
       if (payload?.code === '25006')
-        throw new ImageTransferError(response.status, '平台处于只读状态，本机原图保留。', 'read-only');
+        throw new RecordRequestError(response.status, '平台处于只读状态，本机原图保留。', 'read-only');
+      // PostgREST 也会把磁盘已满作为 5xx 返回。保留原始状态，避免队列按临时故障自动重试。
+      if (payload?.code === '53100')
+        throw new RecordRequestError(response.status, '远端存储空间不足，本机原图保留。', 'quota');
     }
     if (!response.ok) throw new RecordRequestError(response.status);
     return response.status === 204 ? null : response.json();
