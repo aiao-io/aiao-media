@@ -3,7 +3,7 @@ name: aiao-media-supabase
 
 services:
   db:
-    image: supabase/postgres:17.6.1.136
+    image: supabase/postgres:17.12.0.010
     restart: unless-stopped
     ports:
       - '127.0.0.1:${DB_PORT:-54322}:5432'
@@ -31,7 +31,7 @@ services:
       start_period: 20s
 
   auth:
-    image: supabase/gotrue:v2.189.0
+    image: supabase/gotrue:v2.200.0
     restart: unless-stopped
     depends_on:
       db:
@@ -73,7 +73,7 @@ services:
       start_period: 10s
 
   rest:
-    image: postgrest/postgrest:v14.12
+    image: postgrest/postgrest:v16.8
     restart: unless-stopped
     depends_on:
       db:
@@ -94,7 +94,7 @@ services:
       retries: 10
 
   realtime:
-    image: supabase/realtime:v2.102.3
+    image: supabase/realtime:v2.192.2
     networks:
       default:
         aliases: ['realtime-dev.supabase-realtime']
@@ -136,7 +136,7 @@ services:
       start_period: 20s
 
   functions:
-    image: supabase/edge-runtime:v1.74.0
+    image: supabase/edge-runtime:v1.82.0
     restart: unless-stopped
     depends_on:
       auth:
@@ -157,7 +157,7 @@ services:
       retries: 10
 
   kong-config:
-    image: alpine:3.22
+    image: alpine:3.25
     restart: 'no'
     environment:
       ANON_KEY: ${ANON_KEY:?Run supabase:init first}
@@ -175,7 +175,7 @@ services:
           /template/kong.yml > /config/kong.yml
 
   kong:
-    image: kong/kong:3.9.3
+    image: kong/kong:3.9.5
     restart: unless-stopped
     depends_on:
       kong-config:
@@ -207,7 +207,7 @@ services:
       retries: 10
 
   mail:
-    image: inbucket/inbucket:3.0.3
+    image: inbucket/inbucket:3.2.0
     restart: unless-stopped
     ports:
       - '127.0.0.1:${MAIL_PORT:-54324}:9000'
@@ -219,7 +219,7 @@ services:
 
   meta:
     profiles: ['studio']
-    image: supabase/postgres-meta:v0.95.2
+    image: supabase/postgres-meta:v1.1.1
     restart: unless-stopped
     depends_on:
       db:
@@ -235,7 +235,7 @@ services:
 
   studio:
     profiles: ['studio']
-    image: supabase/studio:2026.01.27-sha-6aa59ff
+    image: supabase/studio:2026.12.14-sha-342e6e2
     restart: unless-stopped
     depends_on:
       kong:
