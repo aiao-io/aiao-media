@@ -7,11 +7,11 @@
     "@aiao/rx": "0.0.30",
     "@aiao/rx-adapter-tauri": "0.0.30",
     "@aiao/rx-plugin-storage": "0.0.30",
-    "@angular/common": "22.3.3",
-    "@angular/compiler": "22.3.3",
-    "@angular/core": "22.3.3",
-    "@angular/platform-browser": "22.3.3",
-    "@angular/router": "22.3.3",
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/router": "22.3.4",
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
