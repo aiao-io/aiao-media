@@ -114,6 +114,28 @@ export class WorkspaceRegistry {
     });
   }
 
+  /** 只重绑通过远端核对的旧副本。原库、任务和工作区 UUID 不变，等待用户重新启用同步。 */
+  adoptAccount(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount, remoteWorkspaceId: string) {
+    const source = account(previous);
+    const target = account(identity);
+    return this.mutate(state => {
+      const profile = state.profiles.find(item => item.id === profileId);
+      if (
+        !profile?.binding?.initialized ||
+        profile.binding.remoteWorkspaceId !== remoteWorkspaceId ||
+        !sameAccount(profile.account, source) ||
+        source.userId !== target.userId ||
+        source.projectOrigin === target.projectOrigin ||
+        state.profiles.some(item => item.id !== profileId && item.binding && sameAccount(item.account, target))
+      )
+        throw new Error('旧工作区与当前远端身份不匹配；原配置保留。');
+      profile.account = target;
+      profile.binding.state = 'paused';
+      state.selectedId = profileId;
+      return state;
+    });
+  }
+
   prepareBinding(identity: WorkspaceAccount, newCopy = false): Promise<WorkspaceBinding> {
     const target = account(identity);
     return this.mutate(state => {

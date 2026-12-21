@@ -1,3 +1,10 @@
+import {
+  checkMediaPlatformAccess,
+  mediaSsoCallbacks,
+  mediaSsoRedirect,
+  type InstallationAuth
+} from '@aiao-media/api-contracts';
+import type { createPlatformAuth } from '@aiao/platform-auth';
 import type { AuthChangeEvent, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import { validateSupabaseAuthConfig, type SupabaseAuthConfig } from './supabase-auth-config';
 export { readSupabaseAuthConfig } from './supabase-auth-config';
@@ -13,23 +20,39 @@ export interface SupabaseAuthState {
   message: string;
 }
 export interface ProductAuthorization {
-  config: SupabaseAuthConfig;
+  config: InstallationAuth;
   session: Session;
   userId: string;
 }
 export type SupabaseAuthPort = Pick<
   SupabaseClient['auth'],
   'getSession' | 'getUser' | 'signInWithPassword' | 'signUp' | 'signOut' | 'onAuthStateChange' | 'stopAutoRefresh'
->;
+> & { platform?: ReturnType<typeof createPlatformAuth> };
 export type SupabaseAuthFactory = (config: SupabaseAuthConfig) => Promise<SupabaseAuthPort>;
 
 // Auth sessions never share the local workspace's preferences or backup records.
 export const SUPABASE_AUTH_SESSION_KEY = 'aiao-media-supabase-session-v1';
 export function authStorageKey(config: SupabaseAuthConfig): string {
+  if (config.mode === 'platform-sso') return `aiao.auth.${new URL(config.url).host}.${config.appId}.session`;
   return `${SUPABASE_AUTH_SESSION_KEY}:${encodeURIComponent(config.url)}`;
 }
 
+async function platformAuth(config: Extract<SupabaseAuthConfig, { mode: 'platform-sso' }>): Promise<SupabaseAuthPort> {
+  const { createPlatformAuth, createPlatformSupabaseClient } = await import('@aiao/platform-auth');
+  const redirectUri = mediaSsoRedirect(config, 'web', new URL(location.href));
+  const { auth } = createPlatformSupabaseClient(
+    config.url,
+    config.anonKey,
+    config.appId,
+    undefined,
+    config.oauthClientId
+  );
+  const platform = createPlatformAuth({ ...config, redirectUri }, { transaction: sessionStorage, session: auth });
+  return Object.assign(auth, { platform });
+}
+
 async function sdkAuth(config: SupabaseAuthConfig): Promise<SupabaseAuthPort> {
+  if (config.mode === 'platform-sso') return platformAuth(config);
   // Keep the SDK out of the initial bundle, and never instantiate it without configuration.
   const { createClient } = await import('@supabase/supabase-js');
   return createClient(config.url, config.anonKey, {
@@ -113,10 +136,25 @@ export class SupabaseAuthClient {
     return pending;
   }
   async signIn(email: string, password: string): Promise<void> {
+    if (this.config.mode === 'platform-sso') throw new Error('请使用平台统一登录。');
     await this.authenticate('sign-in', email, password);
   }
   async signUp(email: string, password: string): Promise<void> {
+    if (this.config.mode === 'platform-sso') throw new Error('请在平台管理账号。');
     await this.authenticate('sign-up', email, password);
+  }
+  async startPlatformLogin(): Promise<string> {
+    const platform = (await this.port()).platform;
+    if (!platform) throw new Error('平台统一登录未配置。');
+    return (await platform.startLogin('zh-CN')).href;
+  }
+  async completePlatformLogin(callback: URL): Promise<void> {
+    if (callback.pathname !== mediaSsoCallbacks[0] || this.config.mode !== 'platform-sso')
+      throw new Error('平台登录回调无效。');
+    await this.restoring;
+    const platform = (await this.port()).platform;
+    if (!platform || !(await platform.completeLogin(callback)).ok) throw new Error('登录回调已失效，请重新登录。');
+    await this.restore();
   }
   async authorizeProduct(): Promise<ProductAuthorization> {
     const generation = this.generation;
@@ -143,6 +181,9 @@ export class SupabaseAuthClient {
       !this.validSession(data.session)
     )
       throw new Error('当前账号尚未通过服务端验证。');
+    if (this.config.mode === 'platform-sso')
+      await checkMediaPlatformAccess(this.config, data.session.access_token, 'use');
+    if (this.stale(generation)) throw new Error('账号会话已变化，远程操作未执行。');
     return { config: this.config, session: data.session, userId };
   }
   async signOut(): Promise<void> {
@@ -153,6 +194,10 @@ export class SupabaseAuthClient {
     this.mutating = true;
     try {
       const port = await this.port();
+      if (port.platform) {
+        if (!(await port.platform.signOut()).ok) throw new Error('退出登录失败，请重试。');
+        return;
+      }
       const { error } = await port.signOut({ scope: 'local' });
       if (error) throw authError(error);
     } finally {
@@ -227,6 +272,8 @@ export class SupabaseAuthClient {
       if (this.stale(generation)) return;
       if (result.error || !result.data.user || result.data.user.id !== session.user.id)
         throw result.error ?? new Error('invalid_user');
+      if (this.config.mode === 'platform-sso') await checkMediaPlatformAccess(this.config, session.access_token, 'use');
+      if (this.stale(generation)) return;
       if (!this.validSession(session)) throw new Error('expired');
       this.accept(session, result.data.user);
     } catch {

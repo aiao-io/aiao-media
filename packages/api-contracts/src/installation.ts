@@ -1,3 +1,5 @@
+import type { MediaPlatformSso } from './platform-sso.ts';
+
 /** 安装向导与用户端共用的公开账号配置。 */
 export interface InstallationAuth {
   url: string;
@@ -7,10 +9,11 @@ export interface InstallationAuth {
 
 /** 安装状态不包含服务端密钥或密码。 */
 export interface InstallationStatus {
+  business?: true;
   initialized: boolean;
   managed: boolean;
   bootstrapRequired: boolean;
-  auth: InstallationAuth | null;
+  auth: InstallationAuth | MediaPlatformSso | null;
 }
 
 /** 密码只用于本次账号创建或验证。 */

@@ -128,3 +128,21 @@ it('拒绝损坏的空值身份或绑定，避免将旧副本当成未绑定数�
     expect(writes).toBe(0);
   }
 });
+
+it('只有经过用户确认的同 UUID、同远端工作区迁移才能接管原本机副本', async () => {
+  const r = rig();
+  const intent = await r.registry.prepareBinding(a);
+  await r.registry.activateBinding(a, intent.requestId, id(4));
+  const target = { ...a, projectOrigin: 'https://identity.example.test' };
+  const before = r.persisted();
+  await expect(r.registry.adoptAccount(id(3), a, target, id(5))).rejects.toThrow();
+  await expect(r.registry.adoptAccount(id(3), a, { ...target, userId: b.userId }, id(4))).rejects.toThrow();
+  expect(r.persisted()).toBe(before);
+  const selected = await r.registry.adoptAccount(id(3), a, target, id(4));
+  expect(selected.selectedId).toBe(id(3));
+  expect(selected.profiles).toHaveLength(1);
+  expect(selected.profiles[0]).toMatchObject({
+    account: target,
+    binding: { remoteWorkspaceId: id(4), initialized: true, state: 'paused' }
+  });
+});

@@ -14,7 +14,7 @@ import {
 } from './admin-profile';
 
 export interface ProductAuthorization {
-  config: { url: string; anonKey: string };
+  config: { url: string; anonKey: string; mode?: 'platform-sso' };
   session: { access_token: string };
   userId: string;
   supabase?: SupabaseFunctionClient;
@@ -308,6 +308,7 @@ export class ProductClient {
     const access = await this.authorize();
     const direct = await this.directAdmin(access, path, method, payload);
     if (direct !== undefined) return direct;
+    if (access.config.mode === 'platform-sso') return this.ssoAdmin(access, path, method, payload);
     if (access.supabase) {
       const result = await access.supabase.functions.invoke('admin-api', {
         body: { path, method, ...(payload === undefined ? {} : { payload }) },
@@ -328,6 +329,43 @@ export class ProductClient {
       },
       body: JSON.stringify({ path, method, ...(payload === undefined ? {} : { payload }) })
     });
+  }
+
+  private ssoAdmin(access: ProductAuthorization, path: string, method: string, payload: unknown) {
+    const url = new URL(path, 'https://media-admin.invalid/');
+    const key = `${method} ${url.pathname}`;
+    const params = isRecordValue(payload) ? payload : {};
+    if (key === 'GET /users')
+      return this.remote(access, '/rpc/media_sso_admin_users', {
+        p_query: url.searchParams.get('search') ?? '',
+        p_page: Number(url.searchParams.get('page') ?? '1'),
+        p_limit: Number(url.searchParams.get('perPage') ?? '25')
+      });
+    if (key === 'GET /account') return this.remote(access, '/rpc/media_sso_admin_account', {});
+    if (key === 'GET /audit') return this.remote(access, '/rpc/media_sso_admin_audit', {});
+    if (key === 'POST /audit/config-rollbacks')
+      return this.remote(access, '/rpc/media_sso_admin_rollbacks', { p_ids: params['commitIds'] });
+    const user = /^\/users\/([0-9a-f-]{36})(\/credits)?$/.exec(url.pathname);
+    if (user?.[2] && method === 'GET')
+      return this.remote(access, '/rpc/media_sso_admin_credit_read', {
+        p_target: user[1],
+        p_before: url.searchParams.get('before')
+      });
+    if (user?.[2] && method === 'POST')
+      return this.remote(access, '/rpc/media_sso_admin_credit_adjust', {
+        p_target: user[1],
+        p_delta: params['delta'],
+        p_reason: params['reason'],
+        p_request_id: params['requestId']
+      });
+    if (user && !user[2] && method === 'PATCH')
+      return this.remote(access, '/rpc/media_sso_admin_set_account', {
+        p_target: user[1],
+        p_disabled: params['disabled'],
+        p_revision: params['revision'],
+        p_request_id: params['requestId']
+      });
+    throw new ProductRequestError(404, this.errorMessage(404));
   }
 
   private async directAdmin(

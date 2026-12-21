@@ -63,3 +63,26 @@ describe('AdminSupabaseAuth', () => {
     await expect(auth.authorization()).rejects.toThrow('请先验证当前账号');
   });
 });
+
+describe('Admin platform login', () => {
+  it('does not accept the former password or local legacy token in platform mode', async () => {
+    const client = fakeClient();
+    const auth = new AdminSupabaseAuth(
+      {
+        ...config,
+        mode: 'platform-sso',
+        appId: 'aiao-media',
+        loginUrl: 'https://login.example.test/',
+        exchangeUrl: 'https://api.example.test/v1/apps/aiao-media/exchange',
+        oauthClientId: '00000000-0000-4000-8000-000000000001',
+        redirectUris: ['https://media.example.test/auth/callback', 'https://media.example.test/admin/auth/callback']
+      },
+      async () => client
+    );
+    await expect(auth.signIn('owner@example.test', 'password')).rejects.toThrow('统一登录');
+    expect(client.auth.signInWithPassword).not.toHaveBeenCalled();
+    const legacy = { accessToken: 'legacy-token', expiresAt: Date.now() + 60000, user: { id: user.id } };
+    expect(await auth.restore(legacy)).toBeNull();
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+});

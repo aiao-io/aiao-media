@@ -6,6 +6,15 @@
   "sourceRoot": "apps/web-e2e/src",
   "tags": ["product:media", "type:e2e"],
   "targets": {
+    "self-sso-hosted-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["aiao-media:package-self-sso-hosted"],
+      "options": {
+        "cwd": ".",
+        "command": "pnpm exec playwright test -c apps/web-e2e/sso-preview.config.ts"
+      }
+    },
     "e2e": {
       "executor": "nx:noop",
       "dependsOn": [

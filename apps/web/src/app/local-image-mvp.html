@@ -644,6 +644,7 @@
     </section>
     @defer (when mediaPageVisible()) {
       <app-media-generation
+        [appSessionRequired]="usesPlatformSso()"
         [authReady]="authStatus() === 'signed-in' && targetKind() === 'platform'"
         [client]="adminApi"
         [credits]="creditAccount()"
@@ -1942,6 +1943,15 @@
           </button>
         </div>
       </div>
+    } @else if (usesPlatformSso()) {
+      <h2>平台统一登录</h2>
+      <p>登录后可使用积分和跨设备同步。本机创作无需登录。</p>
+      @if (authMessage()) {
+        <p class="notice" role="status">{{ authMessage() }}</p>
+      }
+      <button class="primary" [disabled]="authBusy()" (click)="beginPlatformLogin()" type="button">
+        {{ authBusy() ? '正在处理…' : '前往统一登录' }}
+      </button>
     } @else {
       <form (ngSubmit)="submitAuth()">
         <span class="eyebrow">可选账号</span>

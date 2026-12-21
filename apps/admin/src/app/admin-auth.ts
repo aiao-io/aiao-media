@@ -1,3 +1,11 @@
+import {
+  checkMediaPlatformAccess,
+  mediaSsoCallbacks,
+  mediaSsoRedirect,
+  readMediaPlatformSso,
+  type MediaPlatformSso
+} from '@aiao-media/api-contracts';
+import type { createPlatformAuth } from '@aiao/platform-auth';
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface AdminSupabaseConfig {
@@ -14,6 +22,7 @@ export interface AdminSession {
 export interface AdminSupabaseClient {
   auth: Pick<SupabaseClient['auth'], 'getSession' | 'getUser' | 'signInWithPassword' | 'signOut'>;
   functions: Pick<SupabaseClient['functions'], 'invoke'>;
+  platform?: ReturnType<typeof createPlatformAuth>;
 }
 export type AdminSupabaseFactory = (config: AdminSupabaseConfig) => Promise<AdminSupabaseClient>;
 
@@ -77,7 +86,29 @@ function hardenedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   });
 }
 
-async function defaultFactory(config: AdminSupabaseConfig): Promise<AdminSupabaseClient> {
+async function platformFactory(config: MediaPlatformSso): Promise<AdminSupabaseClient> {
+  const { createPlatformAuth, createPlatformSupabaseClient } = await import('@aiao/platform-auth');
+  const redirectUri = mediaSsoRedirect(config, 'admin', new URL(location.href));
+  const memory = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memory.set(key, value);
+    },
+    removeItem: (key: string) => {
+      memory.delete(key);
+    }
+  };
+  const client = createPlatformSupabaseClient(config.url, config.anonKey, config.appId, storage, config.oauthClientId);
+  const platform = createPlatformAuth(
+    { ...config, redirectUri },
+    { transaction: sessionStorage, session: client.auth }
+  );
+  return Object.assign(client, { platform });
+}
+
+async function defaultFactory(config: AdminSupabaseConfig | MediaPlatformSso): Promise<AdminSupabaseClient> {
+  if ('mode' in config) return platformFactory(config);
   return createClient(config.url, config.anonKey, {
     auth: {
       storageKey: `${ADMIN_SUPABASE_SESSION_KEY}:${encodeURIComponent(config.url)}`,
@@ -111,17 +142,17 @@ export function createAdminSupabaseSyncClient(
 export class AdminSupabaseAuth {
   private client: Promise<AdminSupabaseClient> | null = null;
   private current: AdminSession | null = null;
-  readonly config: AdminSupabaseConfig;
+  readonly config: AdminSupabaseConfig | MediaPlatformSso;
 
   get session(): AdminSession | null {
     return this.current ? structuredClone(this.current) : null;
   }
 
   constructor(
-    config: AdminSupabaseConfig,
+    config: AdminSupabaseConfig | MediaPlatformSso,
     private readonly factory: AdminSupabaseFactory = defaultFactory
   ) {
-    this.config = validateConfig(config);
+    this.config = readMediaPlatformSso(config) ?? validateConfig(config);
   }
 
   async restore(legacy: AdminSession | null): Promise<AdminSession | null> {
@@ -136,7 +167,7 @@ export class AdminSupabaseAuth {
           return this.session;
         }
       }
-      if (legacy && legacy.expiresAt > Date.now()) {
+      if (!('mode' in this.config) && legacy && legacy.expiresAt > Date.now()) {
         const verified = await client.auth.getUser(legacy.accessToken);
         if (!verified.error && verified.data.user?.id === legacy.user.id) {
           this.current = legacy;
@@ -151,6 +182,7 @@ export class AdminSupabaseAuth {
   }
 
   async signIn(email: string, password: string): Promise<AdminSession> {
+    if ('mode' in this.config) throw new Error('请使用平台统一登录。');
     const normalizedEmail = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || password.length < 1)
       throw new Error('请输入有效邮箱和密码。');
@@ -168,14 +200,28 @@ export class AdminSupabaseAuth {
     }
   }
 
+  async startPlatformLogin(): Promise<string> {
+    const platform = (await this.port()).platform;
+    if (!platform) throw new Error('平台统一登录未配置。');
+    return (await platform.startLogin('zh-CN')).href;
+  }
+
+  async completePlatformLogin(callback: URL): Promise<AdminSession | null> {
+    if (callback.pathname !== mediaSsoCallbacks[1] || !('mode' in this.config)) throw new Error('平台登录回调无效。');
+    const platform = (await this.port()).platform;
+    if (!platform || !(await platform.completeLogin(callback)).ok) throw new Error('登录回调已失效，请重新登录。');
+    return this.restore(null);
+  }
+
   async authorization(): Promise<{
     config: AdminSupabaseConfig;
     session: { access_token: string };
     userId: string;
     supabase: AdminSupabaseClient;
   }> {
-    const current = this.current;
+    const current = 'mode' in this.config && this.current ? await this.restore(null) : this.current;
     if (!current || current.expiresAt <= Date.now()) throw new Error('请先验证当前账号。');
+    if ('mode' in this.config) await checkMediaPlatformAccess(this.config, current.accessToken, 'admin');
     return {
       config: this.config,
       session: { access_token: current.accessToken },
@@ -187,6 +233,10 @@ export class AdminSupabaseAuth {
   async signOut(): Promise<void> {
     this.current = null;
     const client = await this.port();
+    if (client.platform) {
+      if (!(await client.platform.signOut()).ok) throw new Error('退出登录失败，请重试。');
+      return;
+    }
     const result = await client.auth.signOut({ scope: 'local' });
     if (result.error) throw authError(result.error);
   }

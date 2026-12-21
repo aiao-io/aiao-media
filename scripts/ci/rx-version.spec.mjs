@@ -52,7 +52,7 @@ const scenarios = {
     const f = await fixture(t, source);
     const file = manifests.find(manifest => manifest !== 'package.json');
     const text = await readFile(join(source, file), 'utf8');
-    const name = /"(@aiao\/[^"]+)": "/.exec(text)[1];
+    const name = new RegExp(`"(@aiao/[^"]+)": "${version}"`).exec(text)[1];
     await f.change(file, `"${name}": "${version}"`, `"${name}": "${nextVersion(version)}"`);
     has(await rxVersionProblems(f.directory), `${name}@${nextVersion(version)}`);
   },
@@ -63,6 +63,19 @@ const scenarios = {
     has(await rxVersionProblems(f.directory), 'requirements/external/rx-platform-stories.json');
   }
 };
+
+test('独立发布的身份 SDK 不影响 Rx 版本，但其余包仍须统一', async t => {
+  const f = await fixture(t, root);
+  const name = 'apps/web/package.json';
+  const file = join(f.directory, name);
+  const pkg = JSON.parse(await readFile(file, 'utf8'));
+  pkg.dependencies['@aiao/platform-auth'] = 'file:../../vendor/aiao-platform-auth-9.9.9.tgz';
+  await writeFile(file, JSON.stringify(pkg));
+  assert.deepEqual(await rxVersionProblems(f.directory), []);
+  pkg.dependencies['@aiao/new-rx-fixture'] = '99.99.99';
+  await writeFile(file, JSON.stringify(pkg));
+  has(await rxVersionProblems(f.directory), '@aiao/new-rx-fixture@99.99.99');
+});
 
 test('Dependabot 只升了 npm 的 @aiao/* 时报出其余各处没跟上', t => scenarios.npmOnly(t, root));
 test('@aiao/* 之间版本不一致时报错', t => scenarios.mixedAiao(t, root));

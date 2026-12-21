@@ -7,6 +7,39 @@
   "sourceRoot": "apps/web/src",
   "tags": ["product:media", "type:app"],
   "targets": {
+    "self-sso-hosted-config-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node --test deploy/self-sso-hosted/config.test.mjs"
+      }
+    },
+    "self-sso-hosted-auth-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/web",
+        "command": "vitest run --config vite.config.mts --project=aiao-media-ui --project=aiao-media-data platform-sso.spec.ts supabase-auth.spec.ts workspace-registry.spec.ts relay-task-client.spec.ts"
+      }
+    },
+    "package-self-sso-hosted": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-api:build-node"],
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/package.mjs"
+      }
+    },
+    "prepare-self-sso-hosted": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/prepare.mjs"
+      }
+    },
     "prepare-self-hosted": {
       "executor": "nx:run-commands",
       "cache": false,
@@ -662,6 +695,15 @@
         "cwd": "apps/web",
         "command": "node --test ../../scripts/release/self-hosted-config.test.mjs"
       }
+    },
+    "self-sso-hosted-database-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/verify-database.mjs"
+      },
+      "dependsOn": ["aiao-media-api:build-node"]
     }
   }
 }

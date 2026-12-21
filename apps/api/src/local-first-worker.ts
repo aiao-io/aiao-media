@@ -128,6 +128,16 @@ app.options('/api/*', c => {
 });
 
 app.all('/api/installation', async c => {
+  if (c.env.MEDIA_PLATFORM_SSO) {
+    if (c.req.method !== 'GET') return jsonPayload({ error: '统一登录部署不能单独初始化。' }, 405);
+    return jsonPayload({
+      initialized: true,
+      managed: true,
+      bootstrapRequired: false,
+      business: true,
+      auth: c.env.MEDIA_PLATFORM_SSO
+    });
+  }
   const setup = installation(c.env);
   if (setup) return setup.fetch(c.req.raw);
   return jsonPayload({
@@ -174,7 +184,10 @@ app.all('/api/platform/*', c => {
   return withConfiguredEnvironment(c.env, env => handlePlatform(c.req.raw, env));
 });
 app.all('/api/credits', c => withConfiguredEnvironment(c.env, env => handleCredits(c.req.raw, env)));
-app.all('/api/admin/*', c => withConfiguredEnvironment(c.env, env => handleAdmin(c.req.raw, env)));
+app.all('/api/admin/*', c => {
+  if (c.env.MEDIA_PLATFORM_SSO && c.req.path !== '/api/admin/session') return json(404, 'Unknown API');
+  return withConfiguredEnvironment(c.env, env => handleAdmin(c.req.raw, env));
+});
 app.get('/api/templates', c => withConfiguredEnvironment(c.env, env => endpoint(() => publishedTemplates(env))));
 app.all('/api/relay/tasks/*', c => withConfiguredEnvironment(c.env, env => handleRelayTask(c.req.raw, env)));
 app.all('/api/*', () => json(404, 'Unknown API'));

@@ -6,6 +6,8 @@ class AdminRoutePlaceholder {}
 
 export const appRoutes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'users' },
+  { path: 'auth/callback', component: AdminRoutePlaceholder },
+  { path: 'preview', component: AdminRoutePlaceholder },
   { path: 'users', component: AdminRoutePlaceholder },
   { path: 'templates', component: AdminRoutePlaceholder },
   { path: 'policies', component: AdminRoutePlaceholder },

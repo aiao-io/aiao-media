@@ -7,6 +7,7 @@ import type {
 import {
   createRelayTaskToken,
   imageExtension,
+  mediaSsoCallbacks,
   productRecordId,
   validatePlatformModels,
   validatePublishedTemplate,
@@ -597,6 +598,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   );
   readonly platformAvailable = signal(false);
   readonly authConfigured = signal(false);
+  readonly usesPlatformSso = signal(false);
   readonly authStatus = signal<SupabaseAuthState['status']>('signed-out');
   readonly authConfigError = signal('');
   readonly authOpen = signal(false);
@@ -729,7 +731,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     try {
       const platform = readSupabaseAuthConfig();
       this.platformAvailable.set(platform !== null);
-      this.configureTarget(readSyncTarget(localStorage, platform));
+      const isCallback = initialPath === mediaSsoCallbacks[0] && platform?.mode === 'platform-sso';
+      this.configureTarget(readSyncTarget(localStorage, platform), !isCallback);
+      if (isCallback) {
+        const callback = new URL(location.href);
+        history.replaceState(null, '', '/');
+        void this.completePlatformLogin(callback);
+      }
     } catch {
       this.authConfigError.set('账号服务配置无效，请联系部署方。本机创作仍可继续。');
     }
@@ -942,6 +950,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.authMode.update(mode => (mode === 'sign-in' ? 'sign-up' : 'sign-in'));
     this.clearAuthPassword();
     this.authMessage.set('');
+  }
+  async beginPlatformLogin() {
+    if (!this.auth || this.authBusy()) return;
+    this.authBusy.set(true);
+    this.authMessage.set('');
+    try {
+      location.assign(await this.auth.startPlatformLogin());
+    } catch (error) {
+      this.authMessage.set(error instanceof Error ? error.message : '统一登录暂不可用。');
+    } finally {
+      this.authBusy.set(false);
+    }
   }
   async submitAuth() {
     if (!this.auth || this.authBusy()) return;
@@ -1157,6 +1177,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             signal =>
               runRelayTask({
                 id: task.id,
+                authorize: this.relayAuthorization(),
                 ticket,
                 ratio,
                 signal,
@@ -2672,7 +2693,19 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private syncPauseKey() {
     return `aiao-media-sync-paused-v1:${encodeURIComponent(this.auth?.config.url ?? '')}:${this.authUser()?.id ?? ''}:${this.profileId}`;
   }
-  private configureTarget(target: SyncTarget) {
+  private async completePlatformLogin(callback: URL) {
+    this.authOpen.set(true);
+    this.authBusy.set(true);
+    try {
+      if (!this.auth) throw new Error('请先在设置中连接平台账号。');
+      await this.auth.completePlatformLogin(callback);
+    } catch (error) {
+      this.authMessage.set(error instanceof Error ? error.message : '统一登录失败，请重试。');
+    } finally {
+      this.authBusy.set(false);
+    }
+  }
+  private configureTarget(target: SyncTarget, restore = true) {
     this.unsubscribeAuth?.();
     this.auth?.dispose();
     this.auth = null;
@@ -2685,6 +2718,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.authStatus.set('signed-out');
     this.authUser.set(null);
     this.authConfigured.set(target.config !== null);
+    this.usesPlatformSso.set(target.config?.mode === 'platform-sso');
     this.targetKind.set(target.kind);
     this.imageSyncEnabled.set(false);
     this.imageSyncMessage.set('');
@@ -2708,7 +2742,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.refreshProfiles();
       void this.reconcileIdentity();
     });
-    void this.restoreAuth();
+    if (restore) void this.restoreAuth();
     if (target.kind === 'platform') void this.loadCatalog();
   }
   private async loadCatalog(): Promise<void> {
@@ -3102,6 +3136,38 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.modelBusy.set(false);
     void this.reconcileIdentity();
   }
+  private async adoptSsoWorkspace(userId: string, origin: string, previousOrigin: string): Promise<boolean> {
+    if (!this.registryState || !this.workspaceSession) return false;
+    if (
+      this.registryState.profiles.some(
+        profile => profile.binding && profile.account?.userId === userId && profile.account.projectOrigin === origin
+      )
+    )
+      return false;
+    const previous = this.registryState.profiles.find(
+      profile =>
+        profile.binding?.initialized &&
+        profile.account?.userId === userId &&
+        profile.account.projectOrigin === previousOrigin
+    );
+    const remoteId = previous?.binding?.remoteWorkspaceId;
+    if (!previous?.account || !remoteId) return false;
+    const access = await this.adminApi.authorization();
+    if (access.userId !== userId || access.config.url !== origin) return false;
+    const current = await this.adminApi.ownWorkspace(access);
+    if (current?.id !== remoteId || current.owner_id !== userId) return false;
+    if (
+      !(await this.confirm(
+        '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。'
+      ))
+    )
+      return false;
+    if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
+      throw new Error('账号已切换，未迁移工作区。');
+    await this.workspaceSession.adopt(previous.id, previous.account, { userId, projectOrigin: origin }, remoteId);
+    return true;
+  }
+
   private async reconcileIdentity(): Promise<void> {
     if (
       !this.workspaceSession ||
@@ -3117,9 +3183,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (identityKey === this.identitySelection) return;
     const version = ++this.identityVersion;
     try {
+      const adopted =
+        user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
+          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin)
+        : false;
+      if (version !== this.identityVersion || this.disposed) return;
       const explicitSelection = consumeBackupSelection(sessionStorage, this.profileId, identityKey);
       if (explicitSelection && !this.identityBlocked()) await this.workspaceSession.follow();
-      else
+      else if (!adopted)
         await this.workspaceSession.select(
           this.authStatus() === 'signed-in' && user && config ? { userId: user.id, projectOrigin: config.url } : null
         );
@@ -3127,6 +3198,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (version !== this.identityVersion || this.disposed) return;
       this.identitySelection = identityKey;
       this.refreshProfiles();
+      if (adopted) localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
@@ -3384,6 +3456,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (this.relayResuming === task.id) this.relayResuming = null;
       });
   }
+  private relayAuthorization() {
+    if (!this.usesPlatformSso()) return undefined;
+    return async () => (await this.adminApi.authorization()).session.access_token;
+  }
   private async continueRelay(id: string): Promise<void> {
     // Another tab may have settled the task while this one waited for the lock.
     const task = this.history().find(item => item.id === id),
@@ -3402,7 +3478,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.runTask(
       imageTask,
       signal =>
-        runRelayTask({ id, ticket, ratio, signal, dispatch: null, accepted: () => this.acceptRelay(id, ticket) }),
+        runRelayTask({
+          id,
+          authorize: this.relayAuthorization(),
+          ticket,
+          ratio,
+          signal,
+          dispatch: null,
+          accepted: () => this.acceptRelay(id, ticket)
+        }),
       null
     );
   }
@@ -3456,7 +3540,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const timer = setTimeout(stop, 30000);
     try {
       for (const [id, ticket] of settled)
-        await deleteRelayTask(id, ticket, controller.signal).then(
+        await deleteRelayTask(id, ticket, controller.signal, this.relayAuthorization()).then(
           () => released.push(id),
           // The relay keeps the task until it expires; the ticket stays so a later read can retry.
           () => undefined

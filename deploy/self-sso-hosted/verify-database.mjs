@@ -1,0 +1,318 @@
+import { createClient } from '@supabase/supabase-js';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import pg from 'pg';
+import { createRelayTaskToken, relayTaskTokenHash } from '../../packages/api-contracts/src/contracts/relay-task.ts';
+import { storageAcceptanceEnvironment } from '../../scripts/supabase/storage-acceptance-environment.mjs';
+import { rehearseBoundary } from './rehearsal.mjs';
+import { verifyData } from './verify-data.mjs';
+import { verifyMediaRuntime } from './verify-runtime.mjs';
+
+const root = resolve(import.meta.dirname, '../..');
+const platform = process.env.AIAO_PLATFORM_CHECKOUT;
+if (!platform) throw new Error('Set AIAO_PLATFORM_CHECKOUT to the platform source tree');
+const publicOrigin = 'https://studio.example.test';
+const redirect = `${publicOrigin}/auth/callback`;
+const alternateRedirect = 'https://other.example.test/auth/callback';
+const env = await storageAcceptanceEnvironment(publicOrigin, {
+  directRealtime: true,
+  auth: {
+    GOTRUE_OAUTH_SERVER_ENABLED: 'true',
+    GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH: '/oauth/consent',
+    GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_ENABLED: 'true',
+    GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URI: 'pg-functions://postgres/public/platform_access_token_hook'
+  }
+});
+const db = new pg.Pool({
+  host: '127.0.0.1',
+  port: Number(env.env.DB_PORT),
+  database: 'postgres',
+  user: 'supabase_admin',
+  password: env.env.POSTGRES_PASSWORD
+});
+const secret = env.env.SERVICE_ROLE_KEY;
+const anon = env.env.ANON_KEY;
+const rpc = async (path, token, body) =>
+  fetch(`${env.url}/rest/v1/rpc/${path}`, {
+    method: 'POST',
+    headers: { apikey: anon, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {})
+  });
+async function oauthClient(callback) {
+  const result = await fetch(`${env.url}/auth/v1/admin/oauth/clients`, {
+    method: 'POST',
+    headers: { apikey: secret, authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Media SSO fixture', client_type: 'public', redirect_uris: [callback] })
+  });
+  const data = await result.json();
+  assert.ok(result.ok, `OAuth client creation: ${result.status} ${data.error ?? data.msg ?? ''}`);
+  return data.client_id;
+}
+
+async function authorize(auth, clientId, callback, token) {
+  const { createHash, randomBytes } = await import('node:crypto');
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const endpoint = `${auth}/oauth/authorize?${new URLSearchParams({ client_id: clientId, redirect_uri: callback, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'fixture-state', scope: 'email' })}`;
+  const prepared = await fetch(endpoint, { headers: { apikey: anon }, redirect: 'manual' });
+  assert.equal(prepared.status, 302);
+  const invitation = new URL(prepared.headers.get('location'));
+  const id = invitation.searchParams.get('authorization_id');
+  assert.ok(id);
+  const authorization = `${auth}/oauth/authorizations/${id}`;
+  const headers = { apikey: anon, authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const detail = await fetch(authorization, { headers });
+  assert.equal(detail.status, 200, `OAuth details ${detail.status} ${await detail.clone().text()}`);
+  const metadata = await detail.json();
+  const approved =
+    metadata.redirect_url ? metadata : (
+      await fetch(`${authorization}/consent`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'approve' })
+      }).then(async reply => {
+        assert.equal(reply.status, 200, `OAuth consent ${reply.status} ${await reply.clone().text()}`);
+        return reply.json();
+      })
+    );
+  const code = new URL(approved.redirect_url).searchParams.get('code');
+  const exchanged = await fetch(`${auth}/oauth/token`, {
+    method: 'POST',
+    headers: { apikey: anon },
+    body: new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: callback,
+      grant_type: 'authorization_code',
+      code_verifier: verifier,
+      code
+    })
+  });
+  assert.equal(exchanged.status, 200);
+  return (await exchanged.json()).access_token;
+}
+
+try {
+  await env.start();
+  const migrations = resolve(platform, 'supabase/migrations');
+  for (const file of (await readdir(migrations)).filter(file => file.endsWith('.sql')).sort())
+    await db.query(await readFile(resolve(migrations, file), 'utf8'));
+  const common = { auth: { persistSession: false, autoRefreshToken: false } };
+  const system = createClient(env.url, secret, common);
+  const client = createClient(env.url, anon, common);
+  const password = randomUUID();
+  const email = 'fixture@example.test';
+  const created = await system.auth.admin.createUser({ email, password, email_confirm: true });
+  assert.ifError(created.error);
+  const user = created.data.user.id;
+  const tenant = randomUUID();
+  const app = 'media-fixture';
+  const one = await oauthClient(redirect);
+  const two = await oauthClient(alternateRedirect);
+  await db.query(`INSERT INTO public.tenants (id,name) VALUES ($1,'Media fixture')`, [tenant]);
+  await db.query(`INSERT INTO platform_registry.tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'member')`, [
+    tenant,
+    user
+  ]);
+  for (const [id, callback, cid] of [
+    [app, redirect, one],
+    ['other-fixture', alternateRedirect, two]
+  ]) {
+    await db.query(
+      `INSERT INTO platform_registry.apps(app_id,app_name,owner,auth_mode,oauth_client_id,redirect_uris,allowed_origins)
+      VALUES ($1,$1,'fixture','shared',$2,jsonb_build_array($3::text),jsonb_build_array($4::text))`,
+      [id, cid, callback, new URL(callback).origin]
+    );
+  }
+  const role = randomUUID();
+  await db.query(`INSERT INTO platform_registry.roles(id,app_id,name) VALUES ($1,$2,'media-member')`, [role, app]);
+  for (const action of ['use', 'admin'])
+    await db.query(`INSERT INTO platform_registry.permissions(app_id,code) VALUES ($1,$2)`, [
+      app,
+      `${app}:workspace:${action}`
+    ]);
+  await db.query(`INSERT INTO platform_registry.role_permissions(role_id,permission_code) VALUES ($1,$2)`, [
+    role,
+    `${app}:workspace:use`
+  ]);
+  await db.query(`INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)`, [
+    tenant,
+    user,
+    role
+  ]);
+  const signed = await client.auth.signInWithPassword({ email, password });
+  assert.ifError(signed.error);
+  const central = signed.data.session.access_token;
+  const media = await authorize(`${env.url}/auth/v1`, one, redirect, central);
+  const other = await authorize(`${env.url}/auth/v1`, two, alternateRedirect, central);
+  const secondDevice = createClient(env.url, anon, common);
+  const deviceLogin = await secondDevice.auth.signInWithPassword({ email, password });
+  assert.ifError(deviceLogin.error);
+  const resumed = await authorize(`${env.url}/auth/v1`, one, redirect, deviceLogin.data.session.access_token);
+  assert.ok(resumed !== media, 'The fixture requires two independent OAuth sessions');
+  await env.executeSso(await readFile(resolve(root, 'deploy/self-sso-hosted/media-sso.sql'), 'utf8'), app, tenant);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const probe = await rpc('media_sso_member_authorized', media);
+    await probe.body?.cancel();
+    if (probe.status !== 404) break;
+    await new Promise(done => setTimeout(done, 100));
+  }
+  for (const token of [central, other]) {
+    assert.equal(await (await rpc('media_sso_member_authorized', token)).json(), false);
+    assert.equal((await rpc('media_ensure_workspace', token, { p_request_id: randomUUID() })).status, 403);
+  }
+  assert.equal(await (await rpc('media_sso_member_authorized', media)).json(), true);
+  const workspace = await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() });
+  assert.equal(workspace.status, 200);
+  const workspaceId = (await workspace.json()).id;
+  assert.equal(
+    (await db.query('SELECT owner_id FROM public.media_workspaces WHERE id=$1', [workspaceId])).rows[0].owner_id,
+    user
+  );
+  const read = token =>
+    fetch(`${env.url}/rest/v1/media_workspaces?select=id`, {
+      headers: { apikey: anon, authorization: `Bearer ${token}` }
+    }).then(r => r.json());
+  assert.deepEqual(await read(media), [{ id: workspaceId }]);
+  assert.deepEqual(await read(central), []);
+  assert.deepEqual(await read(other), []);
+  assert.equal(await (await rpc('media_admin_authorized', media)).json(), false);
+  await db.query('INSERT INTO platform_registry.role_permissions(role_id,permission_code) VALUES ($1,$2)', [
+    role,
+    `${app}:workspace:admin`
+  ]);
+  assert.equal(await (await rpc('media_admin_authorized', media)).json(), true);
+  const guestEmail = 'guest@example.test';
+  const guest = await system.auth.admin.createUser({ email: guestEmail, password, email_confirm: true });
+  assert.ifError(guest.error);
+  const guestId = guest.data.user.id;
+  await db.query(`INSERT INTO platform_registry.tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'member')`, [
+    tenant,
+    guestId
+  ]);
+  await db.query(`INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)`, [
+    tenant,
+    guestId,
+    role
+  ]);
+  const guestLogin = await client.auth.signInWithPassword({ email: guestEmail, password });
+  assert.ifError(guestLogin.error);
+  const outsider = await authorize(`${env.url}/auth/v1`, one, redirect, guestLogin.data.session.access_token);
+  const knownHistory = randomUUID();
+  await db.query(
+    `INSERT INTO public.rx_change_history(namespace,entity,"entityId",type,"afterData",source)
+    VALUES ('public','MediaSyncRecord',$1,'INSERT',jsonb_build_object('workspaceId',$2::text,'payload','owned'),'trigger')`,
+    [knownHistory, workspaceId]
+  );
+  const history = async token => {
+    const result = await rpc('rx_entity_history', token, {
+      p_namespace: 'public',
+      p_entity: 'MediaSyncRecord',
+      p_entity_id: knownHistory
+    });
+    assert.equal(result.status, 200);
+    return result.json();
+  };
+  assert.equal((await history(media)).length, 1);
+  for (const token of [central, other, outsider]) assert.deepEqual(await history(token), []);
+  const setPermission = active =>
+    db.query('UPDATE platform_registry.permissions SET active=$2 WHERE code=$1', [`${app}:workspace:use`, active]);
+  const image = await verifyData({
+    env,
+    db,
+    workspaceId,
+    user,
+    media,
+    central,
+    other,
+    outsider,
+    rpc,
+    disable: () => setPermission(false),
+    enable: () => setPermission(true)
+  });
+  const users = await rpc('media_sso_admin_users', media, { p_query: '', p_page: 1, p_limit: 25 });
+  assert.equal(users.status, 200);
+  assert.equal((await users.json()).total, 2);
+  assert.equal(
+    (
+      await rpc('media_sso_admin_credit_adjust', central, {
+        p_target: user,
+        p_delta: 25,
+        p_reason: 'fixture',
+        p_request_id: randomUUID()
+      })
+    ).status,
+    403
+  );
+  const credit = await rpc('media_sso_admin_credit_adjust', media, {
+    p_target: user,
+    p_delta: 25,
+    p_reason: 'fixture',
+    p_request_id: randomUUID()
+  });
+  assert.equal(credit.status, 200);
+  assert.equal((await credit.json()).entry.balance_after, 25);
+  await db.query(
+    `CREATE ROLE media_test_login LOGIN INHERIT PASSWORD 'disposable-local-test'; GRANT media_sso_runtime TO media_test_login;`
+  );
+  const runtimeDb = new pg.Pool({
+    host: '127.0.0.1',
+    port: Number(env.env.DB_PORT),
+    database: 'postgres',
+    user: 'media_test_login',
+    password: 'disposable-local-test'
+  });
+  const task = randomUUID();
+  const deviceToken = createRelayTaskToken();
+  try {
+    assert.equal(
+      (await runtimeDb.query('select media_private.sso_runtime_ready($1,$2) ready', [app, one])).rows[0].ready,
+      true
+    );
+    await assert.rejects(runtimeDb.query('SELECT * FROM auth.users'), { code: '42501' });
+    await assert.rejects(runtimeDb.query('SELECT * FROM public.media_credit_accounts'), { code: '42501' });
+    const reservation = await runtimeDb.query('SELECT public.media_reserve_credits($1,$2,$3,$4,$5) receipt', [
+      user,
+      task,
+      3,
+      'a'.repeat(64),
+      await relayTaskTokenHash(deviceToken)
+    ]);
+    assert.equal(reservation.rows[0].receipt.state, 'reserved');
+    const settlement = await runtimeDb.query('SELECT public.media_settle_credits($1,true) receipt', [task]);
+    assert.equal(settlement.rows[0].receipt.state, 'charged');
+    assert.equal(
+      (await db.query('SELECT balance FROM public.media_credit_accounts WHERE user_id=$1', [user])).rows[0].balance,
+      22
+    );
+  } finally {
+    await runtimeDb.end();
+  }
+  await rehearseBoundary({ env, db, app, tenant, user, objectName: image.name, workspaceId, task });
+  await env.restoreOriginals();
+  await image.verifyRestored();
+  console.log('隔离原图卷恢复：通过真实 Storage 比较字节一致，仍拒绝其他所有者读取');
+  await verifyMediaRuntime({
+    env,
+    db,
+    app,
+    client: one,
+    publicOrigin,
+    media,
+    resumed,
+    other,
+    central,
+    outsider,
+    user,
+    task,
+    deviceToken
+  });
+  await db.query('UPDATE platform_registry.permissions SET active=false WHERE code=$1', [`${app}:workspace:use`]);
+  assert.deepEqual(await read(media), []);
+  assert.equal((await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() })).status, 403);
+  console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');
+} finally {
+  await db.end();
+  await env.close();
+}

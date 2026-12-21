@@ -90,6 +90,10 @@ jobs:
       - name: E2E
         id: e2e
         run: pnpm nx run-many -t e2e --parallel=1 --output-style=static
+      - name: Self-hosted SSO browser and configuration checks
+        run: |
+          pnpm nx run aiao-media:self-sso-hosted-config-test --output-style=static
+          pnpm nx run aiao-media-e2e:self-sso-hosted-e2e --output-style=static
       - name: Offline updates and rollback
         id: offline
         run: pnpm nx run aiao-media-e2e:offline-update-e2e --output-style=static

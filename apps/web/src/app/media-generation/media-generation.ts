@@ -87,6 +87,7 @@ export class MediaGeneration implements OnDestroy {
   private submissionInFlight = false;
 
   readonly client = input.required<ProductClient>();
+  readonly appSessionRequired = input(false);
   readonly store = input<LocalMediaStore | null>(null);
   readonly authReady = input(false);
   readonly workspaceKey = input('');
@@ -346,6 +347,7 @@ export class MediaGeneration implements OnDestroy {
       this.task.set(task);
       const result = await runMediaRelayTask({
         id: taskId,
+        authorize: this.relayAuthorization(),
         ticket,
         request,
         accessToken: access.session.access_token,
@@ -496,6 +498,7 @@ export class MediaGeneration implements OnDestroy {
     try {
       const result = await runMediaRelayTask({
         id: task.id,
+        authorize: this.relayAuthorization(),
         ticket,
         request: null,
         signal: this.lifetime.signal,
@@ -572,12 +575,16 @@ export class MediaGeneration implements OnDestroy {
     await store.markMediaSubmissionHandled(task.id);
   }
 
+  private relayAuthorization() {
+    if (!this.appSessionRequired()) return undefined;
+    return async () => (await this.client().authorization()).session.access_token;
+  }
   private async releaseTicket(id: string): Promise<void> {
     const store = this.store();
     const ticket = this.tickets[id];
     if (!store || !ticket) return;
     try {
-      await deleteRelayTask(id, ticket, this.lifetime.signal);
+      await deleteRelayTask(id, ticket, this.lifetime.signal, this.relayAuthorization());
       const row = await store.preference('relay-tasks-v1');
       const current = relayTickets(row?.payload ?? null);
       const next = Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));

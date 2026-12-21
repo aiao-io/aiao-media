@@ -36,6 +36,19 @@ export class WorkspaceSession<T> {
     });
   }
 
+  adopt(
+    profileId: string,
+    old: WorkspaceAccount,
+    identity: WorkspaceAccount,
+    workspace: string
+  ): Promise<void | undefined> {
+    return this.run(async generation => {
+      await this.port.checkpoint();
+      if (!this.current(generation)) return;
+      await this.activate(await this.registry.adoptAccount(profileId, old, identity, workspace), generation);
+    });
+  }
+
   bind(account: WorkspaceAccount, newCopy: boolean): Promise<WorkspaceBinding | undefined> {
     return this.run(async generation => {
       await this.port.checkpoint();

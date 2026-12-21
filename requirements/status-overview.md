@@ -7,11 +7,11 @@
 | 状态           |   数量 | 说明                                              |
 | -------------- | -----: | ------------------------------------------------- |
 | ✅ Done        |     17 | 已合并且范围内验收通过，含本次核实合并记录的 9 条 |
-| 🚧 In Progress |      5 | 桌面、移动、队列、支付和平台同步                  |
+| 🚧 In Progress |      6 | 桌面、移动、队列、支付、平台同步和统一登录自托管  |
 | 👀 In Review   |      4 | 多模态正式验收，以及依赖平台同步的后台配置与同步  |
 | ⬜ Backlog     |      0 | 原暂缓两项已恢复                                  |
 | 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                  |
-| **合计**       | **27** | 不含模板和上游故事                                |
+| **合计**       | **28** | 不含模板和上游故事                                |
 
 ## 按 Epic 索引
 
@@ -22,6 +22,7 @@
 - 🚧 [MEDIA-US-005 Tauri 本地安装版](stories/platform/MEDIA-US-005-tauri-desktop.md)
 - ✅ [MEDIA-US-006 国内自建服务与 IP HTTPS 部署](stories/platform/MEDIA-US-006-self-hosted-deployment.md)
 - ✅ [MEDIA-US-007 首次访问后台初始化](stories/platform/MEDIA-US-007-installation.md)
+- 🚧 [MEDIA-US-008 平台统一登录的自托管子应用](stories/platform/MEDIA-US-008-self-sso-hosted.md)
 
 ### [媒体生成](epics/MEDIA-EPIC-002.md)
 

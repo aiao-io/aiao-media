@@ -253,13 +253,13 @@ export class AdminConsole {
         disabled: !user.disabled,
         revision: user.revision,
         requestId: crypto.randomUUID()
-      })) as { account: { auth_state: string } };
+      })) as { account: { auth_state: string }; scope?: 'media' };
       const data = await this.readTab();
       return () => {
         data();
         this.message.set(
-          result.account.auth_state === 'applied' ?
-            '账号状态已确认。'
+          result.scope === 'media' ? '仅 Media 的访问状态已确认；平台账号未变更。'
+          : result.account.auth_state === 'applied' ? '账号状态已确认。'
           : '产品状态已提交，登录限制待确认；请稍后重试核对。'
         );
       };

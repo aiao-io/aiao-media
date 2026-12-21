@@ -1,4 +1,4 @@
-import type { InstallationStatus } from '@aiao-media/api-contracts';
+import { mediaSsoCallbacks, readMediaPlatformSso, type InstallationStatus } from '@aiao-media/api-contracts';
 import { AdminLayoutComponent, AdminPageDirective } from '@aiao/rx-admin-angular';
 import { DOCUMENT } from '@angular/common';
 import { Component, computed, DestroyRef, effect, inject, OnInit, signal, untracked } from '@angular/core';
@@ -73,7 +73,10 @@ export class App implements OnInit {
   private authClient: AdminSupabaseAuth | null = null;
   private readonly configHost = inject(AdminConfigDatabaseHost);
   private readonly document = inject(DOCUMENT);
+  private readonly initialUrl = new URL(this.document.location.href);
   readonly installation = signal<InstallationStatus | null>(null);
+  readonly usesPlatformSso = signal(false);
+  readonly ssoPreview = computed(() => this.usesPlatformSso() && this.installation()?.business !== true);
   readonly busy = signal(false);
   readonly message = signal('');
   readonly session = signal<AdminSession | null>(null);
@@ -121,7 +124,7 @@ export class App implements OnInit {
 
   constructor() {
     effect(() => {
-      const userId = this.session()?.user.id ?? null;
+      const userId = this.ssoPreview() ? null : (this.session()?.user.id ?? null);
       untracked(() => void this.account.connect(userId));
     });
     inject(DestroyRef).onDestroy(() => void this.account.connect(null));
@@ -134,13 +137,24 @@ export class App implements OnInit {
   async load(): Promise<void> {
     await this.run(async () => {
       const installation = await this.request<InstallationStatus>('/api/installation');
+      const sso = readMediaPlatformSso(installation.auth);
+      if (sso && (!installation.initialized || installation.bootstrapRequired))
+        throw new Error('统一登录部署不允许单独初始化。');
       this.installation.set(installation);
+      this.usesPlatformSso.set(sso !== null);
       if (!installation.initialized || !installation.auth) {
         this.logout();
         return;
       }
       this.authClient = new AdminSupabaseAuth(installation.auth);
-      this.session.set(await this.authClient.restore(readStoredSession()));
+      if (sso && this.initialUrl.pathname === mediaSsoCallbacks[1]) {
+        this.document.defaultView?.history.replaceState(null, '', '/admin/');
+        const session = await this.authClient.completePlatformLogin(this.initialUrl);
+        if (!session) throw new Error('平台会话无法验证，请重新登录。');
+        await this.enterAdmin(session, false);
+        return;
+      }
+      this.session.set(await this.authClient.restore(sso ? null : readStoredSession()));
     });
   }
   async initialize(): Promise<void> {
@@ -161,20 +175,16 @@ export class App implements OnInit {
       this.message.set('初始化完成，请使用管理员账号登录。');
     });
   }
+  async beginPlatformLogin(): Promise<void> {
+    await this.run(async () => {
+      if (!this.authClient) throw new Error('账号服务尚未准备好。');
+      this.document.location.assign(await this.authClient.startPlatformLogin());
+    });
+  }
   async login(): Promise<void> {
     await this.run(async () => {
       if (!this.authClient) throw new Error('账号服务尚未准备好，请重新检查安装状态。');
-      const session = await this.authClient.signIn(this.form.email, this.form.password);
-      this.session.set(session);
-      try {
-        await this.client.admin('session');
-      } catch (error) {
-        this.logout();
-        throw error;
-      }
-      localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
-      this.form.password = '';
-      await this.router.navigateByUrl('/users');
+      await this.enterAdmin(await this.authClient.signIn(this.form.email, this.form.password), true);
     });
   }
   navigateToTab(tab: string): void {
@@ -188,6 +198,21 @@ export class App implements OnInit {
     void this.authClient?.signOut().catch(() => undefined);
     // 配置库按账号打开且其实例被根注入器缓存：关闭后重新加载页面，下一个账号拿到自己的库。
     if (this.configHost.isOpen()) void this.configHost.close().finally(() => this.document.location.reload());
+  }
+  private async enterAdmin(session: AdminSession, persist: boolean): Promise<void> {
+    const auth = this.authClient;
+    if (!auth) throw new Error('账号服务尚未准备好。');
+    try {
+      if (this.ssoPreview()) await auth.authorization();
+      else await new ProductClient(() => auth.authorization()).admin('session');
+    } catch (error) {
+      this.logout();
+      throw error;
+    }
+    this.session.set(session);
+    if (persist) localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
+    this.form.password = '';
+    await this.router.navigateByUrl(this.ssoPreview() ? '/preview' : '/users');
   }
   private async run(operation: () => Promise<void>): Promise<void> {
     if (this.busy()) return;

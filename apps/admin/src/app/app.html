@@ -1,4 +1,13 @@
-@if (session(); as signedIn) {
+@if (ssoPreview() ? session() : null; as verified) {
+  <main class="access-shell">
+    <section class="access-card" aria-labelledby="sso-preview-title">
+      <h2 id="sso-preview-title">平台管理员身份已验证</h2>
+      <p>{{ verified.user.email }}</p>
+      <p>当前是登录预发环境，暂未开放媒体后台操作。</p>
+      <button (click)="logout()" type="button">退出后台会话</button>
+    </section>
+  </main>
+} @else if (session(); as signedIn) {
   <rx-admin-layout [menu]="menu" [navigating]="navigating()" [url]="url()">
     <svg [lucideIcon]="Clapperboard" [size]="18" aria-hidden="true" brandIcon></svg>
     <span class="admin-account" headerEnd>
@@ -179,25 +188,29 @@
       } @else {
         <section class="access-card" aria-labelledby="login-title">
           <h2 id="login-title">管理员登录</h2>
-          <form #loginForm="ngForm" (ngSubmit)="loginForm.valid && login()">
-            <fieldset [disabled]="busy()">
-              <label>
-                邮箱
-                <input [(ngModel)]="form.email" autocomplete="username" name="email" required type="email" />
-              </label>
-              <label>
-                密码
-                <input
-                  [(ngModel)]="form.password"
-                  autocomplete="current-password"
-                  name="password"
-                  required
-                  type="password"
-                />
-              </label>
-              <button [disabled]="loginForm.invalid" type="submit">{{ busy() ? '正在验证…' : '登录后台' }}</button>
-            </fieldset>
-          </form>
+          @if (usesPlatformSso()) {
+            <button [disabled]="busy()" (click)="beginPlatformLogin()" type="button">前往平台统一登录</button>
+          } @else {
+            <form #loginForm="ngForm" (ngSubmit)="loginForm.valid && login()">
+              <fieldset [disabled]="busy()">
+                <label>
+                  邮箱
+                  <input [(ngModel)]="form.email" autocomplete="username" name="email" required type="email" />
+                </label>
+                <label>
+                  密码
+                  <input
+                    [(ngModel)]="form.password"
+                    autocomplete="current-password"
+                    name="password"
+                    required
+                    type="password"
+                  />
+                </label>
+                <button [disabled]="loginForm.invalid" type="submit">{{ busy() ? '正在验证…' : '登录后台' }}</button>
+              </fieldset>
+            </form>
+          }
         </section>
       }
     } @else {

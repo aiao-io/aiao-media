@@ -12,6 +12,8 @@ import {
 } from './relay-credits.ts';
 import type { RelayResultStore, RelayTaskContext, WorkerEnv, WorkerRequest } from './worker-env.ts';
 
+export const relayTaskOwnerHeader = 'x-media-task-owner';
+
 type RelayTaskRow = {
   task_id: string;
   token_hash: string;
@@ -96,10 +98,12 @@ export class RelayTask {
     const url = new URL(request.url);
     const hash = await relayTaskTokenHash(request.headers.get(relayTaskTokenHeader) ?? '');
     if (request.method === 'PUT') return this.exclusive(() => this.start(request, hash));
-    if (url.pathname === '/abandon') return this.exclusive(() => this.abandon(request, hash));
+    const owner = request.headers.get(relayTaskOwnerHeader);
+    if (this.env.MEDIA_PLATFORM_SSO && !owner) return missingRelayTask();
+    if (url.pathname === '/abandon') return this.exclusive(() => this.abandon(request, hash, owner));
     const row = await this.exclusive(async () => {
       const value = this.row();
-      if (!value || value.token_hash !== hash || closed(value)) return null;
+      if (!value || value.token_hash !== hash || (owner && owner !== value.owner_id) || closed(value)) return null;
       if (Date.now() >= value.created_at + relayTaskLimits.retentionMs) {
         await this.expire(value);
         return null;
@@ -112,7 +116,8 @@ export class RelayTask {
       return this.status(row, Number(url.searchParams.get('wait') ?? 0));
     return this.exclusive(async () => {
       const latest = this.row();
-      if (!latest || latest.token_hash !== hash || closed(latest)) return missingRelayTask();
+      if (!latest || latest.token_hash !== hash || (owner && owner !== latest.owner_id) || closed(latest))
+        return missingRelayTask();
       if (request.method === 'DELETE') return this.remove(latest);
       if (url.pathname === '/confirm') return this.confirm(latest);
       if (url.pathname === '/discard') return this.discard(latest);
@@ -238,12 +243,13 @@ export class RelayTask {
     this.ctx.storage.sql.exec('UPDATE relay_task SET credit_state=?, updated_at=?', state, Date.now());
   }
   private async release(row: RelayTaskRow) {
-    if (!row.owner_id || row.credit_state === 'charged' || row.credit_state === 'released') return;
+    if (!row.credit_state || !row.owner_id || row.credit_state === 'charged' || row.credit_state === 'released') return;
     this.recordCredit(await this.credits.release(this.creditInput(row)));
   }
   private needsRelease(row: RelayTaskRow) {
     return (
       !!row.owner_id &&
+      !!row.credit_state &&
       !['charged', 'released'].includes(row.credit_state ?? '') &&
       !running(row) &&
       row.status !== 'received' &&
@@ -280,7 +286,10 @@ export class RelayTask {
       JSON.stringify([input.ownerId, input.cost, input.url, input.body, input.operation, input.resultKind])
     );
     const existing = this.row();
-    if (existing) return this.replay(existing, hash, fingerprint);
+    if (existing) {
+      if (this.env.MEDIA_PLATFORM_SSO && existing.owner_id !== input.ownerId) return missingRelayTask();
+      return this.replay(existing, hash, fingerprint);
+    }
     const key = await relayResultKey(request.headers.get(relayTaskTokenHeader)!, input.taskId, 'encrypt');
     const row = this.insert(input.taskId, hash, fingerprint, 'preparing', input);
     await this.schedule(row);
@@ -525,14 +534,16 @@ export class RelayTask {
     await this.schedule(this.update('deleted', row.upstream_status));
     return empty();
   }
-  private async abandon(request: Request, hash: string) {
+  private async abandon(request: Request, hash: string, owner: string | null) {
     const { taskId } = await request.json<{ taskId: string }>();
     const existing = this.row();
     if (!existing) {
       await this.schedule(this.insert(taskId, hash, '', 'abandoned'));
+      if (owner) this.ctx.storage.sql.exec('UPDATE relay_task SET owner_id=? WHERE task_id=?', owner, taskId);
       return missingRelayTask();
     }
-    if (existing.token_hash !== hash || closed(existing)) return missingRelayTask();
+    if (existing.token_hash !== hash || (owner && owner !== existing.owner_id) || closed(existing))
+      return missingRelayTask();
     await this.ensureWatchdog(existing);
     return reply(this.view(existing));
   }

@@ -9,6 +9,7 @@ export * from './contracts/wav-format.ts';
 export type { CreditAccount, CreditEntry, CreditSnapshot } from './credits';
 export type { InstallationAuth, InstallationInput, InstallationStatus } from './installation';
 export * from './platform-model.ts';
+export * from './platform-sso.ts';
 export * from './prompt-state.ts';
 export * from './prompt-template.ts';
 export * from './studio-draft.ts';

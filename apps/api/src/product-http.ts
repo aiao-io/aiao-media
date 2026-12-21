@@ -151,6 +151,7 @@ export function backend(env: WorkerEnv) {
       path: string,
       { method = 'GET', payload, token, privileged = true }: BackendOptions = {}
     ): Promise<T> {
+      if (env.MEDIA_PLATFORM_SSO && privileged) reject(503, '统一登录部署不允许使用项目级权限。');
       const key = privileged ? env.MEDIA_SUPABASE_SERVICE_ROLE_KEY : env.MEDIA_SUPABASE_ANON_KEY;
       if (!key) reject(503, '管理服务未配置。');
       const result = await fetch(`${origin}${path}`, {
@@ -192,6 +193,10 @@ export async function administrator(request: Request, env: WorkerEnv) {
   const client = backend(env);
   const user = await client.call<{ id: string }>('/auth/v1/user', { token, privileged: false });
   if (!uuid(user?.id)) reject(401, '当前账号无效。');
+  if (env.MEDIA_PLATFORM_SSO) {
+    await verifyMediaPermission(client, token, 'media_admin_authorized');
+    return { client: sessionBackend(client, token), actorId: user.id };
+  }
   const authorized = await client.call('/rest/v1/rpc/media_admin_authorized', {
     method: 'POST',
     payload: { p_actor: user.id }
@@ -208,9 +213,22 @@ export async function member(request: Request, env: WorkerEnv) {
   const client = backend(env);
   const user = await client.call<{ id: string }>('/auth/v1/user', { token, privileged: false });
   if (!uuid(user?.id)) reject(401, '账号无效。');
+  if (env.MEDIA_PLATFORM_SSO) {
+    await verifyMediaPermission(client, token, 'media_sso_member_authorized');
+    return { client: sessionBackend(client, token), userId: user.id };
+  }
   const accounts = await client.call<{ disabled: boolean }[]>(
     `/rest/v1/media_accounts?select=disabled&user_id=eq.${user.id}`
   );
   if (!Array.isArray(accounts) || accounts.some(account => account.disabled)) reject(403, '账号已禁用。');
   return { client, userId: user.id };
+}
+
+function sessionBackend(client: BackendClient, token: string): BackendClient {
+  return { call: (path, options) => client.call(path, { ...options, token, privileged: false }) };
+}
+
+async function verifyMediaPermission(client: BackendClient, token: string, rpc: string) {
+  const allowed = await client.call(`/rest/v1/rpc/${rpc}`, { method: 'POST', payload: {}, privileged: false, token });
+  if (allowed !== true) reject(403, '没有此应用权限。');
 }

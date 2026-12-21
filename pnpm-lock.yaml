@@ -499,6 +499,9 @@ importers:
       '@aiao-media/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@aiao/platform-auth':
+        specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
+        version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)
       '@aiao/rx':
         specifier: 0.0.30
         version: 0.0.30(vitest@4.1.12)
@@ -641,6 +644,9 @@ importers:
       hono:
         specifier: ^4.13.26
         version: 4.13.26
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -651,6 +657,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261210.1
         version: 5.20261210.1
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
       wrangler:
         specifier: 4.173.1
         version: 4.173.1(@types/node@26.6.12)(vitest@4.1.12)
@@ -697,6 +706,9 @@ importers:
       '@aiao-media/api-contracts':
         specifier: workspace:*
         version: link:../../packages/api-contracts
+      '@aiao/platform-auth':
+        specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
+        version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)
       '@aiao/rx':
         specifier: 0.0.30
         version: 0.0.30(vitest@4.1.12)
@@ -820,6 +832,12 @@ packages:
   '@ai-sdk/provider@4.0.40':
     resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
+
+  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz':
+    resolution: {integrity: sha512-p9bOD8tp4ph8hCg9u/oI300zjq/BXptUqoZbQMbgJfS8MNBBwcHN22jnqJvdL5ofqPbTxE5fd8hKVSF/oB5LWw==, tarball: file:vendor/aiao-platform-auth-0.0.1.tgz}
+    version: 0.0.1
+    peerDependencies:
+      '@supabase/supabase-js': ^2.120.0
 
   '@aiao/rx-adapter-encrypted@0.0.30':
     resolution: {integrity: sha512-SQW/HN25sYkzOhQ5UTqJzkSFQELSx+k0PmpLWHVjtiWtHxzw5uKacs5g8fwEK+nUISNgZ9AfDdOsAniFQMzDNw==}
@@ -7467,6 +7485,11 @@ snapshots:
   '@ai-sdk/provider@4.0.40':
     dependencies:
       json-schema: 0.4.0
+
+  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)':
+    dependencies:
+      '@supabase/supabase-js': 2.120.0
+      tslib: 2.9.1
 
   '@aiao/rx-adapter-encrypted@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(rxjs@7.8.2)':
     dependencies:

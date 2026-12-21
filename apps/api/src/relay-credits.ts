@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { configuredEnvironment } from './configured-environment.ts';
 import { backend } from './product-http.ts';
 import type { WorkerEnv } from './worker-env.ts';
@@ -18,6 +19,9 @@ export interface RelayCredits {
   complete(taskId: string): Promise<RelayCreditState>;
   release(input: RelayCreditInput): Promise<RelayCreditState>;
 }
+const receiptSchema = z.object({ state: z.enum(['reserved', 'released', 'charged']) });
+type LedgerOperation = Parameters<NonNullable<WorkerEnv['MEDIA_SSO_SERVICE']>['relay']>[0];
+
 /** 两种服务端运行时都访问产品 PostgreSQL 账本。 */
 export class BackendRelayCredits implements RelayCredits {
   private readonly env: WorkerEnv;
@@ -42,10 +46,12 @@ export class BackendRelayCredits implements RelayCredits {
       p_token_hash: input.tokenHash
     };
   }
-  private async call(name: string, payload: object): Promise<RelayCreditState> {
-    const client = backend(await configuredEnvironment(this.env));
-    const receipt = await client.call<{ state: RelayCreditState }>(`/rest/v1/rpc/${name}`, { method: 'POST', payload });
-    if (!['reserved', 'released', 'charged'].includes(receipt.state)) throw new Error('Invalid credit receipt');
-    return receipt.state;
+  private async call(name: LedgerOperation, payload: object): Promise<RelayCreditState> {
+    const env = await configuredEnvironment(this.env);
+    const receipt =
+      env.MEDIA_PLATFORM_SSO ?
+        await env.MEDIA_SSO_SERVICE?.relay(name, payload)
+      : await backend(env).call(`/rest/v1/rpc/${name}`, { method: 'POST', payload });
+    return receiptSchema.parse(receipt).state;
   }
 }
