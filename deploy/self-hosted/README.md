@@ -16,3 +16,15 @@ NX_NO_CLOUD=true NX_DAEMON=false pnpm nx run aiao-media:self-hosted-config-test
 ```
 
 此检查只解析配置，覆盖空平台文件、API 独占凭据和主配置保护，不启动服务或调用上游模型。真实生成、积分和持久任务仍须按两个正式区域分别验收。
+
+## 规范域名与别名
+
+`MEDIA_PUBLIC_HOST` 是规范域名；可以通过 `AIAO_DEPLOY_ALIASES`（逗号分隔）为同一部署配置别名。Caddy 会为所有域名申请 HTTPS 证书，并把别名请求 308 重定向到规范域名，避免账号回调和 API CORS 使用多个来源。示例：
+
+```bash
+AIAO_DEPLOY_ORIGIN=https://media.example.com \
+AIAO_DEPLOY_ALIASES=www.media.example.com \
+pnpm nx run aiao-media:prepare-self-hosted
+```
+
+部署前应确认规范域名与所有别名的 DNS A 记录都指向目标主机。

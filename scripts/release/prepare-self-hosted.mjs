@@ -14,6 +14,16 @@ await mkdir(resolve(directory, 'api/scripts'), { recursive: true });
 await mkdir(resolve(directory, 'api/dist-node'), { recursive: true });
 await mkdir(resolve(directory, '../data/relay'), { recursive: true, mode: 0o700 });
 const origin = new URL(process.env.AIAO_DEPLOY_ORIGIN);
+const aliases = (process.env.AIAO_DEPLOY_ALIASES ?? '')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+const hostnamePattern =
+  /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+if (!hostnamePattern.test(origin.host) || aliases.some(alias => !hostnamePattern.test(alias) || alias.includes(':')))
+  throw new Error('AIAO_DEPLOY_ORIGIN and AIAO_DEPLOY_ALIASES must use valid hostnames.');
+if (aliases.includes(origin.host)) throw new Error('AIAO_DEPLOY_ALIASES must not include the canonical host.');
+const publicHosts = [origin.host, ...aliases].join(' ');
 if (
   origin.protocol !== 'https:' ||
   origin.pathname !== '/' ||
@@ -36,6 +46,7 @@ const token = role => {
 try {
   const env = {
     MEDIA_PUBLIC_HOST: origin.host,
+    MEDIA_PUBLIC_HOSTS: publicHosts,
     POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
     JWT_SECRET: jwtSecret,
     ANON_KEY: token('anon'),
@@ -59,6 +70,7 @@ try {
 let env = parseEnv(await readFile(envFile, 'utf8'));
 if (env.MEDIA_PUBLIC_HOST !== origin.host) throw new Error('Existing deployment credentials belong to another origin.');
 const additions = [];
+if (env.MEDIA_PUBLIC_HOSTS !== publicHosts) additions.push(`MEDIA_PUBLIC_HOSTS=${publicHosts}`);
 if (!env.MEDIA_INSTALLATION_BOOTSTRAP_SECRET) additions.push(`MEDIA_INSTALLATION_BOOTSTRAP_SECRET=${bootstrapSecret}`);
 if (!env.MEDIA_API_UID) additions.push(`MEDIA_API_UID=${apiUid}`);
 if (!env.MEDIA_API_GID) additions.push(`MEDIA_API_GID=${apiGid}`);

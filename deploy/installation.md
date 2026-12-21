@@ -4,7 +4,7 @@ self-hosted 与 Cloudflare 都使用同源 `/admin/` 完成首次设置。未初
 
 ## self-hosted
 
-1. 在目标主机运行 `aiao-media:prepare-self-hosted` 准备部署文件；它会同时构建并复制 API Node 运行产物。部署密钥和一次性安装密钥保存在忽略的 `tmp/self-hosted/.env`，再次运行保留原值。
+1. 在目标主机运行 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> AIAO_DEPLOY_ALIASES=<alias-hosts> pnpm nx run aiao-media:prepare-self-hosted` 准备部署文件；它会同时构建并复制 API Node 运行产物。部署密钥和一次性安装密钥保存在忽略的 `tmp/self-hosted/.env`，再次运行保留原值。
 2. 在 `.env` 中填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS` 和 `SMTP_ADMIN_EMAIL`，可选填写 `SMTP_SENDER_NAME`。邮件未配置时 Compose 会拒绝启动，避免密码恢复和邀请流程静默失效。
 3. 运行 `aiao-media:release-check`，把完整 `apps/web/dist/browser` 部署到 Compose 的 `web` 目录，其中包含 `admin/`；保留持久数据目录和 `.env`。应用数据库迁移，包括 `011-installation.sql`。
 4. 启动服务，访问站点，使用 `.env` 中的 `MEDIA_INSTALLATION_BOOTSTRAP_SECRET` 和至少 12 位管理员密码完成首次设置。本机 Supabase 地址和密钥自动使用部署配置。

@@ -10,6 +10,7 @@ const run = promisify(execFile);
 const source = new URL('../../deploy/self-hosted/compose.yaml', import.meta.url);
 const fixtures = {
   MEDIA_PUBLIC_HOST: 'media.example.test',
+  MEDIA_PUBLIC_HOSTS: 'media.example.test www.media.example.test',
   MEDIA_API_UID: '1000',
   MEDIA_API_GID: '1000',
   POSTGRES_PASSWORD: 'fixture-postgres-password',
@@ -50,6 +51,14 @@ async function configuration() {
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test('Caddy 同时接收别名并将别名重定向到规范域名', async () => {
+  const caddy = await import('node:fs/promises').then(({ readFile }) =>
+    readFile(new URL('../../deploy/self-hosted/Caddyfile', import.meta.url), 'utf8')
+  );
+  assert.match(caddy, /\{\$MEDIA_PUBLIC_HOSTS\} \{/);
+  assert.match(caddy, /redir @canonical_redirect https:\/\/\{\$MEDIA_PUBLIC_HOST\}\{uri\} 308/);
+});
 
 test('国内部署不注入本地平台配置，模型由后台目录决定', async () => {
   const config = await configuration();

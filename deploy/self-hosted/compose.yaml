@@ -243,6 +243,7 @@ services:
     network_mode: host
     environment:
       MEDIA_PUBLIC_HOST: ${MEDIA_PUBLIC_HOST}
+      MEDIA_PUBLIC_HOSTS: ${MEDIA_PUBLIC_HOSTS:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./web:/srv/web:ro

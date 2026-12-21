@@ -2,12 +2,15 @@
 	default_sni {$MEDIA_PUBLIC_HOST}
 }
 
-{$MEDIA_PUBLIC_HOST} {
+{$MEDIA_PUBLIC_HOSTS} {
 	tls {
 		issuer acme https://acme-v02.api.letsencrypt.org/directory {
 			profile shortlived
 		}
 	}
+
+	@canonical_redirect not host {$MEDIA_PUBLIC_HOST}
+	redir @canonical_redirect https://{$MEDIA_PUBLIC_HOST}{uri} 308
 
 	encode zstd gzip
 	header {
