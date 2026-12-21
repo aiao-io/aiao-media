@@ -69,6 +69,47 @@ describe('App', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [403, { 'cf-mitigated': 'challenge' }, '安装接口被 Cloudflare 安全验证拦截'],
+    [403, {}, '安装接口未返回 JSON（HTTP 403）'],
+    [200, {}, '安装接口未返回 JSON（HTTP 200）']
+  ] as const)('安装接口收到 HTML（HTTP %i）时给出诊断且可重试', async (status, headers, message) => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('<!DOCTYPE html><title>Gateway</title>', {
+        status,
+        headers: { ...headers, 'content-type': 'text/html; charset=UTF-8' }
+      })
+    );
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const app = fixture.componentInstance;
+    await vi.waitFor(() => expect(app.message()).toContain(message));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('无法读取安装状态');
+    expect(fixture.nativeElement.textContent).not.toContain('Unexpected token');
+    expect(app.installation()).toBeNull();
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/installation',
+      expect.objectContaining({ headers: expect.objectContaining({ accept: 'application/json' }) })
+    );
+
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(ready));
+    await app.load();
+    fixture.detectChanges();
+    expect(app.message()).toBe('');
+    expect(fixture.nativeElement.textContent).toContain('管理员登录');
+  });
+
+  it('安装接口声明 JSON 但响应无法解析时不显示底层异常', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('<!DOCTYPE html>', { headers: { 'content-type': 'application/json' } })
+    );
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    await vi.waitFor(() => expect(fixture.componentInstance.message()).toContain('安装接口返回了无效的 JSON'));
+    expect(fixture.componentInstance.installation()).toBeNull();
+  });
+
   it('自托管配置自动带入，初始化成功后清除秘密并进入登录', async () => {
     const request = vi.mocked(fetch);
     request.mockResolvedValueOnce(Response.json({ ...initial, managed: true }));

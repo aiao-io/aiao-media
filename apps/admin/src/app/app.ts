@@ -234,13 +234,24 @@ export class App implements OnInit {
       redirect: 'error',
       referrerPolicy: 'no-referrer',
       signal: AbortSignal.timeout(30000),
-      headers: { 'content-type': 'application/json' },
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
     });
-    if (!response.ok) {
-      const result = (await response.json()) as { error?: string };
-      throw new Error(result.error ?? '服务暂不可用，请重试。');
+    if (response.headers.get('cf-mitigated') === 'challenge')
+      throw new Error('安装接口被 Cloudflare 安全验证拦截，请联系站点管理员检查网关配置。');
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    if (contentType !== 'application/json' && !contentType?.endsWith('+json'))
+      throw new Error(`安装接口未返回 JSON（HTTP ${response.status}），请检查站点网关或反向代理。`);
+    let result: unknown;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('安装接口返回了无效的 JSON，请联系站点管理员。');
     }
-    return response.json() as Promise<T>;
+    if (!response.ok) {
+      const error = (result as { error?: unknown } | null)?.error;
+      throw new Error(typeof error === 'string' && error ? error : '服务暂不可用，请重试。');
+    }
+    return result as T;
   }
 }
