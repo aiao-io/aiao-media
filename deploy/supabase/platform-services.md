@@ -28,7 +28,17 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 2. 停在 schema 16 且仍是旧同步布局的库，先运行一次性脚本 [`upgrade-schema16-image-sync.sql`](upgrade-schema16-image-sync.sql)，再用 [`verify-schema16-image-sync.sql`](verify-schema16-image-sync.sql) 核对。这两份脚本作用于改名前的库，按旧名 `rxdb_*` 断言，刻意不改。
 3. 按安装页的顺序逐个执行升级包，直到 schema 29。schema 30 之前的升级包都按旧名生成，对还没改名的库执行。
 4. 执行安装页的 `upgrade-rx-rename.sql`（29 → 30）。它在一个事务里把旧名对象原地改名（保留数据、序列当前值、权限与 RLS），接着重放平台 SQL 与产品权限迁移 003，提交前核对整批完整；任何一步失败整批回滚，库停在 29。取不到日志表的锁会在 5 秒后放弃，稍后重试即可。已在 30 的库重复执行是空操作。
-5. 数据库到 30 之后，再发布新版 Worker、Web、桌面与 Admin。旧版应用在这之后无法同步，需要刷新或更新。
+5. 数据库到 30 之后，再发布新版 Worker、Web 与桌面；新版 Admin 还要先升到 32，见下一节。旧版应用在这之后无法同步，需要刷新或更新。
+
+## 后台函数（schema 32）
+
+后台的用户、积分、操作记录和账户信息由数据库函数 `media_console_*` 提供，浏览器带管理员自己的登录令牌直接调用，不再经过 Edge Function `admin-api`。所以**先升级数据库，再发布新版 Admin**；顺序反了，这几页以及模板和策略页的提交状态都会提示先升级数据库。
+
+1. 备份正式项目，确认数据库在 schema 30。
+2. 执行 `upgrade-change-owner-scope.sql`（30 → 31），再执行 `upgrade-console-functions.sql`（31 → 32）。两份文件随待发布的版本生成，在 `aiao-media:package-admin` 的产物 `apps/web/dist/browser/admin/` 里。它们只替换函数，不改表也不动数据，重复执行没有副作用；Web 和旧版 Admin 不受影响。
+3. 发布新版 Admin。
+
+封禁账号从此只停媒体访问，不再在账号服务里限制登录。以前由 `admin-api` 设过的登录限制仍然有效，用户列表的「登录限制」一列显示「限制登录中」，要在 Supabase 的账号管理里解除。
 
 ## 账号与跨设备同步
 

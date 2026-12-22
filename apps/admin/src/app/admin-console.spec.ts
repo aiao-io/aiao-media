@@ -8,6 +8,7 @@ const user = {
   email: 'fixture@example.test',
   createdAt: null,
   lastSignInAt: null,
+  bannedUntil: null,
   disabled: false,
   revision: 2,
   authState: 'applied'
@@ -25,7 +26,7 @@ async function rig(status = 'signed-in', render = false) {
     throw new Error('测试禁止真实授权');
   });
   const admin = vi.spyOn(client, 'admin').mockImplementation(async (path, method = 'GET') => {
-    if (method !== 'GET') return { content: { revision: 5 }, account: { auth_state: 'applied' } };
+    if (method !== 'GET') return { content: { revision: 5 } };
     if (path.startsWith('users?')) return { users: [user] };
     if (path === 'audit') return { entries: [{ id: 1, action: 'publish' }] };
     if (path.startsWith('tasks?'))
@@ -132,17 +133,34 @@ describe('administrative content and state changes', () => {
       'PATCH',
       expect.objectContaining({ disabled: true, revision: 2, requestId: expect.any(String) })
     );
-    expect(component.message()).toBe('账号状态已确认。');
+    expect(confirm.mock.lastCall?.[0]).toContain('仍可登录');
+    expect(component.message()).toBe('媒体访问已停用，此账号仍可登录。');
     await component.setAccount({ ...user, disabled: true });
     expect(admin).toHaveBeenCalledWith('users/fixture-user', 'PATCH', expect.objectContaining({ disabled: false }));
+    expect(component.message()).toBe('媒体访问已恢复。');
   });
 
-  it('keeps an unconfirmed authentication ban distinct from a confirmed product change', async () => {
+  it('封禁被拒时说明原因并保留已读到的列表', async () => {
     const { component, admin } = await rig();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    admin.mockResolvedValueOnce({ account: { auth_state: 'pending' } });
+    admin.mockRejectedValueOnce(new ProductRequestError(400, '不能封禁最后一名可用的管理员。'));
     await component.setAccount(user);
-    expect(component.message()).toContain('登录限制待确认');
+    expect(component.message()).toBe('不能封禁最后一名可用的管理员。');
+    expect(component.users()).toEqual([user]);
+  });
+
+  it('账号服务里还有登录限制时在列表标明，解除封禁后提示要另行解除', async () => {
+    const { fixture, component, admin } = await rig('signed-in', true);
+    const restricted = { ...user, id: 'restricted', disabled: true, bannedUntil: '2126-01-01T00:00:00Z' };
+    const expired = { ...user, id: 'expired', bannedUntil: '2026-01-01T00:00:00Z' };
+    admin.mockImplementation(async (path, method = 'GET') =>
+      method === 'GET' && path.startsWith('users?') ? { users: [restricted, expired, user] } : {}
+    );
+    await component.load();
+    fixture.detectChanges();
+    const rows = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('tbody tr'));
+    expect(rows.map(row => row.textContent?.includes('限制登录中'))).toEqual([true, false, false]);
+    await component.setAccount(restricted);
+    expect(component.message()).toBe('媒体访问已恢复。账号服务里仍限制此账号登录，要在 Supabase 的账号管理里解除。');
   });
 
   it('显示用量指标的已知小计和未知条数', async () => {

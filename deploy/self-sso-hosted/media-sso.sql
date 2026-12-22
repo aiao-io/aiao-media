@@ -12,12 +12,12 @@ INSERT INTO media_private.sso_binding (app_id, tenant_id) VALUES (:'app_id', :'t
 SELECT set_config('media.expected_app', :'app_id', true), set_config('media.expected_tenant', :'tenant_id', true);
 DO $$
 BEGIN
-  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 30'
+  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 32'
     OR NOT EXISTS (SELECT 1 FROM media_private.sso_binding b JOIN platform_registry.apps a USING (app_id)
       JOIN public.tenants t ON t.id = b.tenant_id
       WHERE b.app_id = current_setting('media.expected_app') AND b.tenant_id::text = current_setting('media.expected_tenant')
         AND a.auth_mode = 'shared' AND a.oauth_client_id IS NOT NULL AND a.status IN ('active','disabled') AND t.status = 'active')
-  THEN RAISE EXCEPTION 'Media SSO requires schema 30 and the same registered app and tenant'; END IF;
+  THEN RAISE EXCEPTION 'Media SSO requires schema 32 and the same registered app and tenant'; END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION media_private.sso_permission(p_action text)
@@ -71,32 +71,8 @@ CREATE POLICY media_sso_objects ON storage.objects AS RESTRICTIVE FOR ALL TO aut
   USING (bucket_id <> 'aiao-media-images' OR (SELECT media_private.account_enabled()))
   WITH CHECK (bucket_id <> 'aiao-media-images' OR (SELECT media_private.account_enabled()));
 
--- 历史 RPC 是 SECURITY DEFINER，不能依赖当前行的 RLS；删除历史也按历史里的工作区判定所有权。
-CREATE OR REPLACE FUNCTION public.rx_caller_can_edit(p_namespace text, p_entity text, p_row jsonb)
-RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
-  SELECT CASE WHEN p_namespace <> 'public' OR NOT COALESCE(p_row->>'workspaceId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',false) THEN false
-    WHEN p_entity='MediaSyncRecord' THEN media_private.owns_workspace((p_row->>'workspaceId')::uuid)
-    WHEN p_entity IN ('MediaPromptTemplate','MediaProviderPolicy','MediaPlatformModel')
-      THEN public.media_admin_authorized() AND media_private.owns_workspace((p_row->>'workspaceId')::uuid)
-    ELSE false END;
-$$;
-REVOKE ALL ON FUNCTION public.rx_caller_can_edit(text,text,jsonb) FROM PUBLIC, anon, authenticated;
-
--- Rx 广播只发送给写入者的私有频道；共享频道不发送任何记录标识。
-CREATE OR REPLACE FUNCTION public.rx_change_broadcast()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE batch jsonb;
-BEGIN
-  IF NOT media_private.account_enabled() OR to_regprocedure('realtime.send(jsonb,text,text,boolean)') IS NULL THEN RETURN NULL; END IF;
-  FOR batch IN SELECT jsonb_agg(jsonb_build_object('namespace', n.namespace,'entity',n.entity,'entityId',n."entityId",
-      'type',n.type,'branchId',n."branchId",'clientId',n."clientId",'createdAt',n."createdAt") ORDER BY n.id)
-    FROM (SELECT inserted.*, (row_number() OVER (ORDER BY id)-1)/200 AS batch_no FROM inserted) n GROUP BY n.batch_no
-  LOOP
-    PERFORM realtime.send(jsonb_build_object('changes',batch),'changes','rx:changes:bucket:user:' || auth.uid()::text,true);
-  END LOOP;
-  RETURN NULL;
-END;
-$$;
+-- 变更历史和变更通知由迁移 031 限定到工作区所有者，它用的 account_enabled() 和 media_admin_authorized() 已在上面换成联合版本。
+-- 这里再把能加入的频道限定到有效的 Media 账号。
 DROP POLICY IF EXISTS media_sso_realtime ON realtime.messages;
 CREATE POLICY media_sso_realtime ON realtime.messages AS RESTRICTIVE FOR SELECT TO authenticated USING (
   (topic NOT LIKE 'rx:changes%') OR ((SELECT media_private.account_enabled())

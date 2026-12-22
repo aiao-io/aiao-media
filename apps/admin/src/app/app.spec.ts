@@ -167,7 +167,6 @@ describe('App', () => {
       if (url.includes('/auth/v1/token')) return Response.json(supabaseSession);
       if (url.includes('/auth/v1/user')) return Response.json(supabaseUser);
       if (url.includes('/rest/v1/rpc/media_admin_authorized')) return Response.json(true);
-      if (url.includes('/functions/v1/admin-api')) return Response.json({ actorId: 'owner' });
       return Response.json({ actorId: 'owner' });
     });
     await app.login();
@@ -195,7 +194,6 @@ describe('App', () => {
         });
       if (url.includes('/auth/v1/user')) return Response.json({ ...supabaseUser, id: session.user.id });
       if (url.includes('/rest/v1/rpc/media_admin_authorized')) return Response.json(true);
-      if (url.includes('/functions/v1/admin-api')) return Response.json({ actorId: session.user.id });
       return Response.json({ actorId: session.user.id });
     });
     await fixture.componentInstance.login();

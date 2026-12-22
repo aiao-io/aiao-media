@@ -7,12 +7,40 @@ const repositoryRoot = resolve(scriptDirectory, '..', '..');
 const defaultBundleRoot = resolve(repositoryRoot, 'dist/apps/admin/browser');
 const adminSourceRoot = resolve(repositoryRoot, 'apps/admin/src');
 
-const forbiddenBundlePatterns = [
-  { name: 'Supabase service-role key value', pattern: /\bsb_secret_[A-Za-z0-9._-]{20,}\b/ },
-  { name: 'service-role key value', pattern: /\bservice_role[_-][A-Za-z0-9._-]{20,}\b/ },
-  { name: 'service-role environment value', pattern: /SUPABASE_SERVICE_ROLE_KEY["']?\s*[:=]\s*["'][^"']{16,}["']/ },
-  { name: 'JWT secret value', pattern: /\beyJ[A-Za-z0-9_-]{40,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { name: 'common secret key prefix', pattern: /\b(?:sk_live|sk_test|sk-[A-Za-z0-9])[A-Za-z0-9_-]{16,}\b/ }
+/** 后台不再使用的两条旧管理入口：密码登录代理和持有服务端密钥的 Edge Function。 */
+const legacyCaller = /\/api\/admin\/login|\badmin-api\b/;
+
+const jsonWebToken = /\beyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{2,})\.[A-Za-z0-9_-]{10,}/g;
+
+/**
+ * 文本里有没有不该公开的 JWT。anon key 本来就要下发给浏览器，其余一律算泄漏；载荷解不开的也算，不放过截断或改过的令牌。
+ * 不按长度筛：自建环境签的是 HS256，头段只有 36 个字符，比托管环境的短。
+ */
+function hasPrivateToken(text) {
+  return [...text.matchAll(jsonWebToken)].some(([, payload]) => {
+    try {
+      return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).role !== 'anon';
+    } catch {
+      return true;
+    }
+  });
+}
+
+const forbiddenBundleContent = [
+  {
+    name: 'Supabase service-role key value',
+    found: text => /\bsb_secret_[A-Za-z0-9._-]{20,}\b/.test(text)
+  },
+  { name: 'service-role key value', found: text => /\bservice_role[_-][A-Za-z0-9._-]{20,}\b/.test(text) },
+  {
+    name: 'service-role environment value',
+    found: text => /SUPABASE_SERVICE_ROLE_KEY["']?\s*[:=]\s*["'][^"']{16,}["']/.test(text)
+  },
+  { name: 'JWT secret value', found: hasPrivateToken },
+  {
+    name: 'common secret key prefix',
+    found: text => /\b(?:sk_live|sk_test|sk-[A-Za-z0-9])[A-Za-z0-9_-]{16,}\b/.test(text)
+  }
 ];
 
 async function filesUnder(directory) {
@@ -33,19 +61,18 @@ async function readTextFiles(directory) {
 
 export async function scanAdminSupabaseBoundary({ bundleRoot = defaultBundleRoot, sourceRoot = adminSourceRoot } = {}) {
   const sourceFiles = await readTextFiles(sourceRoot);
-  const sourceCallers = sourceFiles.filter(({ text }) => /\/api\/admin\/login/.test(text));
+  const sourceCallers = sourceFiles.filter(({ text }) => legacyCaller.test(text));
   const bundleExists = await stat(bundleRoot)
     .then(value => value.isDirectory())
     .catch(() => false);
   const bundleFiles = bundleExists ? await readTextFiles(bundleRoot) : [];
   const bundleFindings = [];
   for (const { path, text } of bundleFiles) {
-    if (/\/api\/admin\/login/.test(text)) {
-      bundleFindings.push({ file: relative(repositoryRoot, path), name: 'legacy admin login caller' });
+    if (legacyCaller.test(text)) {
+      bundleFindings.push({ file: relative(repositoryRoot, path), name: 'legacy admin caller' });
     }
-    for (const forbidden of forbiddenBundlePatterns) {
-      if (forbidden.pattern.test(text))
-        bundleFindings.push({ file: relative(repositoryRoot, path), name: forbidden.name });
+    for (const forbidden of forbiddenBundleContent) {
+      if (forbidden.found(text)) bundleFindings.push({ file: relative(repositoryRoot, path), name: forbidden.name });
     }
   }
   return {
@@ -59,7 +86,7 @@ export async function assertAdminSupabaseBoundary(options = {}) {
   const report = await scanAdminSupabaseBoundary(options);
   if (!report.bundleExists)
     throw new Error(`Admin production bundle 不存在：${options.bundleRoot ?? defaultBundleRoot}`);
-  if (report.sourceCallers.length) throw new Error(`Admin 源码仍调用旧登录代理：${report.sourceCallers.join(', ')}`);
+  if (report.sourceCallers.length) throw new Error(`Admin 源码仍调用旧的管理入口：${report.sourceCallers.join(', ')}`);
   if (report.bundleFindings.length) {
     const details = report.bundleFindings.map(finding => `${finding.file}: ${finding.name}`).join('\n');
     throw new Error(`Admin bundle 包含禁止内容：\n${details}`);

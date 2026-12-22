@@ -6,7 +6,7 @@ status: Done
 priority: High
 epic: MEDIA-EPIC-003
 created: 2026-11-15
-updated: 2026-12-20
+updated: 2026-12-22
 dependsOn: [MEDIA-US-201, MEDIA-US-203]
 tags: [admin, account, profile, supabase, ux]
 ---
@@ -36,7 +36,7 @@ tags: [admin, account, profile, supabase, ux]
 - 新增独立账户详情页和稳定路由（建议 `/account`），页面显示并区分可编辑字段与只读字段：名称、邮箱、用户 UUID、注册时间、最近登录时间、管理员状态和产品访问状态。
 - 管理员可以修改自己的名称；名称经过长度、空白和 Unicode 文本校验，保存成功后返回已确认的服务端值，刷新页面或重新登录仍保持一致。
 - 退出登录清除后台会话和本地会话材料，返回管理员登录入口；退出后直接调用管理 API 必须被服务端拒绝。
-- 浏览器沿用 Supabase Auth SDK 管理当前账号的普通会话和公开配置；资料接口不返回密码、刷新令牌或服务端密钥，service role 与 Auth Admin 调用仅存在于 Edge Function。
+- 浏览器沿用 Supabase Auth SDK 管理当前账号的普通会话和公开配置；资料接口不返回密码、刷新令牌或服务端密钥，后台不使用 service role 和 Auth Admin 接口。
 - 资料修改使用服务端管理员授权、字段白名单和 revision/CAS；记录操作者、目标、前后资料版本、时间和结果，不记录密码、令牌或服务端密钥。
 - 现有账号通过迁移或首次读取建立资料记录；迁移失败或资料缺失时仍能按既定回退规则登录和使用后台。
 
@@ -49,13 +49,13 @@ tags: [admin, account, profile, supabase, ux]
 
 ## Supabase 管理范围
 
-| 对象                             | 本故事允许的操作                                 | 入口与权限                                                                                        | 不允许的做法                                       |
-| -------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `public.media_profiles`（新增）  | 当前管理员读取、修改 `display_name`              | 普通 JWT 调用受保护 RPC，从 `auth.uid()` 和实时管理员资格授权；资料表保留 RLS，浏览器无直接写权限 | 浏览器携带 service role；让用户修改角色或权限字段  |
-| `auth.users`                     | 读取当前账号的邮箱、UUID、注册时间、最近登录时间 | 仅 Edge Function 的服务端 Auth 管理接口；响应只返回允许的字段                                     | 前端直接访问 Auth 管理接口；把密码或令牌写入资料表 |
-| `public.media_accounts`          | 读取当前产品访问状态                             | 受保护 RPC 沿用 `media_admin_authorized()`                                                        | 账户资料页自行改变封禁状态                         |
-| `public.media_admin_memberships` | 展示当前管理员资格                               | 沿用可信运维授权和服务端校验                                                                      | 自助提权、前端写入管理员资格                       |
-| `public.media_admin_audit`       | 写入资料修改和会话相关管理结果                   | 名称修改 RPC 在同一事务中写入审计                                                                 | 记录密码、token、service role key 或敏感响应       |
+| 对象                             | 本故事允许的操作                                 | 入口与权限                                                                                         | 不允许的做法                                       |
+| -------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `public.media_profiles`（新增）  | 当前管理员读取、修改 `display_name`              | 普通 JWT 调用受保护 RPC，从 `auth.uid()` 和实时管理员资格授权；资料表保留 RLS，浏览器无直接写权限  | 浏览器携带 service role；让用户修改角色或权限字段  |
+| `auth.users`                     | 读取当前账号的邮箱、UUID、注册时间、最近登录时间 | 受保护 RPC `media_console_account()`，只读本人的这几个字段；联合部署用 `media_sso_admin_account()` | 前端直接访问 Auth 管理接口；把密码或令牌写入资料表 |
+| `public.media_accounts`          | 读取当前产品访问状态                             | 受保护 RPC 沿用 `media_admin_authorized()`                                                         | 账户资料页自行改变封禁状态                         |
+| `public.media_admin_memberships` | 展示当前管理员资格                               | 沿用可信运维授权和服务端校验                                                                       | 自助提权、前端写入管理员资格                       |
+| `public.media_admin_audit`       | 写入资料修改和会话相关管理结果                   | 名称修改 RPC 在同一事务中写入审计                                                                  | 记录密码、token、service role key 或敏感响应       |
 
 ## 验收标准
 
@@ -85,7 +85,7 @@ tags: [admin, account, profile, supabase, ux]
 
 Supabase Auth 的系统身份字段保留在 `auth.users`，产品可编辑资料放在与 `auth.users.id` 一对一关联的 `public.media_profiles`，避免把业务资料、管理员资格和 Auth 安全字段混在一起。`raw_app_meta_data` 只用于服务端维护的权限信息，不能作为名称编辑入口；`raw_user_meta_data` 也不作为本产品资料的唯一真相源。
 
-按照 [MEDIA-US-208](MEDIA-US-208-supabase-admin-boundary.md) 的现行边界，普通资料通过 `media_admin_profile()` 和 `media_admin_update_profile()` 直连 Supabase。RPC 只信任 `auth.uid()`，检查实时管理员资格和产品访问状态；名称按 Unicode 码点计数，限制为去除首尾空白后的 1–40 个字符，拒绝控制字符、孤立代理和不可见方向控制符。更新使用 revision/CAS 与 request ID 幂等，资料和成功审计原子写入；发生冲突或未知网络结果时必须重新读取后才能保存。Auth 系统身份通过 `admin-api` 的 `account` 入口只返回当前操作者的邮箱、UUID 和两个时间字段。21 → 22 增量迁移为已有管理员补齐空资料，缺记录的账号仍按 revision 0 读取并在首次保存时创建。
+按照 [MEDIA-US-208](MEDIA-US-208-supabase-admin-boundary.md) 的现行边界，普通资料通过 `media_admin_profile()` 和 `media_admin_update_profile()` 直连 Supabase。RPC 只信任 `auth.uid()`，检查实时管理员资格和产品访问状态；名称按 Unicode 码点计数，限制为去除首尾空白后的 1–40 个字符，拒绝控制字符、孤立代理和不可见方向控制符。更新使用 revision/CAS 与 request ID 幂等，资料和成功审计原子写入；发生冲突或未知网络结果时必须重新读取后才能保存。Auth 系统身份由 `media_console_account()` 只返回当前操作者的邮箱、UUID 和两个时间字段。21 → 22 增量迁移为已有管理员补齐空资料，缺记录的账号仍按 revision 0 读取并在首次保存时创建。
 
 首版只承诺名称资料。邮箱、密码、MFA 和身份提供商变更会触发确认、会话和安全策略，必须另立故事后再做，不能顺手塞进本页。
 
@@ -94,7 +94,7 @@ Supabase Auth 的系统身份字段保留在 `auth.users`，产品可编辑资�
 - [后台根组件](../../../apps/admin/src/app/app.ts)、[后台模板](../../../apps/admin/src/app/app.html)、[后台样式](../../../apps/admin/src/app/app.css)
 - [后台路由](../../../apps/admin/src/app/app.routes.ts)、[Worker 静态导航](../../../apps/api/src/local-first-worker.ts)
 - [账户菜单](../../../apps/admin/src/app/admin-account-menu.ts)、[账户页](../../../apps/admin/src/app/admin-account.ts)、[资料状态](../../../apps/admin/src/app/admin-account-state.ts)
-- [资料客户端](../../../apps/admin/src/app/product-client.ts)、[Supabase 资料迁移](../../../infra/supabase/migrations/022-admin-account-profile.sql)、[Auth 身份 Edge Function](../../../infra/supabase/functions/admin-api/index.ts)
+- [资料客户端](../../../apps/admin/src/app/product-client.ts)、[Supabase 资料迁移](../../../infra/supabase/migrations/022-admin-account-profile.sql)、[账号身份函数](../../../infra/supabase/migrations/032-console-functions.sql)
 - [管理员授权边界](../../../apps/api/src/product-http.ts)、[现有后台审计](../../../infra/supabase/migrations/002-product-workspaces.sql)
 
 ## 本地验收证据（2026-11-15）

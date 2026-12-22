@@ -8,6 +8,8 @@
 
 按 [D-16](decisions.md#d-16统一使用平台-supabase) 统一使用平台 Supabase：用户只需注册或登录平台账号，确认同步范围后即可使用，无需提供自己的项目、Key 或 SQL。[MEDIA-US-303](stories/local-first/MEDIA-US-303-sync-targets.md) 跟踪平台账号与元数据管理，[MEDIA-US-305](stories/local-first/MEDIA-US-305-supabase-image-sync.md) 跟踪平台私有 Storage 原图同步；真实 Storage、生产服务与 Web/Tauri 跨设备验收仍未关闭。已撤销的用户自有项目接入需求和入口一并移除。
 
+管理端按 [D-22](decisions.md#d-22管理端改用共享工作台) 改用共享工作台，需求见 [MEDIA-EPIC-005](epics/MEDIA-EPIC-005.md)。
+
 ## 术语
 
 | 缩写 | 全称                | 含义                                                                                                |
@@ -90,6 +92,7 @@ Epic：
 - [epic-002 媒体生成](epics/MEDIA-EPIC-002.md)
 - [epic-003 账户、作品库与业务管理](epics/MEDIA-EPIC-003.md)
 - [epic-004 本地优先与跨设备同步](epics/MEDIA-EPIC-004.md)
+- [epic-005 管理端共享工作台](epics/MEDIA-EPIC-005.md)
 
 视图：
 

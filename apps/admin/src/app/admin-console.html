@@ -62,9 +62,14 @@
                         </span>
                       </td>
                       <td>
-                        <span class="badge badge-outline">
+                        <span
+                          class="badge"
+                          [class.badge-outline]="!loginRestricted(user)"
+                          [class.badge-warning]="loginRestricted(user)"
+                        >
                           {{
-                            user.authState === 'pending' ? '待确认'
+                            loginRestricted(user) ? '限制登录中'
+                            : user.authState === 'pending' ? '待确认'
                             : user.authState === 'applied' ? '已确认'
                             : '未更改'
                           }}

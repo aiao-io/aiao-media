@@ -14,6 +14,7 @@ interface AdminUser {
   email: string | null;
   createdAt: string | null;
   lastSignInAt: string | null;
+  bannedUntil: string | null;
   disabled: boolean;
   revision: number;
   authState: string;
@@ -247,23 +248,29 @@ export class AdminConsole {
     }, true);
   }
   async setAccount(user: AdminUser): Promise<void> {
-    if (!window.confirm(`${user.disabled ? '解除封禁' : '封禁'}此账号？本机文件不会被删除。`)) return;
+    const question =
+      user.disabled ? '解除封禁此账号？' : '封禁此账号？它不能再使用媒体功能，但仍可登录；本机文件不会被删除。';
+    if (!window.confirm(question)) return;
     await this.run(async () => {
-      const result = (await this.client().admin(`users/${user.id}`, 'PATCH', {
+      await this.client().admin(`users/${user.id}`, 'PATCH', {
         disabled: !user.disabled,
         revision: user.revision,
         requestId: crypto.randomUUID()
-      })) as { account: { auth_state: string }; scope?: 'media' };
+      });
       const data = await this.readTab();
       return () => {
         data();
         this.message.set(
-          result.scope === 'media' ? '仅 Media 的访问状态已确认；平台账号未变更。'
-          : result.account.auth_state === 'applied' ? '账号状态已确认。'
-          : '产品状态已提交，登录限制待确认；请稍后重试核对。'
+          !user.disabled ? '媒体访问已停用，此账号仍可登录。'
+          : this.loginRestricted(user) ? '媒体访问已恢复。账号服务里仍限制此账号登录，要在 Supabase 的账号管理里解除。'
+          : '媒体访问已恢复。'
         );
       };
-    });
+    }, true);
+  }
+  /** 旧版后台封禁时会在账号服务里限制登录；现在封禁只停媒体访问，也解不掉以前的限制。 */
+  loginRestricted(user: AdminUser): boolean {
+    return user.bannedUntil !== null && Date.parse(user.bannedUntil) > Date.now();
   }
   async searchTasks(): Promise<void> {
     this.taskPage.set(1);

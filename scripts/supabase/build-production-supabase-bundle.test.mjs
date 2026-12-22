@@ -10,6 +10,7 @@ import {
   emptyPublicGuard,
   productionSources,
   buildProductionUpgrade as productionUpgrade,
+  productionUpgrades,
   schemaMarker,
   schemaVersion
 } from './build-production-supabase-bundle.mjs';
@@ -35,7 +36,9 @@ async function supabaseProject() {
     CREATE ROLE authenticated;
     CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA auth;
-    CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
+    CREATE TABLE auth.users (
+      id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT now(), last_sign_in_at timestamptz, banned_until timestamptz
+    );
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
@@ -75,7 +78,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 33);
+    assert.equal(first.sources.length, 35);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -295,7 +298,9 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['template-release-audit', 26, 27],
     ['partial-platform-configuration', 27, 28],
     ['platform-capability', 28, 29],
-    ['rx-rename', 29, 30]
+    ['rx-rename', 29, 30],
+    ['change-owner-scope', 30, 31],
+    ['console-functions', 31, 32]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -306,7 +311,19 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     for (const source of bundle.sources) assert.ok(bundle.sql.includes(`sha256=${source.digest}`));
   }
   await assert.rejects(productionUpgrade('unknown'), /Unknown production upgrade/);
+  // 每个产品迁移都要有升级包带到已部署的库，否则新装库和升级库会从这里开始不一样
+  assert.equal(productionUpgrades.at(-1).toVersion, schemaVersion);
 });
+
+/** 从某个版本起，按顺序执行之后的全部升级包；同版本重放一次，确认没有副作用。 */
+async function upgradeToLatest(db, fromVersion) {
+  for (const upgrade of productionUpgrades.filter(value => value.fromVersion >= fromVersion)) {
+    const { sql } = await productionUpgrade(upgrade.name);
+    await apply(db, sql);
+    await apply(db, sql);
+    assert.equal(await schemaComment(db), `aiao-media schema ${upgrade.toVersion}`);
+  }
+}
 
 test('已有 schema 10 可按顺序升级至 16，重放保留原图记录、工作区与积分余额', async () => {
   const db = await historicalProject(10);
@@ -1310,6 +1327,411 @@ test('新安装库中两个普通账号各自只同步本工作区的媒体记�
   }
 });
 
+/** 代替托管的 Realtime：记下每次通知发往的频道和内容。 */
+async function recordBroadcasts(db) {
+  await db.exec(`
+    CREATE TABLE realtime.sent (id serial PRIMARY KEY, payload jsonb, event text, topic text, private boolean);
+    CREATE FUNCTION realtime.send(payload jsonb, event text, topic text, private boolean)
+    RETURNS void LANGUAGE sql AS $$
+      INSERT INTO realtime.sent (payload, event, topic, private) VALUES ($1, $2, $3, $4)
+    $$;
+  `);
+}
+
+const draftPayload = text =>
+  JSON.stringify({
+    version: 1,
+    state: {
+      document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+      fields: [],
+      values: {}
+    }
+  });
+
+/** 以某个账号读一行的变更历史。 */
+async function historyAs(db, userId, entity, entityId) {
+  await actAs(db, userId);
+  return (
+    await db.query('SELECT type, patch, "beforeData", "afterData" FROM public.rx_entity_history(\'public\', $1, $2)', [
+      entity,
+      entityId
+    ])
+  ).rows;
+}
+
+const membershipAdmin = {
+  seed: db => seedAdmin(db),
+  revoke: (db, userId) => db.query('UPDATE public.media_admin_memberships SET enabled=false WHERE user_id=$1', [userId])
+};
+
+/** 变更历史与变更通知只到记录所在工作区的账号；新装库、升级库与联合部署用同一组断言，只有管理员的认定方式不同。 */
+async function assertAccountIsolation(db, admin = membershipAdmin) {
+  const owner = await admin.seed(db);
+  const peer = await admin.seed(db);
+  await db.exec('RESET ROLE; DELETE FROM realtime.sent');
+
+  await actAs(db, owner.userId);
+  const record = (
+    await db.query(
+      `INSERT INTO public.media_sync_records ("workspaceId", "sourceId", kind, payload)
+       VALUES ($1, 'isolation', 'draft', $2) RETURNING id::text AS id`,
+      [owner.workspaceId, draftPayload('第一稿')]
+    )
+  ).rows[0].id;
+  await db.query(
+    `UPDATE public.media_sync_records SET payload=$2, "baseRevision"=revision, revision=revision+1 WHERE id=$1`,
+    [record, draftPayload('第二稿')]
+  );
+  const template = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO public.media_prompt_templates (id, "workspaceId", key, title, prompt, "createdBy", "updatedBy")
+     VALUES ($1,$2,'isolation','首页','生成海报',$3::text,$3::text)`,
+    [template, owner.workspaceId, owner.userId]
+  );
+  await db.query('DELETE FROM public.media_prompt_templates WHERE id=$1', [template]);
+
+  assert.deepEqual(
+    (await historyAs(db, owner.userId, 'MediaSyncRecord', record)).map(row => row.type),
+    ['INSERT', 'UPDATE']
+  );
+  assert.deepEqual(
+    (await historyAs(db, owner.userId, 'MediaPromptTemplate', template)).map(row => row.type),
+    ['INSERT', 'DELETE']
+  );
+  assert.deepEqual(await historyAs(db, peer.userId, 'MediaSyncRecord', record), []);
+  assert.deepEqual(await historyAs(db, peer.userId, 'MediaPromptTemplate', template), []);
+
+  await db.exec('RESET ROLE');
+  const sent = (await db.query('SELECT topic, private, payload FROM realtime.sent ORDER BY id')).rows;
+  assert.deepEqual(
+    sent.flatMap(row => row.payload.changes.map(change => [row.topic, row.private, change.entity, change.type])),
+    [
+      [`rx:changes:bucket:user:${owner.userId}`, true, 'MediaSyncRecord', 'INSERT'],
+      [`rx:changes:bucket:user:${owner.userId}`, true, 'MediaSyncRecord', 'UPDATE'],
+      [`rx:changes:bucket:user:${owner.userId}`, true, 'MediaPromptTemplate', 'INSERT'],
+      [`rx:changes:bucket:user:${owner.userId}`, true, 'MediaPromptTemplate', 'DELETE']
+    ]
+  );
+
+  // 停用账号与撤销管理员之后，自己的历史也不再开放
+  await admin.revoke(db, owner.userId);
+  assert.deepEqual(await historyAs(db, owner.userId, 'MediaPromptTemplate', template), []);
+  assert.equal((await historyAs(db, owner.userId, 'MediaSyncRecord', record)).length, 2);
+  await db.exec('RESET ROLE');
+  await db.query('INSERT INTO public.media_accounts (user_id, disabled) VALUES ($1, true)', [owner.userId]);
+  assert.deepEqual(await historyAs(db, owner.userId, 'MediaSyncRecord', record), []);
+  await db.exec('RESET ROLE');
+}
+
+test('新安装库的变更历史与变更通知只到记录所在工作区的账号', async () => {
+  const db = await supabaseProject();
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-account-isolation-'));
+  try {
+    await recordBroadcasts(db);
+    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    await assertAccountIsolation(db);
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('升级库的变更历史与变更通知同样限定到工作区，升级之前写下的历史也一样', async () => {
+  const db = await historicalProject(30);
+  try {
+    await recordBroadcasts(db);
+    const { userId, workspaceId } = await seedAdmin(db, { admin: false });
+    const { userId: peer } = await seedAdmin(db, { admin: false });
+    await actAs(db, userId);
+    const { id } = (
+      await db.query(
+        `INSERT INTO public.media_sync_records ("workspaceId", "sourceId", kind, payload)
+         VALUES ($1, 'before-upgrade', 'draft', $2) RETURNING id::text AS id`,
+        [workspaceId, draftPayload('升级前')]
+      )
+    ).rows[0];
+    await db.exec('RESET ROLE');
+    await upgradeToLatest(db, 30);
+    assert.deepEqual(await historyAs(db, peer, 'MediaSyncRecord', id), []);
+    assert.equal((await historyAs(db, userId, 'MediaSyncRecord', id)).length, 1);
+    await assertAccountIsolation(db);
+  } finally {
+    await db.close();
+  }
+});
+
+/** 按参数名调用数据库函数，与 PostgREST 的调用方式一致：参数改名会让这里失败。 */
+async function rpc(db, name, args = {}) {
+  const names = Object.keys(args);
+  const call = names.map((key, index) => `${key} => $${index + 1}`).join(', ');
+  return (await db.query(`SELECT public.${name}(${call}) AS value`, Object.values(args))).rows[0].value;
+}
+
+/** 当前身份调不动任何一个后台运营函数。 */
+async function assertConsoleRefused(db, p_target) {
+  const p_request_id = crypto.randomUUID();
+  for (const [name, args] of [
+    ['media_console_users', { p_query: '', p_page: 1, p_limit: 25 }],
+    ['media_console_account', {}],
+    ['media_console_set_account', { p_target, p_revision: 0, p_disabled: true, p_request_id }],
+    ['media_console_credit_read', { p_target, p_before: null }],
+    ['media_console_credit_adjust', { p_target, p_delta: 5, p_reason: '发放', p_request_id }],
+    ['media_console_audit', {}],
+    ['media_console_rollbacks', { p_ids: [p_request_id] }]
+  ])
+    await assert.rejects(rpc(db, name, args), { code: '42501' }, name);
+}
+
+test('后台运营函数以当前登录的管理员身份读写用户、积分和操作记录', async t => {
+  const db = await supabaseProject();
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-console-'));
+  try {
+    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    const owner = await seedAdmin(db);
+    const member = await seedAdmin(db, { admin: false });
+    for (const [user, email] of [
+      [owner, 'Owner@example.test'],
+      [member, 'member@example.test']
+    ])
+      await db.query("UPDATE auth.users SET email=$2, created_at='2026-01-02T03:04:05Z' WHERE id=$1", [
+        user.userId,
+        email
+      ]);
+    const refused = () => assertConsoleRefused(db, member.userId);
+
+    await t.test('匿名、服务端密钥和普通账号都被拒绝，什么也没写进去', async () => {
+      for (const role of ['anon', 'service_role']) {
+        await db.exec(`RESET ROLE; SET ROLE ${role}`);
+        await refused();
+      }
+      await actAs(db, member.userId);
+      await refused();
+      await db.exec('RESET ROLE');
+      const written = await db.query(
+        `SELECT (SELECT count(*) FROM public.media_accounts)::int AS accounts,
+           (SELECT count(*) FROM public.media_credit_ledger)::int AS entries,
+           (SELECT count(*) FROM public.media_admin_audit)::int AS audit`
+      );
+      assert.deepEqual(written.rows, [{ accounts: 0, entries: 0, audit: 0 }]);
+    });
+
+    await actAs(db, owner.userId);
+    await t.test('按邮箱或账号标识查找并分页，返回页面需要的全部字段', async () => {
+      const all = await rpc(db, 'media_console_users', { p_query: '', p_page: 1, p_limit: 25 });
+      assert.deepEqual(
+        all.users.map(user => user.id),
+        [member.userId, owner.userId]
+      );
+      assert.deepEqual({ ...all, users: undefined }, { users: undefined, page: 1, perPage: 25, total: 2 });
+      assert.deepEqual(all.users[0], {
+        id: member.userId,
+        email: 'member@example.test',
+        createdAt: all.users[0].createdAt,
+        lastSignInAt: null,
+        bannedUntil: null,
+        disabled: false,
+        revision: 0,
+        authState: 'unchanged'
+      });
+      assert.equal(Date.parse(all.users[0].createdAt), Date.parse('2026-01-02T03:04:05Z'));
+      const page = await rpc(db, 'media_console_users', { p_query: '', p_page: 2, p_limit: 1 });
+      assert.deepEqual([page.users.map(user => user.id), page.total], [[owner.userId], 2]);
+      for (const query of [' owner@EXAMPLE ', owner.userId.slice(0, 13).toUpperCase()]) {
+        const found = await rpc(db, 'media_console_users', { p_query: query, p_page: 1, p_limit: 25 });
+        assert.deepEqual(
+          found.users.map(user => user.id),
+          [owner.userId],
+          query
+        );
+      }
+      for (const args of [
+        { p_query: '', p_page: 0, p_limit: 25 },
+        { p_query: '', p_page: 1, p_limit: 101 },
+        { p_query: 'x'.repeat(255), p_page: 1, p_limit: 25 },
+        { p_query: null, p_page: 1, p_limit: 25 }
+      ])
+        await assert.rejects(rpc(db, 'media_console_users', args), { code: '22023' });
+    });
+
+    await t.test('只返回当前登录账号自己的身份', async () => {
+      const account = await rpc(db, 'media_console_account');
+      assert.deepEqual(account, {
+        userId: owner.userId,
+        email: 'Owner@example.test',
+        createdAt: account.createdAt,
+        lastSignInAt: null
+      });
+    });
+
+    await t.test('停用和启用只改媒体访问，不改登录限制；同一请求重放只生效一次', async () => {
+      const args = { p_target: member.userId, p_revision: 0, p_disabled: true, p_request_id: crypto.randomUUID() };
+      const disabled = await rpc(db, 'media_console_set_account', args);
+      assert.equal(disabled.scope, 'media');
+      assert.deepEqual(
+        [disabled.account.disabled, disabled.account.revision, disabled.account.auth_state],
+        [true, 1, 'unchanged']
+      );
+      assert.deepEqual(await rpc(db, 'media_console_set_account', args), disabled);
+      await assert.rejects(rpc(db, 'media_console_set_account', { ...args, p_request_id: crypto.randomUUID() }), {
+        code: 'PT409'
+      });
+      const { users } = await rpc(db, 'media_console_users', { p_query: 'member', p_page: 1, p_limit: 25 });
+      assert.deepEqual([users[0].disabled, users[0].revision, users[0].authState], [true, 1, 'unchanged']);
+      await actAs(db, member.userId);
+      assert.equal((await db.query('SELECT media_private.account_enabled() AS enabled')).rows[0].enabled, false);
+
+      // 旧后台在账号服务里设过的登录限制不归这里管：不改它的状态，并在列表里返回，页面才能标明
+      await db.exec('RESET ROLE');
+      await db.query("UPDATE public.media_accounts SET auth_state='applied' WHERE user_id=$1", [member.userId]);
+      await db.query("UPDATE auth.users SET banned_until='2126-01-01T00:00:00Z' WHERE id=$1", [member.userId]);
+      await actAs(db, owner.userId);
+      const enabled = await rpc(db, 'media_console_set_account', {
+        p_target: member.userId,
+        p_revision: 1,
+        p_disabled: false,
+        p_request_id: crypto.randomUUID()
+      });
+      assert.deepEqual([enabled.account.disabled, enabled.account.auth_state], [false, 'applied']);
+      const [listed] = (await rpc(db, 'media_console_users', { p_query: 'member', p_page: 1, p_limit: 25 })).users;
+      assert.deepEqual([listed.disabled, Date.parse(listed.bannedUntil)], [false, Date.parse('2126-01-01T00:00:00Z')]);
+      await db.exec('RESET ROLE');
+      assert.deepEqual((await db.query('SELECT disabled, revision::int, auth_state FROM public.media_accounts')).rows, [
+        { disabled: false, revision: 2, auth_state: 'applied' }
+      ]);
+      await actAs(db, owner.userId);
+    });
+
+    await t.test('最后一名管理员不能停用，不存在的账号不能操作', async () => {
+      const args = { p_target: owner.userId, p_revision: 0, p_disabled: true, p_request_id: crypto.randomUUID() };
+      await assert.rejects(rpc(db, 'media_console_set_account', args), { code: '23514' });
+      const missing = { ...args, p_target: crypto.randomUUID() };
+      await assert.rejects(rpc(db, 'media_console_set_account', missing), { code: 'PT404' });
+      await assert.rejects(rpc(db, 'media_console_credit_read', { p_target: missing.p_target, p_before: null }), {
+        code: 'PT404'
+      });
+    });
+
+    await t.test('增减任意账号的积分，按流水编号往前翻页', async () => {
+      const read = (p_target, p_before = null) => rpc(db, 'media_console_credit_read', { p_target, p_before });
+      assert.deepEqual(await read(member.userId), { account: { balance: 0, reserved: 0, available: 0 }, entries: [] });
+      const adjust = (p_delta, p_request_id = crypto.randomUUID()) =>
+        rpc(db, 'media_console_credit_adjust', { p_target: member.userId, p_delta, p_reason: '发放', p_request_id });
+      const request = crypto.randomUUID();
+      const { entry } = await adjust(1, request);
+      assert.deepEqual([entry.actor_id, entry.user_id, entry.balance_after], [owner.userId, member.userId, 1]);
+      assert.deepEqual((await adjust(1, request)).entry, entry);
+      for (let index = 1; index <= 50; index++) await adjust(1);
+      const recent = await read(member.userId);
+      assert.deepEqual([recent.account.balance, recent.entries.length], [51, 50]);
+      const older = await read(member.userId, recent.entries.at(-1).id);
+      assert.deepEqual(older.entries, [entry]);
+      await assert.rejects(adjust(-52), { code: 'PT402' });
+      assert.equal((await read(member.userId)).account.balance, 51);
+    });
+
+    await t.test('操作记录按时间倒序，最多 100 条；回滚查询只认本人的回滚', async () => {
+      const { entries } = await rpc(db, 'media_console_audit');
+      assert.deepEqual(
+        [entries.length, entries[0].action, entries.at(-1).action],
+        [53, 'credits-adjust', 'account-state']
+      );
+      const [own, foreign, applied] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      await db.exec('RESET ROLE');
+      for (const [actor, action, target] of [
+        [owner.userId, 'config-commit-rollback', own],
+        [member.userId, 'config-commit-rollback', foreign],
+        [owner.userId, 'config-commit-apply', applied]
+      ])
+        await db.query(
+          'INSERT INTO public.media_admin_audit(actor_id, action, target_id, request_id) VALUES ($1,$2,$3,$4)',
+          [actor, action, target, crypto.randomUUID()]
+        );
+      for (let index = 0; index < 100; index++)
+        await db.query(
+          "INSERT INTO public.media_admin_audit(actor_id, action, target_id, request_id) VALUES ($1,'x','x',$2)",
+          [owner.userId, crypto.randomUUID()]
+        );
+      await actAs(db, owner.userId);
+      assert.equal((await rpc(db, 'media_console_audit')).entries.length, 100);
+      assert.deepEqual(await rpc(db, 'media_console_rollbacks', { p_ids: [own, foreign, applied] }), [own]);
+      for (const p_ids of [[], null, Array.from({ length: 101 }, () => crypto.randomUUID())])
+        await assert.rejects(rpc(db, 'media_console_rollbacks', { p_ids }), { code: '22023' });
+    });
+
+    await t.test('撤销管理员后立即失去全部入口', async () => {
+      await db.exec('RESET ROLE');
+      await db.query('UPDATE public.media_admin_memberships SET enabled=false WHERE user_id=$1', [owner.userId]);
+      await actAs(db, owner.userId);
+      await refused();
+    });
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共用账号库时不开放后台运营函数', async () => {
+  const db = await supabaseProject();
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-sso-sql-'));
+  const [app, tenant] = ['media-fixture', crypto.randomUUID()];
+  try {
+    await recordBroadcasts(db);
+    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    // 平台那边只保留 media-sso.sql 用到的表和权限判断；令牌属于哪个应用由真实服务的验收覆盖
+    await db.exec(`
+      CREATE SCHEMA platform_registry;
+      CREATE TABLE public.tenants (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active');
+      CREATE TABLE platform_registry.apps (app_id text PRIMARY KEY, auth_mode text, oauth_client_id uuid, status text);
+      CREATE TABLE platform_registry.tenant_memberships (tenant_id uuid, user_id uuid);
+      CREATE TABLE platform_registry.grants (user_id uuid, tenant_id uuid, code text);
+      CREATE FUNCTION platform_registry.user_has_tenant_permission(p_user uuid, p_tenant uuid, p_code text)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS (SELECT 1 FROM platform_registry.grants WHERE user_id = p_user AND tenant_id = p_tenant AND code = p_code)
+      $$;
+      CREATE FUNCTION public.platform_has_shared_app_permission(p_app text, p_tenant uuid, p_code text)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT platform_registry.user_has_tenant_permission(auth.uid(), p_tenant, p_code)
+      $$;
+      INSERT INTO public.tenants (id) VALUES ('${tenant}');
+      INSERT INTO platform_registry.apps VALUES ('${app}', 'shared', gen_random_uuid(), 'active');
+    `);
+    const source = await readFile(resolve(application, 'deploy/self-sso-hosted/media-sso.sql'), 'utf8');
+    const sql = source.replaceAll(":'app_id'", `'${app}'`).replaceAll(":'tenant_id'", `'${tenant}'`);
+    await apply(db, sql);
+    await apply(db, sql);
+
+    const code = action => `${app}:workspace:${action}`;
+    const platformAdmin = {
+      async seed(target) {
+        const account = await seedAdmin(target, { admin: false });
+        for (const action of ['use', 'admin'])
+          await target.query('INSERT INTO platform_registry.grants VALUES ($1,$2,$3)', [
+            account.userId,
+            tenant,
+            code(action)
+          ]);
+        return account;
+      },
+      revoke: (target, userId) =>
+        target.query('DELETE FROM platform_registry.grants WHERE user_id=$1 AND code=$2', [userId, code('admin')])
+    };
+    await assertAccountIsolation(db, platformAdmin);
+
+    const { userId } = await platformAdmin.seed(db);
+    await actAs(db, userId);
+    assert.equal(await rpc(db, 'media_admin_authorized'), true);
+    await assertConsoleRefused(db, userId);
+    // 重放升级包会重新授权；没有跟着重跑 media-sso.sql 时也不能放行
+    await db.exec('RESET ROLE');
+    await apply(db, (await productionUpgrade('console-functions')).sql);
+    await actAs(db, userId);
+    await assertConsoleRefused(db, userId);
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('配置实体表按工作区授权，变更日志只向本工作区管理员公开，身份字段不可改', async t => {
   const db = await supabaseProject();
   const directory = await mkdtemp(join(tmpdir(), 'aiao-config-entities-'));
@@ -1576,7 +1998,7 @@ test('schema 30 之前的升级包按改名前的旧名生成，改名包与新�
     ]
   );
   assert.match(rename.sql, /CREATE OR REPLACE FUNCTION public\.rx_enable_sync_for_branch/);
-  assert.equal(schemaVersion, 30);
+  assert.equal(rename.toVersion, renameSchemaVersion);
 });
 
 /**
@@ -1677,15 +2099,16 @@ test('已有 schema 29 的旧名库经 rx-rename 升到 30：旧名全无，数�
     await db.exec('RESET ROLE');
     assert.equal((await db.query('SELECT count(*)::int AS count FROM public.rx_change')).rows[0].count, 2);
 
-    // 升级之后的目录与新装库一致：同样的对象、名字、权限、策略、触发器与函数定义
-    await apply(fresh, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
-    assert.deepEqual(await platformCatalog(db), await platformCatalog(fresh));
-
     // 同版本允许重放：改名段是空操作，其余是幂等的重放
     const settled = await platformCatalog(db);
     await apply(db, sql);
     assert.equal(await schemaComment(db), 'aiao-media schema 30');
     assert.deepEqual(await platformCatalog(db), settled);
+
+    // 接着升到最新版，目录与新装库一致：同样的对象、名字、权限、策略、触发器与函数定义
+    await upgradeToLatest(db, 30);
+    await apply(fresh, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    assert.deepEqual(await platformCatalog(db), await platformCatalog(fresh));
   } finally {
     await db.close();
     await fresh.close();

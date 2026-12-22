@@ -3,15 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductClient, type ProductAuthorization } from './product-client';
 
 const userId = '10000000-0000-4000-8000-000000000001';
-const invoke = vi.fn(async () => ({ data: { actorId: userId }, error: null }));
 const access = {
   config: { url: 'https://account.example', anonKey: 'fixture-public-key' },
   userId,
   session: { access_token: 'fixture-session' }
-} as ProductAuthorization;
-const edgeAccess = {
-  ...access,
-  supabase: { functions: { invoke } }
 } as ProductAuthorization;
 const workspace = { id: 'workspace', owner_id: userId, request_id: 'operation', created: true };
 const report: TaskReport = {
@@ -35,15 +30,72 @@ beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('product authorization and response boundaries', () => {
-  it('keeps Auth Admin routes on the Supabase Edge Function', async () => {
-    const client = new ProductClient(async () => edgeAccess);
-    const result = await client.admin(`users?page=1`);
-    expect(result).toEqual({ actorId: userId });
-    expect(invoke).toHaveBeenCalledWith('admin-api', {
-      body: { path: 'users?page=1', method: 'GET' },
-      headers: { authorization: 'Bearer fixture-session' }
-    });
+  it.each([
+    [undefined, 'media_console'],
+    ['platform-sso', 'media_sso_admin']
+  ] as const)('用户、积分和操作记录调用数据库函数：登录方式 %s 用 %s_*', async (mode, prefix) => {
+    const client = new ProductClient(async () => ({ ...access, config: { ...access.config, mode } }));
+    const target = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+    const commitIds = [crypto.randomUUID()];
+    const routes: [path: string, method: string, payload: unknown, action: string, params: object][] = [
+      ['users?page=2&perPage=25&search=a%40b', 'GET', undefined, 'users', { p_query: 'a@b', p_page: 2, p_limit: 25 }],
+      ['account', 'GET', undefined, 'account', {}],
+      ['audit', 'GET', undefined, 'audit', {}],
+      ['audit/config-rollbacks', 'POST', { commitIds }, 'rollbacks', { p_ids: commitIds }],
+      [`users/${target}/credits?before=51`, 'GET', undefined, 'credit_read', { p_target: target, p_before: '51' }],
+      [`users/${userId}/credits`, 'GET', undefined, 'credit_read', { p_target: userId, p_before: null }],
+      [
+        `users/${target}/credits`,
+        'POST',
+        { delta: 2, reason: '发放', requestId },
+        'credit_adjust',
+        { p_target: target, p_delta: 2, p_reason: '发放', p_request_id: requestId }
+      ],
+      [
+        `users/${target}`,
+        'PATCH',
+        { disabled: true, revision: 3, requestId },
+        'set_account',
+        { p_target: target, p_disabled: true, p_revision: 3, p_request_id: requestId }
+      ]
+    ];
+    for (const [path, method, payload, action, params] of routes) {
+      respond({ confirmed: action });
+      expect(await client.admin(path, method, payload)).toEqual({ confirmed: action });
+      const [url, init] = vi.mocked(fetch).mock.lastCall!;
+      expect(url).toBe(`https://account.example/rest/v1/rpc/${prefix}_${action}`);
+      expect(JSON.parse(String(init?.body))).toEqual(params);
+    }
+    expect(fetch).toHaveBeenCalledTimes(routes.length);
+  });
+
+  it('不认识的管理路径不发请求', async () => {
+    const client = new ProductClient(async () => access);
+    for (const [path, method] of [
+      ['unknown', 'GET'],
+      ['users', 'DELETE'],
+      ['users/not-a-uuid', 'PATCH']
+    ])
+      await expect(client.admin(path, method)).rejects.toMatchObject({ status: 404 });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('封禁最后一名可用的管理员时说明原因，不当成版本冲突', async () => {
+    respond({ code: '23514', message: 'The last administrator must remain enabled' }, 400);
+    const ban = new ProductClient(async () => access).admin(`users/${userId}`, 'PATCH', {
+      disabled: true,
+      revision: 1
+    });
+    await expect(ban).rejects.toMatchObject({ status: 400, message: '不能封禁最后一名可用的管理员。' });
+  });
+
+  it('数据库还没有对应的函数时，提示先升级数据库', async () => {
+    respond({ code: 'PGRST202', message: 'Could not find the function' }, 404);
+    await expect(new ProductClient(async () => access).admin('audit')).rejects.toMatchObject({
+      status: 404,
+      message: '数据库版本低于当前后台，请先升级数据库。'
+    });
   });
 
   it('reads the ordinary admin session through a protected Supabase RPC', async () => {
@@ -53,61 +105,6 @@ describe('product authorization and response boundaries', () => {
       'https://account.example/rest/v1/rpc/media_admin_authorized',
       expect.objectContaining({ method: 'POST', body: '{}' })
     );
-  });
-
-  it('查本人积分时验证管理员身份并直读余额和流水，保留分页游标', async () => {
-    const client = new ProductClient(async () => access);
-    const paths: string[] = [];
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = new URL(String(input));
-      paths.push(url.pathname);
-      expect(init?.headers).toMatchObject({ apikey: access.config.anonKey, authorization: 'Bearer fixture-session' });
-      if (url.pathname.endsWith('/media_admin_authorized')) return Response.json(true);
-      expect(url.searchParams.get('user_id')).toBe('eq.' + userId);
-      if (url.pathname.endsWith('/media_credit_accounts')) return Response.json([{ balance: 7, reserved: 2 }]);
-      expect(url.searchParams.get('id')).toBe('lt.51');
-      return Response.json([]);
-    });
-    expect(await client.admin(`users/${userId}/credits?before=51`)).toEqual({
-      account: { balance: 7, reserved: 2, available: 5 },
-      entries: []
-    });
-    expect(paths).toEqual([
-      '/rest/v1/rpc/media_admin_authorized',
-      '/rest/v1/media_credit_accounts',
-      '/rest/v1/media_credit_ledger'
-    ]);
-  });
-
-  it('本人账户尚未产生积分时显示零余额和空流水', async () => {
-    vi.mocked(fetch).mockImplementation(async url =>
-      Response.json(String(url).endsWith('/rpc/media_admin_authorized') ? true : [])
-    );
-    expect(await new ProductClient(async () => access).admin(`users/${userId}/credits`)).toEqual({
-      account: { balance: 0, reserved: 0, available: 0 },
-      entries: []
-    });
-  });
-
-  it('调整本人积分仍经过特权函数', async () => {
-    const client = new ProductClient(async () => edgeAccess);
-    const payload = { delta: 2, reason: '测试调整', requestId: crypto.randomUUID() };
-    const path = `users/${userId}/credits`;
-    await client.admin(path, 'POST', payload);
-    expect(invoke).toHaveBeenCalledWith('admin-api', {
-      body: { path, method: 'POST', payload },
-      headers: { authorization: 'Bearer fixture-session' }
-    });
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('管理员撤权后停止本人账本查询，非法游标不触发读取', async () => {
-    const client = new ProductClient(async () => access);
-    await expect(client.admin(`users/${userId}/credits?before=-1`)).rejects.toMatchObject({ status: 400 });
-    expect(fetch).not.toHaveBeenCalled();
-    respond(false);
-    await expect(client.admin(`users/${userId}/credits`)).rejects.toMatchObject({ status: 403 });
-    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('单条操作直接提交给已登录管理员 RPC', async () => {
@@ -145,12 +142,12 @@ describe('product authorization and response boundaries', () => {
   it('uses the current verified session for each administrative request', async () => {
     const authorize = vi.fn(async () => access);
     const client = new ProductClient(authorize);
-    respond({ allowed: true });
+    respond({ entries: [] });
     expect(await client.authorization()).toBe(access);
-    await client.admin('users?page=1', 'PATCH', { revision: 2 });
+    await client.admin('audit');
     expect(authorize).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledWith(
-      'https://account.example/functions/v1/admin-api',
+      'https://account.example/rest/v1/rpc/media_console_audit',
       expect.objectContaining({
         method: 'POST',
         headers: {
@@ -158,7 +155,7 @@ describe('product authorization and response boundaries', () => {
           authorization: 'Bearer fixture-session',
           'content-type': 'application/json'
         },
-        body: '{"path":"users?page=1","method":"PATCH","payload":{"revision":2}}',
+        body: '{}',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         redirect: 'error',

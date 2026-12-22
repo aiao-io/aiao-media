@@ -2,16 +2,16 @@
 
 > **真相源**：`stories/*/MEDIA-US-*.md` 的 YAML `status`。本页按该字段派生，有冲突以 YAML 为准并修正本页。排期见[路线图](roadmap.md)，能力范围见[能力矩阵](capability-matrix.md)，证据分层见[验收记录](verification-report.md)。
 
-2026-12-20 复核。平台按 [D-19](decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 托管模型，用户登录后使用后台发放的积分生成图片。未登录时仍可浏览灵感、编辑草稿和管理本机作品。移动和支付按 [D-21](decisions.md#d-21移动与支付的隔离验收) 恢复隔离验收。未变更正式服务。
+2026-12-20 复核。平台按 [D-19](decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 托管模型，用户登录后使用后台发放的积分生成图片。未登录时仍可浏览灵感、编辑草稿和管理本机作品。移动和支付按 [D-21](decisions.md#d-21移动与支付的隔离验收) 恢复隔离验收。管理端按 [D-22](decisions.md#d-22管理端改用共享工作台) 改用共享工作台，对应故事均未开工。未变更正式服务。
 
 | 状态           |   数量 | 说明                                              |
 | -------------- | -----: | ------------------------------------------------- |
 | ✅ Done        |     17 | 已合并且范围内验收通过，含本次核实合并记录的 9 条 |
 | 🚧 In Progress |      6 | 桌面、移动、队列、支付、平台同步和统一登录自托管  |
 | 👀 In Review   |      4 | 多模态正式验收，以及依赖平台同步的后台配置与同步  |
-| ⬜ Backlog     |      0 | 原暂缓两项已恢复                                  |
+| ⬜ Backlog     |      5 | 管理端改用共享工作台（D-22）                      |
 | 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                  |
-| **合计**       | **28** | 不含模板和上游故事                                |
+| **合计**       | **33** | 不含模板和上游故事                                |
 
 ## 按 Epic 索引
 
@@ -42,7 +42,7 @@
 - ✅ [MEDIA-US-204 本地作品检索与按需预览](stories/account/MEDIA-US-204-library-search.md)
 - ✅ [MEDIA-US-206 后台积分管理](stories/account/MEDIA-US-206-credit-admin.md)
 - ✅ [MEDIA-US-207 后台管理员账户资料与身份菜单](stories/account/MEDIA-US-207-admin-account-profile.md)
-- ✅ [MEDIA-US-208 Supabase 后台直连与特权 Edge Function 边界](stories/account/MEDIA-US-208-supabase-admin-boundary.md)
+- ✅ [MEDIA-US-208 Supabase 后台直连与特权操作边界](stories/account/MEDIA-US-208-supabase-admin-boundary.md)
 - 🚧 [MEDIA-US-205 平台支付、退款与生产运维](stories/account/MEDIA-US-205-platform-billing.md)
 
 ### [本地优先与跨设备同步](epics/MEDIA-EPIC-004.md)
@@ -55,13 +55,22 @@
 - 👀 [MEDIA-US-307 `rx-model` 驱动后台配置编辑](stories/local-first/MEDIA-US-307-admin-rx-model.md)
 - 👀 [MEDIA-US-308 配置分支提交与后台应用同步](stories/local-first/MEDIA-US-308-config-branch-commit-sync.md)
 
+### [管理端共享工作台](epics/MEDIA-EPIC-005.md)
+
+- ⬜ [MEDIA-US-009 工作台命令服务、数据库安装和部署](stories/platform/MEDIA-US-009-workbench-service.md)
+- ⬜ [MEDIA-US-209 管理端新外壳与运营页](stories/account/MEDIA-US-209-admin-shell-operations.md)
+- ⬜ [MEDIA-US-210 管理端成员、角色和登录](stories/account/MEDIA-US-210-admin-members-sign-in.md)
+- ⬜ [MEDIA-US-309 提示词模板走分支和合并](stories/local-first/MEDIA-US-309-template-workbench.md)
+- ⬜ [MEDIA-US-310 能力目录、供应商密钥和任务台账](stories/local-first/MEDIA-US-310-capability-workbench.md)
+
 ## 未完成验收与关闭条件
 
-27 条故事共 209 条 AC，191 条已通过（✅）、16 条部分通过（⚠️）、2 条待验（⬜）。以下七条仍有未通过的 AC。
+33 条故事共 325 条 AC，197 条已通过（✅）、17 条部分通过（⚠️）、111 条待验（⬜）。下表是已开工且仍有未通过 AC 的八条；[管理端共享工作台](epics/MEDIA-EPIC-005.md)的 5 条故事尚未开工，AC 全部待验，关闭条件见各故事。
 
 | 故事                                                                    | 未通过的 AC | 关闭所需证据                                                                                                                                                   |
 | ----------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [005 桌面安装](stories/platform/MEDIA-US-005-tauri-desktop.md)          | 1、5        | 干净的 Apple Silicon Mac 首装、Developer ID 签名、公证、正式包升级和重装。本地签名重装已复验。                                                                 |
+| [008 统一登录自托管](stories/platform/MEDIA-US-008-self-sso-hosted.md)  | 3、4        | 目标环境经实际入口和网关复验；正式数据副本、真实浏览器双设备续接和写入后回迁。                                                                                 |
 | [107 移动](stories/generation/MEDIA-US-107-mobile-verification.md)      | 1–3         | 真实中文输入法、焦点、粘贴与生成参数，实际离线、系统文件下载及存储受限后的恢复。                                                                               |
 | [110 PGMQ](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)      | 5、9、10    | 目标运行时长任务、双区域故障演练及幂等、成本和切换评审。继续使用 Durable Object。                                                                              |
 | [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)  | 3–6         | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。                                                                                             |

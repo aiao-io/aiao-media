@@ -6,7 +6,7 @@ import {
   type MediaPlatformSso
 } from '@aiao-media/api-contracts';
 import type { createPlatformAuth } from '@aiao/platform-auth';
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface AdminSupabaseConfig {
   url: string;
@@ -21,7 +21,6 @@ export interface AdminSession {
 
 export interface AdminSupabaseClient {
   auth: Pick<SupabaseClient['auth'], 'getSession' | 'getUser' | 'signInWithPassword' | 'signOut'>;
-  functions: Pick<SupabaseClient['functions'], 'invoke'>;
   platform?: ReturnType<typeof createPlatformAuth>;
 }
 export type AdminSupabaseFactory = (config: AdminSupabaseConfig) => Promise<AdminSupabaseClient>;
@@ -142,6 +141,8 @@ export function createAdminSupabaseSyncClient(
 export class AdminSupabaseAuth {
   private client: Promise<AdminSupabaseClient> | null = null;
   private current: AdminSession | null = null;
+  /** 旧版后台留下的会话只有令牌、不在 SDK 里，不能续期，用到过期为止。 */
+  private legacy = false;
   readonly config: AdminSupabaseConfig | MediaPlatformSso;
 
   get session(): AdminSession | null {
@@ -157,6 +158,7 @@ export class AdminSupabaseAuth {
 
   async restore(legacy: AdminSession | null): Promise<AdminSession | null> {
     const client = await this.port();
+    this.legacy = false;
     try {
       const result = await client.auth.getSession();
       if (result.error) throw result.error;
@@ -171,6 +173,7 @@ export class AdminSupabaseAuth {
         const verified = await client.auth.getUser(legacy.accessToken);
         if (!verified.error && verified.data.user?.id === legacy.user.id) {
           this.current = legacy;
+          this.legacy = true;
           return this.session;
         }
       }
@@ -193,6 +196,7 @@ export class AdminSupabaseAuth {
       if (verified.error || verified.data.user?.id !== result.data.session.user.id)
         throw verified.error ?? new Error('invalid_user');
       this.current = toSession(result.data.session);
+      this.legacy = false;
       return this.session!;
     } catch (error) {
       this.current = null;
@@ -217,16 +221,14 @@ export class AdminSupabaseAuth {
     config: AdminSupabaseConfig;
     session: { access_token: string };
     userId: string;
-    supabase: AdminSupabaseClient;
   }> {
-    const current = 'mode' in this.config && this.current ? await this.restore(null) : this.current;
-    if (!current || current.expiresAt <= Date.now()) throw new Error('请先验证当前账号。');
+    const current = await this.latest();
+    if (!current || current.expiresAt <= Date.now()) throw new Error('登录已失效，请刷新页面后重新登录。');
     if ('mode' in this.config) await checkMediaPlatformAccess(this.config, current.accessToken, 'admin');
     return {
       config: this.config,
       session: { access_token: current.accessToken },
-      userId: current.user.id,
-      supabase: await this.port()
+      userId: current.user.id
     };
   }
 
@@ -239,6 +241,22 @@ export class AdminSupabaseAuth {
     }
     const result = await client.auth.signOut({ scope: 'local' });
     if (result.error) throw authError(result.error);
+  }
+
+  /**
+   * 取当前有效的会话。登录时的令牌约一小时就过期，SDK 会自动续期并存回本机，所以每次都要向它取。
+   * 另一个标签页退出或换了账号时，本页的身份随之失效，不会沿用旧身份，也不会悄悄换成别人。
+   */
+  private async latest(): Promise<AdminSession | null> {
+    if (!this.current) return null;
+    if ('mode' in this.config) return this.restore(null);
+    if (this.legacy) return this.session;
+    const result = await (await this.port()).auth.getSession();
+    // 断网时留着当前会话，恢复后接着用；其他错误说明续期凭据已经失效，只能重新登录。
+    if (isAuthRetryableFetchError(result.error)) throw authError(result.error);
+    const renewed = result.data.session;
+    this.current = validSession(renewed) && renewed.user.id === this.current?.user.id ? toSession(renewed) : null;
+    return this.session;
   }
 
   private port(): Promise<AdminSupabaseClient> {

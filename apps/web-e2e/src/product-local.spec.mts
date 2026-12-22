@@ -1332,7 +1332,7 @@ async function legacyAdmin(request: APIRequestContext, origin: string, user: { e
 }
 
 test('后台直连与兼容：生产后台使用公开凭据，51 条本人积分与旧入口逐页一致', async ({ page, request }) => {
-  const observed: { path: string; publicKey: boolean; role?: string; subject?: string; edgePath?: string }[] = [];
+  const observed: { path: string; publicKey: boolean; role?: string; subject?: string; target?: string }[] = [];
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
     if (req.method() === 'OPTIONS' || !/^\/(?:auth|rest|functions)\/v1\/|^\/api\/admin\//.test(path)) return;
@@ -1344,7 +1344,7 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
       publicKey: headers['apikey'] === anonKey,
       role: jwt.role,
       subject: jwt.sub,
-      edgePath: path === '/functions/v1/admin-api' ? req.postDataJSON()?.path : undefined
+      target: path === '/rest/v1/rpc/media_console_credit_read' ? req.postDataJSON()?.p_target : undefined
     });
   });
   const user = await signInAdmin(page, 'users');
@@ -1362,10 +1362,12 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
   await page.locator('input[name="userSearch"]').fill(user.email);
   await page.getByRole('button', { name: '查找用户', exact: true }).click();
   const ledger = () =>
-    page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/media_credit_ledger');
+    page.waitForResponse(
+      response => new URL(response.url()).pathname === '/rest/v1/rpc/media_console_credit_read' && response.ok()
+    );
   const first = ledger();
   await page.getByRole('button', { name: user.email, exact: true }).click();
-  const recent = await (await first).json();
+  const recent = (await (await first).json()).entries;
   const path = `users/${user.id}/credits`;
   expect(await legacy(path)).toEqual({ account: { balance: 51, reserved: 0, available: 51 }, entries: recent });
   const detail = page.locator('aside.detail-card');
@@ -1374,7 +1376,7 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
   await expect(detail.locator('tbody tr').first()).toContainText('回归流水 51');
   const second = ledger();
   await detail.getByRole('button', { name: '更早的流水', exact: true }).click();
-  const older = await (await second).json();
+  const older = (await (await second).json()).entries;
   expect((await legacy(path + '?before=' + recent.at(-1).id)).entries).toEqual(older);
   await expect(detail.locator('tbody tr')).toHaveCount(1);
   await expect(detail.locator('tbody tr').first()).toContainText('回归流水 1');
@@ -1388,14 +1390,52 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
   await expect(detail).toContainText('余额 0');
   const otherPath = `users/${other.id}/credits`;
   expect(await legacy(otherPath)).toEqual({ account: { balance: 0, reserved: 0, available: 0 }, entries: [] });
-  expect(observed.some(r => r.edgePath === otherPath)).toBe(true);
-  expect(observed.filter(r => r.path.startsWith('/api/admin/'))).toEqual([]);
+  expect(observed.some(r => r.target === other.id)).toBe(true);
+  expect(observed.filter(r => /^\/(api\/admin|functions\/v1)\//.test(r.path))).toEqual([]);
   expect(observed.some(r => r.path === '/auth/v1/token' && r.publicKey)).toBe(true);
-  const business = observed.filter(r => /^\/(rest|functions)\/v1\//.test(r.path));
-  expect(business.some(r => r.path.endsWith('/media_credit_accounts'))).toBe(true);
-  expect(business.some(r => r.edgePath?.split('?')[0] === 'users')).toBe(true);
-  expect(business.some(r => r.edgePath?.split('?')[0] === path)).toBe(false);
+  const business = observed.filter(r => r.path.startsWith('/rest/v1/'));
+  expect(business.some(r => r.path === '/rest/v1/rpc/media_console_users')).toBe(true);
   expect(business.every(r => r.publicKey && r.role === 'authenticated' && r.subject === user.id)).toBe(true);
+});
+
+test('后台直连与兼容：登录令牌过期后用续期的令牌继续操作，别的标签页退出后不再沿用旧身份', async ({
+  page,
+  context
+}) => {
+  // 只把登录返回的有效期改短，令牌和续期都来自真实账号服务。令牌的时间精确到秒，同一秒内续期会签出一模一样的令牌，
+  // 所以晚一秒再把登录结果交给页面，才能从请求里看出用的是哪一个。
+  let issued = '';
+  await context.route('**/auth/v1/token?grant_type=password', async route => {
+    const response = await route.fetch();
+    const session = await response.json();
+    issued = session.access_token;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await route.fulfill({
+      response,
+      json: { ...session, expires_in: 3, expires_at: Math.floor(Date.now() / 1000) + 3 }
+    });
+  });
+  const user = await signInAdmin(page, 'users');
+  await page.waitForTimeout(4000);
+  const search = async () => {
+    const listed = page.waitForRequest(
+      request => new URL(request.url()).pathname === '/rest/v1/rpc/media_console_users'
+    );
+    await page.locator('input[name="userSearch"]').fill(user.email);
+    await page.getByRole('button', { name: '查找用户', exact: true }).click();
+    return (await listed).headers()['authorization'];
+  };
+  expect(await search()).not.toBe('Bearer ' + issued);
+  await expect(page.getByRole('button', { name: user.email, exact: true })).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto('/admin/users');
+  await other.getByRole('button', { name: /^账户菜单/ }).click();
+  await other.getByRole('menuitem', { name: '退出登录', exact: true }).click();
+  await expect(other.getByRole('heading', { name: '管理员登录', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '查找用户', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '登录已失效' })).toBeVisible();
+  await expect(page.getByRole('button', { name: user.email, exact: true })).toHaveCount(0);
 });
 
 test('后台直连与兼容：模板与策略页面读取同一组已保存草稿', async ({ page, request }) => {

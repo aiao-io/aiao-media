@@ -33,16 +33,9 @@ async function fixture(managed) {
   const front = createServer((incoming, outgoing) => {
     void (async () => {
       const path = new URL(incoming.url, 'http://localhost').pathname;
-      if (path === '/functions/v1/admin-api' && incoming.method === 'POST') {
-        const chunks = [];
-        for await (const chunk of incoming) chunks.push(chunk);
-        const action = JSON.parse(Buffer.concat(chunks).toString());
+      if (path === '/rest/v1/rpc/media_console_users' && incoming.method === 'POST') {
         if (!granted || incoming.headers.authorization !== 'Bearer browser-session') {
           outgoing.writeHead(403).end();
-          return;
-        }
-        if (action.method !== 'GET' || action.path.split('?')[0] !== 'users') {
-          outgoing.writeHead(404).end();
           return;
         }
         outgoing.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ users: [user] }));
@@ -161,6 +154,7 @@ for (const managed of [true, false])
       await page.getByLabel('密码', { exact: true }).fill(password);
       await page.getByRole('button', { name: '登录后台', exact: true }).click();
       await page.getByRole('heading', { name: '用户列表', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'owner@example.test', exact: true }).waitFor();
       const shell = page.getByTestId('admin-shell');
       assert.equal(await shell.evaluate(element => getComputedStyle(element).display), 'flex');
       const skipLink = shell.locator('.admin-skip-link');

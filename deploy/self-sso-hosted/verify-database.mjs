@@ -234,6 +234,12 @@ try {
   const users = await rpc('media_sso_admin_users', media, { p_query: '', p_page: 1, p_limit: 25 });
   assert.equal(users.status, 200);
   assert.equal((await users.json()).total, 2);
+  // 账号库由多个应用共用：会列出全部账号的那组函数在这里不开放，媒体管理员也调不动。
+  for (const [name, body] of [
+    ['media_console_users', { p_query: '', p_page: 1, p_limit: 25 }],
+    ['media_console_credit_read', { p_target: user }]
+  ])
+    assert.equal((await rpc(name, media, body)).status, 403, name);
   assert.equal(
     (
       await rpc('media_sso_admin_credit_adjust', central, {

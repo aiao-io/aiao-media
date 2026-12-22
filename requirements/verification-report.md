@@ -1,6 +1,8 @@
 # 验收记录
 
-2026-12-20 核对存量合并记录和前置依赖，当前状态见[概览](status-overview.md#合并状态)。以下各日期记录保留当时的状态和环境。
+2026-12-20 核对存量合并记录和前置依赖，当前状态见[概览](status-overview.md#合并状态)。以下各日期记录保留当时的状态和环境。[管理端共享工作台](epics/MEDIA-EPIC-005.md)的故事尚未开工，本页没有它们的验收记录。
+
+2026-12-22，MEDIA-US-208 的特权操作由 Edge Function 改为数据库函数，在一次性环境复验。PGlite 执行真实的安装包和升级包，核对越权、重放、并发修订、账号隔离与升级一致性。真实 Supabase 上，能力套件 9 项、产品套件 30 项、后台同步 2 项和同步管理 6 项浏览器用例通过，后台另通过 3 项集成测试；新旧入口的 51 条积分流水逐页一致，登录令牌过期后能用续期的令牌继续操作。联合部署的完整数据库验收通过，媒体管理员调不动会列出全部账号的那组函数。各部署的升级与切换另行验收。见[故事验收证据](stories/account/MEDIA-US-208-supabase-admin-boundary.md#当前实现证据)。
 
 本地复验覆盖独立资料的桌面重装、触控与存储失败、生成队列和多模态模拟服务。隔离 Supabase 的能力、后台 AiaoRX 和同步管理分别通过 8、2、6 项浏览器测试，后台另通过 3 项集成测试。真实本地 Storage 的 PNG/JPEG、丢回执、服务重启和同标签切换账号后精确续传通过。能力套件在 Chromium 上完整通过，覆盖配置页中途切换、草稿同步、图片备份和支付退款。支付使用两个独立浏览器会话、本机 Worker、SQLite 订单库与模拟商户，核对价格快照、重复通知、余额、撤权及生图账本隔离。详见[移动](stories/generation/MEDIA-US-107-mobile-verification.md)、[支付](stories/account/MEDIA-US-205-platform-billing.md)、[队列](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)与[同步交接](plans/desktop-sync-production-follow-up-20261204.md)。未连接正式服务或调用收费供应商。
 

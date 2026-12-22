@@ -18,6 +18,8 @@ AiaoRx 同步协议的服务端 SQL，从 [aiao-io/aiao v0.0.30](https://github.
 
 `infra/supabase/migrations/030-rx-rename-upgrade.sql` 内含 `rx-rename-upgrade.sql` 里 `>>>` 与 `<<<` 之间的整段，两处必须逐字节相同（`build-production-supabase-bundle.test.mjs` 断言）。
 
+02、04 和生产权限脚本里有几个函数和权限由产品迁移覆盖：003 收紧变更日志的授权和分支登记，031 按工作区所有者开放变更历史和变更通知。重放 02 或 04 会恢复平台默认，所以升级包里排在它们后面的必须有 003 和 031；联合部署还要再执行 `deploy/self-sso-hosted/media-sso.sql`。
+
 升级 `@aiao/rx-*` 时，用对应 tag 的同名文件整份替换，不要手改；`rx-rename-upgrade.sql` 变了就把它的改名段整段抄进 030：
 
 ```bash

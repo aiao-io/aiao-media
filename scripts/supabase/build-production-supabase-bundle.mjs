@@ -43,7 +43,9 @@ export const productionSources = [
   'infra/supabase/migrations/027-template-release-audit.sql',
   'infra/supabase/migrations/028-partial-platform-configuration.sql',
   'infra/supabase/migrations/029-platform-capability.sql',
-  'infra/supabase/migrations/030-rx-rename-upgrade.sql'
+  'infra/supabase/migrations/030-rx-rename-upgrade.sql',
+  'infra/supabase/migrations/031-change-owner-scope.sql',
+  'infra/supabase/migrations/032-console-functions.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -227,6 +229,18 @@ export const productionUpgrades = [
       'docker/sql/production/rx-change-grants.sql',
       'infra/supabase/migrations/003-rx-product-permissions.sql'
     ]
+  },
+  {
+    name: 'change-owner-scope',
+    fromVersion: 30,
+    toVersion: 31,
+    required: ['public.rx_change', 'public.rx_change_history']
+  },
+  {
+    name: 'console-functions',
+    fromVersion: 31,
+    toVersion: 32,
+    required: ['public.media_admin_memberships', 'public.media_admin_audit', 'public.media_credit_accounts']
   }
 ];
 

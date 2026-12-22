@@ -734,7 +734,7 @@ PoC 必须与当前 Durable Object 并行，不能先删除现有实现。至少
 
 架构研究已经转成可验收用户故事，并在 2026-11-15 进入实施：普通业务直连、特权 Edge Function、后台 AiaoRX、`rx-model` 配置入口、领域级 commit projection、原子 apply/回滚 RPC 和 PGMQ PoC 已有代码与包级测试证据；真实 Supabase、Realtime、Playwright、双区域和生产切换仍待验收：
 
-- [MEDIA-US-208 Supabase 后台直连与特权 Edge Function 边界](../stories/account/MEDIA-US-208-supabase-admin-boundary.md)
+- [MEDIA-US-208 Supabase 后台直连与特权操作边界](../stories/account/MEDIA-US-208-supabase-admin-boundary.md)
 - [MEDIA-US-306 后台服务 AiaoRX 双向同步](../stories/local-first/MEDIA-US-306-backend-rx-sync.md)
 - [MEDIA-US-307 `rx-model` 驱动后台配置编辑](../stories/local-first/MEDIA-US-307-admin-rx-model.md)
 - [MEDIA-US-308 配置分支提交与后台应用同步](../stories/local-first/MEDIA-US-308-config-branch-commit-sync.md)

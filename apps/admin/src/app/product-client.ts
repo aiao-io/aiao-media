@@ -4,7 +4,6 @@ import {
   type MediaConfigCommitEnvelope,
   type MediaConfigCommitStatus
 } from '@aiao-media/domain';
-import type { AdminSupabaseClient } from './admin-auth';
 import {
   normalizeDisplayName,
   parseAccountIdentity,
@@ -17,10 +16,7 @@ export interface ProductAuthorization {
   config: { url: string; anonKey: string; mode?: 'platform-sso' };
   session: { access_token: string };
   userId: string;
-  supabase?: SupabaseFunctionClient;
 }
-
-export type SupabaseFunctionClient = Pick<AdminSupabaseClient, 'functions'>;
 
 export interface RemoteWorkspace {
   id: string;
@@ -54,9 +50,12 @@ export type ProductAuthorizer = () => Promise<ProductAuthorization>;
 /** 携带 HTTP 状态的公开错误，允许界面区分撤权与可安全重试的失败。 */
 export class ProductRequestError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** 数据库或 PostgREST 的错误码，只供代码区分原因，不显示给用户。 */
+  readonly code: string | null;
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -102,7 +101,7 @@ export class ProductClient {
     return confirmed;
   }
 
-  /** Auth 系统字段只通过服务端白名单返回。 */
+  /** 注册和登录时间在账号服务的私有表里，由数据库函数只返回本人的几个字段。 */
   async adminAccountIdentity(): Promise<AdminAccountIdentity> {
     const access = await this.authorize();
     return parseAccountIdentity(await this.admin('account'), access.userId);
@@ -307,63 +306,50 @@ export class ProductClient {
     if (!/^[a-z0-9/?=&,._%:+-]+$/i.test(path) || path.startsWith('/')) throw new Error('管理请求路径无效。');
     const access = await this.authorize();
     const direct = await this.directAdmin(access, path, method, payload);
-    if (direct !== undefined) return direct;
-    if (access.config.mode === 'platform-sso') return this.ssoAdmin(access, path, method, payload);
-    if (access.supabase) {
-      const result = await access.supabase.functions.invoke('admin-api', {
-        body: { path, method, ...(payload === undefined ? {} : { payload }) },
-        headers: { authorization: `Bearer ${access.session.access_token}` }
-      });
-      if (result.error) {
-        const status = result.error.context?.status ?? 502;
-        throw new ProductRequestError(status, this.errorMessage(status));
-      }
-      return result.data;
-    }
-    return this.request(`${access.config.url}/functions/v1/admin-api`, {
-      method: 'POST',
-      headers: {
-        apikey: access.config.anonKey,
-        authorization: `Bearer ${access.session.access_token}`,
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify({ path, method, ...(payload === undefined ? {} : { payload }) })
-    });
+    return direct === undefined ? this.consoleRpc(access, path, method, payload) : direct;
   }
 
-  private ssoAdmin(access: ProductAuthorization, path: string, method: string, payload: unknown) {
+  /** 用户、积分和操作记录走数据库函数。联合部署与其他应用共用账号库，用只限本组织的另一组。 */
+  private consoleRpc(access: ProductAuthorization, path: string, method: string, payload: unknown): Promise<unknown> {
+    const functions = access.config.mode === 'platform-sso' ? 'media_sso_admin' : 'media_console';
+    const call = (action: string, params: object = {}) => this.remote(access, `/rpc/${functions}_${action}`, params);
     const url = new URL(path, 'https://media-admin.invalid/');
-    const key = `${method} ${url.pathname}`;
-    const params = isRecordValue(payload) ? payload : {};
-    if (key === 'GET /users')
-      return this.remote(access, '/rpc/media_sso_admin_users', {
-        p_query: url.searchParams.get('search') ?? '',
-        p_page: Number(url.searchParams.get('page') ?? '1'),
-        p_limit: Number(url.searchParams.get('perPage') ?? '25')
+    const value = isRecordValue(payload) ? payload : {};
+    switch (`${method} ${url.pathname}`) {
+      case 'GET /users':
+        return call('users', {
+          p_query: url.searchParams.get('search') ?? '',
+          p_page: Number(url.searchParams.get('page') ?? '1'),
+          p_limit: Number(url.searchParams.get('perPage') ?? '25')
+        });
+      case 'GET /account':
+        return call('account');
+      case 'GET /audit':
+        return call('audit');
+      case 'POST /audit/config-rollbacks':
+        return call('rollbacks', { p_ids: value['commitIds'] });
+    }
+    const [, target, credits] = /^\/users\/([0-9a-f-]{36})(\/credits)?$/.exec(url.pathname) ?? [];
+    if (credits && method === 'GET')
+      return call('credit_read', { p_target: target, p_before: url.searchParams.get('before') });
+    if (credits && method === 'POST')
+      return call('credit_adjust', {
+        p_target: target,
+        p_delta: value['delta'],
+        p_reason: value['reason'],
+        p_request_id: value['requestId']
       });
-    if (key === 'GET /account') return this.remote(access, '/rpc/media_sso_admin_account', {});
-    if (key === 'GET /audit') return this.remote(access, '/rpc/media_sso_admin_audit', {});
-    if (key === 'POST /audit/config-rollbacks')
-      return this.remote(access, '/rpc/media_sso_admin_rollbacks', { p_ids: params['commitIds'] });
-    const user = /^\/users\/([0-9a-f-]{36})(\/credits)?$/.exec(url.pathname);
-    if (user?.[2] && method === 'GET')
-      return this.remote(access, '/rpc/media_sso_admin_credit_read', {
-        p_target: user[1],
-        p_before: url.searchParams.get('before')
-      });
-    if (user?.[2] && method === 'POST')
-      return this.remote(access, '/rpc/media_sso_admin_credit_adjust', {
-        p_target: user[1],
-        p_delta: params['delta'],
-        p_reason: params['reason'],
-        p_request_id: params['requestId']
-      });
-    if (user && !user[2] && method === 'PATCH')
-      return this.remote(access, '/rpc/media_sso_admin_set_account', {
-        p_target: user[1],
-        p_disabled: params['disabled'],
-        p_revision: params['revision'],
-        p_request_id: params['requestId']
+    if (target && !credits && method === 'PATCH')
+      return call('set_account', {
+        p_target: target,
+        p_disabled: value['disabled'],
+        p_revision: value['revision'],
+        p_request_id: value['requestId']
+      }).catch((error: unknown) => {
+        // 这个函数只在「会停掉最后一名可用的管理员」时报检查约束，不是版本冲突，重试也没用。
+        if (error instanceof ProductRequestError && error.code === '23514')
+          throw new ProductRequestError(400, '不能封禁最后一名可用的管理员。');
+        throw error;
       });
     throw new ProductRequestError(404, this.errorMessage(404));
   }
@@ -377,8 +363,6 @@ export class ProductClient {
     const url = new URL(`https://admin.local/${path}`);
     const route = url.pathname.replace(/^\//, '');
     if (route === 'session' && method === 'GET') return this.adminSession(access);
-    if (route === `users/${access.userId}/credits` && method === 'GET')
-      return this.ownCredits(access, url.searchParams.get('before'));
     if (route === 'platform-config' && method === 'GET') {
       return this.remote(access, '/rpc/media_admin_platform_configuration_self_read', {});
     }
@@ -429,33 +413,6 @@ export class ProductClient {
     const allowed = await this.remote(access, '/rpc/media_admin_authorized', {});
     if (allowed !== true) throw new ProductRequestError(403, this.errorMessage(403));
     return { actorId: access.userId };
-  }
-
-  private async ownCredits(access: ProductAuthorization, before: string | null) {
-    if (before !== null && (!/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(Number(before))))
-      throw new ProductRequestError(400, '流水分页标识无效。');
-    await this.adminSession(access);
-    const owner = `user_id=eq.${access.userId}`;
-    const cursor = before === null ? '' : `&id=lt.${before}`;
-    const [accounts, entries] = await Promise.all([
-      this.remote(access, `/media_credit_accounts?select=balance,reserved&${owner}&limit=1`),
-      this.remote(
-        access,
-        `/media_credit_ledger?select=id,user_id,actor_id,delta,balance_after,reason,source,request_id,created_at&${owner}&order=id.desc&limit=50${cursor}`
-      )
-    ]);
-    if (!Array.isArray(accounts) || accounts.length > 1 || !Array.isArray(entries)) throw new Error('积分账本不可读。');
-    const row: unknown = accounts.length ? accounts[0] : { balance: 0, reserved: 0 };
-    if (!isRecordValue(row)) throw new Error('积分余额不可读。');
-    const { balance, reserved } = row;
-    if (
-      typeof balance !== 'number' ||
-      !Number.isSafeInteger(balance) ||
-      typeof reserved !== 'number' ||
-      !Number.isSafeInteger(reserved)
-    )
-      throw new Error('积分余额不可读。');
-    return { account: { balance, reserved, available: balance - reserved }, entries };
   }
 
   private async directContent(
@@ -621,8 +578,11 @@ export class ProductClient {
     });
     if (!result.ok) {
       // PostgREST 把 40001 等冲突映射成 5xx；按数据库错误码归为版本冲突，与 Worker 的 product-http 同一口径。
-      const status = CONFLICT_CODES.has(await errorCode(result)) ? 409 : result.status;
-      throw new ProductRequestError(status, this.errorMessage(status));
+      const code = await errorCode(result);
+      if (code === MISSING_FUNCTION)
+        throw new ProductRequestError(result.status, '数据库版本低于当前后台，请先升级数据库。');
+      const status = CONFLICT_CODES.has(code) ? 409 : result.status;
+      throw new ProductRequestError(status, this.errorMessage(status), code);
     }
     const body = await result.text();
     return body ? (JSON.parse(body) as unknown) : null;
@@ -639,6 +599,9 @@ export class ProductClient {
     );
   }
 }
+
+/** PostgREST 找不到要调用的函数：后台已经更新，数据库还停在旧版本。 */
+const MISSING_FUNCTION = 'PGRST202';
 
 /** 数据库返回的版本冲突类错误码：序列化冲突、唯一约束、检查约束与自定义 409。 */
 const CONFLICT_CODES: ReadonlySet<string | null> = new Set(['40001', '23505', '23514', 'PT409']);
