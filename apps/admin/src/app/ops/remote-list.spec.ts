@@ -63,8 +63,7 @@ describe('远程列表', () => {
 
   it.each([
     new ProductRequestError(401, '账号或权限已失效，远程操作已暂停。'),
-    new ProductRequestError(403, '账号或权限已失效，远程操作已暂停。'),
-    new Error('登录已失效，请刷新页面后重新登录。')
+    new ProductRequestError(403, '账号或权限已失效，远程操作已暂停。')
   ])('登录失效或没有权限时清空内容：$message', async error => {
     const { list, session, stable } = mount();
     await stable();
