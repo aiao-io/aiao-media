@@ -12,19 +12,17 @@ import {
   MediaConfigCommit,
   MediaConfigCommitChange,
   MediaPlatformModel,
-  MediaPromptTemplate,
-  MediaProviderPolicy
+  MediaPromptTemplate
 } from './media-config.js';
 
 /**
  * 受工作树版本控制、经变更日志双向同步的配置实体。
  *
  * @remarks
- * 只有这三类的编辑会进入 `workingTree.commit()` 并生成领域提交投影。
+ * 只有这两类的编辑会进入 `workingTree.commit()` 并生成领域提交投影。
  */
 export const MEDIA_CONFIG_VERSIONED_ENTITIES: readonly EntityType[] = Object.freeze([
   MediaPromptTemplate,
-  MediaProviderPolicy,
   MediaPlatformModel
 ]);
 
@@ -48,7 +46,7 @@ export const MEDIA_CONFIG_SYNC_ENTITIES: readonly EntityType[] = Object.freeze([
 
 /** 配置同步两侧使用的已注册适配器名。 */
 export interface MediaConfigSyncAdapters {
-  /** 本地适配器，例如 Admin 的 `sqlite-wasm` 或后台节点的 `pglite`。 */
+  /** 本地适配器，例如后台节点的 `pglite`。 */
   readonly local: string;
   /** 远端适配器，固定为普通 JWT 访问的 Supabase。 */
   readonly remote: string;
@@ -151,24 +149,14 @@ export function createMediaConfigSyncOptions(options: MediaConfigSyncPlanOptions
   };
 }
 
-/** 为已打开过的本地配置库补上公开展示字段，保留已有草稿、提交和同步游标。 */
-export function templateAttributionMigration(dialect: 'sqlite' | 'postgres'): MigrationType {
+/** 为后台节点已打开过的 PGlite 配置库补上公开展示字段，保留已有草稿、提交和同步游标。 */
+export function templateAttributionMigration(): MigrationType {
   return {
     name: 'media-template-publication-fields',
     async up(executor) {
       const table = executor.tableRef(MediaPromptTemplate);
-      if (dialect === 'postgres') {
-        for (const field of MEDIA_TEMPLATE_PUBLICATION_FIELDS) {
-          await executor.query(`ALTER TABLE IF EXISTS ${table} ADD COLUMN IF NOT EXISTS "${field}" text`);
-        }
-        return;
-      }
-      const columns = await executor.query(`PRAGMA table_info(${table})`);
-      const nameIndex = columns.columns.indexOf('name');
-      const names = new Set(columns.rows.map(row => row[nameIndex]));
-      if (!names.size) return;
       for (const field of MEDIA_TEMPLATE_PUBLICATION_FIELDS) {
-        if (!names.has(field)) await executor.query(`ALTER TABLE ${table} ADD COLUMN "${field}" TEXT`);
+        await executor.query(`ALTER TABLE IF EXISTS ${table} ADD COLUMN IF NOT EXISTS "${field}" text`);
       }
     },
     async down() {

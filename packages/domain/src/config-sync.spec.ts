@@ -1,5 +1,5 @@
 import { CORE_SYSTEM_ENTITIES, SyncType, getEntityMetadata, isSystemEntity } from '@aiao/rx';
-import { DatabaseSync } from 'node:sqlite';
+import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
 import {
   MEDIA_CONFIG_SYNC_ENTITIES,
@@ -9,7 +9,6 @@ import {
   MediaConfigCommitChange,
   MediaPlatformModel,
   MediaPromptTemplate,
-  MediaProviderPolicy,
   MediaSyncRecord,
   assertMediaConfigSyncEntities,
   createMediaConfigSyncOptions,
@@ -17,18 +16,17 @@ import {
 } from './index.js';
 
 const workspaceId = '10000000-0000-4000-8000-000000000001';
-const adapters = { local: 'sqlite-wasm', remote: 'supabase' } as const;
+const adapters = { local: 'pglite', remote: 'supabase' } as const;
 
 describe('media configuration sync plan', () => {
   it('syncs exactly the configuration entities and the commit projection', () => {
     expect(MEDIA_CONFIG_SYNC_ENTITIES).toEqual([
       MediaPromptTemplate,
-      MediaProviderPolicy,
       MediaPlatformModel,
       MediaConfigCommit,
       MediaConfigCommitChange
     ]);
-    expect(MEDIA_CONFIG_VERSIONED_ENTITIES).toEqual([MediaPromptTemplate, MediaProviderPolicy, MediaPlatformModel]);
+    expect(MEDIA_CONFIG_VERSIONED_ENTITIES).toEqual([MediaPromptTemplate, MediaPlatformModel]);
     expect(MEDIA_CONFIG_SYNC_ENTITIES.some(entity => isSystemEntity(entity))).toBe(false);
     expect(() => assertMediaConfigSyncEntities(MEDIA_CONFIG_SYNC_ENTITIES)).not.toThrow();
   });
@@ -57,7 +55,6 @@ describe('media configuration sync plan', () => {
       })
     ).toEqual([
       'public.media_prompt_templates',
-      'public.media_provider_policies',
       'public.media_platform_models',
       'public.media_config_projection_commits',
       'public.media_config_projection_changes'
@@ -69,7 +66,7 @@ describe('media configuration sync plan', () => {
 
     expect(plan.sync).toEqual({
       type: SyncType.Full,
-      local: { adapter: 'sqlite-wasm' },
+      local: { adapter: 'pglite' },
       remote: { adapter: 'supabase' }
     });
     expect(plan.syncOverrides.map(item => item.entity)).toEqual([...MEDIA_CONFIG_SYNC_ENTITIES]);
@@ -78,7 +75,7 @@ describe('media configuration sync plan', () => {
       const sync = byEntity.get(entity);
       expect(sync?.type).toBe(SyncType.Filter);
       if (sync?.type !== SyncType.Filter) throw new Error('expected filter sync');
-      expect(sync.local).toEqual({ adapter: 'sqlite-wasm' });
+      expect(sync.local).toEqual({ adapter: 'pglite' });
       expect(sync.remote.adapter).toBe('supabase');
       expect(sync.remote.filter()).toEqual({
         combinator: 'and',
@@ -89,7 +86,7 @@ describe('media configuration sync plan', () => {
     for (const entity of [MediaConfigCommit, MediaConfigCommitChange]) {
       expect(byEntity.get(entity)).toEqual({
         type: SyncType.QueryCache,
-        local: { adapter: 'sqlite-wasm' },
+        local: { adapter: 'pglite' },
         remote: { adapter: 'supabase' }
       });
     }
@@ -120,28 +117,24 @@ describe('media configuration sync plan', () => {
   });
 });
 
-it('SQLite 旧配置表升级和重跑保留离线草稿及已有的展示字段', async () => {
-  const db = new DatabaseSync(':memory:');
+it('后台节点的旧配置表补展示字段，重跑也保留草稿和已有的署名；还没有表时跳过', async () => {
+  const db = new PGlite();
+  const migration = templateAttributionMigration();
+  const executor = { tableRef: () => '"templates"', query: (sql: string) => db.query(sql) };
+  const up = () => migration.up(executor as unknown as Parameters<typeof migration.up>[0]);
   try {
-    db.exec("CREATE TABLE templates (title TEXT, author TEXT); INSERT INTO templates VALUES ('草稿', '原作者')");
-    const migration = templateAttributionMigration('sqlite');
-    const executor = {
-      tableRef: () => '"templates"',
-      async query(sql: string) {
-        const statement = db.prepare(sql);
-        const columns = statement.columns().map(column => column.name);
-        const rows = statement.all().map(record => columns.map(column => record[column]));
-        return { columns, rows, rowsAffected: 0 };
+    await up();
+    await db.exec("CREATE TABLE templates (title text, author text); INSERT INTO templates VALUES ('草稿', '原作者')");
+    await up();
+    await up();
+    expect((await db.query('SELECT * FROM templates')).rows).toEqual([
+      {
+        title: '草稿',
+        ...Object.fromEntries(MEDIA_TEMPLATE_PUBLICATION_FIELDS.map(field => [field, null])),
+        author: '原作者'
       }
-    };
-    await migration.up(executor as unknown as Parameters<typeof migration.up>[0]);
-    await migration.up(executor as unknown as Parameters<typeof migration.up>[0]);
-    expect(db.prepare('SELECT * FROM templates').get()).toEqual({
-      title: '草稿',
-      ...Object.fromEntries(MEDIA_TEMPLATE_PUBLICATION_FIELDS.map(key => [key, null])),
-      author: '原作者'
-    });
+    ]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
