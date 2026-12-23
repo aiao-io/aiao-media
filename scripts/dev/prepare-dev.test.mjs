@@ -57,7 +57,13 @@ test('local development isolates Worker secrets and needs no frontend build', as
     assert.equal((await stat(resolve(generated.assets.directory, 'index.html'))).mode & 0o777, 0o600);
     assert.match(homepage, /Aiao Media 开发导航/);
     assert.match(homepage, /href="\/api\/templates"/);
-    for (const address of ['http://localhost:4300', 'http://localhost:4302', local.url, local.mailUrl])
+    for (const address of [
+      'http://localhost:4300',
+      'http://localhost:4302',
+      local.url,
+      local.mailUrl,
+      'http://127.0.0.1:8790/collaboration-api/health'
+    ])
       assert.ok(homepage.includes(`href="${address}"`), address);
     assert.ok(homepage.includes('http://127.0.0.1:55423'));
     assert.ok(homepage.includes('127.0.0.1:55422'));

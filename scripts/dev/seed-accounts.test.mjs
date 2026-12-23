@@ -46,7 +46,11 @@ const local = { url: 'http://127.0.0.1:54321', env: { SERVICE_ROLE_KEY: 'local-p
 test('development accounts are confirmed, reusable and grant only the designated administrator', async () => {
   const { client, auth, accounts } = fixture();
   await seedDevelopmentAccounts(local, client);
-  assert.equal(accounts.length, 2);
+  assert.deepEqual(
+    developmentAccounts.map(({ role }) => role),
+    ['user', 'admin', 'editor', 'reviewer']
+  );
+  assert.equal(accounts.length, developmentAccounts.length);
   for (const account of developmentAccounts) {
     const user = accounts.find(user => user.email === account.email);
     assert.equal(user.password, account.password);
@@ -59,8 +63,8 @@ test('development accounts are confirmed, reusable and grant only the designated
     accounts.map(user => user.id),
     ids
   );
-  assert.equal(auth.createUser.mock.callCount(), 2);
-  assert.equal(auth.updateUserById.mock.callCount(), 2);
+  assert.equal(auth.createUser.mock.callCount(), developmentAccounts.length);
+  assert.equal(auth.updateUserById.mock.callCount(), developmentAccounts.length);
   assert.equal(client.rpc.mock.callCount(), 1);
   assert.equal(
     client.rpc.mock.calls[0].arguments[1].p_target,
@@ -78,7 +82,7 @@ test('existing accounts beyond the first Auth page keep their identities', async
   const { client, auth, accounts } = fixture(users);
   await seedDevelopmentAccounts(local, client);
   assert.equal(auth.listUsers.mock.callCount(), 2);
-  assert.equal(auth.createUser.mock.callCount(), 1);
+  assert.equal(auth.createUser.mock.callCount(), developmentAccounts.length - 1);
   assert.equal(accounts.find(user => user.email === developmentAccounts[0].email).id, 'existing-dev');
 });
 

@@ -6,7 +6,12 @@ import { localEnvironment, workspaceRoot } from '../supabase/supabase-local.mjs'
 import { developmentAccounts, seedDevelopmentAccounts } from './seed-accounts.mjs';
 
 async function developmentDashboard({ env, url, mailUrl }) {
-  const [user, admin] = developmentAccounts;
+  const accounts = Object.fromEntries(
+    developmentAccounts.flatMap(({ role, email, password }) => [
+      [`${role.toUpperCase()}_EMAIL`, email],
+      [`${role.toUpperCase()}_PASSWORD`, password]
+    ])
+  );
   const values = {
     API_URL: url,
     STUDIO_URL: `http://127.0.0.1:${env.STUDIO_PORT}`,
@@ -14,10 +19,7 @@ async function developmentDashboard({ env, url, mailUrl }) {
     DB_PORT: env.DB_PORT,
     DB_PASSWORD: env.POSTGRES_PASSWORD,
     DB_URI: `postgresql://postgres:${encodeURIComponent(env.POSTGRES_PASSWORD)}@127.0.0.1:${env.DB_PORT}/postgres`,
-    USER_EMAIL: user.email,
-    USER_PASSWORD: user.password,
-    ADMIN_EMAIL: admin.email,
-    ADMIN_PASSWORD: admin.password
+    ...accounts
   };
   const html = await readFile(new URL('./dashboard.html', import.meta.url), 'utf8');
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -70,7 +72,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   await seedDevelopmentAccounts(local);
   await writeDevelopmentConfig(workspaceRoot, local);
   console.log(
-    '本地开发配置已准备：Web http://localhost:4300 · Admin http://localhost:4302 · API http://127.0.0.1:8787'
+    '本地开发配置已准备：Web http://localhost:4300 · Admin http://localhost:4302 · API http://127.0.0.1:8787 · 命令服务 http://127.0.0.1:8790'
   );
   console.log(
     `Supabase Studio（数据库管理）: http://127.0.0.1:${local.env.STUDIO_PORT}\nSupabase API（无网页首页）: ${local.url}\n注册确认邮件（Inbucket）: ${local.mailUrl}`

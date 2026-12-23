@@ -5,6 +5,28 @@
   "sourceRoot": "apps/workbench/src",
   "tags": ["scope:aiao-media", "type:app", "runtime:node"],
   "targets": {
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "dependsOn": ["aiao-media:dev-ports", "dev-prepare"],
+      "readyWhen": {
+        "url": "http://127.0.0.1:8790/collaboration-api/health"
+      },
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node ../../scripts/dev/supervise.mjs node --env-file=tmp/local-dev.env dist/server.mjs"
+      }
+    },
+    "dev-prepare": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "aiao-media:dev-config"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/dev/prepare-workbench.mjs"
+      }
+    },
     "build": {
       "executor": "nx:run-commands",
       "dependsOn": ["^build"],

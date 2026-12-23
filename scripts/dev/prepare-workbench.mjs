@@ -1,0 +1,118 @@
+import { createClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import pg from 'pg';
+import { localEnvironment, run, workspaceRoot } from '../supabase/supabase-local.mjs';
+import { developmentAccounts } from './seed-accounts.mjs';
+
+const permissions = {
+  editor: ['read', 'edit', 'comment'],
+  reviewer: ['read', 'comment', 'review']
+};
+
+/** 用预置账号的密码登录，取得账号标识和能调函数的客户端。 */
+async function signIn({ env, url }, { email, password }) {
+  const client = createClient(url, env.ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+  });
+  const { data, error } = await client.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return { id: data.user.id, client };
+}
+
+/** 命令服务的设置。只有公开 key 和受限角色的连接串，没有签名密钥，也没有服务角色密钥。 */
+export const serviceSettings = ({ env, url }, databaseUrl) => ({
+  SUPABASE_URL: url,
+  SUPABASE_ANON_KEY: env.ANON_KEY,
+  ADMIN_DATABASE_URL: databaseUrl,
+  // 管理端经自己的开发服务器转发命令，来源就是它的地址
+  ADMIN_ALLOWED_ORIGINS: 'http://localhost:4302',
+  ADMIN_API_PORT: '8790'
+});
+
+/** 设置写进只有自己能读的文件，由命令服务启动时读。目录在忽略名单里。 */
+export async function writeServiceSettings(file, settings) {
+  await mkdir(dirname(file), { recursive: true });
+  const text = Object.entries(settings).map(([name, value]) => `${name}=${value}\n`);
+  await writeFile(file, text.join(''), { mode: 0o600 });
+  // 文件已经存在时，写入不会改它的权限
+  await chmod(file, 0o600);
+}
+
+/** 还不是成员的预置账号由管理员加进来；已经是成员的不动，改过的角色保留。 */
+export async function addDevelopmentMembers(admin, teamId, accounts) {
+  const call = async (name, args) => {
+    const { data, error } = await admin.client.rpc(name, args);
+    if (error) throw error;
+    return data;
+  };
+  const members = await call('rx_team_members', { p_team_id: teamId });
+  for (const { id, role } of accounts)
+    if (!members.some(member => member.user_id === id))
+      await call('media_console_add_member', { p_target: id, p_permissions: permissions[role] });
+}
+
+/**
+ * 库里已有的工作台；回退过的也算，接着用同一个。没有就起一个新标识：
+ * 清空或重建本地库之后标识不同，浏览器里留下的旧副本才不会混进来。
+ */
+async function findWorkbench(connectionString) {
+  const owner = new pg.Client({ connectionString });
+  await owner.connect();
+  try {
+    const { rows } = await owner.query(
+      `SELECT s.team_id AS "teamId", w.team_id IS NOT NULL AS active
+       FROM admin_private.workspaces s LEFT JOIN media_private.workbench w USING (team_id, app_id)
+       WHERE s.app_id = 'media' ORDER BY active DESC LIMIT 1`
+    );
+    return rows[0] ?? { teamId: `local-${randomUUID().slice(0, 8)}`, active: false, created: true };
+  } finally {
+    await owner.end();
+  }
+}
+
+/** 装好工作台，第一次还要初始化；之后只登记新的数据模式、补导模板。可以重复执行。 */
+export async function prepareWorkbench(local, root = workspaceRoot) {
+  const { env } = local;
+  const databaseUrl = (user, password) => `postgresql://${user}:${password}@127.0.0.1:${env.DB_PORT}/postgres`;
+  const ownerUrl = databaseUrl('supabase_admin', env.POSTGRES_PASSWORD);
+  const password = randomUUID();
+  const serviceUrl = databaseUrl('admin_collaboration', password);
+  const workbench = (command, settings = {}) =>
+    run(process.execPath, [resolve(root, 'apps/workbench/dist/workbench.mjs'), ...command.split(' ')], {
+      env: { PATH: process.env.PATH, ADMIN_OWNER_DATABASE_URL: ownerUrl, ...settings }
+    });
+
+  await workbench('install');
+  // 口令每次启动都换，不用记在别处
+  await workbench('service-password', { ADMIN_SERVICE_PASSWORD: password });
+  await writeServiceSettings(resolve(root, 'apps/workbench/tmp/local-dev.env'), serviceSettings(local, serviceUrl));
+
+  const [admin, ...members] = await Promise.all(
+    developmentAccounts
+      .filter(({ role }) => role !== 'user')
+      .map(async account => ({ role: account.role, ...(await signIn(local, account)) }))
+  );
+  const { teamId, active, created } = await findWorkbench(ownerUrl);
+  const asService = { ADMIN_DATABASE_URL: serviceUrl };
+  if (active) {
+    await workbench('register-schema', { ADMIN_RELEASE_ID: 'local' });
+    await workbench('import-templates', asService);
+  } else
+    await workbench('init', {
+      ADMIN_TEAM_ID: teamId,
+      ADMIN_INITIAL_USER_ID: admin.id,
+      MEDIA_WORKBENCH_ENVIRONMENT: 'local',
+      ...asService
+    });
+  // 预置了编辑者和审核者，要审核才看得出两者的分工；之后在界面上改过的不再动
+  if (created) await workbench('set-policy review', asService);
+  await addDevelopmentMembers(admin, teamId, members);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await prepareWorkbench(await localEnvironment());
+  console.log('内容工作台已准备：命令服务 http://127.0.0.1:8790，经管理端 http://localhost:4302 使用');
+}

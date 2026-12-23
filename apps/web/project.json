@@ -63,6 +63,11 @@
           "target": "dev",
           "waitFor": "ready"
         },
+        {
+          "projects": ["aiao-media-workbench"],
+          "target": "dev",
+          "waitFor": "ready"
+        },
         "supabase-dev"
       ],
       "readyWhen": {

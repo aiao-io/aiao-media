@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 
 export const developmentAccounts = [
   { email: 'developer@aiao.test', password: 'AiaoDev123!', role: 'user' },
-  { email: 'admin@aiao.test', password: 'AiaoAdmin123!', role: 'admin' }
+  { email: 'admin@aiao.test', password: 'AiaoAdmin123!', role: 'admin' },
+  // 工作台的成员由 prepare-workbench.mjs 加，那时工作台才装好
+  { email: 'editor@aiao.test', password: 'AiaoEditor123!', role: 'editor' },
+  { email: 'reviewer@aiao.test', password: 'AiaoReviewer123!', role: 'reviewer' }
 ];
 
 function unwrap({ data, error }) {
