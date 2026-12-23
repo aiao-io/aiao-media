@@ -38,17 +38,14 @@ const workbenchSources = async () =>
     .filter(name => /^\d\d-.*\.sql$/.test(name))
     .sort()
     .map(name => join(workbenchSql, name));
-/** 协作包里的一个迁移，按名字的一部分找。 */
-export async function packageMigration(name) {
-  const directory = join(packageDirectory, 'supabase/migrations');
-  return join(
-    directory,
-    (await readdir(directory)).find(file => file.includes(name))
-  );
-}
 /** 平台的同步 SQL，协作包里带着同一份。 */
 export const platformSource = name => join(packageDirectory, 'docker/sql', name);
 export const workbenchSource = name => join(workbenchSql, name);
+/** 只把授权函数换回平台默认，别的不动。升级平台 SQL 时就会这样。 */
+export async function resetCallerGrants(db) {
+  const sql = await readFile(platformSource('04-rx-utils-functions.sql'), 'utf8');
+  await db.exec(/CREATE OR REPLACE FUNCTION public\.rx_caller_grants\(\)[\s\S]*?\$\$;/.exec(sql)[0]);
+}
 
 /**
  * 执行一个文件；失败时退掉它的事务，并写明是哪个文件。
@@ -77,8 +74,10 @@ const connection = db => ({
 /** 协作包自己的安装和核对。核对要在产品的 SQL 之前：产品会换掉它的授权函数。 */
 export async function installPackage(db) {
   await installAdmin(connection(db), { mode: 'host' });
-  assert.deepEqual(await verifyInstallSet(connection(db), { mode: 'host' }), []);
+  assert.deepEqual(await packageDeviations(db), []);
 }
+/** 协作包自己的核对，不符合的逐条列出。 */
+export const packageDeviations = db => verifyInstallSet(connection(db), { mode: 'host' });
 export async function installWorkbench(db) {
   for (const path of await workbenchSources()) await run(db, path);
 }

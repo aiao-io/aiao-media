@@ -11,12 +11,12 @@ import {
   install,
   installedProject,
   installPackage,
-  installWorkbench,
   mediaProject,
   memberOf,
   merge,
-  packageMigration,
+  packageDeviations,
   platformSource,
+  resetCallerGrants,
   roles,
   rollback,
   rows,
@@ -156,7 +156,8 @@ const breakages = [
     'CREATE OR REPLACE FUNCTION admin_private.caller_verified() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$ SELECT admin_private.host_admits_caller() $$',
     /访客被当成了已验证的账号/
   ],
-  ['重放协作包的授权函数', () => packageMigration('_team_grants'), /rx_caller_grants\(\) 不是媒体版本/],
+  ['授权函数换回平台默认', () => platformSource('04-rx-utils-functions.sql'), /rx_caller_grants\(\) 不是协作包的版本/],
+  ['协作包的安装标记被改掉', "COMMENT ON SCHEMA admin_private IS 'something else'", /admin_private 的注释被改了/],
   [
     '重放平台的同步函数',
     () => platformSource('04-rx-utils-functions.sql'),
@@ -301,14 +302,14 @@ test('命令服务用自己的角色就能查出权限被改，启动前不用�
       )
     );
     await db.exec('REVOKE SELECT ON public.media_accounts FROM admin_collaboration');
-    await run(db, await packageMigration('_team_grants'));
-    assert.ok((await startupProblems('admin_collaboration')).includes('public.rx_caller_grants() 不是媒体版本'));
+    await resetCallerGrants(db);
+    assert.ok((await startupProblems('admin_collaboration')).some(problem => problem.includes('rx_caller_grants()')));
   }));
 
 test('升级平台 SQL 之后权限函数被换掉，重跑安装就恢复', () =>
   withDatabase(installedProject, async db => {
     await initialize(db, await account(db, 'admin'));
-    await run(db, await packageMigration('_team_grants'));
+    await resetCallerGrants(db);
     assert.notDeepEqual(await problems(db), []);
     await install(db);
     assert.deepEqual(await problems(db), []);
@@ -526,11 +527,10 @@ test('已经启用了一个工作台，不能再启用另一个；没建好的�
     await assert.rejects(initialize(db, admin, { environment: 'production' }), { code: '55000' });
   }));
 
-test('只重跑协作包的安装时，它自己的核对照样通过，产品的 SQL 再装一次就回到媒体版本', () =>
+test('产品的 SQL 装好以后，协作包自己的核对照样通过；只重跑协作包的安装，也不会换掉产品改过的部分', () =>
   withDatabase(installedProject, async db => {
     await initialize(db, await account(db, 'admin'));
+    assert.deepEqual(await packageDeviations(db), []);
     await installPackage(db);
-    assert.ok((await problems(db)).some(problem => problem.includes('rx_caller_grants()')));
-    await installWorkbench(db);
     assert.deepEqual(await problems(db), []);
   }));

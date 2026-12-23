@@ -9,13 +9,11 @@ BEGIN;
 CREATE OR REPLACE FUNCTION admin_private.media_startup_problems()
 RETURNS SETOF text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  -- 一、媒体改过的权限函数还是媒体版本。重放平台 SQL 或协作包的迁移会把它们换回默认
+  -- 一、媒体改过的权限函数还是媒体版本。重放平台 SQL 会把它们换回默认
   RETURN QUERY
     SELECT f.signature || ' 不是媒体版本' FROM (VALUES
       ('admin_private.host_admits_caller()', 'auth.uid() IS NULL OR media_private.console_access()'),
       ('admin_private.caller_verified()', 'admin_private.host_admits_caller()'),
-      -- 协作包自己的版本也调准入函数，只有媒体版本是先按「没登录」返回
-      ('public.rx_caller_grants()', 'IF auth.uid() IS NULL THEN'),
       ('public.rx_caller_can_edit(text,text,jsonb)', 'media_private.owns_workspace('),
       ('public.rx_enable_sync_for_branch(jsonb)', 'media_private.account_enabled()'),
       ('public.rx_change_broadcast()', 'COALESCE(inserted.bucket, ''user:'' || auth.uid()::text)'),
@@ -24,6 +22,16 @@ BEGIN
     ) AS f(signature, marker)
     WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.signature)
       AND pg_catalog.strpos(p.prosrc, f.marker) > 0);
+  -- 授权函数用协作包的：平台默认只给个人分区，成员读不到工作台
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.rx_caller_grants()')
+      AND pg_catalog.strpos(p.prosrc, 'admin_private.host_admits_caller()') > 0) THEN
+    RETURN NEXT 'public.rx_caller_grants() 不是协作包的版本，成员读不到工作台';
+  END IF;
+  -- 协作包靠这条注释认出自己装在产品的库里。认不出时，邮箱没验证的账号会拿不到个人分区，作品和草稿同步不了
+  IF pg_catalog.obj_description(pg_catalog.to_regnamespace('admin_private')::oid, 'pg_namespace')
+      IS DISTINCT FROM 'aiao admin collaboration: installed in host mode' THEN
+    RETURN NEXT 'admin_private 的注释被改了，邮箱没验证的账号会同步不了作品和草稿';
+  END IF;
   RETURN QUERY
     SELECT 'rx_caller_grants() 没有对 ' || r.role || ' 开放，云同步会失败'
     FROM pg_catalog.unnest(ARRAY['anon', 'authenticated']) AS r(role)
