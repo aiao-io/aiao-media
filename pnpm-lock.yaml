@@ -593,8 +593,8 @@ importers:
         specifier: 1.91.0
         version: 1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
       '@rx-admin-template/collaboration':
-        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz(6bb187842961045e416df9c3de082dd6)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -882,8 +882,8 @@ importers:
         specifier: 0.0.31
         version: 0.0.31
       '@rx-admin-template/collaboration':
-        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz(6bb187842961045e416df9c3de082dd6)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -4208,9 +4208,9 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz':
-    resolution: {integrity: sha512-q7jyhPLWgno6LCakOwGPZefWcqvqKcglvxl4+zJVTVC3tv2EBh9v174vJqoR5CefBDuf6dosFk0oo3W8TeJe0A==, tarball: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz}
-    version: 0.0.31-file.h7788f06d30
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz':
+    resolution: {integrity: sha512-i4lnbFn0smamdMVR469AZKSlTxfUZ4WSgIcMfbAOy33mFbPkoyDSYmMu1RDHQ4lDzhAO+Nu0Tqb07n0SIOSmfw==, tarball: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz}
+    version: 0.0.31-file.h7e72396bb2
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -10515,7 +10515,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)':
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz(6bb187842961045e416df9c3de082dd6)':
     dependencies:
       '@aiao/error-reporting': 0.0.31
       '@aiao/rx': 0.0.31(vitest@4.1.12)
@@ -10529,6 +10529,7 @@ snapshots:
       '@aiao/supabase-jwt': 0.0.31
       '@aiao/supabase-sql': 0.0.31
       '@supabase/supabase-js': 2.120.0
+      '@types/pg': 8.23.1
       '@ui-sdk/core': 0.1.0-beta.25
       '@ui-sdk/web': 0.1.0-beta.25(@ui-sdk/core@0.1.0-beta.25)
       '@visactor/vtable': 1.26.9

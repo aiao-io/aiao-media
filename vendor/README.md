@@ -14,6 +14,6 @@
 
 | 文件                                                          | 来源提交   | sha256                                                             |
 | ------------------------------------------------------------- | ---------- | ------------------------------------------------------------------ |
-| `rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz` | `b6e0a741` | `a5bd2d28ed271c8ee8398d19ad6ea6976a689099964700a1acaadad31b5f4d3f` |
+| `rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz` | `113ba1ae` | `7a545c4038df016abf6b25643cc33064eb2e351eb489072c05ed42c73ede0f84` |
 
 在上游仓库执行 `pnpm nx run admin-collaboration:pack` 打包，把 `dist/tarball/` 里的文件复制到这里，改 `apps/admin` 和 `apps/workbench` 的引用后重新安装，再更新上表。它依赖的 `@aiao/*` 由应用自己安装，必须与文件名里的平台版本相同，`scripts/ci/rx-version.mjs` 会检查。本仓库不带它的源码，要改的地方提给上游。
