@@ -1510,12 +1510,11 @@ async function rpc(db, name, args = {}) {
   return (await db.query(`SELECT public.${name}(${call}) AS value`, Object.values(args))).rows[0].value;
 }
 
-/** 当前身份调不动任何一个后台运营函数。 */
+/** 当前身份调不动任何一个要求管理员的后台函数。media_console_account 只要求能进后台，由调用处单独核对。 */
 async function assertConsoleRefused(db, p_target) {
   const p_request_id = crypto.randomUUID();
   for (const [name, args] of [
     ['media_console_users', { p_query: '', p_page: 1, p_limit: 25 }],
-    ['media_console_account', {}],
     ['media_console_set_account', { p_target, p_revision: 0, p_disabled: true, p_request_id }],
     ['media_console_credit_read', { p_target, p_before: null }],
     ['media_console_credit_adjust', { p_target, p_delta: 5, p_reason: '发放', p_request_id }],
@@ -1548,6 +1547,7 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
       for (const role of ['anon', 'service_role']) {
         await db.exec(`RESET ROLE; SET ROLE ${role}`);
         await refused();
+        await assert.rejects(rpc(db, 'media_console_account'), { code: '42501' }, role);
       }
       await actAs(db, member.userId);
       await refused();
@@ -1576,8 +1576,14 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
         bannedUntil: null,
         disabled: false,
         revision: 0,
-        authState: 'unchanged'
+        authState: 'unchanged',
+        displayName: null,
+        admin: false,
+        balance: 0,
+        reserved: 0,
+        available: 0
       });
+      assert.equal(all.users[1].admin, true);
       assert.equal(Date.parse(all.users[0].createdAt), Date.parse('2026-01-02T03:04:05Z'));
       const page = await rpc(db, 'media_console_users', { p_query: '', p_page: 2, p_limit: 1 });
       assert.deepEqual([page.users.map(user => user.id), page.total], [[owner.userId], 2]);
@@ -1593,19 +1599,87 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
         { p_query: '', p_page: 0, p_limit: 25 },
         { p_query: '', p_page: 1, p_limit: 101 },
         { p_query: 'x'.repeat(255), p_page: 1, p_limit: 25 },
-        { p_query: null, p_page: 1, p_limit: 25 }
+        { p_query: null, p_page: 1, p_limit: 25 },
+        { p_status: 'banned' },
+        { p_status: '' }
       ])
-        await assert.rejects(rpc(db, 'media_console_users', args), { code: '22023' });
+        await assert.rejects(rpc(db, 'media_console_users', args), { code: '22023' }, JSON.stringify(args));
     });
 
-    await t.test('只返回当前登录账号自己的身份', async () => {
+    await t.test('身份只给当前登录账号自己的；没有角色的账号角色为空，停用的账号进不来', async () => {
       const account = await rpc(db, 'media_console_account');
       assert.deepEqual(account, {
         userId: owner.userId,
         email: 'Owner@example.test',
         createdAt: account.createdAt,
-        lastSignInAt: null
+        lastSignInAt: null,
+        role: 'admin',
+        workbench: false
       });
+      const as = async (userId, setup = '') => {
+        await db.exec('RESET ROLE');
+        if (setup) await db.exec(setup);
+        await actAs(db, userId);
+        return rpc(db, 'media_console_account');
+      };
+      assert.deepEqual(await as(member.userId), {
+        userId: member.userId,
+        email: 'member@example.test',
+        createdAt: account.createdAt,
+        lastSignInAt: null,
+        role: null,
+        workbench: false
+      });
+
+      // 工作台启用后角色由它的安装命令换成读成员表的版本；这里只看两处接得上，看完换回 034 的那一版
+      const active = await as(
+        member.userId,
+        `INSERT INTO media_private.workbench
+           (team_id, app_id, name, bootstrap_key, initial_admin_id, environment, schema_version, manifest)
+           VALUES ('team', 'media', '工作台', 'bootstrap-key-0001', '${owner.userId}', 'test', 1, '{}');
+         CREATE OR REPLACE FUNCTION media_private.console_role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'editor' $$;`
+      );
+      assert.deepEqual([active.role, active.workbench], ['editor', true]);
+      await refused();
+      await db.exec('RESET ROLE; DELETE FROM media_private.workbench');
+      const foundation = 'infra/supabase/migrations/034-workbench-foundation.sql';
+      await apply(db, await readFile(resolve(application, foundation), 'utf8'));
+      assert.equal((await as(member.userId)).role, null);
+
+      await db.exec('RESET ROLE; BEGIN');
+      await assert.rejects(
+        as(member.userId, `INSERT INTO public.media_accounts(user_id, disabled) VALUES ('${member.userId}', true)`),
+        { code: '42501' }
+      );
+      await db.exec('ROLLBACK');
+      await actAs(db, owner.userId);
+    });
+
+    await t.test('用户列表带名称和余额，按媒体访问筛选，邮箱相同时次序也不变', async () => {
+      await db.exec('RESET ROLE; BEGIN');
+      const twins = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].sort();
+      for (const id of twins.toReversed())
+        await db.query("INSERT INTO auth.users(id, email) VALUES ($1, 'twin@example.test')", [id]);
+      await db.query("INSERT INTO public.media_profiles VALUES ($1, '小满', 1, now())", [member.userId]);
+      await db.query('INSERT INTO public.media_credit_accounts(user_id, balance, reserved) VALUES ($1, 9, 4)', [
+        member.userId
+      ]);
+      await db.query('INSERT INTO public.media_accounts(user_id, disabled) VALUES ($1, true)', [twins[1]]);
+      await actAs(db, owner.userId);
+      const [listed] = (await rpc(db, 'media_console_users', { p_query: 'member' })).users;
+      assert.deepEqual(
+        [listed.displayName, listed.balance, listed.reserved, listed.available, listed.admin],
+        ['小满', 9, 4, 5, false]
+      );
+      const ids = async args => (await rpc(db, 'media_console_users', args)).users.map(user => user.id);
+      const pages = [];
+      for (const p_page of [1, 2, 3, 4]) pages.push(...(await ids({ p_query: 'twin', p_page, p_limit: 1 })));
+      assert.deepEqual(pages, twins);
+      assert.deepEqual(await ids({ p_status: 'disabled' }), [twins[1]]);
+      const active = await rpc(db, 'media_console_users', { p_query: 'twin', p_status: 'active', p_limit: 1 });
+      assert.deepEqual([active.users[0].id, active.total, active.perPage], [twins[0], 2, 1]);
+      await db.exec('ROLLBACK');
+      await actAs(db, owner.userId);
     });
 
     await t.test('停用和启用只改媒体访问，不改登录限制；同一请求重放只生效一次', async () => {
@@ -1646,9 +1720,49 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
       await actAs(db, owner.userId);
     });
 
-    await t.test('最后一名管理员不能停用，不存在的账号不能操作', async () => {
+    await t.test('停用原因写进操作记录，不混进账号；重放时原因不同就报冲突', async () => {
+      const args = {
+        p_target: member.userId,
+        p_revision: 2,
+        p_disabled: true,
+        p_request_id: crypto.randomUUID(),
+        p_reason: ' 多次违规 '
+      };
+      for (const p_reason of ['   ', '长'.repeat(501)])
+        await assert.rejects(rpc(db, 'media_console_set_account', { ...args, p_reason }), { code: '22023' });
+      const disabled = await rpc(db, 'media_console_set_account', args);
+      assert.deepEqual([disabled.account.disabled, 'reason' in disabled.account], [true, false]);
+      assert.deepEqual(await rpc(db, 'media_console_set_account', args), disabled);
+      for (const p_reason of ['别的原因', null])
+        await assert.rejects(rpc(db, 'media_console_set_account', { ...args, p_reason }), { code: 'PT409' });
+      const [entry] = (await rpc(db, 'media_console_audit')).entries;
+      assert.deepEqual(
+        [entry.action, entry.target_id, entry.after_data.reason, 'reason' in entry.before_data],
+        ['account-state', member.userId, '多次违规', false]
+      );
+    });
+
+    await t.test('不能停用自己或别的管理员，先收回授权才行；不存在的账号不能操作', async () => {
       const args = { p_target: owner.userId, p_revision: 0, p_disabled: true, p_request_id: crypto.randomUUID() };
       await assert.rejects(rpc(db, 'media_console_set_account', args), { code: '23514' });
+      const peer = await seedAdmin(db);
+      await actAs(db, owner.userId);
+      const peerArgs = { ...args, p_target: peer.userId };
+      await assert.rejects(rpc(db, 'media_console_set_account', peerArgs), { code: '23514' });
+      await assert.rejects(rpc(db, 'media_console_set_account', args), { code: '23514' });
+      await db.exec('RESET ROLE');
+      await db.query('UPDATE public.media_admin_memberships SET enabled=false WHERE user_id=$1', [peer.userId]);
+      await actAs(db, owner.userId);
+      const disabled = await rpc(db, 'media_console_set_account', peerArgs);
+      assert.equal(disabled.account.disabled, true);
+      // 停用成功之后又重新授权，同一个请求重放仍返回当时的结果
+      await db.exec('RESET ROLE');
+      await db.query('UPDATE public.media_admin_memberships SET enabled=true WHERE user_id=$1', [peer.userId]);
+      await actAs(db, owner.userId);
+      assert.deepEqual(await rpc(db, 'media_console_set_account', peerArgs), disabled);
+      await db.exec('RESET ROLE');
+      await db.query('DELETE FROM public.media_admin_memberships WHERE user_id=$1', [peer.userId]);
+      await actAs(db, owner.userId);
       const missing = { ...args, p_target: crypto.randomUUID() };
       await assert.rejects(rpc(db, 'media_console_set_account', missing), { code: 'PT404' });
       await assert.rejects(rpc(db, 'media_console_credit_read', { p_target: missing.p_target, p_before: null }), {
@@ -1672,13 +1786,116 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
       assert.deepEqual(older.entries, [entry]);
       await assert.rejects(adjust(-52), { code: 'PT402' });
       assert.equal((await read(member.userId)).account.balance, 51);
+
+      // 传了页码才带总数和人员，没有页码时还是旧形状
+      assert.deepEqual(Object.keys(recent).sort(), ['account', 'entries']);
+      const paged = args => rpc(db, 'media_console_credit_read', { p_target: member.userId, ...args });
+      const second = await paged({ p_page: 2, p_limit: 50 });
+      assert.deepEqual(second, {
+        account: recent.account,
+        entries: [entry],
+        page: 2,
+        perPage: 50,
+        total: 51,
+        people: {
+          [owner.userId]: { email: 'Owner@example.test', displayName: null },
+          [member.userId]: { email: 'member@example.test', displayName: null }
+        }
+      });
+      assert.deepEqual((await paged({ p_page: 1 })).entries, recent.entries);
+      const ids = recent.entries.map(row => row.id);
+      assert.deepEqual(
+        ids,
+        ids.toSorted((left, right) => right - left)
+      );
+      assert.deepEqual((await paged({ p_page: 3 })).entries, []);
+      for (const args of [
+        { p_page: 0 },
+        { p_page: 1_000_001 },
+        { p_page: 1, p_limit: 0 },
+        { p_page: 1, p_limit: 101 },
+        { p_page: 1, p_limit: null },
+        { p_target: null }
+      ])
+        await assert.rejects(paged(args), { code: '22023' }, JSON.stringify(args));
+    });
+
+    await t.test('操作记录按类型、人员和时间筛选；人员只列还在的账号，运维命令和已删除的账号只有标识', async () => {
+      await db.exec('RESET ROLE; BEGIN; DELETE FROM public.media_admin_audit');
+      const [command, deleted] = ['00000000-0000-0000-0000-000000000000', crypto.randomUUID()];
+      await db.query("INSERT INTO public.media_profiles VALUES ($1, '站长', 1, now())", [owner.userId]);
+      for (const [day, actor, action, target] of [
+        [1, owner.userId, 'credits-adjust', member.userId],
+        [2, command, 'trusted-membership', owner.userId],
+        [3, deleted, 'content-publish', 'template:首页-海报'],
+        [4, owner.userId, 'account-state', deleted],
+        [5, owner.userId, 'account-state', member.userId]
+      ])
+        await db.query(
+          `INSERT INTO public.media_admin_audit(actor_id, action, target_id, request_id, created_at)
+           VALUES ($1,$2,$3,gen_random_uuid(),$4)`,
+          [actor, action, target, `2026-12-0${day}T00:00:00Z`]
+        );
+      await actAs(db, owner.userId);
+      const read = args => rpc(db, 'media_console_audit', { p_page: 1, ...args });
+      const days = async args => (await read(args)).entries.map(row => Number(row.created_at.slice(8, 10)));
+
+      const all = await read({});
+      assert.deepEqual(
+        { ...all, entries: undefined },
+        {
+          entries: undefined,
+          page: 1,
+          perPage: 50,
+          total: 5,
+          people: {
+            [owner.userId]: { email: 'Owner@example.test', displayName: '站长' },
+            [member.userId]: { email: 'member@example.test', displayName: null }
+          }
+        }
+      );
+      assert.deepEqual((await rpc(db, 'media_console_audit')).entries, all.entries);
+      assert.deepEqual(await days({}), [5, 4, 3, 2, 1]);
+      const second = await read({ p_page: 2, p_limit: 2 });
+      assert.deepEqual([second.entries.length, second.total, second.perPage], [2, 5, 2]);
+      assert.deepEqual(await days({ p_page: 2, p_limit: 2 }), [3, 2]);
+      assert.deepEqual(await days({ p_page: 9 }), []);
+      for (const [args, expected] of [
+        [{ p_action: 'account-state' }, [5, 4]],
+        [{ p_action: 'no-such-action' }, []],
+        [{ p_query: ' MEMBER@example ' }, [5, 1]],
+        [{ p_query: 'owner@' }, [5, 4, 2, 1]],
+        [{ p_query: deleted.slice(0, 18).toUpperCase() }, [4, 3]],
+        [{ p_query: command }, [2]],
+        [{ p_query: '首页' }, [3]],
+        [{ p_query: '%' }, []],
+        [{ p_from: '2026-12-02T00:00:00Z', p_to: '2026-12-04T00:00:00Z' }, [3, 2]],
+        [{ p_action: 'account-state', p_query: 'member', p_from: '2026-12-05T00:00:00Z' }, [5]]
+      ])
+        assert.deepEqual(await days(args), expected, JSON.stringify(args));
+      // 不传页码时筛选照样生效，只是不带总数和人员
+      assert.deepEqual(Object.keys(await rpc(db, 'media_console_audit', { p_action: 'account-state' })), ['entries']);
+      await db.exec('ROLLBACK');
+      await actAs(db, owner.userId);
+      for (const args of [
+        { p_page: 0 },
+        { p_limit: 101 },
+        { p_limit: null },
+        { p_action: '' },
+        { p_action: 'Account State' },
+        { p_action: 'x'.repeat(65) },
+        { p_query: null },
+        { p_query: 'x'.repeat(255) },
+        { p_from: '2026-12-02T00:00:00Z', p_to: '2026-12-02T00:00:00Z' }
+      ])
+        await assert.rejects(read(args), { code: '22023' }, JSON.stringify(args));
     });
 
     await t.test('操作记录按时间倒序，最多 100 条；回滚查询只认本人的回滚', async () => {
       const { entries } = await rpc(db, 'media_console_audit');
       assert.deepEqual(
         [entries.length, entries[0].action, entries.at(-1).action],
-        [53, 'credits-adjust', 'account-state']
+        [55, 'credits-adjust', 'account-state']
       );
       const [own, foreign, applied] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
       await db.exec('RESET ROLE');
@@ -1703,14 +1920,90 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
         await assert.rejects(rpc(db, 'media_console_rollbacks', { p_ids }), { code: '22023' });
     });
 
-    await t.test('撤销管理员后立即失去全部入口', async () => {
+    await t.test('撤销管理员后立即失去全部运营入口，身份还在，角色变空', async () => {
       await db.exec('RESET ROLE');
       await db.query('UPDATE public.media_admin_memberships SET enabled=false WHERE user_id=$1', [owner.userId]);
       await actAs(db, owner.userId);
       await refused();
+      const account = await rpc(db, 'media_console_account');
+      assert.deepEqual([account.userId, account.role], [owner.userId, null]);
     });
   } finally {
     await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/** 后台函数的签名。同名两份时 PostgREST 按参数名选不出来，会回 PGRST203。 */
+const consoleSignatures = async db =>
+  (
+    await db.query(`
+      SELECT p.proname AS name, pg_get_function_identity_arguments(p.oid) AS args, p.pronargdefaults AS defaults,
+        ARRAY(SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) r
+          WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS roles
+      FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+        AND (p.proname LIKE 'media\\_console\\_%' OR p.proname LIKE 'media\\_sso\\_admin\\_%')
+      ORDER BY p.proname, p.oid`)
+  ).rows;
+
+/** 同名只有一份、只授权给登录账号；旧页面用的参数名都还在，多出来的参数都能省略。 */
+function assertConsoleSignatures(signatures, prefix, legacy) {
+  const own = signatures.filter(row => row.name.startsWith(prefix));
+  assert.deepEqual(
+    own.map(row => row.name),
+    [...new Set(own.map(row => row.name))],
+    '同名函数只能有一份'
+  );
+  for (const { name, roles } of own) assert.deepEqual(roles, ['authenticated'], name);
+  for (const [suffix, args] of Object.entries(legacy)) {
+    const row = own.find(value => value.name === prefix + suffix);
+    assert.ok(row, prefix + suffix);
+    const names = row.args ? row.args.split(', ').map(arg => arg.split(' ')[0]) : [];
+    assert.deepEqual(names.slice(0, args.length), args, row.name);
+    assert.ok(names.length - args.length <= row.defaults, `${row.name} 的新参数要有默认值`);
+  }
+}
+const legacyConsoleArguments = {
+  users: ['p_query', 'p_page', 'p_limit'],
+  account: [],
+  set_account: ['p_target', 'p_revision', 'p_disabled', 'p_request_id'],
+  credit_read: ['p_target', 'p_before'],
+  credit_adjust: ['p_target', 'p_delta', 'p_reason', 'p_request_id'],
+  audit: []
+};
+
+test('后台函数没有重载，升级库和新装库的签名与授权一致，旧页面的参数照样能调', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-console-signatures-'));
+  const fresh = await supabaseProject();
+  const upgraded = await historicalProject(33);
+  try {
+    await apply(fresh, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    await upgradeToLatest(upgraded, 33);
+    const signatures = await consoleSignatures(fresh);
+    assertConsoleSignatures(signatures, 'media_console_', legacyConsoleArguments);
+    assert.deepEqual(await consoleSignatures(upgraded), signatures);
+
+    // 本地迁移每次从头重放：032 会把旧签名建回来，035 要再删一次
+    for (const file of ['032-console-functions.sql', '035-console-operations.sql'])
+      await apply(upgraded, await readFile(resolve(application, 'infra/supabase/migrations', file), 'utf8'));
+    assert.deepEqual(await consoleSignatures(upgraded), signatures);
+
+    const { userId } = await seedAdmin(upgraded);
+    const { userId: p_target } = await seedAdmin(upgraded, { admin: false });
+    await actAs(upgraded, userId);
+    const users = await rpc(upgraded, 'media_console_users', { p_query: '', p_page: 1, p_limit: 25 });
+    assert.equal(users.total, 2);
+    assert.deepEqual(Object.keys(await rpc(upgraded, 'media_console_credit_read', { p_target, p_before: null })), [
+      'account',
+      'entries'
+    ]);
+    const p_request_id = crypto.randomUUID();
+    const state = { p_target, p_revision: 0, p_disabled: true, p_request_id };
+    assert.equal((await rpc(upgraded, 'media_console_set_account', state)).account.disabled, true);
+    assert.deepEqual(Object.keys(await rpc(upgraded, 'media_console_audit')), ['entries']);
+  } finally {
+    await fresh.close();
+    await upgraded.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -1766,12 +2059,14 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
     await actAs(db, userId);
     assert.equal(await rpc(db, 'media_admin_authorized'), true);
     await assertConsoleRefused(db, userId);
+    await assert.rejects(rpc(db, 'media_console_account'), { code: '42501' });
     // 重放迁移会重新授权；没有跟着重跑 media-sso.sql 时也不能放行
     await db.exec('RESET ROLE');
     for (const file of ['032-console-functions.sql', '035-console-operations.sql'])
       await apply(db, await readFile(resolve(application, 'infra/supabase/migrations', file), 'utf8'));
     await actAs(db, userId);
     await assertConsoleRefused(db, userId);
+    await assert.rejects(rpc(db, 'media_console_account'), { code: '42501' });
   } finally {
     await db.close();
     await rm(directory, { recursive: true, force: true });
