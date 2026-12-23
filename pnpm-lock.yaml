@@ -186,6 +186,7 @@ overrides:
   yaml@1: ^1.10.3
 
 patchedDependencies:
+  '@aiao/rx-model@0.0.31': d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91
   typescript@6.0.3: ef3c2292deb88eb14130359d5acc1febc0226af46b7b945db6c7250c6cb4efbb
 
 importers:
@@ -230,10 +231,10 @@ importers:
         version: 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@aiao/rx-model':
         specifier: 0.0.31
-        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+        version: 0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-model-angular':
         specifier: 0.0.31
-        version: 0.0.31(160efcd136e0967386f41175eb23c772)
+        version: 0.0.31(291afe3091d6f7c8be00f32051f4f785)
       '@aiao/rx-plugin-graph':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
@@ -531,10 +532,10 @@ importers:
         version: 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@aiao/rx-model':
         specifier: 0.0.31
-        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+        version: 0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-model-angular':
         specifier: 0.0.31
-        version: 0.0.31(160efcd136e0967386f41175eb23c772)
+        version: 0.0.31(291afe3091d6f7c8be00f32051f4f785)
       '@aiao/rx-plugin-graph':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
@@ -594,7 +595,7 @@ importers:
         version: 1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
       '@rx-admin-template/collaboration':
         specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(6bb187842961045e416df9c3de082dd6)
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -856,7 +857,7 @@ importers:
         version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-model':
         specifier: 0.0.31
-        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+        version: 0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-plugin-history':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
@@ -883,7 +884,7 @@ importers:
         version: 0.0.31
       '@rx-admin-template/collaboration':
         specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(6bb187842961045e416df9c3de082dd6)
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -7772,12 +7773,12 @@ snapshots:
       intl-messageformat: 12.2.1
       rxjs: 7.8.2
 
-  '@aiao/rx-model-angular@0.0.31(160efcd136e0967386f41175eb23c772)':
+  '@aiao/rx-model-angular@0.0.31(291afe3091d6f7c8be00f32051f4f785)':
     dependencies:
       '@aiao/rx': 0.0.31(vitest@4.1.12)
       '@aiao/rx-angular': 0.0.31(@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
       '@aiao/rx-i18n-angular': 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
-      '@aiao/rx-model': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+      '@aiao/rx-model': 0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@angular/cdk': 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/forms@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
       '@angular/common': 22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
@@ -7792,7 +7793,7 @@ snapshots:
     optionalDependencies:
       '@visactor/vtable': 1.26.9
 
-  '@aiao/rx-model@0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)':
+  '@aiao/rx-model@0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)':
     dependencies:
       '@aiao/rx': 0.0.31(vitest@4.1.12)
       '@aiao/rx-i18n': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
@@ -10515,12 +10516,12 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(6bb187842961045e416df9c3de082dd6)':
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)':
     dependencies:
       '@aiao/error-reporting': 0.0.31
       '@aiao/rx': 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-supabase': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
-      '@aiao/rx-model': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+      '@aiao/rx-model': 0.0.31(patch_hash=d48821631440bed17909e75bd977c033c91834e0ed392936aa652969173aee91)(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-sync': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-team': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
