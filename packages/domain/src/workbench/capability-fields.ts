@@ -46,6 +46,12 @@ export const PROTOCOL_LABELS: Readonly<Record<ImageResponseProtocol, string>> = 
   minimax: 'MiniMax',
   gemini: 'Gemini'
 };
+/** 协议放进句子里的叫法。 */
+export const PROTOCOL_NAMES: Readonly<Record<ImageResponseProtocol, string>> = {
+  openai: 'OpenAI 兼容协议',
+  minimax: 'MiniMax 协议',
+  gemini: 'Gemini 协议'
+};
 /** 能力类型的显示名。 */
 export const OPERATION_LABELS: Readonly<Record<MediaCapabilityOperation, string>> = {
   'text-to-speech': '文字转语音',
@@ -122,3 +128,10 @@ export type ImageModelField = keyof typeof IMAGE_MODEL_FIELD_LABELS;
 export type ImageOptionField = keyof typeof IMAGE_OPTION_FIELD_LABELS;
 export type CapabilityField = keyof typeof CAPABILITY_FIELD_LABELS;
 export type VoiceField = keyof typeof VOICE_FIELD_LABELS;
+
+/** 关联在记录里存成 `<关联名>Id`，检查指出问题时用的也是这个名字。 */
+type RecordFieldName<Field extends string> = Field extends 'connection' | 'model' | 'capability' ? `${Field}Id` : Field;
+export type ImageModelRecordField = RecordFieldName<ImageModelField>;
+export type ImageOptionRecordField = RecordFieldName<ImageOptionField>;
+export type CapabilityRecordField = RecordFieldName<CapabilityField>;
+export type VoiceRecordField = RecordFieldName<VoiceField>;

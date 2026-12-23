@@ -72,8 +72,8 @@ export function validateStoredImageModel(value: unknown): PlatformModel {
   }
 }
 
-/** MiniMax 按路径结尾认自己的转写接口，末尾多写的斜杠不算。 */
-function isMiniMaxTranscription(protocol: unknown, path: unknown): boolean {
+/** 是不是 MiniMax 自己的转写接口，它一次最长 {@link MINIMAX_ASR_MAX_DURATION_MS}。按路径结尾认，末尾多写的斜杠不算。 */
+export function isMiniMaxTranscription(protocol: unknown, path: unknown): boolean {
   return protocol === 'minimax' && typeof path === 'string' && /\/speech_to_text\/*$/.test(path);
 }
 

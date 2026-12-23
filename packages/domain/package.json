@@ -22,9 +22,9 @@
       "default": "./src/workbench/workbench-entities.ts"
     },
     "./workbench/samples": {
-      "types": "./src/workbench/template-samples.ts",
-      "import": "./src/workbench/template-samples.ts",
-      "default": "./src/workbench/template-samples.ts"
+      "types": "./src/workbench/samples.ts",
+      "import": "./src/workbench/samples.ts",
+      "default": "./src/workbench/samples.ts"
     },
     "./package.json": "./package.json"
   },

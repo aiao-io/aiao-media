@@ -1,16 +1,29 @@
 import { validatePublishedTemplate } from '@aiao-media/api-contracts';
+import { getEntityMetadata } from '@aiao/rx';
 import type { RecordCheck as CollaborationRecordCheck } from '@rx-admin-template/collaboration/server';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { toPublicTemplate, type RecordValue } from './public-template.js';
+import {
+  connectionSamples,
+  draftCapabilitySamples,
+  draftImageModelSamples,
+  imageOptionSamples,
+  publicCapabilitySamples,
+  publicImageModelSamples,
+  voiceSamples
+} from './capability-samples.js';
+import { toPublicTemplate } from './public-template.js';
 import { templateProblems, workbenchRecordCheck, type RecordCheck } from './record-checks.js';
+import type { RecordSample } from './record-sample.js';
+import type { RecordValue } from './record-values.js';
 import { draftTemplateSamples, publicTemplateSamples, type TemplateSample } from './template-samples.js';
+import { ENTITIES } from './workbench-entities.js';
 
 const named = (samples: readonly TemplateSample[]) => samples.map(sample => [sample.name, sample] as const);
 const fieldsOf = (sample: TemplateSample) => templateProblems(sample.fields).map(problem => problem.field);
 
 /** 样例里不存在的键写成 undefined，记录里没有这种取值。 */
-const recordOf = (sample: TemplateSample) => ({
-  entity: 'PromptTemplate',
+const recordOf = (sample: RecordSample, entity = 'PromptTemplate') => ({
+  entity,
   fields: Object.fromEntries(
     Object.entries(sample.fields).filter((entry): entry is [string, RecordValue] => entry[1] !== undefined)
   )
@@ -59,7 +72,7 @@ describe('交给协作包的记录检查', () => {
     expectTypeOf(workbenchRecordCheck).toEqualTypeOf<CollaborationRecordCheck>();
   });
 
-  it('只看改动后的提示词模板，按记录列出问题', () => {
+  it('只看改动后的内容，按记录列出问题；不认识的实体不管', () => {
     const bad = recordOf(sampleNamed('没有封面'));
     const good = recordOf(sampleNamed('原创模板'));
     expect(
@@ -69,7 +82,7 @@ describe('交给协作包的记录检查', () => {
           { id: 'a', before: undefined, after: bad },
           { id: 'b', before: bad, after: good },
           { id: 'c', before: bad, after: undefined },
-          { id: 'd', before: undefined, after: { ...bad, entity: 'ImageModel' } },
+          { id: 'd', before: undefined, after: { ...bad, entity: 'SomethingElse' } },
           { id: 'e', before: good, after: recordOf(sampleNamed('标识格式不对')) }
         ]
       })
@@ -77,5 +90,43 @@ describe('交给协作包的记录检查', () => {
       { recordId: 'a', field: 'image', message: '公开前要填写封面' },
       { recordId: 'e', field: 'key', message: '标识以小写字母开头，只用小写字母、数字和连字符，最长 60 个字符' }
     ]);
+  });
+
+  it('六个实体都有检查，每个实体用自己的规则', () => {
+    const samples: [string, readonly RecordSample[]][] = [
+      ['PromptTemplate', [...publicTemplateSamples, ...draftTemplateSamples]],
+      ['ProviderConnection', connectionSamples],
+      ['ImageModel', [...publicImageModelSamples, ...draftImageModelSamples]],
+      ['ImageModelOption', imageOptionSamples],
+      ['MediaCapability', [...publicCapabilitySamples, ...draftCapabilitySamples]],
+      ['CapabilityVoice', voiceSamples]
+    ];
+    expect(samples.map(([entity]) => entity)).toEqual(ENTITIES.map(entity => getEntityMetadata(entity).name));
+    for (const [entity, list] of samples)
+      for (const sample of list) {
+        const found = workbenchRecordCheck({
+          schema,
+          changed: [{ id: 'one', before: undefined, after: recordOf(sample, entity) }]
+        });
+        expect(
+          found.map(({ recordId, field }) => [recordId, field]),
+          `${entity}：${sample.name}`
+        ).toEqual(sample.problem === null ? [] : [['one', sample.problem]]);
+      }
+  });
+
+  // 看不到的事不猜：单条检查放行，由发布函数看整份主干
+  it('公开的 Gemini 自定义模型和语音合成，看不到子记录时先放行', () => {
+    const [gemini] = publicImageModelSamples.filter(sample => sample.name === 'Gemini 自定义模型');
+    const [speech] = publicCapabilitySamples.filter(sample => sample.name === '语音合成');
+    expect(
+      workbenchRecordCheck({
+        schema,
+        changed: [
+          { id: 'a', before: undefined, after: recordOf(gemini, 'ImageModel') },
+          { id: 'b', before: undefined, after: recordOf(speech, 'MediaCapability') }
+        ]
+      })
+    ).toEqual([]);
   });
 });

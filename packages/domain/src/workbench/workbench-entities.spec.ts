@@ -249,14 +249,19 @@ describe('包的入口', () => {
     expect(inputs.some(file => file.includes('record-checks'))).toBe(true);
     expect(
       inputs.filter(file =>
-        /\/workbench\/(prompt-template|provider-connection|image-model|media-capability|workbench-entities|.*-samples)\./.test(
+        /\/workbench\/(prompt-template|provider-connection|image-model|media-capability|workbench-entities|record-sample|(.*-)?samples)\./.test(
           file
         )
       )
     ).toEqual([]);
   });
 
-  it.each(['workbench/index.ts', 'workbench/template-samples.ts'])('Node 不经打包就能加载 %s', async entry => {
+  it.each([
+    'workbench/index.ts',
+    'workbench/samples.ts',
+    'workbench/capability-samples.ts',
+    'workbench/template-samples.ts'
+  ])('Node 不经打包就能加载 %s', async entry => {
     const url = new URL(`../${entry}`, import.meta.url).href;
     const { stdout } = await promisify(execFile)(process.execPath, [
       '--input-type=module',
