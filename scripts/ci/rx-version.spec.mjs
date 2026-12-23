@@ -36,6 +36,12 @@ const has = (problems, text) =>
     problems.join('\n')
   );
 
+/** 协作包按另一个平台版本重新打包：两个清单里的文件名一起换。 */
+const repackCollaboration = async (f, from, to) => {
+  for (const file of ['apps/admin/package.json', 'apps/workbench/package.json'])
+    await f.change(file, `collaboration-${from}-file`, `collaboration-${to}-file`);
+};
+
 /** 三种漂移场景；source 是一份四处已一致的仓库（当前仓库，或模拟升级后的副本）。 */
 const scenarios = {
   async npmOnly(t, source) {
@@ -77,6 +83,24 @@ test('独立发布的身份 SDK 不影响 Rx 版本，但其余包仍须统一',
   has(await rxVersionProblems(f.directory), '@aiao/new-rx-fixture@99.99.99');
 });
 
+test('协作包按同一平台版本打包，各清单引用同一个 vendor/ 文件', async t => {
+  const { version } = await currentRxRelease(root);
+  const name = '@rx-admin-template/collaboration';
+  const change = async (file, source) => {
+    const f = await fixture(t, root);
+    const path = join(f.directory, file);
+    const pkg = JSON.parse(await readFile(path, 'utf8'));
+    assert.ok(pkg.dependencies[name], file);
+    pkg.dependencies[name] = source;
+    await writeFile(path, JSON.stringify(pkg));
+    return rxVersionProblems(f.directory);
+  };
+  const file = platform => `file:../../vendor/rx-admin-template-collaboration-${platform}-file.h0123456789.tgz`;
+  has(await change('apps/admin/package.json', file(nextVersion(version))), `不是按平台版本 ${version} 打的`);
+  has(await change('apps/workbench/package.json', version), `不是按平台版本 ${version} 打的`);
+  has(await change('apps/workbench/package.json', file(version)), '协作包必须是同一个文件');
+});
+
 test('Dependabot 只升了 npm 的 @aiao/* 时报出其余各处没跟上', t => scenarios.npmOnly(t, root));
 test('@aiao/* 之间版本不一致时报错', t => scenarios.mixedAiao(t, root));
 test('docker/sql 来源提交、Cargo.lock 锁定的提交与平台故事镜像的提交必须相同', t => scenarios.staleMirror(t, root));
@@ -87,6 +111,7 @@ async function upgraded(t, source) {
   const next = { version: nextVersion(version), commit: otherCommit(commit) };
   const f = await fixture(t, source);
   for (const file of manifests) await f.change(file, `"${version}"`, `"${next.version}"`);
+  await repackCollaboration(f, version, next.version);
   await f.change('apps/desktop/src-tauri/Cargo.toml', `tag = "v${version}"`, `tag = "v${next.version}"`);
   await f.change(
     'apps/desktop/src-tauri/Cargo.lock',
@@ -151,6 +176,7 @@ test('tag 实际指向的提交必须是 Cargo.lock 等处记录的提交', asyn
   const f = await fixture(t, root);
   const next = nextVersion(version);
   for (const file of (await currentRxRelease(root)).manifests) await f.change(file, `"${version}"`, `"${next}"`);
+  await repackCollaboration(f, version, next);
   await f.change('apps/desktop/src-tauri/Cargo.toml', `tag = "v${version}"`, `tag = "v${next}"`);
   await f.change('apps/desktop/src-tauri/Cargo.lock', `?tag=v${version}#`, `?tag=v${next}#`);
   await f.change('docker/README.md', `aiao-io/aiao v${version}`, `aiao-io/aiao v${next}`);

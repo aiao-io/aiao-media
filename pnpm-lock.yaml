@@ -499,6 +499,9 @@ importers:
       '@aiao-media/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@aiao/error-reporting':
+        specifier: 0.0.31
+        version: 0.0.31
       '@aiao/platform-auth':
         specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
         version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)
@@ -541,12 +544,27 @@ importers:
       '@aiao/rx-plugin-querycache':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-search':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-adapter-pglite@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-adapter-sqlite-wasm@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12))(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-sync':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-team':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-plugin-working-tree':
         specifier: 0.0.31
         version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/supabase-dev':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/supabase-jwt':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/supabase-sql':
+        specifier: 0.0.31
+        version: 0.0.31
       '@aiao/utils':
         specifier: 0.0.31
         version: 0.0.31
@@ -574,9 +592,18 @@ importers:
       '@lucide/angular':
         specifier: 1.91.0
         version: 1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
+      '@rx-admin-template/collaboration':
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
+      '@visactor/vtable':
+        specifier: ~1.26.9
+        version: 1.26.9
+      '@visactor/vtable-editors':
+        specifier: ~1.26.9
+        version: 1.26.9
       intl-messageformat:
         specifier: ^12.2.1
         version: 12.2.1
@@ -810,6 +837,73 @@ importers:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
 
+  apps/workbench:
+    dependencies:
+      '@aiao-media/api-contracts':
+        specifier: workspace:*
+        version: link:../../packages/api-contracts
+      '@aiao-media/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@aiao/error-reporting':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/rx':
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-supabase':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+      '@aiao/rx-model':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+      '@aiao/rx-plugin-history':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-sync':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-team':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+      '@aiao/rx-plugin-working-tree':
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/supabase-dev':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/supabase-jwt':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/supabase-sql':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@aiao/utils':
+        specifier: 0.0.31
+        version: 0.0.31
+      '@rx-admin-template/collaboration':
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)
+      '@supabase/supabase-js':
+        specifier: ^2.120.0
+        version: 2.120.0
+      '@visactor/vtable':
+        specifier: ~1.26.9
+        version: 1.26.9
+      '@visactor/vtable-editors':
+        specifier: ~1.26.9
+        version: 1.26.9
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      rxjs:
+        specifier: ^7.8.2
+        version: 7.8.2
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/api-contracts: {}
 
   packages/domain:
@@ -835,6 +929,9 @@ packages:
   '@ai-sdk/provider@4.0.40':
     resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
+
+  '@aiao/error-reporting@0.0.31':
+    resolution: {integrity: sha512-vlXYKTZtNd7SJhXoDrRlqME7vkwFKffXHnSZcseEPZ6t2oQ2VqWgxw06w923oDfsWx+6Cd9xWoqKqiMiHNRSfQ==}
 
   '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz':
     resolution: {integrity: sha512-p9bOD8tp4ph8hCg9u/oI300zjq/BXptUqoZbQMbgJfS8MNBBwcHN22jnqJvdL5ofqPbTxE5fd8hKVSF/oB5LWw==, tarball: file:vendor/aiao-platform-auth-0.0.1.tgz}
@@ -1008,6 +1105,18 @@ packages:
       '@aiao/rx-plugin-history': ^0.0.31
       '@aiao/rx-plugin-sync': ^0.0.31
 
+  '@aiao/rx-plugin-search@0.0.31':
+    resolution: {integrity: sha512-gXWsYPB/CSyf/ZyWwaIGFvEtKgV5GQwZgo+wDmsI5pDuH98nrFUyz0w4i3qM2UYBEqRqkBfVJKOF4eKBBee5Yw==}
+    peerDependencies:
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-adapter-pglite': ^0.0.31
+      '@aiao/rx-adapter-sqlite-wasm': ^0.0.31
+    peerDependenciesMeta:
+      '@aiao/rx-adapter-pglite':
+        optional: true
+      '@aiao/rx-adapter-sqlite-wasm':
+        optional: true
+
   '@aiao/rx-plugin-storage@0.0.31':
     resolution: {integrity: sha512-8JCqYB3ErfK9ODuWPtS+kOHQkd4YCOcshAJhQNR+RWrfpMl9SRzJoJQmyyjNoBm9SrnOGCrcTyII60vRmHOLhw==}
     peerDependencies:
@@ -1029,6 +1138,15 @@ packages:
       '@aiao/rx': ^0.0.31
       '@aiao/rx-plugin-history': ^0.0.31
 
+  '@aiao/rx-plugin-team@0.0.31':
+    resolution: {integrity: sha512-09WtBoxzYe6Tov0tgMLaOCWwLbsiLT5ZrDlHHKh93ho0eL138lYgVCvGQ65AgweuaBx6+pQktjOtvGqt9Uwrrg==}
+    peerDependencies:
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-working-tree': ^0.0.31
+      '@aiao/utils': ^0.0.31
+      '@supabase/supabase-js': ^2.120.0
+      rxjs: ^7.8.2
+
   '@aiao/rx-plugin-working-tree@0.0.31':
     resolution: {integrity: sha512-TBVnSylSHwCP1f/l8ea24Z/is0fwlkNABgziWC3RWhYNTLtzzOO3U3K+DmRUHJE06udIa4Pdgr6yUIkdIzsX7w==}
     peerDependencies:
@@ -1045,6 +1163,15 @@ packages:
     peerDependenciesMeta:
       vitest:
         optional: true
+
+  '@aiao/supabase-dev@0.0.31':
+    resolution: {integrity: sha512-e1OiBrywH6rKTDkflB0qzOYJ9nXXLa1gIEOTvmp0hbSKLDpk++BCicNdj5DtWWGnNKdP/YOsgdI7Qax6zPyEOg==}
+
+  '@aiao/supabase-jwt@0.0.31':
+    resolution: {integrity: sha512-lD7Bq3ITMjJnUlwlsOkchKXl/djAnrEb5oTgYFEBAHl1IGDnqb/UxYK7R2E56Sy7Mj/4BUJi2Io7EjYwx9nwSQ==}
+
+  '@aiao/supabase-sql@0.0.31':
+    resolution: {integrity: sha512-tICtOGdLNWNPjFVI0ebrF+Rd9768t1vwJ3z1YNJA8/rjVjeLYtQjH5tBaCFRKZgO2PMg9nRSgf/A2ACvnshdzw==}
 
   '@aiao/utils@0.0.31':
     resolution: {integrity: sha512-NIsuukzEK3nPaTULs5HkRnsszxhcLv5U+aJDAr5HoIdXdkpz214tZRbb4b8EWMC0A8W5Drfbplg723gybBUJww==}
@@ -4077,6 +4204,28 @@ packages:
 
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
+
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz':
+    resolution: {integrity: sha512-q7jyhPLWgno6LCakOwGPZefWcqvqKcglvxl4+zJVTVC3tv2EBh9v174vJqoR5CefBDuf6dosFk0oo3W8TeJe0A==, tarball: file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz}
+    version: 0.0.31-file.h7788f06d30
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@aiao/error-reporting': 0.0.31
+      '@aiao/rx': 0.0.31
+      '@aiao/rx-adapter-supabase': 0.0.31
+      '@aiao/rx-model': 0.0.31
+      '@aiao/rx-plugin-history': 0.0.31
+      '@aiao/rx-plugin-sync': 0.0.31
+      '@aiao/rx-plugin-team': 0.0.31
+      '@aiao/rx-plugin-working-tree': 0.0.31
+      '@aiao/supabase-dev': 0.0.31
+      '@aiao/supabase-jwt': 0.0.31
+      '@aiao/supabase-sql': 0.0.31
+      '@supabase/supabase-js': ^2.120.0
+      '@visactor/vtable': ~1.26.9
+      '@visactor/vtable-editors': ~1.26.9
+      rxjs: ^7.8.2
 
   '@schematics/angular@22.3.1':
     resolution: {integrity: sha512-HGOsi3ymbp3Dzc/8YrKl547uK1VAa8EPj1hzd9FFS2lnVU12dtFqaGONC00aOXxfiLU+veFJfgTxMwT8nbNP5A==}
@@ -7489,6 +7638,8 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
+  '@aiao/error-reporting@0.0.31': {}
+
   '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)':
     dependencies:
       '@supabase/supabase-js': 2.120.0
@@ -7680,6 +7831,21 @@ snapshots:
       '@aiao/utils': 0.0.31
       rxjs: 7.8.2
 
+  '@aiao/rx-plugin-search@0.0.31(@aiao/rx-adapter-pglite@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-adapter-sqlite-wasm@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12))(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
+    dependencies:
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-sqlite-core': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
+      rxjs: 7.8.2
+    optionalDependencies:
+      '@aiao/rx-adapter-pglite': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-adapter-sqlite-wasm': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)
+    transitivePeerDependencies:
+      - '@aiao/rx-plugin-history'
+      - '@aiao/rx-plugin-tree'
+      - '@aiao/rx-test'
+      - vitest
+
   '@aiao/rx-plugin-storage@0.0.31(@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
       '@aiao/rx': 0.0.31(vitest@4.1.12)
@@ -7694,6 +7860,16 @@ snapshots:
       '@aiao/rx': 0.0.31(vitest@4.1.12)
       '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/utils': 0.0.31
+      rxjs: 7.8.2
+
+  '@aiao/rx-plugin-team@0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)':
+    dependencies:
+      '@aiao/error-reporting': 0.0.31
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-plugin-working-tree': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/supabase-jwt': 0.0.31
+      '@aiao/utils': 0.0.31
+      '@supabase/supabase-js': 2.120.0
       rxjs: 7.8.2
 
   '@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
@@ -7713,6 +7889,12 @@ snapshots:
       uuid: 14.0.3
     optionalDependencies:
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
+
+  '@aiao/supabase-dev@0.0.31': {}
+
+  '@aiao/supabase-jwt@0.0.31': {}
+
+  '@aiao/supabase-sql@0.0.31': {}
 
   '@aiao/utils@0.0.31':
     dependencies:
@@ -10329,6 +10511,30 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h7788f06d30.tgz(6bb187842961045e416df9c3de082dd6)':
+    dependencies:
+      '@aiao/error-reporting': 0.0.31
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-supabase': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+      '@aiao/rx-model': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-sync': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-team': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+      '@aiao/rx-plugin-working-tree': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/supabase-dev': 0.0.31
+      '@aiao/supabase-jwt': 0.0.31
+      '@aiao/supabase-sql': 0.0.31
+      '@supabase/supabase-js': 2.120.0
+      '@ui-sdk/core': 0.1.0-beta.25
+      '@ui-sdk/web': 0.1.0-beta.25(@ui-sdk/core@0.1.0-beta.25)
+      '@visactor/vtable': 1.26.9
+      '@visactor/vtable-editors': 1.26.9
+      pg: 8.23.1
+      rxjs: 7.8.2
+      tslib: 2.9.1
+    transitivePeerDependencies:
+      - pg-native
 
   '@schematics/angular@22.3.1(chokidar@6.0.0)':
     dependencies:
