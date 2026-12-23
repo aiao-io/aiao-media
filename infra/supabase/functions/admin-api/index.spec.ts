@@ -89,6 +89,35 @@ describe('admin-api privileged executor', () => {
     expect(requestBody(fetchMock)).toMatchObject({ p_action: 'publish', p_payload: null });
   });
 
+  it.each(['content/provider-policy/runtime', 'content/provider-policy/runtime/publish'])(
+    '供应商运行策略已停用：%s 说明原因，不访问数据库',
+    async path => {
+      const fetchMock = vi.fn(async () => response({}));
+      vi.stubGlobal('fetch', fetchMock);
+      const payload = { revision: 0, requestId: operationId, payload: { version: 1, providers: [] } };
+      await expect(
+        createAdminApiExecutor(env)({ actorId: userId, path, method: 'PUT', requestId: operationId, payload })
+      ).rejects.toMatchObject({ status: 410, message: expect.stringMatching(/已停用.*没有保存.*媒体平台/) });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('内容列表只读模板', async () => {
+    const fetchMock = vi.fn(async () => response([]));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await createAdminApiExecutor(env)({
+      actorId: userId,
+      path: 'content',
+      method: 'GET',
+      requestId: operationId
+    });
+    expect(result).toEqual({ drafts: [], published: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([url]) => new URL(String(url)).searchParams.get('kind') === 'eq.template')).toBe(
+      true
+    );
+  });
+
   it('keeps task and usage reports on the privileged read path', async () => {
     const fetchMock = vi.fn(async () => response([]));
     vi.stubGlobal('fetch', fetchMock);

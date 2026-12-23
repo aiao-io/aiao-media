@@ -2116,7 +2116,8 @@ describe('线上灵感目录', () => {
 
   it.each([
     ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
-    ['接口出错', () => new Response(null, { status: 503 })],
+    ['接口出错', () => new Response(null, { status: 502 })],
+    ['接口没有配置数据库地址或读不到目录', () => Response.json({ error: '产品服务未配置。' }, { status: 503 })],
     ['响应不是目录', () => Response.json({ templates: null })],
     ['有一条不合法', () => Response.json({ templates: [{ template: null, revision: 1 }] })]
   ])('%s时显示上次加载的目录并说明，本机那一份不变', async (_name, answer) => {

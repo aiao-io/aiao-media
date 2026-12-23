@@ -215,9 +215,11 @@ export async function handleAdmin(request: Request, env: WorkerEnv) {
     if (path === 'content' && request.method === 'GET')
       return {
         drafts: await client.call(
-          '/rest/v1/media_content_drafts?select=kind,key,payload,revision,updated_at&order=kind,key&limit=200'
+          '/rest/v1/media_content_drafts?kind=eq.template&select=kind,key,payload,revision,updated_at&order=key&limit=200'
         ),
-        published: await client.call('/rest/v1/media_public_content?select=kind,key,revision&order=kind,key&limit=200')
+        published: await client.call(
+          '/rest/v1/media_public_content?kind=eq.template&select=kind,key,revision&order=key&limit=200'
+        )
       };
     if (['tasks', 'usage'].includes(path) && request.method === 'GET') return reports(client, url, path === 'usage');
     if (path === 'session' && request.method === 'GET') return { actorId };
