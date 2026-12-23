@@ -1,0 +1,9 @@
+{
+  "brandTitle": "Aiao Media",
+  "dbName": "aiao-media-workbench",
+  "description": "Aiao Media 后台管理：提示词模板、账号与积分、任务用量和协作审核",
+  "staleUnpushedDays": 7,
+  "storagePrefix": "aiao.media.admin",
+  "title": "Aiao Media 后台管理",
+  "visibleNamespaces": ["media"]
+}

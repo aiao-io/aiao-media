@@ -1,0 +1,80 @@
+import { signal } from '@angular/core';
+import type { AuthSession } from '@rx-admin-template/collaboration/auth';
+import type { ConsoleRole } from '../ops/console-access';
+import { ProductRequestError, type ProductClient } from '../product-client';
+
+/**
+ * 当前账号在后台的角色，以及工作台有没有启用。来自数据库函数 `media_console_account`，不经命令服务。
+ *
+ * @remarks 换账号或退出时清空，晚到的结果丢掉。
+ */
+export class ConsoleAccount {
+  private checking: Promise<void> | null = null;
+  readonly identity = signal<{ readonly id: string; readonly email: string } | null>(null);
+  /** 正在核对或没核对成时为 undefined，没有后台角色时为 null。 */
+  readonly role = signal<ConsoleRole | null | undefined>(undefined);
+  /** 工作台是否启用；还不知道时为 undefined。 */
+  readonly workbench = signal<boolean | undefined>(undefined);
+  /** 没核对成的原因。这时不下结论，页面给出重试。 */
+  readonly failure = signal('');
+  /** 被拒绝时服务端给的说明。 */
+  readonly refusal = signal('');
+
+  constructor(
+    private readonly session: AuthSession,
+    private readonly client: Pick<ProductClient, 'adminAccountIdentity'>
+  ) {
+    this.follow();
+    session.addEventListener('identity', () => this.follow());
+  }
+
+  /** 等当前账号核对完；核对过的不再问。 */
+  async ready(): Promise<void> {
+    if (this.role() === undefined) await this.check();
+  }
+
+  check(): Promise<void> {
+    if (this.checking) return this.checking;
+    const checking = this.read(this.identity()?.id ?? null).finally(() => {
+      if (this.checking === checking) this.checking = null;
+    });
+    this.checking = checking;
+    return checking;
+  }
+
+  private async read(userId: string | null): Promise<void> {
+    if (!userId) return;
+    this.failure.set('');
+    try {
+      const account = await this.client.adminAccountIdentity();
+      if (this.identity()?.id !== userId) return;
+      if (account.role === undefined)
+        throw new Error('后台数据库还没有升级到这一版，请先执行「运营页分页与筛选（34 → 35）」。');
+      this.role.set(account.role);
+      this.workbench.set(account.workbench === true);
+    } catch (error) {
+      if (this.identity()?.id !== userId) return;
+      this.fail(error);
+    }
+  }
+
+  private fail(error: unknown): void {
+    const status = error instanceof ProductRequestError ? error.status : null;
+    if (status === 401) this.session.signOut();
+    if (status === 403) {
+      this.refusal.set((error as Error).message);
+      this.role.set(null);
+    } else this.failure.set(error instanceof Error ? error.message : '暂时读不到你的后台角色，请重试。');
+  }
+
+  private follow(): void {
+    const user = this.session.user;
+    if (user?.id === this.identity()?.id) return;
+    this.identity.set(user && { id: user.id, email: user.email });
+    this.role.set(undefined);
+    this.workbench.set(undefined);
+    this.failure.set('');
+    this.refusal.set('');
+    this.checking = null;
+  }
+}

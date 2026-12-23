@@ -1,0 +1,254 @@
+import { Component, provideZonelessChangeDetection, type Type } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ConsoleAccount } from '../console/console-account';
+import { CONSOLE_SESSION } from '../console/console-session';
+import { EMPTY, fakeConsole, STANDALONE } from '../console/console.testing';
+import type { Installation } from '../console/installation';
+import { pageAddress } from '../shell/page-address';
+import AuthCallbackPage from './auth-callback-page';
+import InstallPage from './install-page';
+import LoginPage from './login-page';
+import NoAccessPage from './no-access-page';
+import PreviewPage from './preview-page';
+
+const JOINT: Installation = { ...STANDALONE, sso: { appId: 'aiao-media' } as unknown as Installation['sso'] };
+
+@Component({ selector: 'app-elsewhere', template: '<p>别的页面</p>' })
+class Elsewhere {}
+
+const PAGES: [string, Type<unknown>][] = [
+  ['login', LoginPage],
+  ['install', InstallPage],
+  ['auth/callback', AuthCallbackPage],
+  ['preview', PreviewPage],
+  ['no-access', NoAccessPage]
+];
+
+async function setup(installation: Installation | Error = STANDALONE, extra: Record<string, unknown> = {}) {
+  const parts = fakeConsole(installation);
+  Object.assign(parts.gate, extra);
+  const open = vi.spyOn(pageAddress, 'open').mockImplementation(() => undefined);
+  const leave = vi.spyOn(pageAddress, 'leave').mockImplementation(() => undefined);
+  TestBed.configureTestingModule({
+    providers: [
+      provideZonelessChangeDetection(),
+      provideRouter([...PAGES.map(([path, component]) => ({ path, component })), { path: '**', component: Elsewhere }]),
+      { provide: CONSOLE_SESSION, useValue: parts.gate },
+      { provide: ConsoleAccount, useValue: parts.account }
+    ]
+  });
+  const harness = await RouterTestingHarness.create();
+  const element = harness.fixture.nativeElement as HTMLElement;
+  const settle = async () => {
+    await new Promise(resolve => setTimeout(resolve));
+    await harness.fixture.whenStable();
+  };
+  return {
+    ...parts,
+    open,
+    leave,
+    element,
+    settle,
+    async visit(url: string) {
+      await harness.navigateByUrl(url);
+      await settle();
+    },
+    url: () => TestBed.inject(Router).url,
+    button: (text: string) =>
+      [...element.querySelectorAll('button')].find(item => item.textContent?.trim() === text) ?? null,
+    async fill(values: Record<string, string>) {
+      for (const [name, value] of Object.entries(values)) {
+        const input = element.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+      }
+      await settle();
+    },
+    async submit() {
+      element.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle();
+    }
+  };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('登录页', () => {
+  it('邮箱密码登录后整页打开原来要去的地址', async () => {
+    const signIn = vi.fn(async () => session.become('alice'));
+    const { session, visit, fill, submit, open, element } = await setup(STANDALONE, { signIn });
+    await visit('/login?redirect=%2Ftasks%3Fstatus%3Dfailed');
+    expect(element.textContent).toContain('管理员登录');
+    expect(document.title).toBe('管理员登录 · Aiao Media');
+    await fill({ email: 'owner@example.test', password: 'password' });
+    await submit();
+    expect(signIn).toHaveBeenCalledWith('owner@example.test', 'password');
+    expect(open).toHaveBeenCalledExactlyOnceWith('/tasks?status=failed');
+  });
+
+  it.each(['https://evil.example', '//evil.example'])('跳转目标 %s 不是后台里的页面就回首页', async target => {
+    const { session, visit, open } = await setup();
+    session.become('alice');
+    await visit(`/login?redirect=${encodeURIComponent(target)}`);
+    expect(open).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
+  it('登录失败显示原因，可以再试', async () => {
+    const signIn = vi.fn(async () => Promise.reject(new Error('邮箱或密码不正确。')));
+    const { visit, fill, submit, element, open, button } = await setup(STANDALONE, { signIn });
+    await visit('/login');
+    await fill({ email: 'owner@example.test', password: 'wrong' });
+    await submit();
+    expect(element.querySelector('.alert')?.textContent).toContain('邮箱或密码不正确。');
+    expect(button('登录后台')?.disabled).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('别的标签页登录了，这一页也接着走', async () => {
+    const { session, visit, open } = await setup();
+    await visit('/login');
+    session.become('alice');
+    expect(open).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
+  it('还没初始化去安装页', async () => {
+    const { visit, url } = await setup(EMPTY);
+    await visit('/login');
+    expect(url()).toBe('/install');
+  });
+
+  it('读不到安装状态时说明原因，重新检查成功后出现登录表单', async () => {
+    const { visit, element, install, button, settle } = await setup(new Error('服务暂不可用，请重试。'));
+    await visit('/login');
+    expect(element.textContent).toContain('服务暂不可用，请重试。');
+    expect(element.querySelector('form')).toBeNull();
+    install(STANDALONE);
+    button('重新检查')!.click();
+    await settle();
+    expect(element.querySelector('form')).not.toBeNull();
+  });
+
+  it('联合部署只有平台统一登录，登录回来站内跳转，不整页载入', async () => {
+    const startPlatformLogin = vi.fn(async () => 'https://login.example.test/start');
+    const { visit, element, button, settle, leave, open, session, url } = await setup(JOINT, { startPlatformLogin });
+    await visit('/login?redirect=%2Fusers');
+    expect(element.querySelector('form')).toBeNull();
+    button('前往平台统一登录')!.click();
+    await settle();
+    expect(leave).toHaveBeenCalledExactlyOnceWith('https://login.example.test/start');
+    session.become('alice');
+    await settle();
+    expect(url()).toBe('/users');
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('首次安装页', () => {
+  it('装好之后带着提示去登录页，密码和密钥不留在表单里', async () => {
+    const post = vi.fn<typeof fetch>(async () => {
+      install(STANDALONE);
+      return Response.json({ ok: true });
+    });
+    vi.stubGlobal('fetch', post);
+    const { visit, fill, submit, install, url, element } = await setup(EMPTY);
+    await visit('/install');
+    await fill({
+      email: 'owner@example.test',
+      password: 'long-test-password',
+      confirmation: 'long-test-password',
+      bootstrapSecret: 'one-time'
+    });
+    await submit();
+    expect(post).toHaveBeenCalledOnce();
+    expect(JSON.parse(post.mock.calls[0][1]?.body as string)).toEqual({
+      email: 'owner@example.test',
+      password: 'long-test-password',
+      bootstrapSecret: 'one-time'
+    });
+    expect(url()).toBe('/login');
+    expect(element.textContent).toContain('初始化完成，请使用管理员账号登录。');
+    vi.unstubAllGlobals();
+  });
+
+  it('两次密码不一致不提交', async () => {
+    const post = vi.fn();
+    vi.stubGlobal('fetch', post);
+    const { visit, fill, submit, element } = await setup(EMPTY);
+    await visit('/install');
+    await fill({
+      email: 'a@example.test',
+      password: 'long-test-password',
+      confirmation: 'other',
+      bootstrapSecret: 'x'
+    });
+    await submit();
+    expect(element.textContent).toContain('两次输入的密码不一致。');
+    expect(post).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('已经装好的部署直接去登录页', async () => {
+    const { visit, url } = await setup();
+    await visit('/install');
+    expect(url()).toBe('/login');
+  });
+});
+
+describe('没有后台权限', () => {
+  it('显示服务端给的原因，并退出这个账号', async () => {
+    const { visit, session, account, answerWith, element, url } = await setup();
+    answerWith({ role: null });
+    session.become('alice');
+    await account.ready();
+    await visit('/no-access');
+    expect(url()).toBe('/no-access');
+    expect(session.exits).toEqual(['logout']);
+    expect(element.textContent).toContain('没有后台权限');
+    expect(element.querySelector('a')?.getAttribute('href')).toBe('/login');
+  });
+
+  it('有权限的人直接打开这个地址，回后台，不退出', async () => {
+    const { visit, session, signInAs, url } = await setup();
+    await signInAs('viewer');
+    await visit('/no-access');
+    expect(url()).toBe('/');
+    expect(session.exits).toEqual([]);
+  });
+});
+
+describe('平台登录的回调和预发预览', () => {
+  it('回调成功进后台；失败把原因带到登录页', async () => {
+    const completePlatformLogin = vi.fn(async () => undefined);
+    const first = await setup(JOINT, { completePlatformLogin });
+    await first.visit('/auth/callback?code=once');
+    expect(completePlatformLogin).toHaveBeenCalledOnce();
+    expect(first.url()).toBe('/');
+
+    completePlatformLogin.mockRejectedValueOnce(new Error('登录回调已失效，请重新登录。'));
+    await first.visit('/auth/callback?code=twice');
+    expect(first.url()).toBe('/login');
+    expect(first.element.textContent).toContain('登录回调已失效，请重新登录。');
+  });
+
+  it('预发环境只显示已验证的身份，可以退出', async () => {
+    const { visit, session, element, button, settle, url } = await setup({ ...JOINT, preview: true });
+    session.become('alice');
+    await visit('/preview');
+    expect(element.textContent).toContain('平台管理员身份已验证');
+    expect(element.textContent).toContain('alice@example.test');
+    button('退出后台会话')!.click();
+    await settle();
+    expect(session.exits).toEqual(['logout']);
+    expect(url()).toBe('/login');
+  });
+
+  it('不是预发环境时没有预览页', async () => {
+    const { visit, session, url } = await setup(JOINT);
+    session.become('alice');
+    await visit('/preview');
+    expect(url()).toBe('/');
+  });
+});
