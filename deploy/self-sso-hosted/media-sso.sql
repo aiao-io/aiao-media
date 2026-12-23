@@ -96,70 +96,114 @@ END;
 $$;
 REVOKE ALL ON FUNCTION media_private.sso_require_admin(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION public.media_sso_admin_users(p_query text, p_page integer, p_limit integer)
+-- 页面上出现的账号的邮箱和名称。账号库是几个应用共用的，只给出本组织的 Media 成员，其余只有标识。
+CREATE OR REPLACE FUNCTION media_private.sso_people(p_ids uuid[])
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT COALESCE(jsonb_object_agg(u.id::text, jsonb_build_object('email', u.email, 'displayName', p.display_name)), '{}'::jsonb)
+  FROM auth.users u LEFT JOIN public.media_profiles p ON p.user_id = u.id
+  WHERE u.id = ANY(p_ids) AND media_private.sso_media_user(u.id,'use');
+$$;
+REVOKE ALL ON FUNCTION media_private.sso_people(uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 参数和返回与迁移 035 的 media_console_* 一致，页面两边用同一套。先删旧签名：同名两份时 PostgREST 分不清该调哪一个。
+DROP FUNCTION IF EXISTS public.media_sso_admin_users(text,integer,integer), public.media_sso_admin_set_account(uuid,bigint,boolean,uuid),
+  public.media_sso_admin_credit_read(uuid,bigint), public.media_sso_admin_audit();
+
+CREATE OR REPLACE FUNCTION public.media_sso_admin_users(
+  p_query text DEFAULT '', p_page integer DEFAULT 1, p_limit integer DEFAULT 25, p_status text DEFAULT NULL
+)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_query text := lower(btrim(p_query));
 BEGIN
   PERFORM media_private.sso_require_admin();
   IF length(p_query)>254 OR p_page NOT BETWEEN 1 AND 1000000 OR p_limit NOT BETWEEN 1 AND 100
-    OR p_query IS NULL OR p_page IS NULL OR p_limit IS NULL THEN RAISE invalid_parameter_value; END IF;
+    OR p_query IS NULL OR p_page IS NULL OR p_limit IS NULL OR p_status NOT IN ('active','disabled')
+  THEN RAISE invalid_parameter_value; END IF;
   RETURN (WITH candidates AS (
     SELECT u.id, u.email, u.created_at AS "createdAt", u.last_sign_in_at AS "lastSignInAt",
       NULL::text AS "bannedUntil", COALESCE(a.disabled,false) AS disabled, COALESCE(a.revision,0) AS revision,
       'unchanged'::text AS "authState"
     FROM media_private.sso_binding b JOIN platform_registry.tenant_memberships m ON m.tenant_id=b.tenant_id
     JOIN auth.users u ON u.id=m.user_id LEFT JOIN public.media_accounts a ON a.user_id=u.id
-    WHERE media_private.sso_media_user(u.id,'use') AND
-      (p_query='' OR position(lower(p_query) in lower(coalesce(u.email,'')))>0 OR position(p_query in u.id::text)>0)
-  ), page AS (SELECT * FROM candidates ORDER BY email,id LIMIT p_limit OFFSET (p_page-1)*p_limit)
-  SELECT jsonb_build_object('users',COALESCE((SELECT jsonb_agg(to_jsonb(page)) FROM page),'[]'::jsonb),
+    WHERE media_private.sso_media_user(u.id,'use')
+      AND (v_query='' OR position(v_query in lower(coalesce(u.email,'')))>0 OR position(v_query in u.id::text)>0)
+      AND (p_status IS NULL OR COALESCE(a.disabled,false)=(p_status='disabled'))
+  ), page AS (SELECT * FROM candidates ORDER BY lower(email),id LIMIT p_limit OFFSET (p_page-1)::bigint*p_limit
+  ), listed AS (
+    SELECT page.*, p.display_name AS "displayName", media_private.sso_media_user(page.id,'admin') AS admin,
+      COALESCE(c.balance,0) AS balance, COALESCE(c.reserved,0) AS reserved, COALESCE(c.balance-c.reserved,0) AS available
+    FROM page LEFT JOIN public.media_profiles p ON p.user_id=page.id LEFT JOIN public.media_credit_accounts c ON c.user_id=page.id
+  )
+  SELECT jsonb_build_object(
+    'users',COALESCE((SELECT jsonb_agg(to_jsonb(listed) ORDER BY lower(listed.email),listed.id) FROM listed),'[]'::jsonb),
     'page',p_page,'perPage',p_limit,'total',(SELECT count(*) FROM candidates)));
 END;
 $$;
 
+-- 联合部署没有工作台，能进后台的只有管理员。
 CREATE OR REPLACE FUNCTION public.media_sso_admin_account()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT jsonb_build_object('userId', id, 'email', email, 'createdAt', created_at, 'lastSignInAt', last_sign_in_at)
+  SELECT jsonb_build_object('userId', id, 'email', email, 'createdAt', created_at, 'lastSignInAt', last_sign_in_at,
+    'role', 'admin', 'workbench', false)
   FROM auth.users WHERE id=auth.uid() AND public.media_admin_authorized();
 $$;
 
-CREATE OR REPLACE FUNCTION public.media_sso_admin_set_account(p_target uuid, p_revision bigint, p_disabled boolean, p_request_id uuid)
+CREATE OR REPLACE FUNCTION public.media_sso_admin_set_account(
+  p_target uuid, p_revision bigint, p_disabled boolean, p_request_id uuid, p_reason text DEFAULT NULL
+)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE before_row public.media_accounts; after_row public.media_accounts; receipt public.media_admin_audit;
+  v_reason text := btrim(p_reason);
 BEGIN
   PERFORM media_private.sso_require_admin(p_target);
-  IF p_target IS NULL OR p_request_id IS NULL OR p_revision IS NULL OR p_disabled IS NULL THEN RAISE invalid_parameter_value; END IF;
-  IF p_disabled AND media_private.sso_media_user(p_target,'admin') THEN RAISE insufficient_privilege; END IF;
+  IF p_target IS NULL OR p_request_id IS NULL OR p_revision IS NULL OR p_disabled IS NULL OR length(v_reason) NOT BETWEEN 1 AND 500
+  THEN RAISE invalid_parameter_value; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(p_target::text, 81));
   PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_request_id::text, 82));
   SELECT * INTO receipt FROM public.media_admin_audit WHERE actor_id=auth.uid() AND request_id=p_request_id;
   IF FOUND THEN
     IF receipt.action <> 'account-state' OR receipt.target_id <> p_target::text OR
-       (receipt.after_data->>'disabled')::boolean IS DISTINCT FROM p_disabled
+       (receipt.after_data->>'disabled')::boolean IS DISTINCT FROM p_disabled OR
+       receipt.after_data->>'reason' IS DISTINCT FROM v_reason
     THEN RAISE EXCEPTION 'Account operation conflict' USING ERRCODE='PT409'; END IF;
-    RETURN jsonb_build_object('account', receipt.after_data, 'scope', 'media');
+    RETURN jsonb_build_object('account', receipt.after_data - 'reason', 'scope', 'media');
   END IF;
+  -- 只拦新的请求：停用成功之后对方又成了管理员，原样重放仍要拿到当时的结果
+  IF p_disabled AND media_private.sso_media_user(p_target,'admin')
+  THEN RAISE EXCEPTION 'Administrator accounts cannot be disabled' USING ERRCODE='23514'; END IF;
   SELECT * INTO before_row FROM public.media_accounts WHERE user_id=p_target FOR UPDATE;
   IF COALESCE(before_row.revision,0)<>p_revision THEN RAISE EXCEPTION 'Account revision conflict' USING ERRCODE='PT409'; END IF;
   INSERT INTO public.media_accounts(user_id,disabled,revision,auth_state) VALUES (p_target,p_disabled,1,'unchanged')
   ON CONFLICT (user_id) DO UPDATE SET disabled=p_disabled,revision=public.media_accounts.revision+1,
     auth_state='unchanged',updated_at=now() RETURNING * INTO after_row;
   INSERT INTO public.media_admin_audit(actor_id,action,target_id,request_id,before_data,after_data)
-  VALUES (auth.uid(),'account-state',p_target::text,p_request_id,to_jsonb(before_row),to_jsonb(after_row));
+  VALUES (auth.uid(),'account-state',p_target::text,p_request_id,to_jsonb(before_row),
+    to_jsonb(after_row) || CASE WHEN v_reason IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reason',v_reason) END);
   RETURN jsonb_build_object('account',to_jsonb(after_row),'scope','media');
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.media_sso_admin_credit_read(p_target uuid, p_before bigint DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.media_sso_admin_credit_read(
+  p_target uuid, p_before bigint DEFAULT NULL, p_page integer DEFAULT NULL, p_limit integer DEFAULT 50
+)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
-DECLARE balance_row public.media_credit_accounts;
+DECLARE balance_row public.media_credit_accounts; v_entries jsonb; v_result jsonb;
 BEGIN
   PERFORM media_private.sso_require_admin(p_target);
+  IF p_target IS NULL OR p_page NOT BETWEEN 1 AND 1000000 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100
+  THEN RAISE invalid_parameter_value; END IF;
   SELECT * INTO balance_row FROM public.media_credit_accounts WHERE user_id=p_target;
-  RETURN jsonb_build_object('account',jsonb_build_object('balance',COALESCE(balance_row.balance,0),
+  SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY l.id DESC),'[]'::jsonb) INTO v_entries FROM (
+    SELECT * FROM public.media_credit_ledger WHERE user_id=p_target AND (p_before IS NULL OR id<p_before)
+    ORDER BY id DESC LIMIT p_limit OFFSET (COALESCE(p_page,1)-1)::bigint*p_limit) l;
+  v_result := jsonb_build_object('account',jsonb_build_object('balance',COALESCE(balance_row.balance,0),
     'reserved',COALESCE(balance_row.reserved,0),'available',COALESCE(balance_row.balance-balance_row.reserved,0)),
-    'entries',COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id DESC) FROM (
-      SELECT * FROM public.media_credit_ledger WHERE user_id=p_target AND (p_before IS NULL OR id<p_before)
-      ORDER BY id DESC LIMIT 50) l),'[]'::jsonb));
+    'entries',v_entries);
+  IF p_page IS NULL THEN RETURN v_result; END IF;
+  RETURN v_result || jsonb_build_object('page',p_page,'perPage',p_limit,
+    'total',(SELECT count(*) FROM public.media_credit_ledger WHERE user_id=p_target AND (p_before IS NULL OR id<p_before)),
+    'people',media_private.sso_people(ARRAY(
+      SELECT p_target UNION SELECT (entry->>'actor_id')::uuid FROM jsonb_array_elements(v_entries) entry)));
 END;
 $$;
 
@@ -171,12 +215,38 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.media_sso_admin_audit()
+-- 按邮箱只找得到本组织的 Media 成员，否则能拿它试出别的应用有哪些账号。
+CREATE OR REPLACE FUNCTION public.media_sso_admin_audit(
+  p_page integer DEFAULT NULL, p_limit integer DEFAULT 50, p_action text DEFAULT NULL, p_query text DEFAULT '',
+  p_from timestamptz DEFAULT NULL, p_to timestamptz DEFAULT NULL
+)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_query text := lower(btrim(p_query)); v_limit integer := CASE WHEN p_page IS NULL THEN 100 ELSE p_limit END;
+  v_result jsonb;
 BEGIN
   PERFORM media_private.sso_require_admin();
-  RETURN (SELECT jsonb_build_object('entries', COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id DESC),'[]'::jsonb))
-    FROM (SELECT * FROM public.media_admin_audit ORDER BY id DESC LIMIT 100) a);
+  IF p_page NOT BETWEEN 1 AND 1000000 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100
+    OR p_action !~ '^[a-z][a-z0-9-]{0,63}$' OR p_query IS NULL OR length(p_query)>254 OR p_from>=p_to
+  THEN RAISE invalid_parameter_value; END IF;
+  WITH named AS (
+    SELECT u.id FROM auth.users u
+    WHERE v_query<>'' AND position(v_query in lower(coalesce(u.email,'')))>0 AND media_private.sso_media_user(u.id,'use')
+  ), matching AS (
+    SELECT a.id, a.actor_id, a.target_id FROM public.media_admin_audit a
+    WHERE (p_action IS NULL OR a.action=p_action)
+      AND (p_from IS NULL OR a.created_at>=p_from) AND (p_to IS NULL OR a.created_at<p_to)
+      AND (v_query='' OR position(v_query in a.actor_id::text)>0 OR position(v_query in lower(a.target_id))>0
+        OR a.actor_id IN (SELECT named.id FROM named) OR a.target_id IN (SELECT named.id::text FROM named))
+  ), page AS (SELECT * FROM matching ORDER BY id DESC LIMIT v_limit OFFSET (COALESCE(p_page,1)-1)::bigint*v_limit)
+  SELECT jsonb_build_object(
+    'entries',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id DESC)
+      FROM public.media_admin_audit a WHERE a.id IN (SELECT page.id FROM page)),'[]'::jsonb),
+    'page',p_page,'perPage',v_limit,'total',(SELECT count(*) FROM matching),
+    'people',media_private.sso_people(ARRAY(SELECT page.actor_id FROM page UNION
+      SELECT CASE WHEN page.target_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN page.target_id::uuid END FROM page)))
+  INTO v_result;
+  IF p_page IS NULL THEN RETURN jsonb_build_object('entries',v_result->'entries'); END IF;
+  RETURN v_result;
 END;
 $$;
 CREATE OR REPLACE FUNCTION public.media_sso_admin_rollbacks(p_ids uuid[])
@@ -185,13 +255,15 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   WHERE public.media_admin_authorized() AND actor_id=auth.uid() AND action='config-commit-rollback'
     AND cardinality(p_ids) BETWEEN 1 AND 100 AND target_id=ANY(p_ids::text[]);
 $$;
-REVOKE ALL ON FUNCTION public.media_sso_admin_users(text,integer,integer), public.media_sso_admin_account(),
-  public.media_sso_admin_set_account(uuid,bigint,boolean,uuid), public.media_sso_admin_credit_read(uuid,bigint),
-  public.media_sso_admin_credit_adjust(uuid,integer,text,uuid), public.media_sso_admin_audit(), public.media_sso_admin_rollbacks(uuid[])
+REVOKE ALL ON FUNCTION public.media_sso_admin_users(text,integer,integer,text), public.media_sso_admin_account(),
+  public.media_sso_admin_set_account(uuid,bigint,boolean,uuid,text), public.media_sso_admin_credit_read(uuid,bigint,integer,integer),
+  public.media_sso_admin_credit_adjust(uuid,integer,text,uuid),
+  public.media_sso_admin_audit(integer,integer,text,text,timestamptz,timestamptz), public.media_sso_admin_rollbacks(uuid[])
   FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.media_sso_admin_users(text,integer,integer), public.media_sso_admin_account(),
-  public.media_sso_admin_set_account(uuid,bigint,boolean,uuid), public.media_sso_admin_credit_read(uuid,bigint),
-  public.media_sso_admin_credit_adjust(uuid,integer,text,uuid), public.media_sso_admin_audit(), public.media_sso_admin_rollbacks(uuid[])
+GRANT EXECUTE ON FUNCTION public.media_sso_admin_users(text,integer,integer,text), public.media_sso_admin_account(),
+  public.media_sso_admin_set_account(uuid,bigint,boolean,uuid,text), public.media_sso_admin_credit_read(uuid,bigint,integer,integer),
+  public.media_sso_admin_credit_adjust(uuid,integer,text,uuid),
+  public.media_sso_admin_audit(integer,integer,text,text,timestamptz,timestamptz), public.media_sso_admin_rollbacks(uuid[])
   TO authenticated;
 
 -- 后台凭据无表权限，只执行媒体任务结算和读取媒体供应商配置。
@@ -228,7 +300,9 @@ $$;
 REVOKE ALL ON FUNCTION media_private.sso_runtime_configuration(), media_private.sso_runtime_ready(text,uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA media_private, public TO media_sso_runtime;
+-- 五个参数的两个留给还没升级的 API。
 GRANT EXECUTE ON FUNCTION media_private.sso_runtime_configuration(), media_private.sso_runtime_ready(text,uuid),
+  public.media_reserve_task(uuid,uuid,integer,text,text,text,text,text), public.media_abort_task(uuid,uuid,integer,text,text,text,text,text),
   public.media_reserve_credits(uuid,uuid,integer,text,text), public.media_abort_credits(uuid,uuid,integer,text,text),
   public.media_settle_credits(uuid,boolean) TO media_sso_runtime;
 NOTIFY pgrst, 'reload schema';

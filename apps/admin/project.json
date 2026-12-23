@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "aiao-media-admin",
-  "prefix": "aiao-media-admin",
+  "prefix": "app",
   "projectType": "application",
   "sourceRoot": "apps/admin/src",
   "tags": [],
@@ -24,7 +24,8 @@
       "options": {
         "buildTarget": "aiao-media-admin:build:development",
         "port": 4302,
-        "proxyConfig": "scripts/dev/proxy.conf.mjs"
+        "prebundle": false,
+        "proxyConfig": "apps/admin/proxy.conf.mjs"
       }
     },
     "build": {
@@ -34,6 +35,7 @@
       "options": {
         "outputPath": "dist/apps/admin",
         "browser": "apps/admin/src/main.ts",
+        "baseHref": "/admin/",
         "tsConfig": "apps/admin/tsconfig.app.json",
         "assets": [
           {
@@ -48,7 +50,24 @@
           }
         ],
         "styles": ["apps/admin/src/styles.css"],
-        "allowedCommonJsDependencies": ["ms"]
+        "allowedCommonJsDependencies": [
+          "earcut",
+          "eventemitter3",
+          "lodash",
+          "path-browserify",
+          "reflect-metadata",
+          "ts-morph",
+          "mousetrap",
+          "simplify-geojson",
+          "pbf",
+          "point-in-polygon",
+          "@babel/runtime/regenerator",
+          "ms"
+        ],
+        "externalDependencies": ["node:crypto"],
+        "define": {
+          "import.meta.env.DEV": "false"
+        }
       },
       "configurations": {
         "production": {
@@ -74,7 +93,10 @@
         "development": {
           "optimization": false,
           "extractLicenses": false,
-          "sourceMap": true
+          "sourceMap": true,
+          "define": {
+            "import.meta.env.DEV": "true"
+          }
         }
       }
     },
@@ -95,7 +117,8 @@
       "defaultConfiguration": "development",
       "options": {
         "port": 4302,
-        "proxyConfig": "scripts/dev/proxy.conf.mjs"
+        "prebundle": false,
+        "proxyConfig": "apps/admin/proxy.conf.mjs"
       },
       "configurations": {
         "production": {

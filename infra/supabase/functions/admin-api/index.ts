@@ -200,10 +200,12 @@ async function content(
   input: AdminApiRequest & { actorId: string },
   route: string
 ): Promise<unknown> {
-  const match = /^content\/(template|provider-policy)\/([a-z][a-z0-9-]{0,59})(?:\/(publish|withdraw))?$/.exec(route);
+  // 供应商运行策略已经没有作用。旧版后台还会请求它的地址，说明已停用，不当成地址写错。
+  if (route.startsWith('content/provider-policy/'))
+    throw new AdminApiError(410, '供应商运行策略已停用，这次操作没有保存。模型和供应商请在「媒体平台」里调整。');
+  const match = /^content\/template\/([a-z][a-z0-9-]{0,59})(?:\/(publish|withdraw))?$/.exec(route);
   if (!match) throw new SupabaseCallError(404, 'content_not_found');
-  const [, kind, key, operation] = match;
-  if (kind === 'provider-policy' && key !== 'runtime') throw new SupabaseCallError(400, 'invalid_policy_key');
+  const [, key, operation] = match;
   const action = operation ?? 'save';
   const expectedMethod = action === 'save' ? 'PUT' : 'POST';
   if (input.method !== expectedMethod) throw new SupabaseCallError(405, 'invalid_content_method');
@@ -213,12 +215,12 @@ async function content(
   const payload = action === 'save' ? value['payload'] : null;
   if (action === 'save') {
     const contentValue = objectPayload(payload, 'invalid_content_payload');
-    if (kind === 'template' && contentValue['id'] !== key) throw new SupabaseCallError(400, 'template_key_mismatch');
+    if (contentValue['id'] !== key) throw new SupabaseCallError(400, 'template_key_mismatch');
   }
   if (action === 'publish') {
     const rows = await call<Array<{ payload: unknown; revision: number }>>(
       env,
-      `/rest/v1/media_content_drafts?kind=eq.${encodeURIComponent(kind)}&key=eq.${encodeURIComponent(key)}&select=payload,revision&limit=1`,
+      `/rest/v1/media_content_drafts?kind=eq.template&key=eq.${encodeURIComponent(key)}&select=payload,revision&limit=1`,
       { token: validKey(env.SUPABASE_SERVICE_ROLE_KEY) }
     );
     const draft = rows[0];
@@ -229,7 +231,7 @@ async function content(
     method: 'POST',
     payload: {
       p_actor: input.actorId,
-      p_kind: kind,
+      p_kind: 'template',
       p_key: key,
       p_action: action,
       p_revision: revision,
@@ -427,10 +429,14 @@ async function execute(env: EdgeEnvironment, input: AdminApiRequest & { actorId:
   if (route === 'content' && input.method === 'GET') {
     const token = validKey(env.SUPABASE_SERVICE_ROLE_KEY);
     const [drafts, published] = await Promise.all([
-      call(env, '/rest/v1/media_content_drafts?select=kind,key,payload,revision,updated_at&order=kind,key&limit=200', {
+      call(
+        env,
+        '/rest/v1/media_content_drafts?kind=eq.template&select=kind,key,payload,revision,updated_at&order=key&limit=200',
+        { token }
+      ),
+      call(env, '/rest/v1/media_public_content?kind=eq.template&select=kind,key,revision&order=key&limit=200', {
         token
-      }),
-      call(env, '/rest/v1/media_public_content?select=kind,key,revision&order=kind,key&limit=200', { token })
+      })
     ]);
     return { drafts, published };
   }

@@ -15,6 +15,13 @@ import {
   verifyImageDownload
 } from './local-first.helpers';
 import { platformAccount, setupPlatform, taskFixture } from './platform-fixture';
+import {
+  catalogBody,
+  fixtureTemplates,
+  parametrizedTemplate,
+  routeTemplates,
+  templateCatalogStorageKey
+} from './template-catalog.fixture.mts';
 
 async function pauseViewTransitions(page: Page) {
   await page.evaluate(() => {
@@ -499,7 +506,11 @@ test('从创作页首次安装后，离线冷开首页仍可解码六张参考�
     await navigator.serviceWorker.ready;
   });
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  // 没打开过首页，目录也已经在创作页读到并存下。
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), templateCatalogStorageKey)).not.toBeNull();
   await context.setOffline(true);
+  // 被用例接管的请求不受断网影响，这里让目录接口也读不到。
+  await routeTemplates(context, route => route.abort('internetdisconnected'));
   const offline = await context.newPage();
   await page.close();
   const response = await offline.goto('/');
@@ -514,6 +525,7 @@ test('从创作页首次安装后，离线冷开首页仍可解码六张参考�
       .toBe(true);
   }
   await expect(offline.getByText('示例图暂时无法加载，可继续查看提示词')).toHaveCount(0);
+  await expect(offline.getByText('在线灵感暂时读不到，显示的是上次加载的内容。')).toBeVisible();
 });
 test('移动端首页、供应商页和创作页不产生横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1025,5 +1037,125 @@ test.describe('移动触控隔离验收', () => {
     await expect(card.getByAltText('本机生成作品')).toBeVisible();
     await verifyImageDownload(reopened, card, png);
     expect(prompts).toHaveLength(1);
+  });
+});
+
+test.describe('灵感只来自线上目录', () => {
+  const cards = (page: Page) => page.locator('.feed-card');
+  const cardOf = (page: Page, title: string) => page.getByRole('button', { name: `查看${title}`, exact: true });
+  const [, withdrawn, kept] = fixtureTemplates;
+
+  test('后台撤下的模板下次打开就消失；全部撤下时如实说明，刷新也不会回来', async ({ page }) => {
+    let listed = fixtureTemplates;
+    await routeTemplates(page, route => route.fulfill({ json: catalogBody(listed) }));
+    await page.goto('/');
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length);
+    await expect(cardOf(page, withdrawn.title)).toBeVisible();
+
+    listed = fixtureTemplates.filter(template => template.id !== withdrawn.id);
+    await page.reload();
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length - 1);
+    await expect(cardOf(page, withdrawn.title)).toHaveCount(0);
+    await expect(cardOf(page, kept.title)).toBeVisible();
+
+    listed = [];
+    for (let visit = 0; visit < 2; visit++) {
+      await page.reload();
+      await expect(page.getByText('现在没有上架的灵感。', { exact: true })).toBeVisible();
+      await expect(cards(page)).toHaveCount(0);
+    }
+    await page.locator('.feed-section').getByRole('link', { name: '去生成图片', exact: true }).click();
+    await expect(page).toHaveURL(/\/images$/);
+  });
+
+  test('读不到目录时先显示上次的内容，失败后才加说明，重试成功后说明消失', async ({ page }) => {
+    await page.goto('/');
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length);
+
+    let release = () => undefined as void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    await routeTemplates(page, async route => {
+      await held;
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    });
+    await page.reload();
+    const note = page.getByText('在线灵感暂时读不到，显示的是上次加载的内容。', { exact: true });
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length);
+    await expect(note).toHaveCount(0);
+    release();
+    await expect(note).toBeVisible();
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length);
+
+    await routeTemplates(page, route => route.fulfill({ json: catalogBody(fixtureTemplates.slice(0, 3)) }));
+    const retry = page.getByRole('button', { name: '重试', exact: true });
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await expect(note).toHaveCount(0);
+    await expect(cards(page)).toHaveCount(3);
+    await expect(page.locator('#feed-title')).toBeFocused();
+  });
+
+  test('第一次打开就读不到目录：提示联网后再试，其他页面照常，恢复联网后自动加载', async ({ page, context }) => {
+    let online = false;
+    await routeTemplates(context, route =>
+      online ? route.fulfill({ json: catalogBody() }) : route.abort('internetdisconnected')
+    );
+    await page.goto('/');
+    await expect(page.getByText('灵感需要联网加载，请联网后再试。', { exact: true })).toBeVisible();
+    await expect(cards(page)).toHaveCount(0);
+    await expect(page.locator('.feed-toolbar')).toHaveCount(0);
+    await platformAccount(page);
+    await prompt(page, '没有灵感目录也能写的提示词');
+    await expect(page.getByRole('button', { name: '✧ 生成图片', exact: true })).toBeEnabled();
+    await page.goto('/library');
+    await expect(page.getByRole('heading', { name: '我的图片', exact: true })).toBeVisible();
+
+    await page.goto('/');
+    await expect(page.getByText('灵感需要联网加载，请联网后再试。', { exact: true })).toBeVisible();
+    await context.setOffline(true);
+    online = true;
+    await context.setOffline(false);
+    await expect(cards(page)).toHaveCount(fixtureTemplates.length);
+  });
+
+  test('草稿来自已经撤下的模板：仍能打开、改参数和生成，本机存储只多出目录这一项', async ({ page }) => {
+    const png = await pngFixture();
+    const prompts: string[] = [];
+    await taskFixture(page, request => {
+      prompts.push(request.postDataJSON().prompt);
+      return { json: { data: [{ b64_json: png.toString('base64') }] } };
+    });
+    // 旧版本把 coffee 打包在产物里，本机草稿记的就是这个标识。
+    await routeTemplates(page, route =>
+      route.fulfill({ json: catalogBody([{ ...parametrizedTemplate, id: 'coffee' }]) })
+    );
+    await page.goto('/');
+    await cardOf(page, parametrizedTemplate.title).click();
+    await page.getByRole('button', { name: '用这个灵感创作', exact: true }).click();
+    const product = page.getByRole('textbox', { name: '模板参数：产品' });
+    await product.fill('桂花拿铁');
+    await expect(page.locator('.draft-status')).toHaveText('输入已保存到本机');
+    // 模拟从旧版本升级：没有目录的缓存，线上也没有 coffee。
+    await page.evaluate(key => localStorage.removeItem(key), templateCatalogStorageKey);
+    const storage = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+    const before = await storage();
+    const online = fixtureTemplates.slice(1);
+    await routeTemplates(page, route => route.fulfill({ json: catalogBody(online) }));
+
+    for (let visit = 0; visit < 2; visit++) {
+      await page.reload();
+      await expect(product).toHaveValue('桂花拿铁');
+      await expect
+        .poll(async () => Object.keys(await storage()).filter(key => !(key in before)))
+        .toEqual([templateCatalogStorageKey]);
+      expect(await storage()).toMatchObject(before);
+    }
+    await page.getByRole('button', { name: '✧ 生成图片', exact: true }).click();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('主体是桂花拿铁，');
+    await page.getByRole('link', { name: '发现灵感', exact: true }).click();
+    await expect(cards(page)).toHaveCount(online.length);
+    await expect(cardOf(page, parametrizedTemplate.title)).toHaveCount(0);
   });
 });

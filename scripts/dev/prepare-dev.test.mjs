@@ -59,7 +59,7 @@ test('local development isolates Worker secrets and needs no frontend build', as
     assert.match(homepage, /href="\/api\/templates"/);
     for (const address of [
       'http://localhost:4300',
-      'http://localhost:4302',
+      'http://localhost:4302/admin/',
       local.url,
       local.mailUrl,
       'http://127.0.0.1:8790/collaboration-api/health'

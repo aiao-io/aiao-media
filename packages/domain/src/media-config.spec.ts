@@ -5,7 +5,6 @@ import {
   MediaConfigCommitChange,
   MediaPlatformModel,
   MediaPromptTemplate,
-  MediaProviderPolicy,
   MediaSyncRecord,
   assertValidMediaConfigCommit,
   canTransitionMediaConfigCommit,
@@ -37,7 +36,6 @@ function instantiateWithoutDatabase<T extends object>(EntityType: EntityConstruc
 describe('media configuration domain contracts', () => {
   it('exposes AiaoRx entities with the shared workspace and revision fields', () => {
     expect(getEntityMetadata(MediaPromptTemplate).properties.map(property => property.name)).toContain('workspaceId');
-    expect(getEntityMetadata(MediaProviderPolicy).properties.map(property => property.name)).toContain('providers');
     expect(getEntityMetadata(MediaPlatformModel).properties.map(property => property.name)).toContain('modelId');
     expect(getEntityMetadata(MediaConfigCommit).properties.map(property => property.name)).toContain('operationId');
     expect(getEntityMetadata(MediaConfigCommitChange).properties.map(property => property.name)).toContain(
@@ -110,7 +108,7 @@ describe('media configuration domain contracts', () => {
         {
           id: '10000000-0000-4000-8000-000000000008',
           sequence: 2,
-          entity: 'MediaProviderPolicy',
+          entity: 'MediaPromptTemplate',
           entityId: '10000000-0000-4000-8000-000000000009',
           operation: 'delete',
           patch: {},
@@ -182,7 +180,7 @@ describe('media configuration domain contracts', () => {
       {
         id: '10000000-0000-4000-8000-000000000008',
         sequence: 1,
-        entity: 'MediaProviderPolicy',
+        entity: 'MediaPromptTemplate',
         entityId: '10000000-0000-4000-8000-000000000009',
         operation: 'delete',
         patch: {},
@@ -342,13 +340,7 @@ describe('media configuration domain contracts', () => {
   });
 
   it('keeps every synced entity addressable by workspace, including the change rows', () => {
-    for (const EntityType of [
-      MediaPromptTemplate,
-      MediaProviderPolicy,
-      MediaPlatformModel,
-      MediaConfigCommit,
-      MediaConfigCommitChange
-    ]) {
+    for (const EntityType of [MediaPromptTemplate, MediaPlatformModel, MediaConfigCommit, MediaConfigCommitChange]) {
       expect(getEntityMetadata(EntityType).properties.map(property => property.name)).toContain('workspaceId');
     }
   });

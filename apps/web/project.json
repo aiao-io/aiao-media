@@ -343,7 +343,7 @@
       "cache": false,
       "dependsOn": ["package-admin"],
       "options": {
-        "command": "node ../../scripts/release/check-local-first-release.mjs",
+        "command": "node ../../scripts/release/check-local-first-release.mjs && node scripts/check-template-bundle.mjs",
         "cwd": "apps/web"
       }
     },
@@ -353,7 +353,7 @@
       "dependsOn": ["offline-assets", "aiao-media-admin:build", "production-bundle"],
       "options": {
         "cwd": ".",
-        "command": "node scripts/release/package-admin.mjs"
+        "command": "node scripts/release/package-admin.mjs && node scripts/supabase/build-template-seed.mjs apps/web/dist/browser/admin/seed-templates.sql"
       }
     },
     "installation-browser-test": {
@@ -449,7 +449,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/supabase/workbench-install.test.mjs ../../scripts/supabase/workbench-members.test.mjs ../../scripts/supabase/workbench-publish.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs ../../scripts/release/check-local-first-release.test.mjs ../../scripts/release/cloudflare-assets.test.mjs ../../deploy/self-sso-hosted/package.test.mjs"
       },
       "dependsOn": ["aiao-media-api:script-test", "aiao-media-api:build-node", "aiao-media-workbench:build", "dev-test"]
     },
@@ -460,6 +460,15 @@
       "options": {
         "cwd": "apps/web",
         "command": "node ../../scripts/supabase/build-production-supabase-bundle.mjs"
+      }
+    },
+    "template-seed": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/tmp/template-seed.sql"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/supabase/build-template-seed.mjs"
       }
     },
     "production-bundle-test": {

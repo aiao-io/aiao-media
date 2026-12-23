@@ -1,0 +1,238 @@
+import {
+  AuthApiError,
+  AuthRetryableFetchError,
+  type Session,
+  type SupabaseClient,
+  type User
+} from '@supabase/supabase-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ADMIN_SUPABASE_SESSION_KEY,
+  ConsoleSession,
+  RETIRED_SESSION_KEY,
+  type ConsoleClients
+} from './console-session';
+import { STANDALONE } from './console.testing';
+
+const origin = 'https://media.example.test';
+const user = {
+  id: '10000000-0000-4000-8000-000000000001',
+  email: 'owner@example.test',
+  email_confirmed_at: '2026-01-01T00:00:00Z',
+  app_metadata: {},
+  user_metadata: {},
+  aud: 'authenticated',
+  created_at: '2026-01-01T00:00:00Z'
+} as User;
+const stored = {
+  access_token: 'access-token',
+  refresh_token: 'refresh-token',
+  expires_in: 3600,
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  token_type: 'bearer',
+  user
+} as Session;
+const sso = {
+  mode: 'platform-sso',
+  appId: 'aiao-media',
+  oauthClientId: '00000000-0000-4000-8000-000000000001',
+  loginUrl: 'https://login.example.test/',
+  exchangeUrl: 'https://api.example.test/v1/apps/aiao-media/exchange',
+  url: 'https://identity.example.test',
+  anonKey: 'sb_publishable_fixture',
+  redirectUris: [`${origin}/auth/callback`, `${origin}/admin/auth/callback`]
+};
+
+/** 与 SDK 一样把会话留在自己手里：登录写入，退出清掉，续期和别的标签页的改动都体现在 `store.session` 上。 */
+function fakeClient(store: { session: Session | null }) {
+  const auth = {
+    getSession: vi.fn(async () => ({ data: { session: store.session }, error: null as Error | null })),
+    getUser: vi.fn(async () => ({ data: { user: store.session?.user ?? user }, error: null })),
+    onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: () => undefined } } })),
+    signInWithPassword: vi.fn(async () => {
+      store.session = stored;
+      return { data: { session: stored, user }, error: null as Error | null };
+    }),
+    signOut: vi.fn(async () => {
+      store.session = null;
+      return { error: null };
+    })
+  };
+  return { client: { auth } as unknown as SupabaseClient, auth };
+}
+
+function setup({ session = null as Session | null, status = {} as object } = {}) {
+  const store = { session };
+  const { client, auth } = fakeClient(store);
+  const platform = {
+    startLogin: vi.fn(async () => new URL('https://login.example.test/start')),
+    completeLogin: vi.fn(async () => {
+      store.session = stored;
+      return { ok: true };
+    })
+  };
+  const clients = {
+    standalone: vi.fn<ConsoleClients['standalone']>(async () => client),
+    joint: vi.fn<ConsoleClients['joint']>(async () => ({ client, platform }) as never)
+  };
+  const requests: string[] = [];
+  const platformReplies = { tenant: { tenant_id: '00000000-0000-4000-8000-000000000002' }, allowed: true as unknown };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string) => {
+      requests.push(input);
+      if (input === '/api/installation') return Response.json({ ...STANDALONE.status, ...status });
+      if (input.endsWith('platform_get_tenant_context')) return Response.json(platformReplies.tenant);
+      if (input.endsWith('platform_has_shared_app_permission')) return Response.json(platformReplies.allowed);
+      throw new TypeError('Failed to fetch');
+    })
+  );
+  return { console: new ConsoleSession(clients), clients, auth, store, platform, requests, platformReplies };
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+describe('独立部署的登录', () => {
+  it('用邮箱密码登录，公开配置取自安装状态，不问命令服务', async () => {
+    const { console, clients, auth, requests } = setup();
+    await console.signIn(' owner@example.test ', 'password');
+    expect(auth.signInWithPassword).toHaveBeenCalledWith({ email: 'owner@example.test', password: 'password' });
+    expect(clients.standalone.mock.calls[0].slice(0, 2)).toEqual([origin, 'anon-key']);
+    expect(console.session.user).toMatchObject({ id: user.id, email: user.email });
+    expect(requests).toEqual(['/api/installation']);
+    expect(await console.authorization()).toEqual({
+      config: { url: origin, anonKey: 'anon-key' },
+      session: { access_token: 'access-token' },
+      userId: user.id
+    });
+  });
+
+  it('上次登录过的直接恢复；旧后台另存的令牌清掉，会话的存储键不变', async () => {
+    localStorage.setItem(RETIRED_SESSION_KEY, '{"accessToken":"old"}');
+    const { console } = setup({ session: stored });
+    expect(localStorage.getItem(RETIRED_SESSION_KEY)).toBeNull();
+    await console.session.initialize();
+    expect(console.session.user?.id).toBe(user.id);
+    expect(ADMIN_SUPABASE_SESSION_KEY).toBe('aiao-media-admin-supabase-session-v1');
+  });
+
+  it.each([
+    [new AuthApiError('Invalid login credentials', 400, 'invalid_credentials'), '邮箱或密码不正确。'],
+    [new AuthApiError('Email not confirmed', 400, 'email_not_confirmed'), '请先完成邮箱确认，再登录。'],
+    [new AuthApiError('Too many', 429, 'over_request_rate_limit'), '账号请求过于频繁，请稍后再试。'],
+    [new AuthRetryableFetchError('Failed to fetch', 0), '账号服务暂不可用，请重试。']
+  ])('登录失败给中文原因：%s', async (error, message) => {
+    const { console, auth } = setup();
+    auth.signInWithPassword.mockResolvedValueOnce({ data: { session: null, user: null }, error } as never);
+    await expect(console.signIn('owner@example.test', 'password')).rejects.toThrow(message);
+    expect(console.session.user).toBeNull();
+  });
+
+  it('邮箱还没验证的账号登录不了', async () => {
+    const { console, auth } = setup();
+    auth.getUser.mockResolvedValue({ data: { user: { ...user, email_confirmed_at: undefined } }, error: null });
+    await expect(console.signIn('owner@example.test', 'password')).rejects.toThrow('请先完成邮箱确认');
+    expect(console.session.user).toBeNull();
+  });
+
+  it.each([
+    ['', 'x'],
+    ['not-an-email', 'x'],
+    ['owner@example.test', '']
+  ])('没填完整不发请求：%s', async (email, password) => {
+    const { console, requests } = setup();
+    await expect(console.signIn(email, password)).rejects.toThrow('请输入有效邮箱和密码。');
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    [{ url: 'http://media.example.test', anonKey: 'anon-key' }, 'Supabase URL 无效'],
+    [{ url: 'https://media.example.test/path', anonKey: 'anon-key' }, 'Supabase URL 无效'],
+    [{ url: origin, anonKey: 'service_role.key' }, '公开 Key 无效'],
+    [null, '账号服务尚未准备好']
+  ])('公开配置不对就不连：%o', async (auth, message) => {
+    const { console, clients } = setup({ status: { auth } });
+    await expect(console.session.initialize()).rejects.toThrow(message);
+    expect(clients.standalone).not.toHaveBeenCalled();
+  });
+});
+
+describe('每次请求取的授权', () => {
+  async function signedIn() {
+    const parts = setup();
+    await parts.console.signIn('owner@example.test', 'password');
+    return parts;
+  }
+
+  it('用续期后的令牌', async () => {
+    const { console, store } = await signedIn();
+    store.session = { ...stored, access_token: 'renewed-token' };
+    expect((await console.authorization()).session.access_token).toBe('renewed-token');
+  });
+
+  it('别的标签页退出或换了账号之后不再放行', async () => {
+    const { console, store } = await signedIn();
+    store.session = null;
+    await expect(console.authorization()).rejects.toMatchObject({ status: 401 });
+    store.session = { ...stored, user: { ...user, id: 'other-user' } };
+    await expect(console.authorization()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('续期时断网只让这一次失败；续期凭据失效才要求重新登录', async () => {
+    const { console, auth } = await signedIn();
+    const fail = (error: Error) => auth.getSession.mockResolvedValueOnce({ data: { session: null }, error });
+    fail(new AuthRetryableFetchError('Failed to fetch', 0));
+    await expect(console.authorization()).rejects.toThrow('账号服务暂不可用');
+    expect((await console.authorization()).userId).toBe(user.id);
+    fail(new AuthApiError('Invalid Refresh Token', 400, 'refresh_token_not_found'));
+    await expect(console.authorization()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('没有登录时是 401', async () => {
+    await expect(setup().console.authorization()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('联合部署的登录', () => {
+  const callback = new URL(`${origin}/admin/auth/callback?code=once`);
+  const joint = (status: object = {}) => setup({ status: { auth: sso, business: true, ...status } });
+
+  it('不接受邮箱密码，跳去平台登录', async () => {
+    const { console, clients, auth } = joint();
+    await expect(console.signIn('owner@example.test', 'password')).rejects.toThrow('请使用平台统一登录。');
+    expect(auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(await console.startPlatformLogin()).toBe('https://login.example.test/start');
+    expect(clients.standalone).not.toHaveBeenCalled();
+  });
+
+  it('回调只认 /admin/auth/callback，授权码失效时说明要重新登录', async () => {
+    const { console, platform } = joint();
+    await expect(console.completePlatformLogin(new URL(`${origin}/auth/callback?code=x`))).rejects.toThrow(
+      '平台登录回调无效。'
+    );
+    platform.completeLogin.mockResolvedValueOnce({ ok: false });
+    await expect(console.completePlatformLogin(callback)).rejects.toThrow('登录回调已失效，请重新登录。');
+    await console.completePlatformLogin(callback);
+    expect(console.session.user?.id).toBe(user.id);
+  });
+
+  it('每次请求都向平台核对应用权限：收回了是 403，平台连不上只算一时失败', async () => {
+    const { console, platformReplies, requests } = joint();
+    await console.completePlatformLogin(callback);
+    expect((await console.authorization()).config.url).toBe(sso.url);
+    platformReplies.allowed = false;
+    await expect(console.authorization()).rejects.toMatchObject({ status: 403 });
+    platformReplies.allowed = 'broken';
+    platformReplies.tenant = {} as never;
+    await expect(console.authorization()).rejects.toThrow();
+    expect(requests.filter(url => url.endsWith('platform_has_shared_app_permission'))).toHaveLength(2);
+  });
+
+  it('登录预发环境没有应用权限时当场退出，不留会话', async () => {
+    const { console, platformReplies } = joint({ business: false });
+    platformReplies.allowed = false;
+    await expect(console.completePlatformLogin(callback)).rejects.toThrow('应用权限');
+    expect(console.session.user).toBeNull();
+  });
+});

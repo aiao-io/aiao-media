@@ -10,6 +10,7 @@ const tables = [
   'media_task_reports',
   'media_profiles',
   'media_prompt_templates',
+  // 供应商策略已经没有作用。上一版后台还会同步这张表，回退静态文件时要能读到；删表时一起去掉。
   'media_provider_policies',
   'media_platform_models',
   'media_config_projection_commits',

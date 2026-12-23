@@ -3,12 +3,13 @@ import { relayResultKey, relayTaskTokenHash, relayTaskTokenHeader, sealRelayResu
 import { removeStoredMediaInput } from './media-input-api.ts';
 import { normalizeMediaResponse, type MediaDispatch, type MediaResultKind } from './media-provider.ts';
 import { MiniMaxSpeechRejected } from './minimax-speech.ts';
-import { bounded, ProductApiError } from './product-http.ts';
+import { bounded, DatabaseOutdatedError, ProductApiError } from './product-http.ts';
 import {
   BackendRelayCredits,
   type RelayCreditInput,
   type RelayCredits,
-  type RelayCreditState
+  type RelayCreditState,
+  type RelayTaskUsage
 } from './relay-credits.ts';
 import type { RelayResultStore, RelayTaskContext, WorkerEnv, WorkerRequest } from './worker-env.ts';
 
@@ -32,6 +33,10 @@ type RelayTaskRow = {
   provider_request_id: string | null;
   input_id: string | null;
   input_cleanup: 'pending' | 'complete' | null;
+  // 任务台账用的能力和模型。上面的 operation 只有音视频任务才有，还决定状态视图和释放时机，不能拿来记图片
+  usage_operation: RelayTaskUsage['operation'] | null;
+  model_id: string | null;
+  model_label: string | null;
 };
 type Dispatch = {
   taskId: string;
@@ -40,6 +45,7 @@ type Dispatch = {
   url: string;
   body: unknown;
   protocol: 'openai' | 'minimax' | 'gemini';
+  usage: RelayTaskUsage;
   operation?: string;
   resultKind?: MediaResultKind | 'image';
   maxResultBytes?: number;
@@ -94,36 +100,14 @@ export class RelayTask {
     this.request = request;
     this.credits = credits;
   }
+  /** 可公开的错误在这里就变成响应：异常跨出 Durable Object 只剩消息，外层分不清状态码。 */
   async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const hash = await relayTaskTokenHash(request.headers.get(relayTaskTokenHeader) ?? '');
-    if (request.method === 'PUT') return this.exclusive(() => this.start(request, hash));
-    const owner = request.headers.get(relayTaskOwnerHeader);
-    if (this.env.MEDIA_PLATFORM_SSO && !owner) return missingRelayTask();
-    if (url.pathname === '/abandon') return this.exclusive(() => this.abandon(request, hash, owner));
-    const row = await this.exclusive(async () => {
-      const value = this.row();
-      if (!value || value.token_hash !== hash || (owner && owner !== value.owner_id) || closed(value)) return null;
-      if (Date.now() >= value.created_at + relayTaskLimits.retentionMs) {
-        await this.expire(value);
-        return null;
-      }
-      await this.ensureWatchdog(value);
-      return value;
-    });
-    if (!row) return missingRelayTask();
-    if (url.pathname === '/' && request.method === 'GET')
-      return this.status(row, Number(url.searchParams.get('wait') ?? 0));
-    return this.exclusive(async () => {
-      const latest = this.row();
-      if (!latest || latest.token_hash !== hash || (owner && owner !== latest.owner_id) || closed(latest))
-        return missingRelayTask();
-      if (request.method === 'DELETE') return this.remove(latest);
-      if (url.pathname === '/confirm') return this.confirm(latest);
-      if (url.pathname === '/discard') return this.discard(latest);
-      if (url.pathname === '/result') return this.result(latest);
-      return missingRelayTask();
-    });
+    try {
+      return await this.handle(request);
+    } catch (error) {
+      if (error instanceof ProductApiError) return reply({ error: error.message }, error.status);
+      throw error;
+    }
   }
   async ensureWatchdog(row: RelayTaskRow | null = this.row()) {
     if (!row) return;
@@ -154,6 +138,37 @@ export class RelayTask {
       await this.schedule(row);
     });
   }
+  private async handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const hash = await relayTaskTokenHash(request.headers.get(relayTaskTokenHeader) ?? '');
+    if (request.method === 'PUT') return this.exclusive(() => this.start(request, hash));
+    const owner = request.headers.get(relayTaskOwnerHeader);
+    if (this.env.MEDIA_PLATFORM_SSO && !owner) return missingRelayTask();
+    if (url.pathname === '/abandon') return this.exclusive(() => this.abandon(request, hash, owner));
+    const row = await this.exclusive(async () => {
+      const value = this.row();
+      if (!value || value.token_hash !== hash || (owner && owner !== value.owner_id) || closed(value)) return null;
+      if (Date.now() >= value.created_at + relayTaskLimits.retentionMs) {
+        await this.expire(value);
+        return null;
+      }
+      await this.ensureWatchdog(value);
+      return value;
+    });
+    if (!row) return missingRelayTask();
+    if (url.pathname === '/' && request.method === 'GET')
+      return this.status(row, Number(url.searchParams.get('wait') ?? 0));
+    return this.exclusive(async () => {
+      const latest = this.row();
+      if (!latest || latest.token_hash !== hash || (owner && owner !== latest.owner_id) || closed(latest))
+        return missingRelayTask();
+      if (request.method === 'DELETE') return this.remove(latest);
+      if (url.pathname === '/confirm') return this.confirm(latest);
+      if (url.pathname === '/discard') return this.discard(latest);
+      if (url.pathname === '/result') return this.result(latest);
+      return missingRelayTask();
+    });
+  }
   private exclusive<T>(operation: () => T | Promise<T>): Promise<T> {
     const next = this.queue.then(operation);
     this.queue = next.catch(() => undefined);
@@ -176,7 +191,10 @@ export class RelayTask {
       ['result_manifest', 'TEXT'],
       ['provider_request_id', 'TEXT'],
       ['input_id', 'TEXT'],
-      ['input_cleanup', 'TEXT']
+      ['input_cleanup', 'TEXT'],
+      ['usage_operation', 'TEXT'],
+      ['model_id', 'TEXT'],
+      ['model_label', 'TEXT']
     ])
       if (!columns.has(name)) this.ctx.storage.sql.exec(`ALTER TABLE relay_task ADD COLUMN ${name} ${type}`);
     return [...this.ctx.storage.sql.exec<RelayTaskRow>('SELECT * FROM relay_task')][0] ?? null;
@@ -200,7 +218,7 @@ export class RelayTask {
   private insert(taskId: string, hash: string, fingerprint: string, status: RelayTaskRow['status'], input?: Dispatch) {
     const created = Date.now();
     this.ctx.storage.sql.exec(
-      'INSERT INTO relay_task (task_id,token_hash,fingerprint,status,created_at,updated_at,owner_id,cost,credit_state,operation,result_kind,result_mime,result_manifest,provider_request_id,input_id,input_cleanup) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO relay_task (task_id,token_hash,fingerprint,status,created_at,updated_at,owner_id,cost,credit_state,operation,result_kind,result_mime,result_manifest,provider_request_id,input_id,input_cleanup,usage_operation,model_id,model_label) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       taskId,
       hash,
       fingerprint,
@@ -216,7 +234,10 @@ export class RelayTask {
       null,
       null,
       input?.request?.operation === 'speech-to-text' ? input.request.input.id : null,
-      input?.request?.operation === 'speech-to-text' ? 'pending' : null
+      input?.request?.operation === 'speech-to-text' ? 'pending' : null,
+      input?.usage.operation ?? null,
+      input?.usage.modelId ?? null,
+      input?.usage.modelLabel ?? null
     );
     return this.row()!;
   }
@@ -236,7 +257,11 @@ export class RelayTask {
       ownerId: row.owner_id!,
       cost: row.cost!,
       fingerprint: row.fingerprint,
-      tokenHash: row.token_hash
+      tokenHash: row.token_hash,
+      usage:
+        row.usage_operation ?
+          { operation: row.usage_operation, modelId: row.model_id!, modelLabel: row.model_label! }
+        : null
     };
   }
   private recordCredit(state: RelayCreditState) {
@@ -297,8 +322,11 @@ export class RelayTask {
     try {
       receipt = await this.credits.reserve(this.creditInput(row));
     } catch (error) {
-      const status =
-        error instanceof ProductApiError && [402, 403].includes(error.status) ? 'rejected' : 'needs_review';
+      // 数据库太旧时预占函数根本不存在，肯定没有占用积分，和余额不足一样算明确拒绝
+      const refused =
+        error instanceof DatabaseOutdatedError ||
+        (error instanceof ProductApiError && [402, 403].includes(error.status));
+      const status = refused ? 'rejected' : 'needs_review';
       await this.releaseAndSchedule(this.update(status)).catch(() => undefined);
       throw error;
     }

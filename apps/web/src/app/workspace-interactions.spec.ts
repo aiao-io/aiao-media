@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { LocalImageMvp } from './local-image-mvp';
 import { PromptInput } from './prompts/prompt-input';
 import { plainPrompt } from './prompts/prompt-state';
+import { cacheFixtureCatalog } from './template-catalog.fixture';
 
 const originalInert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
 beforeAll(() =>
@@ -100,6 +101,7 @@ describe('workspace interaction boundaries', () => {
   });
 
   it('hands keyboard focus to the prompt after applying an inspiration', () => {
+    cacheFixtureCatalog();
     const r = workspace();
     r.component.promptState.set(plainPrompt(''));
     const focus = vi.spyOn(PromptInput.prototype, 'focus').mockImplementation(() => undefined);

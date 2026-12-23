@@ -50,19 +50,3 @@ export function validateSyncPayload(kind: 'work', value: unknown): PublicWorkPay
 export function validateSyncPayload(kind: ProductRecordKind, value: unknown): ProductRecordPayload;
 export function validatePublishedTemplate(value: unknown): PromptTemplate;
 export function validateTaskReport(value: unknown): TaskReport;
-
-export interface ProviderPolicyEntry {
-  id: string;
-  name: string;
-  baseUrl: string;
-  models: string[];
-  sizes: string[];
-  enabled: boolean;
-  direct: boolean;
-  proxy: boolean;
-}
-export interface ProviderPolicy {
-  version: 1;
-  providers: ProviderPolicyEntry[];
-}
-export function validateProviderPolicy(value: unknown): ProviderPolicy;

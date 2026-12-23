@@ -1,7 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, effect, input, signal } from '@angular/core';
 import { AdminAccountState } from './admin-account-state';
-import type { AdminSession } from './admin-auth';
 import type { AdminAccountIdentity } from './admin-profile';
 import type { ProductClient } from './product-client';
 
@@ -15,7 +14,7 @@ import type { ProductClient } from './product-client';
 export class AdminAccount {
   private identityGeneration = 0;
   readonly state = input.required<AdminAccountState>();
-  readonly user = input.required<AdminSession['user']>();
+  readonly user = input.required<{ readonly id: string; readonly email?: string | null }>();
   readonly client = input.required<ProductClient>();
   readonly identity = signal<AdminAccountIdentity | null>(null);
   readonly identityError = signal('');

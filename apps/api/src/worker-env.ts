@@ -13,10 +13,7 @@ export interface WorkerEnv {
   MEDIA_ALLOW_DESKTOP_ORIGIN?: string;
   MEDIA_PLATFORM_SSO?: MediaPlatformSso;
   MEDIA_SSO_SERVICE?: {
-    relay(
-      name: 'media_reserve_credits' | 'media_abort_credits' | 'media_settle_credits',
-      payload: object
-    ): Promise<unknown>;
+    relay(name: 'media_reserve_task' | 'media_abort_task' | 'media_settle_credits', payload: object): Promise<unknown>;
     configuration(): Promise<unknown>;
   };
   MEDIA_SUPABASE_URL?: string;

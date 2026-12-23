@@ -1,0 +1,118 @@
+<app-ops-page description="只在本机测试模式下出现，数据来自本机的隔离支付环境，与平台积分账本无关。" heading="测试账本">
+  <section class="flex flex-col gap-4 text-sm" aria-label="测试账本">
+    <div class="flex flex-wrap items-center gap-2">
+      <button class="btn btn-sm" (click)="ledger.reload()" type="button">刷新测试账本</button>
+      @if (ledger.loading() || busy()) {
+        <span class="text-base-content/70" role="status">{{ busy() ? '正在提交…' : '正在读取…' }}</span>
+      }
+    </div>
+    <app-ops-failure [list]="ledger" />
+    @if (notice(); as message) {
+      <p class="alert alert-warning alert-soft text-base-content" role="alert">{{ message }}</p>
+    }
+    @if (ledger.view()?.data; as data) {
+      <form class="border-base-300 rounded-box flex flex-wrap items-end gap-3 border p-3" (ngSubmit)="savePrice()">
+        <label class="flex flex-col gap-1">
+          积分数
+          <input
+            class="input input-sm w-32"
+            [(ngModel)]="credits"
+            max="100000"
+            min="1"
+            name="credits"
+            required
+            type="number"
+          />
+        </label>
+        <label class="flex flex-col gap-1">
+          价格（分）
+          <input
+            class="input input-sm w-32"
+            [(ngModel)]="amount"
+            max="10000000"
+            min="50"
+            name="amount"
+            required
+            type="number"
+          />
+        </label>
+        <label class="flex flex-col gap-1">
+          币种
+          <select class="select select-sm" [(ngModel)]="currency" name="currency">
+            @for (code of currencies; track code) {
+              <option [value]="code">{{ code.toUpperCase() }}</option>
+            }
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          调价或退款原因
+          <input
+            class="input input-sm w-72"
+            [(ngModel)]="note"
+            aria-describedby="ledger-note-hint"
+            maxlength="500"
+            name="note"
+          />
+        </label>
+        <button class="btn btn-primary btn-sm" [disabled]="!priceReady()" type="submit">保存测试价格</button>
+        <p class="text-base-content/70 w-full text-xs" id="ledger-note-hint">
+          调价原因至少 2 个字，退款原因至少 4 个字。
+        </p>
+      </form>
+
+      <h3 class="font-medium">订单和退款</h3>
+      <ul class="flex flex-col gap-2">
+        @for (order of data.orders; track order.id) {
+          <li class="break-words">
+            {{ order.id }} · {{ order.owner }} · {{ order.credits }} 积分 · {{ price(order) }} ·
+            {{ order.paid ? '已支付' : '待付款' }}
+            @if (order.refundStatus) {
+              退款状态 {{ order.refundStatus }}
+            } @else if (order.paid) {
+              <button
+                class="btn btn-sm"
+                [disabled]="!refundReady()"
+                (click)="refund(order.id, price(order))"
+                type="button"
+              >
+                全额退款
+              </button>
+            }
+          </li>
+        } @empty {
+          <li>暂无测试订单</li>
+        }
+      </ul>
+
+      <h3 class="font-medium">平台流水</h3>
+      <ul class="flex flex-col gap-1">
+        @for (row of data.ledger; track $index) {
+          <li class="break-words">{{ row.reference }} · {{ row.action }} · {{ row.amount }} 积分</li>
+        } @empty {
+          <li>暂无流水</li>
+        }
+      </ul>
+
+      <h3 class="font-medium">平台任务和预算预占</h3>
+      <ul class="flex flex-col gap-1">
+        @for (job of data.jobs; track job.id) {
+          <li class="break-words">{{ job.id }} · {{ job.status }} · {{ job.credits }} 积分</li>
+        }
+        @for (day of data.budget; track day.day) {
+          <li>{{ day.day }} · {{ day.used }} 微单位</li>
+        } @empty {
+          <li>暂无预算预占</li>
+        }
+      </ul>
+
+      <h3 class="font-medium">操作记录</h3>
+      <ul class="flex flex-col gap-1">
+        @for (entry of data.audit; track entry.id) {
+          <li class="break-words">{{ entry.actor }} · {{ entry.action }} · {{ entry.target }}</li>
+        } @empty {
+          <li>暂无操作记录</li>
+        }
+      </ul>
+    }
+  </section>
+</app-ops-page>

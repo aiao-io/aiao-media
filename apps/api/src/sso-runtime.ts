@@ -1,23 +1,96 @@
 import { mediaSsoRedirect, readMediaPlatformSso } from '@aiao-media/api-contracts';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { ProductApiError } from './product-http.ts';
+import { DatabaseOutdatedError, ProductApiError } from './product-http.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
+const taskParameters = [
+  'p_owner',
+  'p_task',
+  'p_cost',
+  'p_fingerprint',
+  'p_token_hash',
+  'p_operation',
+  'p_model_id',
+  'p_model_label'
+];
 const statements = {
-  media_reserve_credits: 'select public.media_reserve_credits($1,$2,$3,$4,$5) as result',
-  media_abort_credits: 'select public.media_abort_credits($1,$2,$3,$4,$5) as result',
-  media_settle_credits: 'select public.media_settle_credits($1,$2) as result'
+  media_reserve_task: {
+    sql: 'select public.media_reserve_task($1,$2,$3,$4,$5,$6,$7,$8) as result',
+    parameters: taskParameters
+  },
+  media_abort_task: {
+    sql: 'select public.media_abort_task($1,$2,$3,$4,$5,$6,$7,$8) as result',
+    parameters: taskParameters
+  },
+  media_settle_credits: {
+    sql: 'select public.media_settle_credits($1,$2) as result',
+    parameters: ['p_task', 'p_received']
+  }
 };
 type Service = NonNullable<WorkerEnv['MEDIA_SSO_SERVICE']>;
+
+/** 只用到查询这一件事；测试里换成进程内的 PostgreSQL。 */
+interface Database {
+  query(sql: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
 
 function postgresError(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
   if (code === 'PT402') return new ProductApiError(402, '可用积分不足，请查看当前余额。');
   if (code === 'PT404') return new ProductApiError(404, '任务不存在。');
   if (code === 'PT409') return new ProductApiError(409, '任务结算状态已变化。');
+  if (code === '42883') return new DatabaseOutdatedError();
   if (code === '42501') return new ProductApiError(403, '没有此操作权限。');
   return new ProductApiError(503, '媒体后台服务暂不可用。');
+}
+
+const only = async (database: Database, sql: string, values?: unknown[]) => {
+  const [row] = (await database.query(sql, values)).rows as { result?: unknown }[];
+  return row?.result;
+};
+
+/** 联合部署的积分账本和平台配置，都经同一个低权限数据库账号。 */
+export function ssoService(database: Database): Service {
+  return {
+    async relay(name, input) {
+      const { sql, parameters } = statements[name];
+      try {
+        return await only(
+          database,
+          sql,
+          parameters.map(key => Reflect.get(input, key))
+        );
+      } catch (error) {
+        throw postgresError(error);
+      }
+    },
+    async configuration() {
+      try {
+        return await only(database, 'select media_private.sso_runtime_configuration() as result');
+      } catch (error) {
+        throw postgresError(error);
+      }
+    }
+  };
+}
+
+/** 数据库没升级，或升级后没重跑 media-sso.sql 时，在启动时就停下，不等到有人生成才报错。 */
+export async function assertLedgerReady(database: Database) {
+  const ready = await only(
+    database,
+    `select bool_and(coalesce(has_function_privilege(to_regprocedure(name), 'EXECUTE'), false)) as result
+     from unnest($1::text[]) name`,
+    [
+      [
+        'public.media_reserve_task(uuid,uuid,integer,text,text,text,text,text)',
+        'public.media_abort_task(uuid,uuid,integer,text,text,text,text,text)',
+        'public.media_settle_credits(uuid,boolean)'
+      ]
+    ]
+  );
+  if (ready !== true)
+    throw new Error('Media SSO database is older than this service: upgrade it to schema 36 and re-run media-sso.sql');
 }
 
 /** SSO 专用数据库连接持有媒体角色，不读取中央项目密钥或旧安装数据库。 */
@@ -71,30 +144,16 @@ export async function startSsoRuntime(environment: NodeJS.ProcessEnv, origin: st
     await pool.end();
     throw new Error('Media SSO database policy or connection is not ready');
   }
-  const service: Service = {
-    async relay(name, input: Record<string, unknown>) {
-      const args =
-        name === 'media_settle_credits' ?
-          [input['p_task'], input['p_received']]
-        : [input['p_owner'], input['p_task'], input['p_cost'], input['p_fingerprint'], input['p_token_hash']];
-      try {
-        return (await pool.query(statements[name], args)).rows[0]?.result;
-      } catch (error) {
-        throw postgresError(error);
-      }
-    },
-    async configuration() {
-      try {
-        return (await pool.query('select media_private.sso_runtime_configuration() as result')).rows[0]?.result;
-      } catch (error) {
-        throw postgresError(error);
-      }
-    }
-  };
+  try {
+    await assertLedgerReady(pool);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
   return {
     config,
     upstream: upstream.origin,
-    service,
+    service: ssoService(pool),
     ready: () => ready().catch(() => false),
     close: () => pool.end()
   };

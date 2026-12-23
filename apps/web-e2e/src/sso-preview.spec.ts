@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../tmp/media-self-sso-hosted/web/', import.meta.url));
 const appId = 'aiao-media';
-const member = { id: '00000000-0000-4000-8000-000000000001', email: 'fixture@example.test', aud: 'authenticated' };
+const member = {
+  id: '00000000-0000-4000-8000-000000000001',
+  email: 'fixture@example.test',
+  aud: 'authenticated',
+  email_confirmed_at: '2026-12-01T00:00:00Z'
+};
 const payload = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const types = new Map([
   ['.html', 'text/html'],

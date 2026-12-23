@@ -21,7 +21,7 @@ export function base(value: string) {
   return url.href.replace(/\/+$/, '');
 }
 
-/** 读取部署级供应商边界，发布策略只能缩小这个集合。 */
+/** 读取部署级供应商边界，后台配置的地址必须在这个集合里。 */
 export function providerAllowlist(env: WorkerEnv) {
   const values = JSON.parse(env.ALLOWED_PROVIDER_BASE_URLS || '[]');
   if (!Array.isArray(values) || values.some(value => typeof value !== 'string')) throw new Error('Invalid allowlist');

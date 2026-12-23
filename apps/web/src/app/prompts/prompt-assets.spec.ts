@@ -1,19 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as catalog from './catalog-data';
-import { loadPromptCatalog, loadPromptEditor } from './prompt-assets';
+import { loadPromptEditor } from './prompt-assets';
 import * as editor from './prompt-editor-runtime';
 
 afterEach(() => {
   Reflect.deleteProperty(window, 'AiaoPromptEditor');
-  Reflect.deleteProperty(window, 'AiaoPromptCatalog');
   document.querySelectorAll('script[src^="/prompt-runtime/"]').forEach(script => script.remove());
   vi.useRealTimers();
 });
 describe('retryable local prompt assets', () => {
   it('reuses an already loaded runtime without creating a script', async () => {
-    Object.assign(window, { AiaoPromptEditor: editor, AiaoPromptCatalog: catalog });
+    Object.assign(window, { AiaoPromptEditor: editor });
     expect(await loadPromptEditor()).toBe(editor);
-    expect(await loadPromptCatalog()).toBe(catalog);
     expect(document.querySelector('script[src^="/prompt-runtime/"]')).toBeNull();
   });
 
@@ -29,15 +26,15 @@ describe('retryable local prompt assets', () => {
   });
 
   it('removes a failed script and permits an explicit retry', async () => {
-    const first = loadPromptCatalog();
+    const first = loadPromptEditor();
     const assertion = expect(first).rejects.toThrow('unavailable');
-    document.querySelector('script[src="/prompt-runtime/catalog.js"]')!.dispatchEvent(new Event('error'));
+    document.querySelector('script[src="/prompt-runtime/editor.js"]')!.dispatchEvent(new Event('error'));
     await assertion;
-    expect(document.querySelector('script[src="/prompt-runtime/catalog.js"]')).toBeNull();
-    const retry = loadPromptCatalog();
-    Object.assign(window, { AiaoPromptCatalog: catalog });
-    document.querySelector('script[src="/prompt-runtime/catalog.js"]')!.dispatchEvent(new Event('load'));
-    expect(await retry).toBe(catalog);
+    expect(document.querySelector('script[src="/prompt-runtime/editor.js"]')).toBeNull();
+    const retry = loadPromptEditor();
+    Object.assign(window, { AiaoPromptEditor: editor });
+    document.querySelector('script[src="/prompt-runtime/editor.js"]')!.dispatchEvent(new Event('load'));
+    expect(await retry).toBe(editor);
   });
 
   it('rejects a successful script load that did not export the required runtime', async () => {

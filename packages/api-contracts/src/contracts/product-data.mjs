@@ -17,19 +17,6 @@ function object(value, required, optional = []) {
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const integer = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
-const imageSize = value => {
-  if (typeof value !== 'string' || !/^\d{1,4}x\d{1,4}$/.test(value)) return false;
-  const [width, height] = value.split('x').map(Number);
-  return (
-    width > 0 &&
-    height > 0 &&
-    width <= 4096 &&
-    height <= 4096 &&
-    width * height <= 16_777_216 &&
-    width % 16 === 0 &&
-    height % 16 === 0
-  );
-};
 export async function productRecordId(workspaceId, kind, sourceId) {
   if (
     !uuid.test(workspaceId) ||
@@ -212,48 +199,4 @@ export function validateTaskReport(input) {
     return fail();
   if (value.verifiedCost === null && value.currency !== null) return fail();
   return structuredClone(value);
-}
-
-export function validateProviderPolicy(input) {
-  const value = object(input, ['version', 'providers']);
-  if (value.version !== 1 || !Array.isArray(value.providers) || value.providers.length > 30) fail();
-  const ids = new Set(),
-    urls = new Set();
-  const providers = value.providers.map(input => {
-    const provider = object(input, ['id', 'name', 'baseUrl', 'models', 'sizes', 'direct', 'proxy', 'enabled']);
-    let url;
-    try {
-      url = new URL(provider.baseUrl);
-    } catch {
-      fail();
-    }
-    const normalized = url.href.replace(/\/+$/, '');
-    if (
-      !uuid.test(provider.id) ||
-      ids.has(provider.id) ||
-      urls.has(normalized) ||
-      typeof provider.name !== 'string' ||
-      !provider.name.trim() ||
-      provider.name.length > 80 ||
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      provider.baseUrl !== normalized ||
-      !Array.isArray(provider.models) ||
-      !provider.models.length ||
-      provider.models.length > 100 ||
-      provider.models.some(model => typeof model !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(model)) ||
-      !Array.isArray(provider.sizes) ||
-      !provider.sizes.length ||
-      provider.sizes.some(size => !imageSize(size)) ||
-      ['direct', 'proxy', 'enabled'].some(key => typeof provider[key] !== 'boolean')
-    )
-      fail();
-    ids.add(provider.id);
-    urls.add(normalized);
-    return structuredClone(provider);
-  });
-  return { version: 1, providers };
 }

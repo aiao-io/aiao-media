@@ -54,7 +54,6 @@ export interface BackendAiaoRxOptions {
 /** 配置同步节点需要 RLS 自检的远端表。 */
 export const BACKEND_CONFIG_RLS_TABLES: ReadonlyArray<{ schema: string; table: string }> = Object.freeze([
   { schema: 'public', table: 'media_prompt_templates' },
-  { schema: 'public', table: 'media_provider_policies' },
   { schema: 'public', table: 'media_platform_models' },
   { schema: 'public', table: 'media_config_projection_commits' },
   { schema: 'public', table: 'media_config_projection_changes' }
@@ -258,7 +257,7 @@ export async function openBackendConfigAiaoRx(options: BackendConfigAiaoRxOption
     ...options,
     workspaceId,
     entities: [...MEDIA_CONFIG_SYNC_ENTITIES],
-    migrations: [templateAttributionMigration('postgres')],
+    migrations: [templateAttributionMigration()],
     syncPlan: plan,
     rlsTables: BACKEND_CONFIG_RLS_TABLES.map(table => ({ ...table }))
   });

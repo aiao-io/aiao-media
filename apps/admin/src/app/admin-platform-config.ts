@@ -543,11 +543,7 @@ export class AdminPlatformConfigComponent {
     this.error.set(null);
     try {
       const receipt = record(
-        await this.client().admin('platform-capability', 'PUT', {
-          revision: this.revision(),
-          requestId: this.pendingItem.requestId,
-          ...command
-        })
+        await this.client().savePlatformCapability(this.revision(), this.pendingItem.requestId, command)
       );
       if (receipt?.['revision'] !== this.revision() + 1) throw new Error('平台配置回执无效。');
       this.revision.set(this.revision() + 1);
@@ -616,9 +612,7 @@ export class AdminPlatformConfigComponent {
     this.message.set(null);
     try {
       const result = record(
-        await this.client().admin('platform-config', 'PUT', {
-          revision: review.revision,
-          requestId: crypto.randomUUID(),
+        await this.client().savePlatformCatalog(review.revision, crypto.randomUUID(), {
           models: review.models,
           capabilities: review.capabilities
         })
@@ -657,6 +651,6 @@ export class AdminPlatformConfigComponent {
   }
 
   private async read(client: ProductClient): Promise<PlatformConfigurationResponse> {
-    return response(await client.admin('platform-config'));
+    return response(await client.platformConfiguration());
   }
 }

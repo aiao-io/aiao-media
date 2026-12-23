@@ -45,9 +45,19 @@ describe('账户服务回执校验', () => {
       parseAccountIdentity({ ...identity, email: null, lastSignInAt: identity.createdAt }, 'owner').email
     ).toBeNull();
   });
+  it('带回后台角色和工作台有没有启用；没有角色是 null，旧数据库没有这一项', () => {
+    expect(parseAccountIdentity({ ...identity, role: 'editor', workbench: true }, 'owner')).toMatchObject({
+      role: 'editor',
+      workbench: true
+    });
+    expect(parseAccountIdentity({ ...identity, role: null, workbench: false }, 'owner').role).toBeNull();
+    expect(parseAccountIdentity(identity, 'owner').role).toBeUndefined();
+  });
   it.each([
     null,
     {},
+    { ...identity, role: 'owner' },
+    { ...identity, role: 'admin', workbench: 'yes' },
     { ...identity, userId: 'other' },
     { ...identity, email: 1 },
     { ...identity, createdAt: 'bad' },

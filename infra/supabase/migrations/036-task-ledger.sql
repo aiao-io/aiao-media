@@ -86,13 +86,9 @@ GRANT EXECUTE ON FUNCTION public.media_reserve_task(uuid, uuid, integer, text, t
   public.media_abort_task(uuid, uuid, integer, text, text, text, text, text) TO service_role;
 
 -- 列表和汇总共用一套筛选，两边的数字才对得上。时间按创建时间，左闭右开。
-CREATE OR REPLACE FUNCTION media_private.console_task_rows(
+CREATE OR REPLACE FUNCTION media_private.check_task_filter(
   p_from timestamptz, p_to timestamptz, p_operation text, p_model text, p_state text, p_query text
-) RETURNS TABLE (
-  id uuid, user_id uuid, email text, operation text, model_id text, model_label text,
-  state text, credits integer, created_at timestamptz, ended_at timestamptz
-) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
-DECLARE v_query text := lower(btrim(p_query));
+) RETURNS void LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS $$
 BEGIN
   IF p_query IS NULL OR length(p_query) > 254 OR length(p_model) > 128 OR p_from >= p_to
     OR p_state NOT IN ('reserved', 'charged', 'released')
@@ -100,19 +96,29 @@ BEGIN
       ('text-to-image', 'reference-image', 'text-to-speech', 'speech-to-text', 'text-to-music', 'text-to-video') THEN
     RAISE EXCEPTION 'Invalid task query' USING ERRCODE = '22023';
   END IF;
-  RETURN QUERY
-    SELECT r.task_id, r.user_id, u.email::text, r.operation, r.model_id, r.model_label,
-      r.state, r.cost, r.created_at, r.ended_at
-    FROM public.media_credit_reservations r JOIN auth.users u ON u.id = r.user_id
-    WHERE (p_from IS NULL OR r.created_at >= p_from) AND (p_to IS NULL OR r.created_at < p_to)
-      AND (p_operation IS NULL OR r.operation = p_operation)
-      AND (p_model IS NULL OR r.model_id = p_model)
-      AND (p_state IS NULL OR r.state = p_state)
-      AND (v_query = '' OR position(v_query IN lower(COALESCE(u.email, ''))) > 0
-        OR position(v_query IN r.user_id::text) > 0 OR r.task_id::text = v_query);
 END;
 $$;
-REVOKE ALL ON FUNCTION media_private.console_task_rows(timestamptz, timestamptz, text, text, text, text)
+-- 故意写成不带 SET、不带 SECURITY DEFINER 的 SQL 函数：这样才会展开进外层查询，翻页能沿创建时间的索引取，
+-- 不用先把全部任务读出来。名称都写全，只由下面两个函数以属主身份调用。p_query 要先去空格并转成小写。
+CREATE OR REPLACE FUNCTION media_private.console_task_rows(
+  p_from timestamptz, p_to timestamptz, p_operation text, p_model text, p_state text, p_query text
+) RETURNS TABLE (
+  id uuid, user_id uuid, email text, operation text, model_id text, model_label text,
+  state text, credits integer, created_at timestamptz, ended_at timestamptz
+) LANGUAGE sql STABLE AS $$
+  SELECT r.task_id, r.user_id, u.email::text, r.operation, r.model_id, r.model_label,
+    r.state, r.cost, r.created_at, r.ended_at
+  FROM public.media_credit_reservations r LEFT JOIN auth.users u ON u.id = r.user_id
+  WHERE (p_from IS NULL OR r.created_at >= p_from) AND (p_to IS NULL OR r.created_at < p_to)
+    AND (p_operation IS NULL OR r.operation = p_operation)
+    AND (p_model IS NULL OR r.model_id = p_model)
+    AND (p_state IS NULL OR r.state = p_state)
+    AND (p_query = '' OR position(p_query IN lower(COALESCE(u.email, ''))) > 0
+      OR position(p_query IN r.user_id::text) > 0 OR r.task_id::text = p_query);
+$$;
+REVOKE ALL ON FUNCTION
+  media_private.check_task_filter(timestamptz, timestamptz, text, text, text, text),
+  media_private.console_task_rows(timestamptz, timestamptz, text, text, text, text)
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.media_console_tasks(
@@ -120,24 +126,28 @@ CREATE OR REPLACE FUNCTION public.media_console_tasks(
   p_model text DEFAULT NULL, p_state text DEFAULT NULL, p_query text DEFAULT '',
   p_page integer DEFAULT 1, p_limit integer DEFAULT 50
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_query text := lower(btrim(p_query));
 BEGIN
   PERFORM media_private.console_require_admin();
+  PERFORM media_private.check_task_filter(p_from, p_to, p_operation, p_model, p_state, p_query);
   IF p_page IS NULL OR p_page NOT BETWEEN 1 AND 1000000 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
     RAISE EXCEPTION 'Invalid task query' USING ERRCODE = '22023';
   END IF;
   RETURN (
-    WITH matching AS MATERIALIZED (
-      SELECT * FROM media_private.console_task_rows(p_from, p_to, p_operation, p_model, p_state, p_query)
-    ), page AS (
-      SELECT m.id, m.user_id AS "userId", m.email, m.operation, m.model_id AS "modelId", m.model_label AS "modelLabel",
-        m.state, m.credits, m.created_at AS "createdAt", m.ended_at AS "endedAt"
-      FROM matching m ORDER BY m.created_at DESC, m.id LIMIT p_limit OFFSET (p_page - 1)::bigint * p_limit
+    WITH page AS (
+      SELECT r.id, r.user_id AS "userId", r.email, r.operation, r.model_id AS "modelId", r.model_label AS "modelLabel",
+        r.state, r.credits, r.created_at AS "createdAt", r.ended_at AS "endedAt"
+      FROM media_private.console_task_rows(p_from, p_to, p_operation, p_model, p_state, v_query) r
+      ORDER BY r.created_at DESC, r.id LIMIT p_limit OFFSET (p_page - 1)::bigint * p_limit
     )
     SELECT pg_catalog.jsonb_build_object(
       'tasks', COALESCE((
         SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(page) ORDER BY page."createdAt" DESC, page.id) FROM page
       ), '[]'::jsonb),
-      'page', p_page, 'perPage', p_limit, 'total', (SELECT count(*) FROM matching)
+      'page', p_page, 'perPage', p_limit,
+      'total', (
+        SELECT count(*) FROM media_private.console_task_rows(p_from, p_to, p_operation, p_model, p_state, v_query)
+      )
     )
   );
 END;
@@ -148,16 +158,23 @@ CREATE OR REPLACE FUNCTION public.media_console_usage(
   p_from timestamptz, p_to timestamptz, p_timezone text, p_operation text DEFAULT NULL,
   p_model text DEFAULT NULL, p_state text DEFAULT NULL, p_query text DEFAULT ''
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_query text := lower(btrim(p_query));
 BEGIN
   PERFORM media_private.console_require_admin();
-  IF p_from IS NULL OR p_to IS NULL OR p_to - p_from > interval '93 days'
-    OR p_timezone IS NULL OR length(p_timezone) NOT BETWEEN 1 AND 64 THEN
+  PERFORM media_private.check_task_filter(p_from, p_to, p_operation, p_model, p_state, p_query);
+  -- 最多 93 天，按当地日历算：夏令时结束那天有 25 小时，按小时数算会把刚好 93 天的范围拒掉。
+  -- 「UTC+8」这种写法 PostgreSQL 会当成西八区，不收；认不出的时区由 AT TIME ZONE 自己报 22023。
+  IF p_from IS NULL OR p_to IS NULL OR NOT isfinite(p_from) OR NOT isfinite(p_to)
+    OR p_timezone IS NULL OR length(p_timezone) NOT BETWEEN 1 AND 64 OR p_timezone ~ '^[^/]*[+:-]' THEN
+    RAISE EXCEPTION 'Invalid usage query' USING ERRCODE = '22023';
+  END IF;
+  IF (p_to AT TIME ZONE p_timezone) - (p_from AT TIME ZONE p_timezone) > interval '93 days' THEN
     RAISE EXCEPTION 'Invalid usage query' USING ERRCODE = '22023';
   END IF;
   RETURN (
-    WITH matching AS MATERIALIZED (
+    WITH matching AS (
       SELECT m.*, (m.created_at AT TIME ZONE p_timezone)::date AS day
-      FROM media_private.console_task_rows(p_from, p_to, p_operation, p_model, p_state, p_query) m
+      FROM media_private.console_task_rows(p_from, p_to, p_operation, p_model, p_state, v_query) m
     ), grouped AS (
       SELECT m.day, m.operation, m.model_id AS "modelId",
         (pg_catalog.array_agg(m.model_label ORDER BY m.created_at DESC, m.id))[1] AS "modelLabel",
@@ -191,7 +208,7 @@ GRANT EXECUTE ON FUNCTION
   public.media_console_usage(timestamptz, timestamptz, text, text, text, text, text)
   TO authenticated;
 
--- 流水原因按能力类型写，不再一律写成图片生成。签名不变，已有授权照旧。
+-- 流水原因按能力类型写，不再一律写成图片生成；回执去掉请求摘要和令牌摘要。签名不变，已有授权照旧。
 CREATE OR REPLACE FUNCTION public.media_settle_credits(p_task uuid, p_received boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE v_hold public.media_credit_reservations; v_balance integer; v_state text;
@@ -200,7 +217,7 @@ BEGIN
   SELECT * INTO v_hold FROM public.media_credit_reservations WHERE task_id = p_task FOR UPDATE;
   IF v_hold.task_id IS NULL THEN RAISE EXCEPTION 'Task not found' USING ERRCODE = 'PT404'; END IF;
   v_state := CASE WHEN p_received THEN 'charged' ELSE 'released' END;
-  IF v_hold.state = v_state THEN RETURN pg_catalog.to_jsonb(v_hold); END IF;
+  IF v_hold.state = v_state THEN RETURN pg_catalog.to_jsonb(v_hold) - 'fingerprint' - 'token_hash'; END IF;
   IF v_hold.state <> 'reserved' THEN RAISE EXCEPTION 'Task settlement conflict' USING ERRCODE = 'PT409'; END IF;
   UPDATE public.media_credit_accounts SET reserved = reserved - v_hold.cost,
     balance = balance - CASE WHEN p_received THEN v_hold.cost ELSE 0 END
@@ -213,7 +230,7 @@ BEGIN
         ELSE '图片生成' END, 'generation', p_task);
   END IF;
   UPDATE public.media_credit_reservations SET state = v_state WHERE task_id = p_task RETURNING * INTO v_hold;
-  RETURN pg_catalog.to_jsonb(v_hold);
+  RETURN pg_catalog.to_jsonb(v_hold) - 'fingerprint' - 'token_hash';
 END;
 $$;
 
