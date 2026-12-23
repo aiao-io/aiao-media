@@ -11,6 +11,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./starter-templates": {
+      "types": "./src/starter-templates.ts",
+      "import": "./src/starter-templates.ts",
+      "default": "./src/starter-templates.ts"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {}

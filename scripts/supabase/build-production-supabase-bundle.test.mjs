@@ -37,7 +37,8 @@ async function supabaseProject() {
     CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA auth;
     CREATE TABLE auth.users (
-      id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT now(), last_sign_in_at timestamptz, banned_until timestamptz
+      id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT now(), last_sign_in_at timestamptz, banned_until timestamptz,
+      email_confirmed_at timestamptz
     );
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -78,7 +79,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 36);
+    assert.equal(first.sources.length, 39);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -301,7 +302,10 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['rx-rename', 29, 30],
     ['change-owner-scope', 30, 31],
     ['console-functions', 31, 32],
-    ['rx-record-count', 32, 33]
+    ['rx-record-count', 32, 33],
+    ['workbench-foundation', 33, 34],
+    ['console-operations', 34, 35],
+    ['task-ledger', 35, 36]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1516,7 +1520,9 @@ async function assertConsoleRefused(db, p_target) {
     ['media_console_credit_read', { p_target, p_before: null }],
     ['media_console_credit_adjust', { p_target, p_delta: 5, p_reason: '发放', p_request_id }],
     ['media_console_audit', {}],
-    ['media_console_rollbacks', { p_ids: [p_request_id] }]
+    ['media_console_rollbacks', { p_ids: [p_request_id] }],
+    ['media_console_tasks', {}],
+    ['media_console_usage', { p_from: '2026-12-01T00:00:00Z', p_to: '2026-12-02T00:00:00Z', p_timezone: 'UTC' }]
   ])
     await assert.rejects(rpc(db, name, args), { code: '42501' }, name);
 }
@@ -1762,10 +1768,8 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
     await assertConsoleRefused(db, userId);
     // 重放迁移会重新授权；没有跟着重跑 media-sso.sql 时也不能放行
     await db.exec('RESET ROLE');
-    await apply(
-      db,
-      await readFile(resolve(application, 'infra/supabase/migrations/032-console-functions.sql'), 'utf8')
-    );
+    for (const file of ['032-console-functions.sql', '035-console-operations.sql'])
+      await apply(db, await readFile(resolve(application, 'infra/supabase/migrations', file), 'utf8'));
     await actAs(db, userId);
     await assertConsoleRefused(db, userId);
   } finally {

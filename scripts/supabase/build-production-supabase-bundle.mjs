@@ -46,7 +46,10 @@ export const productionSources = [
   'infra/supabase/migrations/030-rx-rename-upgrade.sql',
   'infra/supabase/migrations/031-change-owner-scope.sql',
   'infra/supabase/migrations/032-console-functions.sql',
-  'infra/supabase/migrations/033-rx-record-count.sql'
+  'infra/supabase/migrations/033-rx-record-count.sql',
+  'infra/supabase/migrations/034-workbench-foundation.sql',
+  'infra/supabase/migrations/035-console-operations.sql',
+  'infra/supabase/migrations/036-task-ledger.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -258,6 +261,24 @@ export const productionUpgrades = [
       'infra/supabase/migrations/031-change-owner-scope.sql',
       'infra/supabase/migrations/033-rx-record-count.sql'
     ]
+  },
+  {
+    name: 'workbench-foundation',
+    fromVersion: 33,
+    toVersion: 34,
+    required: ['public.media_accounts', 'public.media_admin_memberships']
+  },
+  {
+    name: 'console-operations',
+    fromVersion: 34,
+    toVersion: 35,
+    required: ['public.media_admin_memberships', 'public.media_admin_audit', 'public.media_credit_accounts']
+  },
+  {
+    name: 'task-ledger',
+    fromVersion: 35,
+    toVersion: 36,
+    required: ['public.media_credit_reservations', 'public.media_credit_ledger']
   }
 ];
 

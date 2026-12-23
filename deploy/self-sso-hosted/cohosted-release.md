@@ -36,7 +36,7 @@
 必须先审核唯一的账号主档，不按邮箱自动合并旧账号，不继承旧刷新令牌。
 
 - **全新联合环境**：只在全新的 Supabase 实例（无产品数据）中先应用 Media 发布包的 `database/bootstrap-empty.sql`，再应用平台发布包的 `database/migrate.sql`。Media bootstrap 原有空库保护不变。隔离集成测试使用这一顺序；它不创建独立 Media 身份服务。
-- **已有 Media 数据的环境**：在备份恢复副本中按原版本升级到 Media schema 33，保留 `auth.users.id`、工作区与原图路径；随后准备中央平台迁移。只有审核确认该身份源为主档后，才能将它用于平台。
+- **已有 Media 数据的环境**：在备份恢复副本中按原版本升级到 Media schema 36，保留 `auth.users.id`、工作区与原图路径；随后准备中央平台迁移。只有审核确认该身份源为主档后，才能将它用于平台。
 - **已有平台数据的环境**：不得执行 Media 空库 bootstrap。先针对现有平台 schema 和旧 Media 数据设计独立的合并/导入迁移，核对 UUID 与外键；本版本不提供通用双库自动合并。
 
 将以下数据库准备操作纳入上传后、启动前的审核清单，不在本地构建时执行。数据库变更使用目标环境专用 DBA 会话执行 `psql -X -v ON_ERROR_STOP=1 -f <approved-sql-file>`。平台 migration ledger 不允许无账本的历史数据库直接套用或篡改已执行迁移。两套身份源未完成主档审核时停在本步骤。
