@@ -63,7 +63,15 @@
       "cache": false,
       "options": {
         "cwd": "apps/workbench",
-        "command": "node --test \"src/**/*.test.ts\""
+        "command": "node --test \"src/**/*.test.ts\" \"../../scripts/supabase/workbench-*.test.mjs\" ../../scripts/release/bundle-secrets.test.mjs"
+      }
+    },
+    "bundle-security": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/release/bundle-secrets.mjs apps/workbench/dist"
       }
     },
     "stack-test": {
