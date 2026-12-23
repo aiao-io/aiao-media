@@ -830,7 +830,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (event.storageArea === localStorage && (event.key === null || event.key === displayStorageKey))
       this.display.set(readDisplayPreferences(localStorage));
   }
+  /** 同一个组件对同一个事件只能登记一个处理函数，网络恢复后要做的事都放在这里。 */
   onOnline() {
+    this.recheckAuth();
     if (this.catalogFailed()) void this.loadCatalog();
   }
   navigate(view: View, event?: Event) {
@@ -1046,7 +1048,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.authBusy.set(false);
     }
   }
-  @HostListener('window:online')
   @HostListener('window:focus')
   recheckAuth() {
     if (this.authStatus() === 'unverified') void this.restoreAuth();

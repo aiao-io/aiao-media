@@ -260,6 +260,15 @@ describe('灵感目录的几种状态', () => {
     expect(r.retry()).toBeNull();
   });
 
+  it('网络恢复时重新读目录，也照常核对账号', async () => {
+    const r = await visit(offline);
+    const recheck = vi.spyOn(r.component, 'recheckAuth');
+    r.request.mockResolvedValue(Response.json(catalogBody()));
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
   it('用键盘重试成功后，焦点交给页面标题', async () => {
     const r = await visit(offline);
     document.body.append(r.element);
