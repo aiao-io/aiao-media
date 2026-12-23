@@ -8,6 +8,11 @@ self-hosted 与 Cloudflare 都使用同源 `/admin/` 完成首次设置。未初
 2. 在 `.env` 中填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS` 和 `SMTP_ADMIN_EMAIL`，可选填写 `SMTP_SENDER_NAME`。邮件未配置时 Compose 会拒绝启动，避免密码恢复和邀请流程静默失效。
 3. 运行 `aiao-media:release-check`，把完整 `apps/web/dist/browser` 部署到 Compose 的 `web` 目录，其中包含 `admin/`；保留持久数据目录和 `.env`。应用数据库迁移，包括 `011-installation.sql`。
 4. 启动服务，访问站点，使用 `.env` 中的 `MEDIA_INSTALLATION_BOOTSTRAP_SECRET` 和至少 12 位管理员密码完成首次设置。本机 Supabase 地址和密钥自动使用部署配置。
+5. 安装内容工作台：`docker compose run --rm workbench-install install`，再执行 `service-password`。在这之前命令服务会反复重启，属于正常。
+6. 初始化工作台：用刚建好的管理员账号执行 `workbench-install init`，打包的模板在这一步导入。
+7. 启动命令服务：`docker compose up -d --wait workbench`，刷新后台。
+
+第 5 至 7 步的完整命令、升级、回退和应急做法见[内容工作台](supabase/workbench.md)。这三步目前只在一次性环境里走通过。
 
 ## Cloudflare
 

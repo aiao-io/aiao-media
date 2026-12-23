@@ -28,3 +28,12 @@ pnpm nx run aiao-media:prepare-self-hosted
 ```
 
 部署前应确认规范域名与所有别名的 DNS A 记录都指向目标主机。
+
+## 内容工作台
+
+提示词模板的编辑、审核和发布由 `workbench` 容器执行，安装和初始化用一次性容器 `workbench-install`，完整步骤见[内容工作台](../supabase/workbench.md)。
+
+- `workbench` 和 API 用同一个 Node 镜像，限 256 MB，和数据库在同一内部网络，不发布端口。它只有公开 key 和受限角色的连接串，没有 `JWT_SECRET` 和 `SERVICE_ROLE_KEY`。
+- Caddy 只转发 `/collaboration-api/` 下的 `config`、`teams`、`workspaces`，请求体上限 5 MiB，其余路径回 404。
+- `/admin/` 下文件名带哈希的脚本和样式长期缓存，首页不缓存；不存在的脚本回 404，不会返回首页。
+- 入口规则用真的 Caddy 镜像检查：`pnpm nx run aiao-media:self-hosted-caddy-test`，需要 Docker。

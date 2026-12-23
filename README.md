@@ -8,26 +8,27 @@ self-hosted 与 Cloudflare 安装后首次访问统一进入 `/admin/`，配置�
 pnpm nx dev aiao-media
 ```
 
-需要 Node.js 26+、pnpm 和已启动的 Docker。首次运行自动初始化本地 Supabase 配置、拉起容器并迁移数据库、启动 Studio 管理页面，之后启动三个支持热更新的应用。
+需要 Node.js 26+、pnpm 和已启动的 Docker。首次运行自动初始化本地 Supabase 配置、拉起容器并迁移数据库、启动 Studio 管理页面，之后安装内容工作台并启动它的命令服务，再启动三个支持热更新的应用。
 
-Web、Admin 和 API 就绪后自动打开[开发导航](http://127.0.0.1:8787/)，集中展示服务用途、入口、测试账号与密码、数据库连接信息，支持一键复制。测试账号在启动时自动创建并确认邮箱；再次启动保留账号 ID 和已有数据，恢复默认测试密码。管理员账号可登录独立 Admin，开发环境沿用预置账号，不执行生产安装向导。
+Web、Admin 和 API 就绪后自动打开[开发导航](http://127.0.0.1:8787/)，集中展示服务用途、入口、测试账号与密码、数据库连接信息，支持一键复制。测试账号在启动时自动创建并确认邮箱；再次启动保留账号 ID 和已有数据，恢复默认测试密码。管理员、编辑者和审核者三个账号可登录独立 Admin，开发环境沿用预置账号，不执行生产安装向导。
 
 Admin 使用 `rx-admin-template-angular` 的后台外壳：认证和首次安装仍由 Aiao Media API 负责，登录后通过模板的侧栏、主题、页签、偏好设置和命令面板管理用户、模板、平台积分、任务用量与操作审计。
 
 无需自动打开浏览器时使用 `AIAO_DEV_OPEN=false pnpm nx dev aiao-media`。
 
-| 服务              | 地址                                |
-| ----------------- | ----------------------------------- |
-| Web               | http://localhost:4300               |
-| 开发导航          | http://127.0.0.1:8787/              |
-| Admin             | http://localhost:4302               |
-| API               | http://127.0.0.1:8787/api/templates |
-| Supabase 管理页面 | http://127.0.0.1:54323              |
-| Supabase API 网关 | http://127.0.0.1:54321              |
-| PostgreSQL        | `127.0.0.1:54322`                   |
-| 注册确认邮件      | http://127.0.0.1:54324              |
+| 服务              | 地址                                           |
+| ----------------- | ---------------------------------------------- |
+| Web               | http://localhost:4300                          |
+| 开发导航          | http://127.0.0.1:8787/                         |
+| Admin             | http://localhost:4302                          |
+| API               | http://127.0.0.1:8787/api/templates            |
+| 工作台命令服务    | http://127.0.0.1:8790/collaboration-api/health |
+| Supabase 管理页面 | http://127.0.0.1:54323                         |
+| Supabase API 网关 | http://127.0.0.1:54321                         |
+| PostgreSQL        | `127.0.0.1:54322`                              |
+| 注册确认邮件      | http://127.0.0.1:54324                         |
 
-端口固定，Supabase 端口统一维护在已提交的 `infra/supabase/ports.env`；私有 `.env` 中的旧端口值不会生效。查看数据库、账号和 SQL 编辑器请打开 Studio；API 网关的根路径返回 404。Web 与 Admin 的 `/api/**` 都转发到完整的本地 Worker。
+端口固定，Supabase 端口统一维护在已提交的 `infra/supabase/ports.env`；私有 `.env` 中的旧端口值不会生效。查看数据库、账号和 SQL 编辑器请打开 Studio；API 网关的根路径返回 404。Web 与 Admin 的 `/api/**` 都转发到完整的本地 Worker，`/collaboration-api/**` 转发到工作台的命令服务。
 
 端口冲突时先停止占用服务，再重试启动，不自动换号；失败提示会列出占用进程的 pid、命令与目录。多个检出目录使用同一套固定端口，不能同时启动；可用 `COMPOSE_PROJECT_NAME` 隔离数据卷，已有数据卷的密码须与对应 `.env` 一致。
 
@@ -39,7 +40,7 @@ Ctrl-C 停止应用与日志进程；Supabase 容器继续运行并保留数据�
 pnpm nx run aiao-media:supabase-down
 ```
 
-开发配置从 `infra/supabase/ports.env` 读取固定端口，从本地 `infra/supabase/.env` 读取凭据，不覆盖已有的 Worker `.dev.vars`。本地 Worker 的临时配置和服务端密钥生成在忽略的 `apps/api/.wrangler/local-dev/`，Web 应用只接收本地 URL 和公开 anon Key。
+开发配置从 `infra/supabase/ports.env` 读取固定端口，从本地 `infra/supabase/.env` 读取凭据，不覆盖已有的 Worker `.dev.vars`。本地 Worker 的临时配置和服务端密钥生成在忽略的 `apps/api/.wrangler/local-dev/`，Web 应用只接收本地 URL 和公开 anon Key。命令服务的设置生成在忽略的 `apps/workbench/tmp/local-dev.env`，数据库口令每次启动都换，里面没有 JWT secret 和 service role key。
 
 开发导航只由绑定 `127.0.0.1` 的本地 Worker 提供，包含本地测试账号和数据库密码，不进入 Web 静态资源或生产部署产物。JWT secret 和 service role key 不写入导航页面。
 
@@ -57,7 +58,7 @@ pnpm nx run aiao-media:supabase-down
 
 本地开发入口会自动应用当前版本 schema 36（本地库若还是改名前的 `rxdb_*` 平台对象名，先原地改名）。已有 schema 28 的独立安装可从安装页取得 `/admin/upgrade-platform-capability.sql`。该迁移新增单条 RPC 和私有请求记录，沿用已有配置行及密钥，无需重新导入。已有 schema 29 的独立安装用 `/admin/upgrade-rx-rename.sql` 把平台对象从 `rxdb_*` 改成 `rx_*`，必须先于新版应用执行，顺序见[平台服务配置与运维](deploy/supabase/platform-services.md#平台对象改名schema-30)。已有 schema 30 的安装接着执行 `/admin/upgrade-change-owner-scope.sql` 和 `/admin/upgrade-console-functions.sql` 升到 32，也要先于新版后台，见[后台函数](deploy/supabase/platform-services.md#后台函数schema-32)；再执行 `/admin/upgrade-rx-record-count.sql` 升到 33，见[平台同步 SQL 0.0.31](deploy/supabase/platform-services.md#平台同步-sql-0031schema-33)；最后依次执行 `/admin/upgrade-workbench-foundation.sql`、`/admin/upgrade-console-operations.sql`、`/admin/upgrade-task-ledger.sql` 升到 36，见[工作台基础、运营页与任务台账](deploy/supabase/platform-services.md#工作台基础运营页与任务台账schema-3436)。
 
-提示词模板在 Admin「模板」页编辑。在 `main` 配置分支提交并应用后，点击「发布模板到灵感页」，用户刷新即可读取新版。较早已应用的模板可在「待发布模板提交」中单独发布。新模板首次发布前须填写封面路径、替代文本、作者、来源和使用依据；已有公开版本只改标题时沿用原版署名。原创封面使用站内 /prompt-art/_.svg，社区参考封面使用 /image-examples/_.jpg 并填写 GitHub 或 X 的 HTTPS 来源链接。管理员可在「操作审计」展开模板发布记录，核对提交说明和发布时的展示字段差异。
+提示词模板在 Admin 的内容工作台里编辑：编辑者改好后提交变更请求，审核者批准，合并后立即出现在灵感页，用户刷新即可读取。标为「内部」的模板不公开。部署、升级和回退见[内容工作台](deploy/supabase/workbench.md)。新模板首次发布前须填写封面路径、替代文本、作者、来源和使用依据。原创封面使用站内 /prompt-art/_.svg，社区参考封面使用 /image-examples/_.jpg 并填写 GitHub 或 X 的 HTTPS 来源链接。
 
 `apps/api/.dev.vars` 只由开发脚本自动生成 Supabase Worker 基础凭据，不再作为图片、ASR、TTS、音乐或视频配置入口。首次启动后登录 Admin，在「媒体平台」中保存配置。图片模型的 `sizes/aspectRatios/qualities/complexities/counts`、Gemini 的 `imageOptions/thinkingLevels`，以及 ASR、TTS、音乐、视频的输入输出限制都在该页面维护。
 现有 Supabase 项目先执行后台提供的 `/admin/upgrade-credits.sql`，包含 `012` 积分账本与 `013` 放弃封存迁移，在同一事务内升级；新项目初始化 SQL 包已同时包含两者。后台发放积分后，接单预占额度；上游失败或结果待核对释放预占。本机取得密文、解密并验证图片后通过 `/confirm` 幂等扣减；图片验证失败通过 `/discard` 释放预占。扣费应答丢失可用原任务令牌重试确认，不重复扣款。
@@ -98,7 +99,7 @@ Resolved on `chore/deps-0.0.29-ci`:
   - Every occurrence of `github.com/aiao-io/aiao` or `raw.githubusercontent.com/aiao-io/aiao` (and of the pre-move `aiao-io/rxdb`) in the requirements documents (templates, frontmatter and code blocks included) and this README is checked, however it is written and whether or not GitHub renders it as a link. The gate scans the raw text line by line: it first decodes HTML character references, turns `\` into `/` and decodes `%XX` escapes of letters, digits and `-._~`, then finds every host (`github.com`, `www.github.com`, `raw.githubusercontent.com`, with or without a scheme) followed by `/aiao-io/aiao` or `/aiao-io/rxdb` by position and judges each occurrence on its own, failing when it cannot. Several `/` between host, owner and repository are accepted and empty segments are collapsed; each segment runs until a boundary character (`/`, whitespace, `?`, `#` and ``< > " ' ` ( ) [ ] { } |``), so non-ASCII characters and `%` belong to the segment, which is percent-decoded before it is judged. A bare URL followed directly by Chinese text (such as `pull/275，已合并`) is therefore unrecognised, matching the broken link GitHub renders; add a space after the URL. A `.` or `..` segment anywhere in the path fails. File references (`blob`, `tree`, `raw`, `blame` and `raw.githubusercontent.com`) must pin a 40-character commit SHA registered for that repository in `requirements/external/pinned-commits.json`; only the commit is checked, not the path, because CI has no checkout of the platform repository. Allowed pages have fixed sub-pages: the repository root, `pull/<N>` (plus `files`, `checks`, `commits`, `commits/<40-character SHA>`), `issues/<N>`, `commit/<40-character SHA>`, `actions/runs/<N>` (plus `job/<N>`, `attempts/<N>`); anything else fails as unrecognised. Only template files may use a placeholder ref (`<…>` or `XXX`). Errors give `file:line`, the original text and how to fix it. Relative links that leave this repository are rejected (a sibling `rxdb_ai` checkout is no longer accepted).
 - CI
   - `ci.yml` holds every verification job and a `gate` job that needs all of them (see below). `main`: blocking format check (`pnpm format:check` runs the same `--all` check); lint, typecheck, test and build (including the requirements gate and script tests); the coverage gates `aiao-media:server-test` (every API node test, including `src/backend-rx`), `aiao-media-api:relay-coverage` and `aiao-media-api:credits-test`, each enforcing 80% lines, branches and functions; the Chromium e2e suites, offline update, multimodal generation with simulated providers, browser coverage, and the admin bundle / installation page checks on the release artifacts.
-  - Also in `ci.yml`: the Tauri/Rust checks (`desktop-native`), the fixed-port local Supabase stack (`supabase`: product services, browser acceptance, database contracts, release dry-runs), and the self-provisioned Docker stacks (`isolated-stacks`: capability / backend RxDB / sync management acceptance, image storage acceptance, pgmq drills). Capability failures keep their Playwright trace, screenshots and error context under `apps/web-e2e/test-output/playwright/capability-*`, uploaded when that step fails.
+  - Also in `ci.yml`: the Tauri/Rust checks (`desktop-native`), the fixed-port local Supabase stack (`supabase`: product services, browser acceptance, database contracts, release dry-runs), and the self-provisioned Docker stacks (`isolated-stacks`: capability / backend RxDB / sync management acceptance, image storage acceptance, pgmq drills, the workbench acceptance `aiao-media-workbench:stack-test` and the self-hosted Caddy rules `aiao-media:self-hosted-caddy-test`). Capability failures keep their Playwright trace, screenshots and error context under `apps/web-e2e/test-output/playwright/capability-*`, uploaded when that step fails.
   - The intermittent `capability-supabase-e2e` failure (1 of 4 CI executions: waiting for `/rest/v1/media_content_drafts` timed out) came from the test's login helper: when the login page itself is `/admin/users`, `waitForURL('**/admin/users')` returned before the login finished, and the next full navigation landed on the login form. The helper now waits for the stored admin session, and each config page waits for its sync round to settle (failing fast with the page's error text) before navigating on. A new test leaves a config page mid-sync and checks the next pages still sync.
   - The intermittent `local-first-e2e` failure in 首页图片过渡结束后弹窗不重播入场动画，图片位置保持不变 (1 CI execution: the image was 166 px off) came from the test taking its baseline position while `coffee.jpg` was still loading; the image got its real size before the second measurement. Holding that image until the dialog opens reproduces the exact CI values every time. The test now keeps that slow-image case on purpose and takes its baseline after the image has decoded; what it asserts (no replayed entrance animation, no move caused by the transition) is unchanged.
   - `aiao-media.yml` is the manual Cloudflare deploy only: it runs from `main`, calls `ci.yml` through `workflow_call` and deploys only after every job there (including `gate`) passed; the deploy itself is not part of `gate`. `scripts/release/deploy-local-first.mjs` refuses a real deployment when `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are empty or the build has no account configuration; dry runs and `release-check` only report the missing account configuration.
