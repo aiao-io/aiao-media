@@ -1,0 +1,172 @@
+<app-ops-page
+  description="平台收费任务的能力、模型、状态与积分。升级前的任务没有记下能力类型和模型，显示为未记录。"
+  heading="任务与用量"
+>
+  @if (joint()) {
+    <p role="status">联合部署暂不提供任务与用量。</p>
+  } @else {
+    <form class="flex flex-wrap items-end gap-3" (ngSubmit)="search()" role="search">
+      <label class="flex flex-col gap-1 text-sm">
+        起始时间
+        <input class="input input-sm" [(ngModel)]="from" name="from" type="datetime-local" />
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        结束时间（不含）
+        <input class="input input-sm" [(ngModel)]="to" name="to" type="datetime-local" />
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        能力类型
+        <select class="select select-sm" [(ngModel)]="operation" name="operation">
+          <option value="">全部</option>
+          @for (option of operations; track option[0]) {
+            <option [value]="option[0]">{{ option[1] }}</option>
+          }
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        模型标识
+        <input class="input input-sm" [(ngModel)]="model" list="task-models" maxlength="128" name="model" />
+      </label>
+      <datalist id="task-models">
+        @for (id of models(); track id) {
+          <option [value]="id"></option>
+        }
+      </datalist>
+      <label class="flex flex-col gap-1 text-sm">
+        状态
+        <select class="select select-sm" [(ngModel)]="state" name="state">
+          <option value="">全部</option>
+          @for (option of states; track option[0]) {
+            <option [value]="option[0]">{{ option[1] }}</option>
+          }
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        账号或任务
+        <input
+          class="input input-sm w-72"
+          [(ngModel)]="text"
+          maxlength="254"
+          name="search"
+          placeholder="邮箱、账号标识或完整任务标识"
+          type="search"
+        />
+      </label>
+      <button class="btn btn-primary btn-sm" type="submit">查找</button>
+      <button class="btn btn-sm" (click)="refresh()" type="button">刷新</button>
+      <span class="text-base-content/70 text-xs">时间按 {{ timezone }} 填写、显示和分天</span>
+    </form>
+    @if (invalid(); as message) {
+      <p class="text-error text-sm" role="alert">{{ message }}</p>
+    }
+
+    <section class="flex flex-col gap-3" aria-labelledby="usage-title">
+      <h3 class="font-medium" id="usage-title">用量</h3>
+      @if (usageUnavailable(); as reason) {
+        <p class="text-base-content/70 text-sm" role="status">{{ reason }}</p>
+      } @else {
+        <app-ops-failure [list]="usage" />
+        @if (usage.view()?.data; as data) {
+          <dl class="grid grid-cols-2 gap-2 text-center text-sm sm:grid-cols-3 xl:grid-cols-6">
+            @for (total of totals(); track total.label) {
+              <div class="bg-base-200 rounded-box p-2">
+                <dt class="text-base-content/70">{{ total.label }}</dt>
+                <dd class="font-semibold">{{ count(total.value) }}</dd>
+              </div>
+            }
+          </dl>
+          <!-- 能滚动的区域要能用键盘停上去 -->
+          <div
+            class="border-base-300 rounded-box max-h-80 overflow-auto border"
+            aria-label="按天、能力类型和模型汇总"
+            role="region"
+            tabindex="0"
+          >
+            <table class="table-sm table">
+              <caption class="sr-only">按天、能力类型和模型汇总，已扣积分不含冻结中的</caption>
+              <thead>
+                <tr>
+                  <th scope="col">日期</th>
+                  <th scope="col">能力类型</th>
+                  <th scope="col">模型</th>
+                  <th class="text-right" scope="col">任务</th>
+                  <th class="text-right" scope="col">已扣费</th>
+                  <th class="text-right" scope="col">未扣费</th>
+                  <th class="text-right" scope="col">冻结中</th>
+                  <th class="text-right" scope="col">已扣积分</th>
+                  <th class="text-right" scope="col">冻结积分</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of data.rows; track $index) {
+                  <tr>
+                    <th scope="row">{{ row.day }}</th>
+                    <td>{{ operationLabel(row.operation) }}</td>
+                    <td>{{ modelLabel(row) }}</td>
+                    <td class="text-right">{{ count(row.tasks) }}</td>
+                    <td class="text-right">{{ count(row.charged) }}</td>
+                    <td class="text-right">{{ count(row.released) }}</td>
+                    <td class="text-right">{{ count(row.reserved) }}</td>
+                    <td class="text-right">{{ count(row.credits) }}</td>
+                    <td class="text-right">{{ count(row.reservedCredits) }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td class="text-base-content/70 text-center" colspan="9">这段时间没有符合条件的任务。</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else if (usage.loading()) {
+          <p class="text-base-content/70 text-sm" role="status">正在读取用量…</p>
+        }
+      }
+    </section>
+
+    <div class="grid items-start gap-4" [class]="selected() ? 'xl:grid-cols-[minmax(0,1fr)_26rem]' : ''">
+      <app-ops-table
+        [columns]="columns"
+        [list]="tasks"
+        [rows]="rows()"
+        [total]="tasks.view()?.data?.total ?? 0"
+        (opened)="open($event)"
+        label="任务列表"
+      />
+      @if (selected(); as task) {
+        <section
+          class="border-base-300 rounded-box flex min-w-0 flex-col gap-4 border p-4 text-sm"
+          aria-labelledby="task-title"
+        >
+          <header class="flex items-start justify-between gap-2">
+            <h3 class="text-base font-semibold outline-none" id="task-title" #title tabindex="-1">任务详情</h3>
+            <button class="btn btn-ghost btn-sm" (click)="close()" type="button">关闭详情</button>
+          </header>
+          <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+            <dt class="text-base-content/70">任务标识</dt>
+            <dd><app-ops-copy-id [value]="task.id" label="任务标识" /></dd>
+            <dt class="text-base-content/70">账号</dt>
+            <dd>
+              @if (task.email) {
+                <p class="break-all">{{ task.email }}</p>
+              }
+              <app-ops-copy-id [value]="task.userId" label="账号标识" />
+            </dd>
+            <dt class="text-base-content/70">能力类型</dt>
+            <dd>{{ operationLabel(task.operation) }}</dd>
+            <dt class="text-base-content/70">模型</dt>
+            <dd class="break-all">{{ modelLabel(task) }}</dd>
+            <dt class="text-base-content/70">状态</dt>
+            <dd>{{ stateLabel(task.state) }}</dd>
+            <dt class="text-base-content/70">积分</dt>
+            <dd>{{ credits(task) }}</dd>
+            <dt class="text-base-content/70">创建时间</dt>
+            <dd>{{ zonedTime(task.createdAt) }}</dd>
+            <dt class="text-base-content/70">结算时间</dt>
+            <dd>{{ settledTime(task, zonedTime) }}</dd>
+          </dl>
+        </section>
+      }
+    </div>
+  }
+</app-ops-page>

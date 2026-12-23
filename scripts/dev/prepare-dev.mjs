@@ -72,7 +72,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   await seedDevelopmentAccounts(local);
   await writeDevelopmentConfig(workspaceRoot, local);
   console.log(
-    '本地开发配置已准备：Web http://localhost:4300 · Admin http://localhost:4302 · API http://127.0.0.1:8787 · 命令服务 http://127.0.0.1:8790'
+    '本地开发配置已准备：Web http://localhost:4300 · Admin http://localhost:4302/admin/ · API http://127.0.0.1:8787 · 命令服务 http://127.0.0.1:8790'
   );
   console.log(
     `Supabase Studio（数据库管理）: http://127.0.0.1:${local.env.STUDIO_PORT}\nSupabase API（无网页首页）: ${local.url}\n注册确认邮件（Inbucket）: ${local.mailUrl}`

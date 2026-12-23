@@ -30,7 +30,8 @@ const jsonPayload = (payload: unknown, status = 200) =>
 const adminContentSecurityPolicy =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https: wss:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 const navigationPaths = new Set(['/', '/create', '/images', '/providers']);
-const adminNavigation = /^\/admin\/(?:users|templates|policies|platforms|tasks|audit|account)\/?$/;
+// 后台页面的地址都没有扩展名，静态文件都有。按这个分，协作包和运营页面新增路由时不用改这里；不认识的地址由后台自己处理。
+const adminNavigation = /^\/admin\/[^.]*$/;
 function allowAuthConnections(policy: string, authUrl: string | undefined): string {
   if (!authUrl) return policy;
   const auth = new URL(authUrl);
@@ -41,7 +42,7 @@ function allowAuthConnections(policy: string, authUrl: string | undefined): stri
 async function adminPolicy(request: Request, env: WorkerEnv): Promise<string | null> {
   const setup = installation(env);
   const path = new URL(request.url).pathname;
-  if (!setup || request.method !== 'GET' || !(path === '/admin/' || adminNavigation.test(path)))
+  if (!setup || request.method !== 'GET' || !adminNavigation.test(path))
     return allowAuthConnections(adminContentSecurityPolicy, env.MEDIA_SUPABASE_URL);
   const result = await setup.fetch(new Request(new URL('/api/installation', request.url)));
   if (!result.ok) return null;
@@ -56,9 +57,7 @@ async function fetchAsset(request: Request, env: WorkerEnv) {
     const policy = await adminPolicy(request, env);
     if (!policy) return jsonPayload({ error: 'Installation unavailable' }, 503);
     const asset =
-      pathname === '/admin/' || adminNavigation.test(pathname) ?
-        new Request(new URL('/admin/index.html', request.url), request)
-      : request;
+      adminNavigation.test(pathname) ? new Request(new URL('/admin/index.html', request.url), request) : request;
     const result = await env.ASSETS!.fetch(asset);
     const headers = new Headers(result.headers);
     headers.set('cache-control', 'no-store');
