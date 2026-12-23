@@ -4,6 +4,7 @@ import { coverRatio } from './inspiration-feed';
 import { LocalImageMvp } from './local-image-mvp';
 import type { PromptTemplate } from './prompts/prompt-catalog';
 import { PromptInput } from './prompts/prompt-input';
+import { cacheFixtureCatalog, catalogBody, fixtureTemplates } from './template-catalog.fixture';
 
 class Observer implements ResizeObserver {
   static instances: Observer[] = [];
@@ -48,6 +49,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   Observer.instances = [];
+  cacheFixtureCatalog();
   vi.stubGlobal('ResizeObserver', Observer);
   vi.spyOn(LocalImageMvp.prototype, 'ngOnInit').mockImplementation(() => undefined);
   vi.spyOn(PromptInput.prototype, 'ngAfterViewInit').mockImplementation(() => undefined);
@@ -211,5 +213,98 @@ describe('发现灵感首页', () => {
     expect(r.element.querySelector('.studio-library .result-panel')?.textContent).toContain('让灵感慢慢显影');
     expect(r.element.querySelector('.home-studio')).toBeNull();
     expect(r.element.querySelector('.composer .panel-title')?.textContent).toContain('创作设置');
+  });
+});
+
+describe('灵感目录的几种状态', () => {
+  /** 打开首页并读一次目录；`answer` 决定接口怎么应答。 */
+  async function visit(answer: () => Response | Promise<Response>) {
+    const request = vi.fn(async () => answer());
+    vi.stubGlobal('fetch', request);
+    const r = home();
+    const status = () => r.element.querySelector('.feed-section [role="status"]')?.textContent?.trim();
+    const count = () => r.element.querySelector('.feed-count')?.textContent?.trim();
+    const retry = () => r.element.querySelector<HTMLButtonElement>('#catalog-retry');
+    const loading = r.component.loadCatalog();
+    r.settle();
+    const during = { status: status(), cards: r.cards().length };
+    await loading;
+    r.settle();
+    r.resize(1168);
+    return { ...r, request, during, status, count, retry };
+  }
+  const offline = () => Promise.reject(new TypeError('Failed to fetch'));
+
+  it('读取时先显示上次的卡片，不加说明；读到后换成线上目录', async () => {
+    const r = await visit(() => Response.json(catalogBody(fixtureTemplates.slice(1, 4))));
+    expect(r.during).toEqual({ status: '', cards: fixtureTemplates.length });
+    expect(r.cards()).toHaveLength(3);
+    expect(r.status()).toBe('');
+    expect(r.retry()).toBeNull();
+  });
+
+  it('读不到时保留上次的卡片，说明原因并可以重试', async () => {
+    const r = await visit(offline);
+    expect(r.cards()).toHaveLength(fixtureTemplates.length);
+    expect(r.status()).toContain('上次加载的内容');
+    expect(r.element.querySelector('.feed-section .notice')).not.toBeNull();
+
+    r.request.mockResolvedValue(Response.json(catalogBody()));
+    r.retry()!.click();
+    r.settle();
+    expect(r.status()).toContain('正在重新读取');
+    expect(r.retry()!.getAttribute('aria-disabled')).toBe('true');
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    r.settle();
+    expect(r.status()).toBe('');
+    expect(r.retry()).toBeNull();
+  });
+
+  it('网络恢复时重新读目录，也照常核对账号', async () => {
+    const r = await visit(offline);
+    const recheck = vi.spyOn(r.component, 'recheckAuth');
+    r.request.mockResolvedValue(Response.json(catalogBody()));
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('用键盘重试成功后，焦点交给页面标题', async () => {
+    const r = await visit(offline);
+    document.body.append(r.element);
+    try {
+      r.request.mockResolvedValue(Response.json(catalogBody()));
+      r.retry()!.focus();
+      r.retry()!.click();
+      await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+      await r.fixture.whenStable();
+      r.settle();
+      expect(document.activeElement).toBe(r.element.querySelector('#feed-title'));
+    } finally {
+      r.element.remove();
+    }
+  });
+
+  it('第一次打开就断网：提示联网后再试，没有空的筛选栏和来源说明', async () => {
+    localStorage.clear();
+    const r = await visit(offline);
+    expect(r.during).toEqual({ status: '正在加载灵感…', cards: 0 });
+    expect(r.status()).toContain('联网后再试');
+    expect(r.retry()).not.toBeNull();
+    expect(r.count()).toBe('');
+    for (const gone of ['.feed-toolbar', '.feed', '.source-note'])
+      expect(r.element.querySelector(gone), gone).toBeNull();
+    expect(r.element.textContent).not.toContain('没有找到相关灵感');
+  });
+
+  it('线上目录是空的：如实说明，给出去创作的入口，不出现任何模板', async () => {
+    const r = await visit(() => Response.json({ templates: [] }));
+    expect(r.status()).toBe('现在没有上架的灵感。');
+    expect(r.cards()).toHaveLength(0);
+    expect(r.retry()).toBeNull();
+    for (const template of fixtureTemplates) expect(r.element.textContent).not.toContain(template.title);
+    r.element.querySelector<HTMLAnchorElement>('.feed-section a[href="/images"]')!.click();
+    r.settle();
+    expect(r.component.view()).toBe('studio');
   });
 });

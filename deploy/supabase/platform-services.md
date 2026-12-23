@@ -58,6 +58,30 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 4. 执行 `upgrade-task-ledger.sql`（35 → 36）：积分预占记下能力类型、模型和结束时间，后台的任务列表与用量从这里读。升级前的任务没有这些信息，页面显示「未记录」。
 5. 联合部署随后重新执行 `media-sso.sql`，再依次发布 API 与 Admin。
 
+## 首批提示词模板
+
+用户端不再内置模板，灵感页只显示 `/api/templates` 返回的内容。以前打包在产物里的 11 个模板改由种子 SQL 写进数据库；带参数的咖啡海报不在其中，旧草稿仍能打开和生成。**先写入模板，再发布新版 Web 与桌面**，顺序反了灵感页会是空的。
+
+种子 SQL 从 `packages/api-contracts/src/starter-templates.ts` 生成，三个地方拿到的内容相同：
+
+- `apps/web/dist/browser/admin/seed-templates.sql`：随 `aiao-media:package-admin` 生成；
+- `tmp/media-self-sso-hosted/database/seed-templates.sql`：随 `aiao-media:package-self-sso-hosted` 生成；
+- `tmp/template-seed.sql`：单独执行 `pnpm nx run aiao-media:template-seed`。
+
+步骤：
+
+1. 备份正式项目，确认数据库在 schema 34 或更高。
+2. 用能写 `media_private` 的数据库管理连接执行 `seed-templates.sql`（`psql -X -v ON_ERROR_STOP=1 -f seed-templates.sql`，或粘贴到 SQL 编辑器）。最后一条查询列出现在公开的模板。
+3. 打开 `https://<站点>/api/templates`，核对 11 个标识都在。
+4. 发布新版 Web，再发布桌面版。
+
+执行时的规则：
+
+- 只写入库里没有的标识，并且只公开这一次写入的那些。后台已经有的草稿、改过的内容、撤下的模板都不动，重复执行没有副作用。
+- 公开模板最多 200 个，超过就整批放弃。
+- 工作台启用后拒绝执行：那时模板以工作台为准。启用工作台之后又回滚的，也不要再执行，直接沿用库里已有的公开模板。
+- 旧版 Admin 的「模板」页会多出这 11 个草稿，可以照常编辑和撤下。
+
 ## 账号与跨设备同步
 
 首次启用同步仍需确认本机数据范围，原图上传另行确认。草稿、作品信息与旧版公开配置继续兼容；账号会话、设备任务令牌、本机路径和文件句柄不进入同步或备份。

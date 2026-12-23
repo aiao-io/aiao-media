@@ -29,7 +29,7 @@
       "dependsOn": ["release-check", "aiao-media-api:build-node"],
       "options": {
         "cwd": ".",
-        "command": "node deploy/self-sso-hosted/package.mjs"
+        "command": "node deploy/self-sso-hosted/package.mjs && node scripts/supabase/build-template-seed.mjs tmp/media-self-sso-hosted/database/seed-templates.sql"
       }
     },
     "prepare-self-sso-hosted": {
@@ -88,6 +88,7 @@
         "prepare-assets",
         "dev-ports",
         "dev-config",
+        "dev-templates",
         {
           "projects": ["aiao-media-api"],
           "target": "dev",
@@ -119,6 +120,15 @@
       "options": {
         "cwd": ".",
         "command": "node scripts/dev/prepare-dev.mjs"
+      }
+    },
+    "dev-templates": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["dev-config"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/supabase/build-template-seed.mjs --local"
       }
     },
     "dev-studio": {
@@ -343,7 +353,7 @@
       "cache": false,
       "dependsOn": ["package-admin"],
       "options": {
-        "command": "node ../../scripts/release/check-local-first-release.mjs",
+        "command": "node ../../scripts/release/check-local-first-release.mjs && node scripts/check-template-bundle.mjs",
         "cwd": "apps/web"
       }
     },
@@ -353,7 +363,7 @@
       "dependsOn": ["offline-assets", "aiao-media-admin:build", "production-bundle"],
       "options": {
         "cwd": ".",
-        "command": "node scripts/release/package-admin.mjs"
+        "command": "node scripts/release/package-admin.mjs && node scripts/supabase/build-template-seed.mjs apps/web/dist/browser/admin/seed-templates.sql"
       }
     },
     "installation-browser-test": {
@@ -449,7 +459,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
       },
       "dependsOn": ["aiao-media-api:script-test", "dev-test"]
     },
@@ -460,6 +470,15 @@
       "options": {
         "cwd": "apps/web",
         "command": "node ../../scripts/supabase/build-production-supabase-bundle.mjs"
+      }
+    },
+    "template-seed": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/tmp/template-seed.sql"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/supabase/build-template-seed.mjs"
       }
     },
     "production-bundle-test": {

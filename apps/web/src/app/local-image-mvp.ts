@@ -10,7 +10,6 @@ import {
   mediaSsoCallbacks,
   productRecordId,
   validatePlatformModels,
-  validatePublishedTemplate,
   validateSyncPayload,
   type CreditAccount,
   type ImageMimeType,
@@ -88,7 +87,6 @@ import {
   type DisplayPreferences
 } from './display-preferences';
 import { ElementWidthDirective } from './element-width.directive';
-import { imageMvpCatalog } from './image-mvp-catalog';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
@@ -126,6 +124,7 @@ import {
   verifySyncTarget,
   type SyncTarget
 } from './sync-target';
+import { parseCatalog, readCachedCatalog, saveCachedCatalog, type CatalogEntry } from './template-catalog';
 import { WorkLibrarySession, type LibraryState, type LibraryWork } from './work-library-session';
 import { WorkMetadataSession } from './work-metadata-session';
 import { WorkVisibleDirective } from './work-visible.directive';
@@ -270,7 +269,8 @@ const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${wo
     '[style.--page-max]': 'pageMaxStyle()',
     '[style.--library-card-min]': 'libraryCardMinStyle()',
     '[style.--library-columns]': 'libraryColumnsStyle()',
-    '(window:storage)': 'onStorage($event); onWorkspaceChanged($event)'
+    '(window:storage)': 'onStorage($event); onWorkspaceChanged($event)',
+    '(window:online)': 'onOnline()'
   },
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -298,7 +298,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private transitionCount = 0;
   private attachment = Promise.resolve();
   private workspaceSubscriptions = new Subscription();
-  private templateVersions = new Map<string, number>();
+  /** 上次读到的灵感目录；先于首屏读取，断网打开时页面一开始就有内容。null 表示从没读到过。 */
+  private readonly catalog = signal<CatalogEntry[] | null>(readCachedCatalog(localStorage));
+  /** 当前草稿来自哪个模板。目录里没有这个模板（撤下了，或目录还没读到）时也要留着，再次保存才不会丢。 */
+  private draftTemplateId: string | null = null;
   private identityVersion = 0;
   private identitySelection: string | null = null;
 
@@ -413,9 +416,22 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (isMediaView(view)) return mediaPages[view].title;
     return '设置';
   });
-  readonly templates = signal(imageMvpCatalog);
+  readonly templates = computed(() => (this.catalog() ?? []).map(entry => entry.template));
   readonly selectedVersion = signal(1);
-  readonly catalogMessage = signal('');
+  /** loading 还没有结果；online 已读到线上目录；cached 读不到，显示上次的；unavailable 读不到，也没有上次的。 */
+  readonly catalogState = signal<'loading' | 'online' | 'cached' | 'unavailable'>('loading');
+  readonly catalogBusy = signal(false);
+  readonly catalogFailed = computed(() => this.catalogState() === 'cached' || this.catalogState() === 'unavailable');
+  /** 灵感页的目录说明，状态变化时由读屏播报；目录正常显示时为空。 */
+  readonly catalogStatus = computed(() => {
+    const state = this.catalogState(),
+      empty = !this.templates().length;
+    if (state === 'loading') return empty ? '正在加载灵感…' : '';
+    if (state === 'online') return empty ? '现在没有上架的灵感。' : '';
+    if (this.catalogBusy()) return '正在重新读取灵感…';
+    if (state === 'unavailable') return '灵感需要联网加载，请联网后再试。';
+    return empty ? '在线灵感暂时读不到，上次加载时没有上架的灵感。' : '在线灵感暂时读不到，显示的是上次加载的内容。';
+  });
 
   readonly categories = ['全部灵感', '产品海报', '人像头像', '插画绘本', '创意设计'];
   readonly category = signal('全部灵感');
@@ -743,6 +759,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
     void this.openLocal();
     void this.refreshModels();
+    void this.loadCatalog();
     if (!nativeBackend && 'serviceWorker' in navigator) {
       void navigator.serviceWorker
         .register('/offline-worker.js', {
@@ -812,6 +829,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   onStorage(event: StorageEvent) {
     if (event.storageArea === localStorage && (event.key === null || event.key === displayStorageKey))
       this.display.set(readDisplayPreferences(localStorage));
+  }
+  /** 同一个组件对同一个事件只能登记一个处理函数，网络恢复后要做的事都放在这里。 */
+  onOnline() {
+    this.recheckAuth();
+    if (this.catalogFailed()) void this.loadCatalog();
   }
   navigate(view: View, event?: Event) {
     if (
@@ -891,6 +913,33 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   resetGallery() {
     this.search.set('');
     this.category.set('全部灵感');
+  }
+  /** 读取线上灵感目录。每个页面打开时都会读，与账号和同步目标无关；读不到时保留已经显示的内容。 */
+  async loadCatalog(): Promise<void> {
+    if (this.catalogBusy()) return;
+    this.catalogBusy.set(true);
+    // 15 秒没有结果按读不到处理。旧版桌面端 WebKit 没有 AbortSignal.any，这里自己转发页面关闭时的中止。
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    this.lifetime.signal.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, 15000);
+    try {
+      const response = await fetch(apiEndpoint('/api/templates'), {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error('灵感目录不可用');
+      const entries = parseCatalog(await response.json());
+      if (!this.disposed) this.acceptCatalog(entries);
+    } catch {
+      if (!this.disposed) this.catalogState.set(this.catalog() ? 'cached' : 'unavailable');
+    } finally {
+      clearTimeout(timer);
+      this.lifetime.signal.removeEventListener('abort', stop);
+      this.catalogBusy.set(false);
+    }
   }
   async changeSyncTarget(kind: SyncTarget['kind']) {
     if (this.settingsBusy() || this.targetBusy()) return;
@@ -999,7 +1048,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.authBusy.set(false);
     }
   }
-  @HostListener('window:online')
   @HostListener('window:focus')
   recheckAuth() {
     if (this.authStatus() === 'unverified') void this.restoreAuth();
@@ -1255,7 +1303,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   onPromptChanged(state: PromptState) {
     this.dirtyInput = true;
-    if (this.selected()?.fields?.length && !state.fields.length) this.selected.set(null);
+    // 带参数的草稿改成了纯文本，就不再算来自那个模板。模板不在目录里时，按草稿自己带的参数判断。
+    const template = this.selected();
+    if ((template ? template.fields : this.promptState().fields)?.length && !state.fields.length)
+      this.useTemplate(null);
     this.promptState.set(state);
     this.studio?.edit(this.draftState());
     this.product?.captureSoon();
@@ -1379,8 +1430,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.notify(issue);
       return;
     }
-    this.selected.set(template);
-    this.selectedVersion.set(this.templateVersions.get(template.id) ?? 1);
+    this.useTemplate(template);
+    this.selectedVersion.set(this.catalog()?.find(entry => entry.template.id === template.id)?.revision ?? 1);
     this.onPromptChanged(templateState(template));
     this.navigate('studio');
   }
@@ -1397,7 +1448,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.revokeResult();
     this.saved.set(false);
     this.error.set('');
-    this.selected.set(null);
+    this.useTemplate(null);
     this.onPromptChanged(plainPrompt(''));
     this.navigate('studio');
   }
@@ -1494,7 +1545,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       return;
     }
     if (this.serialized().text.trim() && !(await this.confirm('用这张图片的提示词替换当前输入？'))) return;
-    this.selected.set(null);
+    this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
     this.navigate('studio');
   }
@@ -2743,33 +2794,27 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       void this.reconcileIdentity();
     });
     if (restore) void this.restoreAuth();
-    if (target.kind === 'platform') void this.loadCatalog();
   }
-  private async loadCatalog(): Promise<void> {
+  private acceptCatalog(entries: CatalogEntry[]): void {
+    // 读到之后「重试」按钮会消失；焦点还在它上面时交给标题，键盘和读屏用户不会掉回页首。
+    const retrying = document.activeElement?.id === 'catalog-retry';
+    this.catalog.set(entries);
+    this.catalogState.set('online');
+    this.resolveDraftTemplate();
+    if (retrying) afterNextRender(() => document.getElementById('feed-title')?.focus(), { injector: this.injector });
     try {
-      const response = await fetch(apiEndpoint('/api/templates'), {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: this.lifetime.signal
-      });
-      if (!response.ok) throw new Error('目录不可用');
-      const result = (await response.json()) as { templates: { template: unknown; revision: number }[] };
-      if (!Array.isArray(result.templates) || result.templates.length > 200) throw new Error('目录无效');
-      const templates = result.templates.map(row => ({
-        template: validatePublishedTemplate(row.template),
-        revision: row.revision
-      }));
-      if (templates.some(row => !Number.isSafeInteger(row.revision) || row.revision < 1))
-        throw new Error('目录版本无效');
-      if (this.disposed) return;
-      this.templateVersions = new Map(templates.map(row => [row.template.id, row.revision]));
-      const published = new Map(templates.map(row => [row.template.id, row.template]));
-      for (const template of imageMvpCatalog) if (!published.has(template.id)) published.set(template.id, template);
-      this.templates.set([...published.values()].slice(0, 200));
+      saveCachedCatalog(localStorage, entries);
     } catch {
-      if (!this.disposed) this.catalogMessage.set('在线模板暂不可用，显示内置灵感。');
+      // 空间不足或存储被禁用：线上目录已经显示，本机上次的那一份还在。
     }
+  }
+  private useTemplate(template: PromptTemplate | null): void {
+    this.draftTemplateId = template?.id ?? null;
+    this.selected.set(template);
+  }
+  /** 草稿和目录谁先读到都可以；目录里没有这个模板时不显示来源，草稿照常使用。 */
+  private resolveDraftTemplate(): void {
+    this.selected.set(this.templates().find(template => template.id === this.draftTemplateId) ?? null);
   }
   private async confirm(message: string): Promise<boolean> {
     if (this.confirmationPending || this.disposed) return false;
@@ -2999,7 +3044,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.dirtyInput = false;
       this.promptState.set(plainPrompt(''));
       this.ratio.set('square');
-      this.selected.set(null);
+      this.useTemplate(null);
     }
     this.localStatus.set('opening');
     const epoch = this.epoch;
@@ -3022,7 +3067,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             const size = model?.sizes?.find(option => dimensionsRatio(option) === ratioValue);
             if (size) this.imageSize.set(size);
           }
-          this.selected.set(this.templates().find(template => template.id === state.templateId) ?? null);
+          this.draftTemplateId = state.templateId ?? null;
+          this.resolveDraftTemplate();
           this.selectedVersion.set(state.templateVersion ?? 1);
         },
         status => {
@@ -3643,11 +3689,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.resultMimeType.set(null);
   }
   private draftState(): StudioPromptState {
-    const selected = this.selected();
     return {
       ...this.promptState(),
       aspectRatio: this.ratio(),
-      ...(selected ? { templateId: selected.id, templateVersion: this.selectedVersion() } : {})
+      ...(this.draftTemplateId ? { templateId: this.draftTemplateId, templateVersion: this.selectedVersion() } : {})
     };
   }
 }

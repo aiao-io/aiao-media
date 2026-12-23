@@ -1,12 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { transitionImage } from './image-view-transition';
 import { LocalImageMvp } from './local-image-mvp';
+import { cacheFixtureCatalog } from './template-catalog.fixture';
 
 vi.mock('./image-view-transition', () => ({ transitionImage: vi.fn() }));
 
+beforeEach(() => cacheFixtureCatalog());
 afterEach(() => {
   TestBed.resetTestingModule();
+  localStorage.clear();
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });

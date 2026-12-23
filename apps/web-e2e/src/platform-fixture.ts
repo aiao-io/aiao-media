@@ -1,6 +1,7 @@
 import type { CreditEntry } from '@aiao-media/api-contracts';
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { sealRelayAnswer } from './local-first.helpers.ts';
+import { routeTemplates } from './template-catalog.fixture.mts';
 
 export const platformAuthUrl = 'https://generation-auth.example.test';
 export const platformUserId = '10000000-0000-4000-8000-000000000099';
@@ -71,6 +72,7 @@ export async function setupPlatform(
       return route.fulfill({ json: { protocol: 1, rls: true, metadataOnly: true } });
     throw new Error(`未授权的同步请求：${path}`);
   });
+  await routeTemplates(context);
   await context.route('**/api/models', route =>
     route.fulfill({
       json: { models: [{ ...platformModel, counts: options.counts ?? [1], protocol: options.protocol ?? 'openai' }] }

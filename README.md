@@ -57,6 +57,8 @@ pnpm nx run aiao-media:supabase-down
 
 本地开发入口会自动应用当前版本 schema 36（本地库若还是改名前的 `rxdb_*` 平台对象名，先原地改名）。已有 schema 28 的独立安装可从安装页取得 `/admin/upgrade-platform-capability.sql`。该迁移新增单条 RPC 和私有请求记录，沿用已有配置行及密钥，无需重新导入。已有 schema 29 的独立安装用 `/admin/upgrade-rx-rename.sql` 把平台对象从 `rxdb_*` 改成 `rx_*`，必须先于新版应用执行，顺序见[平台服务配置与运维](deploy/supabase/platform-services.md#平台对象改名schema-30)。已有 schema 30 的安装接着执行 `/admin/upgrade-change-owner-scope.sql` 和 `/admin/upgrade-console-functions.sql` 升到 32，也要先于新版后台，见[后台函数](deploy/supabase/platform-services.md#后台函数schema-32)；再执行 `/admin/upgrade-rx-record-count.sql` 升到 33，见[平台同步 SQL 0.0.31](deploy/supabase/platform-services.md#平台同步-sql-0031schema-33)；最后依次执行 `/admin/upgrade-workbench-foundation.sql`、`/admin/upgrade-console-operations.sql`、`/admin/upgrade-task-ledger.sql` 升到 36，见[工作台基础、运营页与任务台账](deploy/supabase/platform-services.md#工作台基础运营页与任务台账schema-3436)。
 
+灵感页的模板全部来自线上目录 `/api/templates`，网页和桌面版都不再内置模板：后台撤下的模板，用户下次打开就看不到。本地开发启动时自动写入首批 11 个；其他环境第一次发布这一版之前要先执行一次种子 SQL，见[首批提示词模板](deploy/supabase/platform-services.md#首批提示词模板)。
+
 提示词模板在 Admin「模板」页编辑。在 `main` 配置分支提交并应用后，点击「发布模板到灵感页」，用户刷新即可读取新版。较早已应用的模板可在「待发布模板提交」中单独发布。新模板首次发布前须填写封面路径、替代文本、作者、来源和使用依据；已有公开版本只改标题时沿用原版署名。原创封面使用站内 /prompt-art/_.svg，社区参考封面使用 /image-examples/_.jpg 并填写 GitHub 或 X 的 HTTPS 来源链接。管理员可在「操作审计」展开模板发布记录，核对提交说明和发布时的展示字段差异。
 
 `apps/api/.dev.vars` 只由开发脚本自动生成 Supabase Worker 基础凭据，不再作为图片、ASR、TTS、音乐或视频配置入口。首次启动后登录 Admin，在「媒体平台」中保存配置。图片模型的 `sizes/aspectRatios/qualities/complexities/counts`、Gemini 的 `imageOptions/thinkingLevels`，以及 ASR、TTS、音乐、视频的输入输出限制都在该页面维护。

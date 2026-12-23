@@ -41,7 +41,7 @@ pnpm nx run aiao-media:offline-assets
 - `aiao-media:build`：生产 CSR 编译到 `apps/web/dist/browser`。
 - `aiao-media:offline-assets`：先 build，再写带摘要的离线壳和 Service Worker。
 - `aiao-media:preview`：4398，使用 Wrangler 本地运行生产形态。
-- `aiao-media:release-check`：检查凭据、文件数量/大小、旧 API 调用、SSR 残留及必需资源。
+- `aiao-media:release-check`：检查凭据、文件数量/大小、旧 API 调用、SSR 残留、必需资源，以及用户端产物不含首批提示词模板。
 - `aiao-media:deploy-check`：以上检查完成后执行 Wrangler dry-run，不发布。
 - `aiao-media:deploy`：以上检查完成后执行真实发布。
 
@@ -76,6 +76,8 @@ NX_NO_CLOUD=true NX_LOAD_DOT_ENV_FILES=false \
 pnpm nx run aiao-media:deploy --skipRemoteCache
 ```
 
+用户端不再内置提示词模板。第一次发布这一版之前，先在平台项目执行[首批提示词模板](../supabase/platform-services.md#首批提示词模板)的种子 SQL，否则灵感页是空的。桌面版读同一个站点的目录，也要等这一步做完再发布。
+
 以上是当前发布流程，执行结果以真实构建、dry-run 和部署回执为准；本页修改不表示已经部署或通过生产账号/Storage 验收。
 
 配置源为 `../../apps/api/wrangler.json`，名称 `aiao-media`。部署脚本在 Git 忽略的 `.wrangler/local-first` 中生成实际配置并调用固定版本 Wrangler。发布成功后，以 CLI 返回的真实 URL、version ID、deployment ID 为准，不能预先假定 workers.dev 子域名。
@@ -104,7 +106,9 @@ pnpm --dir apps/web exec wrangler r2 bucket lifecycle add aiao-media-relay-input
 - 四条页面 `/`、`/create`、`/images`、`/providers` 用 SPA fallback，直达与刷新均加载静态 shell。
 - `assets.html_handling=none`：保留离线壳 `.html` 地址，避免默认 clean URL 重定向破坏资源完整性校验。
 - `_headers` 限制脚本、WASM、框架、referrer 等；Angular 关闭 critical CSS 的内联事件处理器，实际浏览器验证 CSP。
-- 首次联网缓存编译产物、模板、图片、编辑器动态模块、WASM 和离线壳；逐个核对摘要后才激活。
+- 首次联网缓存编译产物、图片、编辑器动态模块、WASM 和离线壳；逐个核对摘要后才激活。
+- 提示词模板不在产物里，也不进 Service Worker 的缓存。页面把最近一次读到的 `/api/templates` 存在 `localStorage`，断网时显示这一份并说明；从没读到过时提示联网后再试。
+- 旧版产物里的 `/prompt-runtime/catalog.js` 不再发布。已装好的旧版从自己的缓存读它，照常可用；旧版缓存只装了一半的浏览器这次装不完，会保留原状，下次打开直接装新版。
 - Service Worker 只处理同源公开资源，不缓存 API、供应商请求、Key 或生成图片，不注册后台付费重试。
 - 更新不执行 skipWaiting，不在用户编辑或生成过程中强制替换已安装版本。
 - 离线只支持本机操作，不能调用远程模型。
