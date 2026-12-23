@@ -255,23 +255,6 @@ describe('product authorization and response boundaries', () => {
     );
   });
 
-  it('validates task reports before dispatch and checks the returned IDs', async () => {
-    const client = new ProductClient(async () => access);
-    respond([report.id]);
-    expect(await client.submitReports(access, [report])).toEqual([report.id]);
-    expect(fetch).toHaveBeenCalledWith(
-      'https://account.example/rest/v1/rpc/media_submit_task_reports',
-      expect.objectContaining({ method: 'POST' })
-    );
-    respond({ unexpected: true });
-    await expect(client.submitReports(access, [report])).rejects.toThrow('回执无效');
-    respond([12]);
-    await expect(client.submitReports(access, [report])).rejects.toThrow('回执无效');
-    vi.mocked(fetch).mockClear();
-    await expect(client.submitReports(access, [{ ...report, requestCount: -1 }])).rejects.toThrow();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
   it.each([
     [401, '账号或权限已失效'],
     [403, '账号或权限已失效'],

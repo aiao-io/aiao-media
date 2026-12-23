@@ -1,4 +1,4 @@
-import { validateTaskReport, type CreditEntry, type TaskReport } from '@aiao-media/api-contracts';
+import type { CreditEntry, TaskReport } from '@aiao-media/api-contracts';
 import {
   MEDIA_CONFIG_COMMIT_STATUSES,
   type MediaConfigCommitEnvelope,
@@ -143,14 +143,6 @@ export class ProductClient {
       await this.remote(access, '/rpc/media_ensure_workspace', { p_request_id: requestId }),
       access.userId
     );
-  }
-
-  async submitReports(access: ProductAuthorization, reports: TaskReport[]): Promise<string[]> {
-    const result = await this.remote(access, '/rpc/media_submit_task_reports', {
-      p_reports: reports.map(validateTaskReport)
-    });
-    if (!Array.isArray(result) || result.some(id => typeof id !== 'string')) throw new Error('任务上报回执无效。');
-    return result as string[];
   }
 
   /** 同步管理只访问当前已验证项目，不通过其他目标转存。 */
