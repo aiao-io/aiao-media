@@ -106,12 +106,12 @@ describe('用户与积分', () => {
   it('打开详情后焦点到标题，关闭后回到列表', async () => {
     const page = await mount();
     await page.view(1);
-    expect(document.activeElement?.textContent).toBe('member@example.test');
+    expect(page.focused()).toBe('member@example.test');
     expect(page.text('app-ops-account-detail')).toContain(member);
     expect(page.text('app-ops-account-detail')).toContain('还没有积分流水');
     await page.click('关闭详情');
     expect(page.root.querySelector('app-ops-account-detail')).toBeNull();
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('用户列表');
+    expect(page.focused()).toBe('用户列表');
   });
 
   it('扣减前预览余额并二次确认，取消不发请求，确认后显示服务端的余额', async () => {

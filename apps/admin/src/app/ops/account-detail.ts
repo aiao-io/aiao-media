@@ -14,6 +14,7 @@ import {
   viewChild
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { focusOnOpen } from './detail-focus';
 import { formatCount, formatDelta, formatZonedTime, personLabel } from './ops-format';
 import { OpsCopyIdComponent, OpsFailureComponent, OpsPagerComponent } from './ops-ui';
 import { loginRestricted, MAX_REASON, UsersStore, validReason, type CreditDirection } from './users.store';
@@ -70,13 +71,11 @@ export class AccountDetailComponent {
   readonly closed = output();
 
   constructor() {
-    const target = computed(() => this.store.user()?.id);
+    const target = computed(() => this.store.user()?.id ?? null);
+    focusOnOpen(target, this.title);
     effect(() => {
-      if (!target()) return;
-      untracked(() => {
-        this.reset();
-        this.focus(this.title);
-      });
+      target();
+      untracked(() => this.reset());
     });
     effect(() => {
       if (!this.store.completed()) return;

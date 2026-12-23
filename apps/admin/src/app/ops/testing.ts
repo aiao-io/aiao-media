@@ -63,7 +63,14 @@ class FakeQueryTable {
   }
 }
 
-const text = (element: Element | null | undefined) => element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+/** 可见文字，相邻元素之间隔一个空格。 */
+function text(element: Element | null | undefined): string {
+  if (!element) return '';
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  while (walker.nextNode()) parts.push(walker.currentNode.textContent ?? '');
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
 
 /** 挂载一个运营页面，并提供按可见文字查找和操作的方法。 */
 export async function mountPage(page: Type<unknown>, access: ConsoleAccess = fakeAccess()) {
@@ -104,7 +111,9 @@ export async function mountPage(page: Type<unknown>, access: ConsoleAccess = fak
     button,
     field,
     text: (selector?: string) => text(selector ? document.querySelector(selector) : root),
-    rows: () => all('[data-row]').map(row => [...row.querySelectorAll('span')].map(text).join(' ')),
+    rows: () => all('[data-row]').map(text),
+    /** 焦点所在元素的名称，没有名称时是它的文字 */
+    focused: () => document.activeElement?.getAttribute('aria-label') ?? text(document.activeElement),
     dialog: () => document.querySelector<HTMLElement>('[role="alertdialog"]'),
     async click(name: string) {
       button(name).click();

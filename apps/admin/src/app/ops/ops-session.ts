@@ -8,6 +8,7 @@ import { CONSOLE_ACCESS } from './console-access';
 export interface OpsFailure {
   readonly message: string;
   readonly status: number | null;
+  readonly code: string | null;
   /** 登录失效或权限被撤，页面上的内容不能再留着 */
   readonly denied: boolean;
   /** 没有得到明确的答复，写入可能已经生效 */
@@ -24,12 +25,14 @@ export function describeFailure(error: unknown): OpsFailure {
       // 不是我们写的中文说明就是浏览器或代码的报错，对操作者没有用
       message: /[\u4e00-\u9fff]/.test(message) ? message : '操作没有完成，请重试。',
       status: null,
+      code: null,
       denied: isSignedOut(message),
       unsettled: false
     };
   return {
     message: error.status === 401 ? '登录已失效，请重新登录。' : message,
     status: error.status,
+    code: error.code,
     denied: error.status === 401 || error.status === 403,
     unsettled: error.status === 0 || error.status >= 500
   };
