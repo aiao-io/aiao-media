@@ -1,0 +1,268 @@
+import type { CreditAccount, CreditEntry, GenerationJobRequest } from '@aiao-media/api-contracts';
+
+/** 分页读取的一页。页码从 1 开始，与数据库函数一致。 */
+export interface ConsolePageRequest {
+  readonly page: number;
+  readonly limit: number;
+  readonly signal?: AbortSignal;
+}
+export interface ConsolePage<T> {
+  readonly rows: readonly T[];
+  readonly total: number;
+}
+/** 流水和操作记录里只有账号标识，邮箱和名称由数据库按页附上。 */
+export type ConsolePeople = Readonly<
+  Record<string, { readonly email: string | null; readonly displayName: string | null }>
+>;
+
+export interface ConsoleUserQuery {
+  /** 邮箱或账号标识的一部分 */
+  readonly search: string;
+  readonly status: '' | 'active' | 'disabled';
+}
+export interface ConsoleUser extends CreditAccount {
+  readonly id: string;
+  readonly email: string | null;
+  readonly displayName: string | null;
+  readonly createdAt: string | null;
+  readonly lastSignInAt: string | null;
+  /** 旧版后台在账号服务里设过的登录限制，现在的停用不碰它 */
+  readonly bannedUntil: string | null;
+  readonly disabled: boolean;
+  readonly revision: number;
+  readonly admin: boolean;
+}
+export interface ConsoleAccountChange {
+  readonly disabled: boolean;
+  readonly revision: number;
+  readonly reason: string;
+  readonly requestId: string;
+}
+export interface ConsoleCreditChange {
+  readonly delta: number;
+  readonly reason: string;
+  readonly requestId: string;
+}
+export interface ConsoleCredits extends ConsolePage<CreditEntry> {
+  readonly account: CreditAccount;
+  readonly people: ConsolePeople;
+}
+
+export interface ConsoleOperationQuery {
+  readonly action: string;
+  /** 操作人或对象：邮箱、账号标识的一部分 */
+  readonly search: string;
+  readonly from: string | null;
+  readonly to: string | null;
+}
+export interface ConsoleOperation {
+  readonly id: number;
+  readonly actorId: string;
+  readonly action: string;
+  readonly targetId: string;
+  readonly requestId: string | null;
+  readonly before: unknown;
+  readonly after: unknown;
+  readonly createdAt: string;
+}
+export interface ConsoleOperations extends ConsolePage<ConsoleOperation> {
+  readonly people: ConsolePeople;
+}
+
+export type ConsoleTaskOperation = GenerationJobRequest['operation'];
+export type ConsoleTaskState = 'reserved' | 'charged' | 'released';
+export interface ConsoleTaskQuery {
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly operation: ConsoleTaskOperation | '';
+  readonly model: string;
+  readonly state: ConsoleTaskState | '';
+  /** 邮箱、账号标识的一部分，或完整的任务标识 */
+  readonly search: string;
+}
+/** 升级前的任务没有记下能力类型和模型，已退回的还没有结束时间，都是 null。 */
+export interface ConsoleTask {
+  readonly id: string;
+  readonly userId: string;
+  readonly email: string | null;
+  readonly operation: string | null;
+  readonly modelId: string | null;
+  readonly modelLabel: string | null;
+  readonly state: string;
+  readonly credits: number;
+  readonly createdAt: string;
+  readonly endedAt: string | null;
+}
+export interface ConsoleUsageCount {
+  readonly tasks: number;
+  readonly charged: number;
+  readonly released: number;
+  readonly reserved: number;
+  /** 只算已扣的 */
+  readonly credits: number;
+  /** 冻结中的，不算消费 */
+  readonly reservedCredits: number;
+}
+export interface ConsoleUsageRow extends ConsoleUsageCount {
+  readonly day: string;
+  readonly operation: string | null;
+  readonly modelId: string | null;
+  readonly modelLabel: string | null;
+}
+export interface ConsoleUsage {
+  readonly rows: readonly ConsoleUsageRow[];
+  readonly totals: ConsoleUsageCount;
+}
+
+/** 回执缺字段或类型不对。调用方据此保留页面上已有的内容，不拿半截数据覆盖。 */
+export class InvalidReceipt extends Error {}
+
+type Row = Record<string, unknown>;
+
+function row(value: unknown): Row {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidReceipt();
+  return value as Row;
+}
+function rows<T>(value: unknown, read: (item: Row) => T): T[] {
+  if (!Array.isArray(value)) throw new InvalidReceipt();
+  return value.map(item => read(row(item)));
+}
+function text(value: unknown): string {
+  if (typeof value !== 'string') throw new InvalidReceipt();
+  return value;
+}
+const optionalText = (value: unknown): string | null => (value === null || value === undefined ? null : text(value));
+function whole(value: unknown): number {
+  if (!Number.isSafeInteger(value)) throw new InvalidReceipt();
+  return value as number;
+}
+function count(value: unknown): number {
+  if (whole(value) < 0) throw new InvalidReceipt();
+  return value as number;
+}
+function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new InvalidReceipt();
+  return value;
+}
+
+function people(value: unknown): ConsolePeople {
+  return Object.fromEntries(
+    Object.entries(row(value)).map(([id, person]) => {
+      const { email, displayName } = row(person);
+      return [id, { email: optionalText(email), displayName: optionalText(displayName) }];
+    })
+  );
+}
+const creditAccount = (value: Row): CreditAccount => ({
+  balance: count(value['balance']),
+  reserved: count(value['reserved']),
+  available: count(value['available'])
+});
+export function parseCreditEntry(value: unknown): CreditEntry {
+  const entry = row(value);
+  const source = entry['source'];
+  if (source !== 'admin' && source !== 'generation') throw new InvalidReceipt();
+  return {
+    id: whole(entry['id']),
+    user_id: text(entry['user_id']),
+    actor_id: text(entry['actor_id']),
+    delta: whole(entry['delta']),
+    balance_after: count(entry['balance_after']),
+    reason: text(entry['reason']),
+    source,
+    request_id: text(entry['request_id']),
+    created_at: text(entry['created_at'])
+  };
+}
+
+export function parseUsers(value: unknown): ConsolePage<ConsoleUser> {
+  const page = row(value);
+  return {
+    total: count(page['total']),
+    rows: rows(page['users'], user => ({
+      ...creditAccount(user),
+      id: text(user['id']),
+      email: optionalText(user['email']),
+      displayName: optionalText(user['displayName']),
+      createdAt: optionalText(user['createdAt']),
+      lastSignInAt: optionalText(user['lastSignInAt']),
+      bannedUntil: optionalText(user['bannedUntil']),
+      disabled: flag(user['disabled']),
+      revision: count(user['revision']),
+      admin: flag(user['admin'])
+    }))
+  };
+}
+
+export function parseCredits(value: unknown): ConsoleCredits {
+  const page = row(value);
+  return {
+    account: creditAccount(row(page['account'])),
+    rows: rows(page['entries'], parseCreditEntry),
+    total: count(page['total']),
+    people: people(page['people'])
+  };
+}
+
+export function parseAccountState(value: unknown): { disabled: boolean; revision: number } {
+  const account = row(row(value)['account']);
+  return { disabled: flag(account['disabled']), revision: count(account['revision']) };
+}
+
+export function parseOperations(value: unknown): ConsoleOperations {
+  const page = row(value);
+  return {
+    total: count(page['total']),
+    people: people(page['people']),
+    rows: rows(page['entries'], entry => ({
+      id: whole(entry['id']),
+      actorId: text(entry['actor_id']),
+      action: text(entry['action']),
+      targetId: text(entry['target_id']),
+      requestId: optionalText(entry['request_id']),
+      before: entry['before_data'] ?? null,
+      after: entry['after_data'] ?? null,
+      createdAt: text(entry['created_at'])
+    }))
+  };
+}
+
+const taskKind = (value: Row) => ({
+  operation: optionalText(value['operation']),
+  modelId: optionalText(value['modelId']),
+  modelLabel: optionalText(value['modelLabel'])
+});
+
+export function parseTasks(value: unknown): ConsolePage<ConsoleTask> {
+  const page = row(value);
+  return {
+    total: count(page['total']),
+    rows: rows(page['tasks'], task => ({
+      ...taskKind(task),
+      id: text(task['id']),
+      userId: text(task['userId']),
+      email: optionalText(task['email']),
+      state: text(task['state']),
+      credits: count(task['credits']),
+      createdAt: text(task['createdAt']),
+      endedAt: optionalText(task['endedAt'])
+    }))
+  };
+}
+
+const usageCount = (value: Row): ConsoleUsageCount => ({
+  tasks: count(value['tasks']),
+  charged: count(value['charged']),
+  released: count(value['released']),
+  reserved: count(value['reserved']),
+  credits: count(value['credits']),
+  reservedCredits: count(value['reservedCredits'])
+});
+
+export function parseUsage(value: unknown): ConsoleUsage {
+  const usage = row(value);
+  return {
+    totals: usageCount(row(usage['totals'])),
+    rows: rows(usage['rows'], item => ({ ...usageCount(item), ...taskKind(item), day: text(item['day']) }))
+  };
+}
