@@ -221,7 +221,7 @@ const capabilityExample = JSON.stringify(
                       </td>
                       <td>{{ capability['kind'] }} · {{ capability['credits'] }} 积分</td>
                       <td>{{ capability['credentialsConfigured'] ? '密钥已配置' : '未配置' }}</td>
-                      <td>
+                      <td class="whitespace-nowrap">
                         <button
                           class="btn btn-ghost btn-sm"
                           [disabled]="!catalogLoaded() || savingItem()"
