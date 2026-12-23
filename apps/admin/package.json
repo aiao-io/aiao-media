@@ -37,7 +37,7 @@
     "@angular/platform-browser": "22.3.3",
     "@angular/router": "22.3.3",
     "@lucide/angular": "1.91.0",
-    "@rx-admin-template/collaboration": "file:../../vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz",
+    "@rx-admin-template/collaboration": "file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h9615f4af99.tgz",
     "@supabase/supabase-js": "^2.120.0",
     "@visactor/vtable": "~1.26.9",
     "@visactor/vtable-editors": "~1.26.9",
