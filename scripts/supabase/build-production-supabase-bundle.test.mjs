@@ -78,7 +78,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 35);
+    assert.equal(first.sources.length, 36);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -300,7 +300,8 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['platform-capability', 28, 29],
     ['rx-rename', 29, 30],
     ['change-owner-scope', 30, 31],
-    ['console-functions', 31, 32]
+    ['console-functions', 31, 32],
+    ['rx-record-count', 32, 33]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1460,6 +1461,44 @@ test('升级库的变更历史与变更通知同样限定到工作区，升级�
   }
 });
 
+test('平台 SQL 升到 0.0.31：变更通知带事务编号，产品对日志的收紧仍在', async () => {
+  const db = await supabaseProject();
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-record-count-'));
+  const protocol = async () => (await db.query('SELECT public.rx_server_protocol() AS value')).rows[0].value;
+  try {
+    await recordBroadcasts(db);
+    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    // historicalProject 装的是仓库里现在的平台 SQL，证明不了升级会换掉旧函数：把两个函数退回 0.0.30 的样子
+    await db.exec(`
+      CREATE OR REPLACE FUNCTION public.rx_server_protocol() RETURNS jsonb LANGUAGE sql AS $$
+        SELECT '{"release":"0.0.30"}'::jsonb
+      $$;
+    `);
+    await apply(
+      db,
+      await readFile(resolve(application, 'infra/supabase/migrations/031-change-owner-scope.sql'), 'utf8')
+    );
+    await db.exec(`COMMENT ON SCHEMA media_private IS 'aiao-media schema 32';`);
+    assert.equal((await protocol()).pullRecordCount, undefined);
+
+    await upgradeToLatest(db, 32);
+    const upgraded = await protocol();
+    assert.equal(upgraded.release, '0.0.31');
+    assert.equal(upgraded.pullRecordCount, 1);
+    await assertAccountIsolation(db);
+    const notices = (await db.query('SELECT payload FROM realtime.sent')).rows.flatMap(row => row.payload.changes);
+    assert.ok(notices.length > 0);
+    for (const notice of notices) assert.ok('transactionId' in notice, JSON.stringify(notice));
+
+    const { userId } = await seedAdmin(db);
+    await actAs(db, userId);
+    await assert.rejects(db.query(`SELECT public.rx_enable_sync_for_branch('[{"id":"other"}]')`), { code: '42501' });
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 /** 按参数名调用数据库函数，与 PostgREST 的调用方式一致：参数改名会让这里失败。 */
 async function rpc(db, name, args = {}) {
   const names = Object.keys(args);
@@ -1721,9 +1760,12 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
     await actAs(db, userId);
     assert.equal(await rpc(db, 'media_admin_authorized'), true);
     await assertConsoleRefused(db, userId);
-    // 重放升级包会重新授权；没有跟着重跑 media-sso.sql 时也不能放行
+    // 重放迁移会重新授权；没有跟着重跑 media-sso.sql 时也不能放行
     await db.exec('RESET ROLE');
-    await apply(db, (await productionUpgrade('console-functions')).sql);
+    await apply(
+      db,
+      await readFile(resolve(application, 'infra/supabase/migrations/032-console-functions.sql'), 'utf8')
+    );
     await actAs(db, userId);
     await assertConsoleRefused(db, userId);
   } finally {

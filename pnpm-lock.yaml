@@ -193,68 +193,68 @@ importers:
   .:
     dependencies:
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-pglite':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-adapter-sqlite-wasm':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)
       '@aiao/rx-adapter-supabase':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-adapter-tauri':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-adapter-wa-sqlite':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-admin':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-admin-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-admin@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-admin@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
       '@aiao/rx-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-graph@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@aiao/utils@0.0.30)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
       '@aiao/rx-devtools':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-i18n':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-i18n-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-i18n@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@aiao/rx-model':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-working-tree@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-model-angular':
-        specifier: 0.0.30
-        version: 0.0.30(3346d201a08fd6c9e29791e5a6beee14)
+        specifier: 0.0.31
+        version: 0.0.31(160efcd136e0967386f41175eb23c772)
       '@aiao/rx-plugin-graph':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-history':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-querycache':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-storage':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-devtools@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-sync':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-working-tree':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/utils':
-        specifier: 0.0.30
-        version: 0.0.30
+        specifier: 0.0.31
+        version: 0.0.31
       '@angular/cdk':
         specifier: 22.3.3
         version: 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/forms@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
@@ -503,50 +503,53 @@ importers:
         specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
         version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-sqlite-wasm':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)
       '@aiao/rx-adapter-supabase':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-admin':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-admin-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-admin@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-admin@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
       '@aiao/rx-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-graph@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@aiao/utils@0.0.30)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
       '@aiao/rx-i18n':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-i18n-angular':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-i18n@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@aiao/rx-model':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-working-tree@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
       '@aiao/rx-model-angular':
-        specifier: 0.0.30
-        version: 0.0.30(3346d201a08fd6c9e29791e5a6beee14)
+        specifier: 0.0.31
+        version: 0.0.31(160efcd136e0967386f41175eb23c772)
       '@aiao/rx-plugin-graph':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-history':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-querycache':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-sync':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-working-tree':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/utils':
+        specifier: 0.0.31
+        version: 0.0.31
       '@angular/cdk':
         specifier: 22.3.3
         version: 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/forms@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
@@ -588,8 +591,8 @@ importers:
         version: 0.16.4
     devDependencies:
       '@aiao/rx-adapter-pglite':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@tailwindcss/postcss':
         specifier: ^4.3.5
         version: 4.3.5
@@ -612,26 +615,26 @@ importers:
         specifier: workspace:*
         version: link:../../packages/domain
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-pglite':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-adapter-supabase':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-plugin-history':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-querycache':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-sync':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-working-tree':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@hono/swagger-ui':
         specifier: ^0.6.3
         version: 0.6.3(hono@4.13.26)
@@ -667,14 +670,14 @@ importers:
   apps/desktop:
     dependencies:
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-tauri':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-storage':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-devtools@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@angular/common':
         specifier: 22.3.3
         version: 22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
@@ -710,26 +713,26 @@ importers:
         specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
         version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.120.0)
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
       '@aiao/rx-adapter-supabase':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)
       '@aiao/rx-adapter-wa-sqlite':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-devtools':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-history':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@aiao/rx-plugin-storage':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-devtools@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@aiao/rx-plugin-sync':
-        specifier: 0.0.30
-        version: 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
+        specifier: 0.0.31
+        version: 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
       '@angular/common':
         specifier: 22.3.3
         version: 22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
@@ -812,8 +815,8 @@ importers:
   packages/domain:
     dependencies:
       '@aiao/rx':
-        specifier: 0.0.30
-        version: 0.0.30(vitest@4.1.12)
+        specifier: 0.0.31
+        version: 0.0.31(vitest@4.1.12)
 
 packages:
 
@@ -839,28 +842,28 @@ packages:
     peerDependencies:
       '@supabase/supabase-js': ^2.120.0
 
-  '@aiao/rx-adapter-encrypted@0.0.30':
-    resolution: {integrity: sha512-SQW/HN25sYkzOhQ5UTqJzkSFQELSx+k0PmpLWHVjtiWtHxzw5uKacs5g8fwEK+nUISNgZ9AfDdOsAniFQMzDNw==}
+  '@aiao/rx-adapter-encrypted@0.0.31':
+    resolution: {integrity: sha512-WQgVXyeqn2/yyNGKkvGD2aW2Vne9AlTYRnDsV2gDMPkVM7Y8ZUQt599r4K7MDGd0DFTiV+mXIxvhZ+L/rA+C+Q==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
       rxjs: ^7.8.0
 
-  '@aiao/rx-adapter-pglite@0.0.30':
-    resolution: {integrity: sha512-XPQcMq8IJfpeZhN17Mf5QtQoXV0eqt42iSf7p37bg7h1Zf/BE66WVIuthtIk+jBDM9rf0gSXnEDDLCrvUTwElQ==}
+  '@aiao/rx-adapter-pglite@0.0.31':
+    resolution: {integrity: sha512-Wg2/fNk5f9RrvWxmVIrqJqM6i8HVE6VOC7mxwd4S6+Dfiu90bXqHnZmzFTax/3FN7sZvBV117P4D/aLk5LZwuw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-tree': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-tree': ^0.0.31
     peerDependenciesMeta:
       '@aiao/rx-plugin-tree':
         optional: true
 
-  '@aiao/rx-adapter-sqlite-core@0.0.30':
-    resolution: {integrity: sha512-18uZncrB+xtoNnQBXGBX4FTRCEFKfxO6vQW2EbSqMzN2uIpPCsDcf+TW+/T8sxbQsc9hMZz6G07OaRLxOCbLdw==}
+  '@aiao/rx-adapter-sqlite-core@0.0.31':
+    resolution: {integrity: sha512-plQxtbCJRnG7VrUdCg9x0ndKH9AfgWzzzTpBE4TybguTD3g3TYaQ99z8p4+5JXWjI6YCTrGgWiToaJTRHM33aA==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-history': ^0.0.30
-      '@aiao/rx-plugin-tree': ^0.0.30
-      '@aiao/rx-test': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-history': ^0.0.31
+      '@aiao/rx-plugin-tree': ^0.0.31
+      '@aiao/rx-test': ^0.0.31
       vitest: 4.1.11
     peerDependenciesMeta:
       '@aiao/rx-plugin-history':
@@ -872,95 +875,95 @@ packages:
       vitest:
         optional: true
 
-  '@aiao/rx-adapter-sqlite-wasm@0.0.30':
-    resolution: {integrity: sha512-oqCOUOcY+Q5+lEprTpmKeJ7cvKKlSOWVrtW7amdRPsc8esWapbKfXYplCO+2qQ0pwgy5PfaaR03imu3rFSnT0Q==}
+  '@aiao/rx-adapter-sqlite-wasm@0.0.31':
+    resolution: {integrity: sha512-ObIUYkvU4IjUXgZO5AzI+kiIuvNvHg7AYPRr8VtLYzN560nN0uvffBZ4ltWn5y0R2t04jkdskwIjbv7sgeiRhg==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
       comlink: ^4.4.2
     peerDependenciesMeta:
       comlink:
         optional: true
 
-  '@aiao/rx-adapter-supabase@0.0.30':
-    resolution: {integrity: sha512-gocVR/0smnVf8hF8tcJSntRQKdbHMQXh++duMzXjpCmjbrEZ7d1E7n8vLSxO7VWHbC60ATWkTWdGd2ql8nxv3g==}
+  '@aiao/rx-adapter-supabase@0.0.31':
+    resolution: {integrity: sha512-MyBz86H+bcGnqm3NhM5TpkEFMbkTMI12zmEVkMUNSRr/CujiIO5EyWUcgpaTLrPG99E0wwHTnG5DV1X7lZdBLQ==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-tree': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-tree': ^0.0.31
       '@supabase/supabase-js': ^2.120.0
       rxjs: ^7.8.2
     peerDependenciesMeta:
       '@aiao/rx-plugin-tree':
         optional: true
 
-  '@aiao/rx-adapter-tauri@0.0.30':
-    resolution: {integrity: sha512-CTLfVcXcho/QGp1NO/GSp2jNHazydm+KQUqrC0DUueAJnP0tE31AIYI88Fg+tYwkT7e1Ec5q+FWqY+jMaxQNsA==}
+  '@aiao/rx-adapter-tauri@0.0.31':
+    resolution: {integrity: sha512-zOQHM8oIjzVyNFtcYINfwwBLJRITcCr9fnV08zkfoQnUSoHYGbnVGemz4J8tJ/RP2/Z3SpRAee9LGaZIA4EDhA==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-adapter-wa-sqlite@0.0.30':
-    resolution: {integrity: sha512-yBZaVAXx+CBEKEz7hXgTtL6moaN1ux6+Vypm9gzPOucGpXaVNDZQJPp8OIYjYDCsQwzh2bMMEnfRSU24YCghZg==}
+  '@aiao/rx-adapter-wa-sqlite@0.0.31':
+    resolution: {integrity: sha512-3RBSYg+DeoJyXXUxViXqwiCk7C4JT0D47DPWIKe9S7PKtvTJN20u3s5GMyInOLb8Yciuyz+G75vcKBsd/qbzLw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-admin-angular@0.0.30':
-    resolution: {integrity: sha512-t44KBc6c4ZfrsU53ehiffiqJgMCmIAbt7ZNqLz2X81eqDtH9D1s2qcwyUcxig/T4UkrGKRJLLraUkcTFvf/A5w==}
+  '@aiao/rx-admin-angular@0.0.31':
+    resolution: {integrity: sha512-5QIu3zgK7Z9p1KikT+Si8RJJ4YIdS/3IBQQT4ks0DDo9G6jaB1Spvn1aSx7ly90Lq67GzinqafHGUrrrkRfOxA==}
     peerDependencies:
-      '@aiao/rx-admin': ^0.0.30
+      '@aiao/rx-admin': ^0.0.31
       '@angular/common': ^22.3.3
       '@angular/core': ^22.3.3
       '@angular/platform-browser': ^22.3.3
       '@lucide/angular': ^1.91.0
       rxjs: ^7.8.2
 
-  '@aiao/rx-admin@0.0.30':
-    resolution: {integrity: sha512-sYxeoAoQvTKX6zoITb/JrM0PwMxRinFekzuuGr/4HKZK6MUd7XZnt/m+Mtx3P8UxIdH4OY55Z9/oSBu14Lg2UA==}
+  '@aiao/rx-admin@0.0.31':
+    resolution: {integrity: sha512-i77wSyvYICtthddwTF8g0V4PWaxNqkOg4GmQ5V+axdPmpseE64QufIUeA4td83DdvAcGG83x0zMcLHIRLF4VuA==}
 
-  '@aiao/rx-angular@0.0.30':
-    resolution: {integrity: sha512-ykaFmdsTa5niqzg8+LN5premUX1zOr81sWKAbMuNDoBVFtYW+6MK7eVbJi3zYI733OkwAt715QLo8SFFO6eqsw==}
+  '@aiao/rx-angular@0.0.31':
+    resolution: {integrity: sha512-MuAsulJiHzjBu+yllI5oI1AMZ/Bd7JYuu8pwaWpqgTJVwZ42GNmnE33si51MneMY9MOaplgKquWVg07kjZpoEg==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-graph': ^0.0.30
-      '@aiao/utils': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-graph': ^0.0.31
+      '@aiao/utils': ^0.0.31
       '@angular/core': ^22.3.3
       '@angular/platform-browser': ^22.3.3
       ngxtension: ^7.0.1
       rxjs: ^7.8.2
 
-  '@aiao/rx-client-generator@0.0.30':
-    resolution: {integrity: sha512-UvexLSSnRvaEuxUjYX72y5JT7KtI8zfzm9rmLOIbpsHdp7Zmo7TkiBOe3ZEWbx8DJQdYh8/x8VelElO+RRQmaQ==}
+  '@aiao/rx-client-generator@0.0.31':
+    resolution: {integrity: sha512-LP5Qw23gXpTmMeeR9qe8y4DBdh9RzMSkuC9VmtpdhsLUw9KrUQVYxQY09rAj7hYe8dnnm5gn/oNnkM42fw2nQg==}
     hasBin: true
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-devtools@0.0.30':
-    resolution: {integrity: sha512-A4zQhRe2fLt+Ern6cDwdpFIhBYzcRJVMIjE0q+fcsfXWjQ5k56RqZJyhn4ZJ0u3EOV8KUErcwOqAKpQImQJgZA==}
+  '@aiao/rx-devtools@0.0.31':
+    resolution: {integrity: sha512-dmeLI0aCDAnBoaU881RgnCSBZwkwUW+mZ43HeNcv6p6LM+COAB+86H+Vw3pXKhZN/3l4//h0zSg4nnP/FAF5Jg==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
       vitest: 4.1.11
     peerDependenciesMeta:
       vitest:
         optional: true
 
-  '@aiao/rx-i18n-angular@0.0.30':
-    resolution: {integrity: sha512-TjInEQ66niBI8mMYGGcZSvhH5kBf7Mr6EZ6oJDQMNyHHihxRfXosVHSiVCywpcA1M3FI1wn/jI2vMKn6gdg/Pg==}
+  '@aiao/rx-i18n-angular@0.0.31':
+    resolution: {integrity: sha512-S3pArCLos/wBdiFQoyB7aVHTDSFYu0YaYcKkQ7CSQTKEZhWcp/p/wi0bfFFWnYk2cMkrxxchygj6lwYrUT0cjw==}
     peerDependencies:
-      '@aiao/rx-i18n': ^0.0.30
+      '@aiao/rx-i18n': ^0.0.31
       '@angular/core': ^22.3.3
       rxjs: ^7.8.2
 
-  '@aiao/rx-i18n@0.0.30':
-    resolution: {integrity: sha512-3lPLs+qQ8jucTSx4W1lqh7ItZDckmwjWVAWmb1eRnn5NYq8LHFjMXc0qBqTd3ec6wnxjDI7xvGYdfzgkwhcS3Q==}
+  '@aiao/rx-i18n@0.0.31':
+    resolution: {integrity: sha512-MLYKRGlHXkrMmMuxBj0TRf7mosR6MW32CUnGI91FQ54WDk+1ttiAxxF4yNZaPYFmWEOfqUjIBp2aUm2AF1fByg==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-model-angular@0.0.30':
-    resolution: {integrity: sha512-ccMb0+HAGH0YB9oAkZvwnVo6TbEZiiHBzlsbWkMqljBw84Tk2x7Udtjp2dUNh0hR8aTCLi0OMXtgtCv7IDz/Zw==}
+  '@aiao/rx-model-angular@0.0.31':
+    resolution: {integrity: sha512-QLXMgF4LClRYQV9tl7iXK4+UGPptT78pfRNoWaJXAMEN6VtX7Cu+7YVFOoYYjHVoBSNSV+78KtF2ci+UP0indw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-angular': ^0.0.30
-      '@aiao/rx-i18n-angular': ^0.0.30
-      '@aiao/rx-model': ^0.0.30
-      '@aiao/rx-plugin-history': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-angular': ^0.0.31
+      '@aiao/rx-i18n-angular': ^0.0.31
+      '@aiao/rx-model': ^0.0.31
+      '@aiao/rx-plugin-history': ^0.0.31
       '@angular/cdk': ^22.3.3
       '@angular/common': ^22.3.3
       '@angular/core': ^22.3.3
@@ -973,11 +976,11 @@ packages:
       '@visactor/vtable':
         optional: true
 
-  '@aiao/rx-model@0.0.30':
-    resolution: {integrity: sha512-lp7sKvGATOC1vZzvA/tBRDfti3BfDi3NKKn2ArvdOIXH+RMZfIWH/I9e1t5dFVQcw8npZrWeRwjPxmQMbm+9Yg==}
+  '@aiao/rx-model@0.0.31':
+    resolution: {integrity: sha512-BsMRkORTNpllnkOuHjoZ5KPlZ/gVe2J0hAomBQAJj6KgKvQGOd6grhfY37LNcUOGMQ32RJPHYzgqCuHmXSlXcQ==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-working-tree': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-working-tree': ^0.0.31
       '@visactor/vtable': ~1.26.9
       '@visactor/vtable-editors': ~1.26.9
     peerDependenciesMeta:
@@ -988,29 +991,29 @@ packages:
       '@visactor/vtable-editors':
         optional: true
 
-  '@aiao/rx-plugin-graph@0.0.30':
-    resolution: {integrity: sha512-fQEZBLBulPj4DGZqz62wOQYLuxPMLIUQfgdxB9n1ifozAxntf5kqIhyeLtCyNazL9/c+RhMdOYqgNaSh3/zA+g==}
+  '@aiao/rx-plugin-graph@0.0.31':
+    resolution: {integrity: sha512-1TuZDCmb2py6rEM45BFTkTyxZT6byCSbqGNtSSYz3s9vMdfLoIDA4TJIHKdQOgVQl3ErvTV4azQ8l03t/EBCpw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-plugin-history@0.0.30':
-    resolution: {integrity: sha512-qlnE9gmmvx0nNSqeF1XnsrarG8fGADZJhEA8yFgRkZLCqvHqCv1g1Nnfm9SKvvovRaZBv2d9K7Dqsh7zRbpraQ==}
+  '@aiao/rx-plugin-history@0.0.31':
+    resolution: {integrity: sha512-6JSj9JP0swxHrScvaqirZP9DCOGU5YyCIBFWGD4vi8ZkiDcsJWFURhUQgXL7lYb+zSbHEgXmMp5igDzsArFPUg==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
 
-  '@aiao/rx-plugin-querycache@0.0.30':
-    resolution: {integrity: sha512-20v/mhuwluAEERyu9PZanzROtxkbFbVxhTAPjVnSYJrfKXIFFOaPTnVKf0Oc9yFB6VdfU2i0Ni1qUhfYj1Wb9Q==}
+  '@aiao/rx-plugin-querycache@0.0.31':
+    resolution: {integrity: sha512-yhW1yI7mHKGI1SfdBSw8VXR1c7GDOqLyt9VJpj/NLMRL+umFoKDW4b5oNUhgp5TaWKooiV3lpQdUx4RxBsC26Q==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-history': ^0.0.30
-      '@aiao/rx-plugin-sync': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-history': ^0.0.31
+      '@aiao/rx-plugin-sync': ^0.0.31
 
-  '@aiao/rx-plugin-storage@0.0.30':
-    resolution: {integrity: sha512-JXRoMFdumULGAj0fevY3muzuM3Ive7A9Er7BDlG4miOYCT9xgthTBaiY+LIpW8Y9wzZPNmcOIu3mu/9G6DjeBQ==}
+  '@aiao/rx-plugin-storage@0.0.31':
+    resolution: {integrity: sha512-8JCqYB3ErfK9ODuWPtS+kOHQkd4YCOcshAJhQNR+RWrfpMl9SRzJoJQmyyjNoBm9SrnOGCrcTyII60vRmHOLhw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-adapter-sqlite-core': ^0.0.30
-      '@aiao/rx-devtools': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-adapter-sqlite-core': ^0.0.31
+      '@aiao/rx-devtools': ^0.0.31
       vitest: 4.1.11
     peerDependenciesMeta:
       '@aiao/rx-adapter-sqlite-core':
@@ -1020,31 +1023,31 @@ packages:
       vitest:
         optional: true
 
-  '@aiao/rx-plugin-sync@0.0.30':
-    resolution: {integrity: sha512-6OudT3AWgQdSM6mmlVLO6FkCwks3PZ5R2q8DaNo95hrN/VGe6E3FMVfpz9npcVgkjSGYMMF679S+U9ETBliguw==}
+  '@aiao/rx-plugin-sync@0.0.31':
+    resolution: {integrity: sha512-aaGcp2jPlCJuh5TjKjvbhdsh69gpiEZBYHGerzwTzFdBT7IvqDv8o/9ca3oCuLA0C42aNXh6isD6gsXi1tyhXw==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
-      '@aiao/rx-plugin-history': ^0.0.30
+      '@aiao/rx': ^0.0.31
+      '@aiao/rx-plugin-history': ^0.0.31
 
-  '@aiao/rx-plugin-working-tree@0.0.30':
-    resolution: {integrity: sha512-jfrjAx9SiSaPN+butow8XMggIJdAWo7pySv7aSCtkD58qyYryhofrFIdd3VlIy078JWafTlhhwcawiHONWRkzA==}
+  '@aiao/rx-plugin-working-tree@0.0.31':
+    resolution: {integrity: sha512-TBVnSylSHwCP1f/l8ea24Z/is0fwlkNABgziWC3RWhYNTLtzzOO3U3K+DmRUHJE06udIa4Pdgr6yUIkdIzsX7w==}
     peerDependencies:
-      '@aiao/rx': ^0.0.30
+      '@aiao/rx': ^0.0.31
       vitest: 4.1.11
     peerDependenciesMeta:
       vitest:
         optional: true
 
-  '@aiao/rx@0.0.30':
-    resolution: {integrity: sha512-/Vx8ik6sR3foHkHelxOSU1QsjOSJAxw+eSGH8YoSzElCZxkqmiMeRyCWDPrGyt3srgFInB3VqD3fz5TAWPylFw==}
+  '@aiao/rx@0.0.31':
+    resolution: {integrity: sha512-HqOMRXGoljZGGlM5iG5/mvBVW/7SPFyrV5sPOa+yaiAHTdh4AHwzuHFNek2Tfh+Be1z2ZbByiKF914CjIxP2lg==}
     peerDependencies:
       vitest: 4.1.11
     peerDependenciesMeta:
       vitest:
         optional: true
 
-  '@aiao/utils@0.0.30':
-    resolution: {integrity: sha512-zHYBWchhrGxQIyflV2jac3eqC4MxTv3b+g9DBTQh3TFg8MO0KEUn/KMoe2IT3U+0VFYy0DYdzBk64vo6cWsnAA==}
+  '@aiao/utils@0.0.31':
+    resolution: {integrity: sha512-NIsuukzEK3nPaTULs5HkRnsszxhcLv5U+aJDAr5HoIdXdkpz214tZRbb4b8EWMC0A8W5Drfbplg723gybBUJww==}
 
   '@alloc/quick-lru@5.3.0':
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
@@ -7491,36 +7494,36 @@ snapshots:
       '@supabase/supabase-js': 2.120.0
       tslib: 2.9.1
 
-  '@aiao/rx-adapter-encrypted@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(rxjs@7.8.2)':
+  '@aiao/rx-adapter-encrypted@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(rxjs@7.8.2)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
       rxjs: 7.8.2
 
-  '@aiao/rx-adapter-pglite@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-adapter-pglite@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-encrypted': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(rxjs@7.8.2)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-encrypted': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(rxjs@7.8.2)
+      '@aiao/utils': 0.0.31
       '@electric-sql/pglite': 0.5.12
       rxjs: 7.8.2
       type-fest: 5.10.0
 
-  '@aiao/rx-adapter-sqlite-core@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-adapter-sqlite-core@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-encrypted': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(rxjs@7.8.2)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-encrypted': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(rxjs@7.8.2)
+      '@aiao/utils': 0.0.31
       comlink: 4.4.2
       rxjs: 7.8.2
     optionalDependencies:
-      '@aiao/rx-plugin-history': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  '@aiao/rx-adapter-sqlite-wasm@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)':
+  '@aiao/rx-adapter-sqlite-wasm@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(comlink@4.4.2)(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-sqlite-core': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-sqlite-core': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       '@subframe7536/sqlite-wasm': 1.3.1
     optionalDependencies:
       comlink: 4.4.2
@@ -7530,27 +7533,27 @@ snapshots:
       - '@aiao/rx-test'
       - vitest
 
-  '@aiao/rx-adapter-supabase@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)':
+  '@aiao/rx-adapter-supabase@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(@supabase/supabase-js@2.120.0)(rxjs@7.8.2)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
       '@supabase/supabase-js': 2.120.0
       rxjs: 7.8.2
 
-  '@aiao/rx-adapter-tauri@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-adapter-tauri@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-sqlite-core': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-sqlite-core': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
     transitivePeerDependencies:
       - '@aiao/rx-plugin-history'
       - '@aiao/rx-plugin-tree'
       - '@aiao/rx-test'
       - vitest
 
-  '@aiao/rx-adapter-wa-sqlite@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-adapter-wa-sqlite@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-sqlite-core': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-sqlite-core': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       wa-sqlite: https://codeload.github.com/rhashimoto/wa-sqlite/tar.gz/2bf1c59d89eb6497535a4217bc62fec68a0bb994
     transitivePeerDependencies:
       - '@aiao/rx-plugin-history'
@@ -7558,9 +7561,9 @@ snapshots:
       - '@aiao/rx-test'
       - vitest
 
-  '@aiao/rx-admin-angular@0.0.30(@aiao/rx-admin@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)':
+  '@aiao/rx-admin-angular@0.0.31(@aiao/rx-admin@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(@lucide/angular@1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)':
     dependencies:
-      '@aiao/rx-admin': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+      '@aiao/rx-admin': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@angular/common': 22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@angular/core': 22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)
       '@angular/platform-browser': 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
@@ -7570,58 +7573,58 @@ snapshots:
       rxjs: 7.8.2
       tslib: 2.9.1
 
-  '@aiao/rx-admin@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-admin@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx-i18n': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+      '@aiao/rx-i18n': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       rxjs: 7.8.2
     transitivePeerDependencies:
       - '@aiao/rx'
 
-  '@aiao/rx-angular@0.0.30(@aiao/rx-plugin-graph@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@aiao/utils@0.0.30)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)':
+  '@aiao/rx-angular@0.0.31(@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-plugin-graph': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-plugin-graph': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       '@angular/core': 22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)
       '@angular/platform-browser': 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
       ngxtension: 7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       rxjs: 7.8.2
       tslib: 2.9.1
 
-  '@aiao/rx-client-generator@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-client-generator@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       glob: 14.0.9
       jiti: 2.7.0
       ts-morph: 28.0.0
 
-  '@aiao/rx-devtools@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
     optionalDependencies:
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  '@aiao/rx-i18n-angular@0.0.30(@aiao/rx-i18n@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)':
+  '@aiao/rx-i18n-angular@0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)':
     dependencies:
-      '@aiao/rx-i18n': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+      '@aiao/rx-i18n': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@angular/core': 22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)
       rxjs: 7.8.2
       tslib: 2.9.1
 
-  '@aiao/rx-i18n@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
       intl-messageformat: 12.2.1
       rxjs: 7.8.2
 
-  '@aiao/rx-model-angular@0.0.30(3346d201a08fd6c9e29791e5a6beee14)':
+  '@aiao/rx-model-angular@0.0.31(160efcd136e0967386f41175eb23c772)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-angular': 0.0.30(@aiao/rx-plugin-graph@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@aiao/utils@0.0.30)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
-      '@aiao/rx-i18n-angular': 0.0.30(@aiao/rx-i18n@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
-      '@aiao/rx-model': 0.0.30(@aiao/rx-plugin-working-tree@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
-      '@aiao/rx-plugin-history': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-angular': 0.0.31(@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@aiao/utils@0.0.31)(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(ngxtension@7.3.1(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(rxjs@7.8.2)
+      '@aiao/rx-i18n-angular': 0.0.31(@aiao/rx-i18n@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
+      '@aiao/rx-model': 0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
       '@angular/cdk': 22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/forms@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2))(@angular/platform-browser@22.3.3(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)))(rxjs@7.8.2)
       '@angular/common': 22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2)
       '@angular/core': 22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4)
@@ -7635,27 +7638,27 @@ snapshots:
     optionalDependencies:
       '@visactor/vtable': 1.26.9
 
-  '@aiao/rx-model@0.0.30(@aiao/rx-plugin-working-tree@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)':
+  '@aiao/rx-model@0.0.31(@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(@visactor/vtable-editors@1.26.9)(@visactor/vtable@1.26.9)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-i18n': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-i18n': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/utils': 0.0.31
       '@ui-sdk/core': 0.1.0-beta.25
       '@ui-sdk/web': 0.1.0-beta.25(@ui-sdk/core@0.1.0-beta.25)
       clsx: 2.1.1
       rxjs: 7.8.2
       uuid: 14.0.3
     optionalDependencies:
-      '@aiao/rx-plugin-working-tree': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/rx-plugin-working-tree': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       '@visactor/vtable': 1.26.9
       '@visactor/vtable-editors': 1.26.9
 
-  '@aiao/rx-plugin-graph@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-plugin-graph@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-adapter-sqlite-core': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
-      '@aiao/rx-client-generator': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-adapter-sqlite-core': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
+      '@aiao/rx-client-generator': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/utils': 0.0.31
       rxjs: 7.8.2
     transitivePeerDependencies:
       - '@aiao/rx-plugin-history'
@@ -7663,55 +7666,55 @@ snapshots:
       - '@aiao/rx-test'
       - vitest
 
-  '@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       rxjs: 7.8.2
 
-  '@aiao/rx-plugin-querycache@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))':
+  '@aiao/rx-plugin-querycache@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-plugin-history': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/rx-plugin-sync': 0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/rx-plugin-sync': 0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/utils': 0.0.31
       rxjs: 7.8.2
 
-  '@aiao/rx-plugin-storage@0.0.30(@aiao/rx-devtools@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
+  '@aiao/rx-plugin-storage@0.0.31(@aiao/rx-devtools@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12))(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
     dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/utils': 0.0.30
-      rxjs: 7.8.2
-    optionalDependencies:
-      '@aiao/rx-devtools': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)
-      vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
-
-  '@aiao/rx-plugin-sync@0.0.30(@aiao/rx-plugin-history@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12)))(@aiao/rx@0.0.30(vitest@4.1.12))':
-    dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-plugin-history': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/utils': 0.0.30
-      rxjs: 7.8.2
-
-  '@aiao/rx-plugin-working-tree@0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))(vitest@4.1.12)':
-    dependencies:
-      '@aiao/rx': 0.0.30(vitest@4.1.12)
-      '@aiao/rx-plugin-history': 0.0.30(@aiao/rx@0.0.30(vitest@4.1.12))
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/utils': 0.0.31
       rxjs: 7.8.2
     optionalDependencies:
+      '@aiao/rx-devtools': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  '@aiao/rx@0.0.30(vitest@4.1.12)':
+  '@aiao/rx-plugin-sync@0.0.31(@aiao/rx-plugin-history@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12)))(@aiao/rx@0.0.31(vitest@4.1.12))':
     dependencies:
-      '@aiao/utils': 0.0.30
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/utils': 0.0.31
+      rxjs: 7.8.2
+
+  '@aiao/rx-plugin-working-tree@0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))(vitest@4.1.12)':
+    dependencies:
+      '@aiao/rx': 0.0.31(vitest@4.1.12)
+      '@aiao/rx-plugin-history': 0.0.31(@aiao/rx@0.0.31(vitest@4.1.12))
+      '@aiao/utils': 0.0.31
+      rxjs: 7.8.2
+    optionalDependencies:
+      vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
+
+  '@aiao/rx@0.0.31(vitest@4.1.12)':
+    dependencies:
+      '@aiao/utils': 0.0.31
       rxjs: 7.8.2
       type-fest: 5.10.0
       uuid: 14.0.3
     optionalDependencies:
       vitest: 4.1.12(@types/node@26.6.12)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(jsdom@22.1.0(supports-color@10.2.2))(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.104.1)(sass@1.108.2)(yaml@2.9.1))
 
-  '@aiao/utils@0.0.30':
+  '@aiao/utils@0.0.31':
     dependencies:
       fastest-levenshtein: 1.0.16
       rxjs: 7.8.2

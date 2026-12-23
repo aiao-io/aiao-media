@@ -22,6 +22,7 @@ const emptySync: SyncResult = {
     persistedProgress: false,
     historyInvalidated: false,
     pulled: 0,
+    pulledRecords: 0,
     applied: 0,
     compacted: 0,
     conflictsDeferred: 0,

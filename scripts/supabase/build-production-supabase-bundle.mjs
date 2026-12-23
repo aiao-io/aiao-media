@@ -45,7 +45,8 @@ export const productionSources = [
   'infra/supabase/migrations/029-platform-capability.sql',
   'infra/supabase/migrations/030-rx-rename-upgrade.sql',
   'infra/supabase/migrations/031-change-owner-scope.sql',
-  'infra/supabase/migrations/032-console-functions.sql'
+  'infra/supabase/migrations/032-console-functions.sql',
+  'infra/supabase/migrations/033-rx-record-count.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -241,6 +242,22 @@ export const productionUpgrades = [
     fromVersion: 31,
     toVersion: 32,
     required: ['public.media_admin_memberships', 'public.media_admin_audit', 'public.media_credit_accounts']
+  },
+  {
+    name: 'rx-record-count',
+    fromVersion: 32,
+    toVersion: 33,
+    required: ['public.rx_change', 'public.rx_change_history'],
+    // 平台 SQL 随 @aiao/* 升到 0.0.31。重放 02、04 会把产品覆盖的函数与授权换回平台默认，
+    // 同一事务里接着重放 003 与 031 装回来，最后由 033 给变更通知补上事务编号
+    sources: [
+      'docker/sql/02-rx-sync-functions.sql',
+      'docker/sql/04-rx-utils-functions.sql',
+      'docker/sql/production/rx-change-grants.sql',
+      'infra/supabase/migrations/003-rx-product-permissions.sql',
+      'infra/supabase/migrations/031-change-owner-scope.sql',
+      'infra/supabase/migrations/033-rx-record-count.sql'
+    ]
   }
 ];
 
