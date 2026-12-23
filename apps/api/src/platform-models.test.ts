@@ -287,6 +287,7 @@ test('GPT Image editing uses the OpenAI multipart image edit endpoint', async ()
     environment([imageModel, batchModel, editModel])
   );
   assert.equal(prepared.url, `${baseUrl}/images/edits`);
+  assert.deepEqual(prepared.usage, { operation: 'reference-image', modelId: 'gpt-edit', modelLabel: 'GPT 图生图' });
   assert.deepEqual(prepared.body, {
     _format: 'multipart',
     fields: {

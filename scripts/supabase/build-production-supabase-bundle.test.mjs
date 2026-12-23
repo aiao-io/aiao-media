@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { validatePublishedTemplate } from '../../packages/api-contracts/src/contracts/product-data.mjs';
+import { generationOperations } from '../../packages/api-contracts/src/contracts/relay-task.ts';
 import {
   buildProductionBundle,
   emptyPublicGuard,
@@ -2182,6 +2183,14 @@ test('任务列表和用量汇总：筛选、翻页、按时区分天，合计�
     await db.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('036 的能力类型与接口契约一致：约束和筛选两处都不能漏', async () => {
+  const sql = await readFile(resolve(application, 'infra/supabase/migrations/036-task-ledger.sql'), 'utf8');
+  const lists = [...sql.matchAll(/operation (?:NOT )?IN\s*\(([^)]+)\)/g)].map(match =>
+    match[1].split(',').map(value => value.trim().replaceAll("'", ''))
+  );
+  assert.deepEqual(lists, [[...generationOperations], [...generationOperations]]);
 });
 
 test('升级前的任务没有能力和模型就如实留空；已扣费的以流水时间为结束时间，重放升级包不改', async () => {
