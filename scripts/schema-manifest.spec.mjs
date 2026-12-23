@@ -109,6 +109,21 @@ test('清单没跟着实体声明改时门禁失败；编号没提高时也不�
   });
 });
 
+// 打开过旧版的浏览器不会给本机的表补新列，加了字段就写不进、也拉不下来，所以可空的也不行
+test('已经登记的实体加字段时，提高了编号也不能生成', async () => {
+  await withWorkspace(async ({ run, read }) => {
+    assert.equal((await run(declaration(1, [name]))).ok, true);
+    const before = await read();
+    const optional = `{ name: 'remark', type: PropertyType.string, nullable: true }`;
+    for (const check of [false, true]) {
+      const result = await run(declaration(2, [name, optional]), check);
+      assert.equal(result.ok, false);
+      assert.match(result.lines.join('\n'), /remark/);
+    }
+    assert.deepEqual(await read(), before);
+  });
+});
+
 test('指纹表丢了时不重新登记', async () => {
   await withWorkspace(async ({ run, files }) => {
     assert.equal((await run(declaration(1, [name]))).ok, true);

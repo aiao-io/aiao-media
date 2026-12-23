@@ -209,12 +209,12 @@ test('需要审核时不导入，并说明怎么办；主干保护能来回改',
 
 interface Manifest {
   schemaVersion: number;
-  entities: { fields: { field: string; required: boolean; nullable: boolean }[] }[];
+  entities: { entity: string; fields: { field: string; required: boolean; nullable: boolean }[] }[];
 }
 /** 造几份下一版的清单，用完删掉。 */
 async function withNextSchema(
   work: (
-    write: (name: string, change: (fields: Manifest['entities'][0]['fields']) => void) => Promise<Environment>,
+    write: (name: string, change: (entities: Manifest['entities']) => void) => Promise<Environment>,
     version: number
   ) => Promise<void>
 ): Promise<void> {
@@ -224,7 +224,7 @@ async function withNextSchema(
     await work(async (name, change) => {
       const next = structuredClone(manifest);
       next.schemaVersion++;
-      change(next.entities[0]!.fields);
+      change(next.entities);
       const path = join(directory, name);
       await writeFile(path, JSON.stringify(next));
       return { ADMIN_SCHEMA_FILE: path, ADMIN_RELEASE_ID: 'release-2' };
@@ -233,8 +233,9 @@ async function withNextSchema(
     await rm(directory, { recursive: true, force: true });
   }
 }
-const addRemark = (fields: Manifest['entities'][0]['fields']) => {
-  fields.push({ ...fields.find(({ field }) => field === 'note')!, field: 'remark' });
+/** 已有实体加不了字段：打开过旧版的浏览器补不上新列。新增实体是支持的升级方式。 */
+const addEntity = (entities: Manifest['entities']) => {
+  entities.push({ ...structuredClone(entities[0]!), entity: 'TemplateNote' });
 };
 
 test('换一份数据模式：先演练不改数据，再登记；主干上有不满足的记录时拒绝', () =>
@@ -242,10 +243,8 @@ test('换一份数据模式：先演练不改数据，再登记；主干上有�
     withNextSchema(async (write, current) => {
       const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
       await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
-      // 去掉系统字段：带着它们会撞上下面那条待修的问题
-      await bench.exclusive(db =>
-        db.exec("UPDATE rx_team.records SET fields = fields - '{createdAt,updatedAt,createdBy,updatedBy}'::text[]")
-      );
+      // 浏览器写的和导入的记录都带着系统字段，登记时要认
+      assert.equal(await count(bench, "rx_team.records WHERE fields ? 'createdBy'"), 11);
       const versions = () =>
         bench.exclusive(async db => [
           await fixture.value(db, 'SELECT schema_version FROM rx_team.workbenches'),
@@ -254,16 +253,16 @@ test('换一份数据模式：先演练不改数据，再登记；主干上有�
 
       assert.match(await bench.refuse('register-schema'), /ADMIN_RELEASE_ID/);
       assert.match(await bench.run('register-schema --dry-run', { ADMIN_RELEASE_ID: 'release-1' }), /已经是 \d+/);
-      const strict = await write('strict.json', all => {
+      const strict = await write('strict.json', ([template]) => {
         Object.assign(
-          all.find(({ field }) => field === 'note')!,
+          template!.fields.find(({ field }) => field === 'note')!,
           { required: true, nullable: false }
         );
       });
       for (const command of ['register-schema --dry-run', 'register-schema'])
         assert.match(await bench.refuse(command, strict), /主干上有 11 处不满足数据模式[\s\S]* note：/);
 
-      const wider = await write('wider.json', addRemark);
+      const wider = await write('wider.json', addEntity);
       assert.match(await bench.run('register-schema --dry-run', wider), /只是演练/);
       assert.deepEqual(await versions(), [current, current]);
       assert.match(await bench.run('register-schema', wider), /已登记/);
@@ -271,18 +270,6 @@ test('换一份数据模式：先演练不改数据，再登记；主干上有�
       assert.match(await bench.run('register-schema', wider), /已经是/);
     })
   ));
-
-// 协作包 h200fa3ad3f 登记数据模式时不认系统字段，而浏览器写的和导入的记录都带着它们，所以有内容以后升不了级。
-// 要在协作包里修：schemaViolations() 改用 entity.accepts()。修好后去掉 todo
-test('导入过模板的工作台能升级数据模式', { todo: '等协作包放行系统字段' }, () =>
-  withBench(openInstalled, bench =>
-    withNextSchema(async write => {
-      const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
-      await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
-      assert.match(await bench.run('register-schema', await write('wider.json', addRemark)), /已登记/);
-    })
-  )
-);
 
 test('重新指定管理员只收能登录的账号', () =>
   withBench(openInstalled, async bench => {
