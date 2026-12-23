@@ -9,6 +9,9 @@ import { required, secret, type Environment } from './settings.ts';
 /** 协作包默认用 8088，本地开发和部署都已经有别的程序占着它。 */
 const defaultPort = '8790';
 
+/** 媒体给协作引擎加的检查：不合格的模板不能批准和合并。 */
+export const engine = { checks: workbenchRecordCheck };
+
 /** 建好、还没监听的命令服务。 */
 export interface WorkbenchService {
   readonly server: Server;
@@ -40,7 +43,7 @@ export async function workbenchService(env: Environment): Promise<WorkbenchServi
   });
   const { server, pool } = collaborationService(
     { ...env, ADMIN_DATABASE_URL: await secret(env, 'ADMIN_DATABASE_URL') },
-    { catalog: false, verifier, engine: { checks: workbenchRecordCheck } }
+    { catalog: false, verifier, engine }
   );
   try {
     await assertInstalled(pool);
@@ -57,7 +60,7 @@ export async function workbenchService(env: Environment): Promise<WorkbenchServi
  * 安装时已经全部核对过；这里再查一遍，防的是装好以后有人重放平台 SQL 或手工改权限。用的是服务自己的角色，
  * 所以不需要属主的口令；要换成别的账号试读试写的那几条它查不了，由 `verify` 命令负责。
  */
-async function assertInstalled(pool: Pool): Promise<void> {
+export async function assertInstalled(pool: Pool): Promise<void> {
   const { rows } = await pool
     .query<{ problem: string }>('SELECT p AS problem FROM admin_private.media_startup_problems() AS p')
     .catch((error: unknown) => {
