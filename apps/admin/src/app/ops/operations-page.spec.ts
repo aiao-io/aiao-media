@@ -45,7 +45,7 @@ describe('操作记录', () => {
     );
     const page = await mount();
     const [suspend, credits, future] = page.rows();
-    expect(suspend).toContain('停用账号 owner@example.test（站长） member@example.test 违规内容');
+    expect(suspend).toContain('停用媒体访问 owner@example.test（站长） member@example.test 违规内容');
     expect(credits).toContain('增加积分');
     expect(credits).toContain('+20 积分，活动补发');
     expect(future).toContain('future-action 运维命令');
@@ -54,7 +54,7 @@ describe('操作记录', () => {
   it('详情列出可复制的标识、原因和写入前后的字段', async () => {
     const page = await mount();
     await page.view(0);
-    expect(page.focused()).toBe('停用账号');
+    expect(page.focused()).toBe('停用媒体访问');
     const detail = page.text('[aria-labelledby="operation-title"]');
     expect(detail).toContain(operator);
     expect(detail).toContain(member);

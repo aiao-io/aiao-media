@@ -80,7 +80,7 @@ export interface ConsoleTaskQuery {
   /** 邮箱、账号标识的一部分，或完整的任务标识 */
   readonly search: string;
 }
-/** 升级前的任务没有记下能力类型和模型，已退回的还没有结束时间，都是 null。 */
+/** 升级前的任务没有记下能力类型、模型和结束时间，冻结中的还没有结束，都是 null。 */
 export interface ConsoleTask {
   readonly id: string;
   readonly userId: string;

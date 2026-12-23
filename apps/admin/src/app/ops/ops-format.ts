@@ -99,7 +99,7 @@ export const settledTime = (task: Pick<ConsoleTask, 'state' | 'endedAt'>, format
   format(task.endedAt, task.state === 'reserved' ? '—' : NOT_RECORDED);
 
 const operationActions: Readonly<Record<string, string>> = {
-  'account-state': '停用或启用账号',
+  'account-state': '停用或恢复媒体访问',
   'credits-adjust': '调整积分',
   'profile-update': '修改名称',
   'trusted-membership': '授予或撤销管理员',
@@ -121,7 +121,7 @@ const field = (value: unknown, name: string): unknown =>
 /** 同一个操作代码有两个方向时，按写入后的数据说清是哪一个。 */
 export function operationLabel(action: string, after: unknown): string {
   const disabled = field(after, 'disabled');
-  if (action === 'account-state' && typeof disabled === 'boolean') return disabled ? '停用账号' : '启用账号';
+  if (action === 'account-state' && typeof disabled === 'boolean') return disabled ? '停用媒体访问' : '恢复媒体访问';
   const delta = field(after, 'delta');
   if (action === 'credits-adjust' && typeof delta === 'number') return delta > 0 ? '增加积分' : '扣减积分';
   const enabled = field(after, 'enabled');

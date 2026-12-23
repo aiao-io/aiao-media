@@ -57,9 +57,9 @@ test.afterEach(async () => {
   }
   ids.clear();
 });
-async function account() {
+async function account(prefix = 'media-product') {
   const credentials = {
-    email: `media-product-${randomUUID()}@example.test`,
+    email: `${prefix}-${randomUUID()}@example.test`,
     password: randomBytes(24).toString('hex')
   };
   const result = await admin.auth.admin.createUser({ ...credentials, email_confirm: true });
@@ -1230,13 +1230,39 @@ async function signInAdmin(page: Page, path: string) {
   await page.goto(`/admin/${path}`);
   await page.getByLabel('邮箱', { exact: true }).fill(user.email);
   await page.getByLabel('密码', { exact: true }).fill(user.password);
-  await page.getByRole('button', { name: '登录后台', exact: true }).click();
-  // 登录页本身就在 /admin/users 时，waitForURL 会立刻返回，而登录还没走完（服务端授权确认后才写入会话）。
-  // 这时紧接着整页跳转，新页面读不到会话、停在登录表单。以会话写入本机为登录完成的判据。
-  await page.waitForFunction(() => localStorage.getItem('aiao-media-admin-session-v1') !== null);
-  await page.waitForURL('**/admin/users');
-  if (path !== 'users') await page.goto(`/admin/${path}`);
+  await page.getByLabel('密码', { exact: true }).press('Enter');
+  // 登录成功后整页回到原来要去的地址。先等会话写进本机，避免把还没提交时的地址当成已经登录
+  await page.waitForFunction(() =>
+    Object.keys(localStorage).some(key => key.startsWith('aiao-media-admin-supabase-session-v1:'))
+  );
+  await page.waitForURL(`**/admin/${path}`);
   return user;
+}
+
+/** 运营页面的一次数据库函数调用。页面自己翻页和筛选，用参数认出要等的那一次。 */
+function consoleCall(page: Page, name: string, matches: (params: Record<string, unknown>) => boolean = () => true) {
+  return page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname === '/rest/v1/rpc/' + name &&
+      response.ok() &&
+      matches(response.request().postDataJSON() ?? {})
+  );
+}
+
+async function findAccount(page: Page, text: string) {
+  const listed = consoleCall(page, 'media_console_users', params => params['p_query'] === text);
+  await page.getByLabel('邮箱或账号标识', { exact: true }).fill(text);
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  return listed;
+}
+
+/** 表格画在画布上，键盘入口只保留当前一行，所以先筛选到只剩要找的账号，再用键盘打开。 */
+async function openAccount(page: Page, email: string) {
+  await findAccount(page, email);
+  await page.getByRole('region', { name: '用户列表' }).getByRole('row', { name: email }).press('Enter');
+  const detail = page.getByRole('region', { name: '账号详情' });
+  await expect(detail.getByRole('heading', { name: email, exact: true })).toBeFocused();
+  return detail;
 }
 
 test('后台 P0 回归：真实配置表格、中文弹窗及切页和窗口尺寸恢复', async ({ page }) => {
@@ -1266,33 +1292,26 @@ test('后台 P0 回归：真实配置表格、中文弹窗及切页和窗口尺�
   await page.setViewportSize({ width: 1024, height: 768 });
   await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
   await page.goto('/admin/users');
-  await expect(page.getByRole('heading', { name: '用户列表', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '用户与积分', exact: true, level: 2 })).toBeVisible();
   await page.goto('/admin/templates');
   await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
 });
 
 test('后台 P0 回归：时间选择器同时约束任务列表与用量请求', async ({ page }) => {
   await signInAdmin(page, 'tasks');
-  const form = page.locator('form.filter-card');
-  await expect(form.getByRole('button', { name: '应用筛选', exact: true })).toBeEnabled();
-  const requests: URL[] = [];
-  page.on('request', request => {
-    const url = new URL(request.url());
-    if (url.pathname === '/rest/v1/media_task_reports' && url.searchParams.has('started_at')) requests.push(url);
-  });
-  await form.locator('input[name="from"]').fill('2026-11-15T08:00');
-  await form.locator('input[name="to"]').fill('2026-11-16T08:00');
-  const range = await page.evaluate(() => [
-    new Date('2026-11-15T08:00').toISOString(),
-    new Date('2026-11-16T08:00').toISOString()
+  await page.getByLabel('起始时间', { exact: true }).fill('2026-11-15T08:00');
+  await page.getByLabel('结束时间（不含）', { exact: true }).fill('2026-11-16T08:00');
+  const range = await page.evaluate(() => ({
+    p_from: new Date('2026-11-15T08:00').toISOString(),
+    p_to: new Date('2026-11-16T08:00').toISOString()
+  }));
+  const inRange = (params: Record<string, unknown>) =>
+    params['p_from'] === range.p_from && params['p_to'] === range.p_to;
+  await Promise.all([
+    consoleCall(page, 'media_console_tasks', inRange),
+    consoleCall(page, 'media_console_usage', inRange),
+    page.getByRole('button', { name: '查找', exact: true }).click()
   ]);
-  await form.getByRole('button', { name: '应用筛选', exact: true }).click();
-  await expect.poll(() => requests.length).toBe(2);
-  for (const url of requests)
-    expect(url.searchParams.getAll('started_at')).toEqual([`gte.${range[0]}`, `lt.${range[1]}`]);
-  await expect(page.getByRole('status').filter({ hasText: '当前筛选已汇总' })).toContainText(
-    '未上报的任务不在统计范围内'
-  );
 });
 
 /**
@@ -1359,35 +1378,33 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
     });
     expect(adjustment.error).toBeNull();
   }
-  await page.locator('input[name="userSearch"]').fill(user.email);
-  await page.getByRole('button', { name: '查找用户', exact: true }).click();
-  const ledger = () =>
-    page.waitForResponse(
-      response => new URL(response.url()).pathname === '/rest/v1/rpc/media_console_credit_read' && response.ok()
-    );
-  const first = ledger();
-  await page.getByRole('button', { name: user.email, exact: true }).click();
-  const recent = (await (await first).json()).entries;
+  const ledger = (number: number) =>
+    consoleCall(page, 'media_console_credit_read', params => params['p_page'] === number);
+  const first = ledger(1);
+  const detail = await openAccount(page, user.email);
+  const entries = (await (await first).json()).entries;
+  const rows = detail.getByRole('listitem');
+  await expect(rows).toHaveCount(20);
+  await expect(rows.first()).toContainText('回归流水 51');
+  await expect(detail.locator('dl').nth(1)).toHaveText(/余额\s*51\s*冻结中\s*0\s*可用\s*51/);
+  for (const number of [2, 3]) {
+    const next = ledger(number);
+    await detail.getByRole('button', { name: '下一页', exact: true }).click();
+    entries.push(...(await (await next).json()).entries);
+    await expect(detail).toContainText(`第 ${number} 页 / 共 3 页，共 51 条`);
+  }
+  await expect(rows).toHaveCount(11);
+  await expect(rows.last()).toContainText(/回归流水 1(?!\d)/);
+  // 旧入口每次给 50 条，按流水编号往前翻
   const path = `users/${user.id}/credits`;
-  expect(await legacy(path)).toEqual({ account: { balance: 51, reserved: 0, available: 51 }, entries: recent });
-  const detail = page.locator('aside.detail-card');
-  await expect(detail.locator('tbody tr')).toHaveCount(50);
-  await expect(detail).toContainText('余额 51');
-  await expect(detail.locator('tbody tr').first()).toContainText('回归流水 51');
-  const second = ledger();
-  await detail.getByRole('button', { name: '更早的流水', exact: true }).click();
-  const older = (await (await second).json()).entries;
-  expect((await legacy(path + '?before=' + recent.at(-1).id)).entries).toEqual(older);
-  await expect(detail.locator('tbody tr')).toHaveCount(1);
-  await expect(detail.locator('tbody tr').first()).toContainText('回归流水 1');
-  await detail.getByRole('button', { name: '返回最新流水', exact: true }).click();
-  await expect(detail.locator('tbody tr')).toHaveCount(50);
-  await expect(detail.locator('tbody tr').first()).toContainText('回归流水 51');
+  const recent = await legacy(path);
+  expect(recent.account).toEqual({ balance: 51, reserved: 0, available: 51 });
+  const older = await legacy(path + '?before=' + recent.entries.at(-1).id);
+  expect(entries).toEqual([...recent.entries, ...older.entries]);
   const other = await account();
-  await page.locator('input[name="userSearch"]').fill(other.email);
-  await page.getByRole('button', { name: '查找用户', exact: true }).click();
-  await page.getByRole('button', { name: other.email, exact: true }).click();
-  await expect(detail).toContainText('余额 0');
+  await openAccount(page, other.email);
+  await expect(detail.locator('dl').nth(1)).toHaveText(/余额\s*0\s*冻结中\s*0\s*可用\s*0/);
+  await expect(detail).toContainText('还没有积分流水。');
   const otherPath = `users/${other.id}/credits`;
   expect(await legacy(otherPath)).toEqual({ account: { balance: 0, reserved: 0, available: 0 }, entries: [] });
   expect(observed.some(r => r.target === other.id)).toBe(true);
@@ -1417,25 +1434,150 @@ test('后台直连与兼容：登录令牌过期后用续期的令牌继续操�
   });
   const user = await signInAdmin(page, 'users');
   await page.waitForTimeout(4000);
-  const search = async () => {
-    const listed = page.waitForRequest(
-      request => new URL(request.url()).pathname === '/rest/v1/rpc/media_console_users'
-    );
-    await page.locator('input[name="userSearch"]').fill(user.email);
-    await page.getByRole('button', { name: '查找用户', exact: true }).click();
-    return (await listed).headers()['authorization'];
-  };
-  expect(await search()).not.toBe('Bearer ' + issued);
-  await expect(page.getByRole('button', { name: user.email, exact: true })).toBeVisible();
+  const listed = await findAccount(page, user.email);
+  expect(listed.request().headers()['authorization']).not.toBe('Bearer ' + issued);
+  const list = page.getByRole('region', { name: '用户列表' });
+  await expect(list.getByRole('row', { name: user.email })).toBeAttached();
 
   const other = await context.newPage();
   await other.goto('/admin/users');
-  await other.getByRole('button', { name: /^账户菜单/ }).click();
-  await other.getByRole('menuitem', { name: '退出登录', exact: true }).click();
-  await expect(other.getByRole('heading', { name: '管理员登录', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '查找用户', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '登录已失效' })).toBeVisible();
-  await expect(page.getByRole('button', { name: user.email, exact: true })).toHaveCount(0);
+  await other.getByTestId('account-menu').filter({ visible: true }).first().locator('summary').click();
+  await other.getByRole('button', { name: '退出账号', exact: true }).filter({ visible: true }).click();
+  await expect(other.getByLabel('密码', { exact: true })).toBeVisible();
+  // 不管外壳是转到登录页还是留在原地，上一个账号读到的内容都不能再显示
+  await expect(list).toHaveCount(0);
+  await expect(page.getByLabel('邮箱或账号标识', { exact: true })).toHaveCount(0);
+});
+
+test('后台直连与兼容：用户列表由服务端翻页，断网时保留原来那一页，重试读到下一页', async ({ page }) => {
+  await signInAdmin(page, 'users');
+  const prefix = `media-paging-${randomBytes(4).toString('hex')}`;
+  for (let index = 0; index < 26; index++) await account(prefix);
+  await findAccount(page, prefix);
+  const list = page.getByRole('region', { name: '用户列表' });
+  await expect(list).toContainText('第 1 页 / 共 2 页，共 26 条');
+  const shown = await list.getByRole('row').getAttribute('aria-label');
+
+  await page.route('**/rest/v1/rpc/media_console_users', route => route.abort(), { times: 1 });
+  await list.getByRole('button', { name: '下一页', exact: true }).click();
+  const failure = list.getByRole('alert');
+  await expect(failure).toContainText('下面仍是上次读到的内容。');
+  await expect(list).toContainText('第 1 页 / 共 2 页，共 26 条');
+  expect(await list.getByRole('row').getAttribute('aria-label')).toBe(shown);
+
+  await failure.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(list).toContainText('第 2 页 / 共 2 页，共 26 条');
+  await expect(failure).toHaveCount(0);
+  await expect(list.getByRole('row')).toHaveAttribute('aria-label', /第 1 行，共 1 行/);
+});
+
+test('后台直连与兼容：调整积分和停用要填原因并确认，回执丢失后重试不重复入账，操作记录写明原因', async ({ page }) => {
+  const actor = await signInAdmin(page, 'users');
+  const member = await account();
+  const detail = await openAccount(page, member.email);
+  const writes: string[] = [];
+  page.on('request', request => {
+    const name = new URL(request.url()).pathname.split('/').at(-1)!;
+    if (request.method() === 'POST' && /media_console_(credit_adjust|set_account)/.test(name)) writes.push(name);
+  });
+  const reason = detail.getByLabel('原因（必填）', { exact: true });
+  const dialog = page.getByRole('alertdialog');
+
+  await detail.getByRole('button', { name: '增加积分', exact: true }).click();
+  await detail.getByLabel('增加多少积分', { exact: true }).fill('120');
+  await expect(detail).toContainText('余额 0 → 120，可用 0 → 120');
+  const review = detail.getByRole('button', { name: '核对并增加', exact: true });
+  await expect(review).toHaveAttribute('aria-disabled', 'true');
+  await reason.fill('活动补发');
+  await review.click();
+  await expect(dialog).toContainText(member.email);
+  await expect(dialog).toContainText('活动补发');
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(review).toBeFocused();
+  expect(writes).toEqual([]);
+
+  // 数据库已经入账，但回执没有回到页面
+  await page.route(
+    '**/rest/v1/rpc/media_console_credit_adjust',
+    async route => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await review.click();
+  await dialog.getByRole('button', { name: '增加 120 积分', exact: true }).click();
+  const unanswered = detail.getByRole('alert');
+  await expect(unanswered).toContainText('这次操作可能已经生效');
+  await expect(unanswered).toBeFocused();
+  await unanswered.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(detail.getByRole('status').filter({ hasText: '已增加 120 积分，余额 120。' })).toBeVisible();
+  expect(writes).toHaveLength(2);
+
+  await detail.getByRole('button', { name: '扣减积分', exact: true }).click();
+  await detail.getByLabel('扣减多少积分', { exact: true }).fill('20');
+  await expect(detail).toContainText('余额 120 → 100，可用 120 → 100');
+  await reason.fill('多发收回');
+  await detail.getByRole('button', { name: '核对并扣减', exact: true }).click();
+  await dialog.getByRole('button', { name: '扣减 20 积分', exact: true }).click();
+  await expect(detail.getByRole('status').filter({ hasText: '已扣减 20 积分，余额 100。' })).toBeVisible();
+  const ledger = await admin
+    .from('media_credit_ledger')
+    .select('delta,balance_after,reason,actor_id')
+    .eq('user_id', member.id)
+    .order('id');
+  expect(ledger.data).toEqual([
+    { delta: 120, balance_after: 120, reason: '活动补发', actor_id: actor.id },
+    { delta: -20, balance_after: 100, reason: '多发收回', actor_id: actor.id }
+  ]);
+
+  await detail.getByRole('button', { name: '停用媒体访问', exact: true }).click();
+  await reason.fill('违规内容');
+  await detail.getByRole('button', { name: '核对并停用', exact: true }).click();
+  await dialog.getByRole('button', { name: '停用媒体访问', exact: true }).click();
+  await expect(detail.getByRole('status').filter({ hasText: '媒体访问已停用，此账号仍可登录。' })).toBeVisible();
+  const suspended = await admin.from('media_accounts').select('disabled').eq('user_id', member.id).single();
+  expect(suspended.data).toEqual({ disabled: true });
+  await detail.getByRole('button', { name: '恢复媒体访问', exact: true }).click();
+  await reason.fill('申诉通过');
+  await detail.getByRole('button', { name: '核对并恢复', exact: true }).click();
+  await dialog.getByRole('button', { name: '恢复媒体访问', exact: true }).click();
+  await expect(detail.getByRole('status').filter({ hasText: '媒体访问已恢复。' })).toBeVisible();
+
+  await page.goto('/admin/operations');
+  const records = page.getByRole('region', { name: '操作记录列表' });
+  await page.getByLabel('操作人或对象', { exact: true }).fill(member.email);
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(records).toContainText('第 1 页 / 共 1 页，共 4 条');
+  await page.getByRole('combobox', { name: '操作', exact: true }).selectOption('account-state');
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(records).toContainText('共 2 条');
+  await records.getByRole('row', { name: '恢复媒体访问' }).press('Enter');
+  const record = page.getByRole('region', { name: '恢复媒体访问', exact: true });
+  await expect(record).toContainText('申诉通过');
+  await expect(record).toContainText(actor.email);
+  await expect(record).toContainText(member.id);
+});
+
+test('后台直连与兼容：自己和其他管理员不能停用，权限被撤掉后页面内容清空', async ({ page }) => {
+  const actor = await signInAdmin(page, 'users');
+  const colleague = await account();
+  const membership = await admin.from('media_admin_memberships').insert({ user_id: colleague.id, enabled: true });
+  expect(membership.error).toBeNull();
+  for (const [email, reason] of [
+    [actor.email, '这是你自己的账号，不能停用。'],
+    [colleague.email, '管理员账号不能停用，请先撤掉对方的管理员角色。']
+  ]) {
+    const detail = await openAccount(page, email);
+    const suspend = detail.getByRole('button', { name: '停用媒体访问', exact: true });
+    await expect(suspend).toBeDisabled();
+    await expect(suspend).toHaveAccessibleDescription(reason);
+  }
+  const revoked = await admin.from('media_admin_memberships').update({ enabled: false }).eq('user_id', actor.id);
+  expect(revoked.error).toBeNull();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '页面上的内容已经清空。' })).toBeVisible();
+  await expect(page.getByText(colleague.email)).toHaveCount(0);
 });
 
 test('后台直连与兼容：模板与策略页面读取同一组已保存草稿', async ({ page, request }) => {
@@ -1487,67 +1629,75 @@ test('后台直连与兼容：同步进行中切到另一配置页，下一页�
   await openSyncedConfig(page, 'templates');
 });
 
-test('后台直连与兼容：按模型查询同一条真实任务与用量', async ({ page, request }) => {
+test('后台直连与兼容：任务列表与用量按能力和模型对得上，升级前的任务显示未记录', async ({ page }) => {
   const actor = await signInAdmin(page, 'tasks');
   const owner = await account();
-  const workspace = await admin
-    .from('media_workspaces')
-    .insert({ owner_id: owner.id, request_id: randomUUID() })
-    .select('id')
-    .single();
-  expect(workspace.error).toBeNull();
   const model = 'acceptance-' + randomUUID();
-  const payload = {
-    id: randomUUID(),
-    taskId: randomUUID(),
-    workspaceId: workspace.data!.id,
-    providerId: randomUUID(),
-    startedAt: new Date().toISOString(),
-    model,
-    channel: 'proxy',
-    status: 'completed',
-    source: 'application',
-    requestCount: 3,
-    providerUnits: null,
-    verifiedCost: null,
-    currency: null
+  const reserve = async (cost: number, described: boolean) => {
+    const task = randomUUID();
+    const digest = createHash('sha256').update(task).digest('hex');
+    const hold = { p_owner: owner.id, p_task: task, p_cost: cost, p_fingerprint: digest, p_token_hash: digest };
+    const reserved =
+      described ?
+        await admin.rpc('media_reserve_task', {
+          ...hold,
+          p_operation: 'text-to-image',
+          p_model_id: model,
+          p_model_label: '验收模型'
+        })
+      : await admin.rpc('media_reserve_credits', hold);
+    expect(reserved.error).toBeNull();
+    return task;
   };
-  const seeded = await admin.from('media_task_reports').insert({
-    id: payload.id,
-    workspace_id: payload.workspaceId,
-    owner_id: owner.id,
-    task_id: payload.taskId,
-    model,
-    channel: payload.channel,
-    status: payload.status,
-    started_at: payload.startedAt,
-    payload
+  const settle = async (task: string, received: boolean) => {
+    const settled = await admin.rpc('media_settle_credits', { p_task: task, p_received: received });
+    expect(settled.error).toBeNull();
+  };
+  const funded = await admin.rpc('media_admin_adjust_credits', {
+    p_actor: actor.id,
+    p_target: owner.id,
+    p_delta: 100,
+    p_reason: '验收额度',
+    p_request_id: randomUUID()
   });
-  expect(seeded.error).toBeNull();
-  const legacy = await legacyAdmin(request, new URL(page.url()).origin, actor);
-  const form = page.locator('form.filter-card');
-  await form.locator('input[name="model"]').fill(model);
-  const direct = page.waitForResponse(res => {
-    const url = new URL(res.url());
-    return url.pathname === '/rest/v1/media_task_reports' && url.searchParams.get('model') === 'eq.' + model;
-  });
-  await form.getByRole('button', { name: '应用筛选', exact: true }).click();
-  const rows = await (await direct).json();
-  expect(rows).toMatchObject([{ id: payload.id, owner_id: owner.id, payload }]);
-  expect((await legacy('tasks?model=' + model)).reports).toEqual(rows);
-  await expect(page.getByRole('row').filter({ hasText: model })).toContainText(owner.id);
-  const usage = await legacy('usage?model=' + model);
-  expect(usage).toMatchObject({
-    receivedRecords: 1,
-    partial: false,
-    sources: { application: { records: 1, requestCount: 3, unknown: { providerUnits: 1, verifiedCost: 1 } } }
-  });
-  await expect(page.getByRole('status').filter({ hasText: '当前筛选已汇总' })).toContainText(
-    `汇总 ${usage.receivedRecords} 条`
-  );
-  const card = page.locator('.usage-card').filter({ hasText: '应用上报' });
-  await expect(card.locator('dd').first()).toHaveText(String(usage.sources.application.requestCount));
-  await expect(card.locator('dd').nth(1)).toContainText('1条未知');
+  expect(funded.error).toBeNull();
+  const charged = await reserve(8, true);
+  await settle(charged, true);
+  await settle(await reserve(3, true), false);
+  await reserve(5, true);
+  const undescribed = await reserve(2, false);
+
+  const tasks = page.getByRole('region', { name: '任务列表' });
+  const usage = page.getByRole('region', { name: '按天、能力类型和模型汇总' });
+  await page.getByLabel('模型标识', { exact: true }).fill(model);
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(tasks).toContainText('第 1 页 / 共 1 页，共 3 条');
+  // 任务 3、已扣费 1、未扣费 1、冻结中 1；冻结的 5 积分单列，不算进已扣积分
+  await expect(usage.locator('tbody tr')).toHaveCount(1);
+  await expect(usage.locator('tbody tr').getByRole('cell')).toHaveText([
+    '文字生成图片',
+    `验收模型（${model}）`,
+    ...['3', '1', '1', '1', '8', '5']
+  ]);
+
+  await page.getByRole('combobox', { name: '状态', exact: true }).selectOption('charged');
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(tasks).toContainText('共 1 条');
+  await tasks.getByRole('row', { name: owner.email }).press('Enter');
+  const detail = page.getByRole('region', { name: '任务详情' });
+  await expect(detail).toContainText(charged);
+  await expect(detail).toContainText(owner.id);
+  await expect(detail).toContainText('已扣费');
+
+  await page.getByRole('combobox', { name: '状态', exact: true }).selectOption('');
+  await page.getByLabel('模型标识', { exact: true }).fill('');
+  await page.getByLabel('账号或任务', { exact: true }).fill(undescribed);
+  await page.getByRole('button', { name: '查找', exact: true }).click();
+  await expect(tasks).toContainText('共 1 条');
+  await expect(usage.locator('tbody tr').getByRole('cell')).toHaveText([
+    ...['未记录', '未记录'],
+    ...['1', '0', '0', '1', '0', '2']
+  ]);
 });
 
 test('后台账户：身份下拉、名称保存、直接刷新和重新登录保持一致', async ({ page }, testInfo) => {

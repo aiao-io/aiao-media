@@ -58,9 +58,9 @@ describe('运营页面的显示格式', () => {
   });
 
   it('操作按写入后的数据分清方向，缺数据时用中性说法', () => {
-    expect(operationLabel('account-state', { disabled: true })).toBe('停用账号');
-    expect(operationLabel('account-state', { disabled: false })).toBe('启用账号');
-    expect(operationLabel('account-state', null)).toBe('停用或启用账号');
+    expect(operationLabel('account-state', { disabled: true })).toBe('停用媒体访问');
+    expect(operationLabel('account-state', { disabled: false })).toBe('恢复媒体访问');
+    expect(operationLabel('account-state', null)).toBe('停用或恢复媒体访问');
     expect(operationLabel('credits-adjust', { delta: -3 })).toBe('扣减积分');
     expect(operationLabel('trusted-membership', { enabled: true })).toBe('授予管理员');
     expect(operationLabel('future-action', {})).toBe('future-action');
