@@ -43,7 +43,7 @@
     "prepare-self-hosted": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["aiao-media-api:build-node"],
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"],
       "options": {
         "cwd": "apps/web",
         "command": "node ../../scripts/release/prepare-self-hosted.mjs"
@@ -451,7 +451,7 @@
         "cwd": "apps/web",
         "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
       },
-      "dependsOn": ["aiao-media-api:script-test", "dev-test"]
+      "dependsOn": ["aiao-media-api:script-test", "aiao-media-api:build-node", "aiao-media-workbench:build", "dev-test"]
     },
     "production-bundle": {
       "executor": "nx:run-commands",
@@ -693,9 +693,18 @@
         "command": "node scripts/product/test-credits-local.mjs"
       }
     },
+    "self-hosted-caddy-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/web",
+        "command": "node --test ../../scripts/release/self-hosted-caddy.test.mjs"
+      }
+    },
     "self-hosted-config-test": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"],
       "options": {
         "cwd": "apps/web",
         "command": "node --test ../../scripts/release/self-hosted-config.test.mjs"

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { appendFile, chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { stringify } from 'yaml';
@@ -7,7 +7,8 @@ import { storageKongConfiguration } from '../supabase/storage-kong.mjs';
 
 process.umask(0o077);
 const root = resolve(import.meta.dirname, '../..');
-const directory = resolve(root, 'tmp/self-hosted');
+// 默认放在忽略的目录；用例给一个临时目录，不碰已经准备好的部署文件
+const directory = resolve(process.argv[2] ?? resolve(root, 'tmp/self-hosted'));
 const envFile = resolve(directory, '.env');
 await mkdir(resolve(directory, 'init'), { recursive: true });
 await mkdir(resolve(directory, 'api/scripts'), { recursive: true });
@@ -36,6 +37,7 @@ if (
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const jwtSecret = randomBytes(32).toString('hex');
 const bootstrapSecret = randomBytes(32).toString('hex');
+const workbenchPassword = randomBytes(24).toString('hex');
 const apiUid = String(process.getuid?.() ?? 1000);
 const apiGid = String(process.getgid?.() ?? 1000);
 const token = role => {
@@ -54,6 +56,7 @@ try {
     REALTIME_DB_ENC_KEY: randomBytes(8).toString('hex'),
     SECRET_KEY_BASE: randomBytes(48).toString('hex'),
     MEDIA_INSTALLATION_BOOTSTRAP_SECRET: bootstrapSecret,
+    MEDIA_WORKBENCH_DB_PASSWORD: workbenchPassword,
     MEDIA_API_UID: apiUid,
     MEDIA_API_GID: apiGid
   };
@@ -72,6 +75,7 @@ if (env.MEDIA_PUBLIC_HOST !== origin.host) throw new Error('Existing deployment 
 const additions = [];
 if (env.MEDIA_PUBLIC_HOSTS !== publicHosts) additions.push(`MEDIA_PUBLIC_HOSTS=${publicHosts}`);
 if (!env.MEDIA_INSTALLATION_BOOTSTRAP_SECRET) additions.push(`MEDIA_INSTALLATION_BOOTSTRAP_SECRET=${bootstrapSecret}`);
+if (!env.MEDIA_WORKBENCH_DB_PASSWORD) additions.push(`MEDIA_WORKBENCH_DB_PASSWORD=${workbenchPassword}`);
 if (!env.MEDIA_API_UID) additions.push(`MEDIA_API_UID=${apiUid}`);
 if (!env.MEDIA_API_GID) additions.push(`MEDIA_API_GID=${apiGid}`);
 if (additions.length) {
@@ -100,6 +104,17 @@ for (const [source, destination] of [
   ['apps/api/dist-node/server.mjs', 'api/dist-node/server.mjs']
 ])
   await copyFile(resolve(root, source), resolve(directory, destination));
+// 长期运行的容器里只放命令服务；安装、初始化这些要数据库属主权限的命令另放一个目录，只在部署时运行。
+// 先删掉上一版，免得留下已经不用的 SQL
+const workbench = resolve(root, 'apps/workbench/dist');
+for (const name of ['workbench', 'workbench-install'])
+  await rm(resolve(directory, name), { recursive: true, force: true });
+await mkdir(resolve(directory, 'workbench'));
+await copyFile(resolve(workbench, 'server.mjs'), resolve(directory, 'workbench/server.mjs'));
+await cp(workbench, resolve(directory, 'workbench-install'), {
+  recursive: true,
+  filter: path => path !== resolve(workbench, 'server.mjs')
+});
 await writeFile(
   resolve(directory, 'public.env'),
   `AIAO_SUPABASE_URL=${origin.origin}\nAIAO_SUPABASE_ANON_KEY=${env.ANON_KEY}\nAIAO_SUPABASE_STORAGE_URL=${origin.origin}\n`,
