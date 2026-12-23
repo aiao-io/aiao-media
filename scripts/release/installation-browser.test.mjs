@@ -8,6 +8,7 @@ import { extname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import worker from '../../apps/api/src/local-first-worker.ts';
 import { startNodeServer } from '../../apps/api/src/node-server.ts';
+import { requireAdminBase } from './package-admin.mjs';
 
 const root = resolve(import.meta.dirname, '../../apps/web/dist/browser');
 const password = 'browser-owner-password';
@@ -30,6 +31,21 @@ async function fixture(managed) {
   const apiBase = { value: '' };
   let granted = false;
   const user = { id: actor, email: 'owner@example.test' };
+  // 与 media_console_users 返回的形状一致，缺字段时页面会当作读取失败
+  const listed = {
+    ...user,
+    createdAt: '2026-12-01T00:00:00Z',
+    lastSignInAt: null,
+    bannedUntil: null,
+    disabled: false,
+    revision: 0,
+    authState: 'unchanged',
+    displayName: null,
+    admin: true,
+    balance: 0,
+    reserved: 0,
+    available: 0
+  };
   const front = createServer((incoming, outgoing) => {
     void (async () => {
       const path = new URL(incoming.url, 'http://localhost').pathname;
@@ -38,7 +54,8 @@ async function fixture(managed) {
           outgoing.writeHead(403).end();
           return;
         }
-        outgoing.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ users: [user] }));
+        const users = { users: [listed], page: 1, perPage: 25, total: 1 };
+        outgoing.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(users));
         return;
       }
       if (path.startsWith('/auth/') || path.startsWith('/rest/')) {
@@ -48,6 +65,15 @@ async function fixture(managed) {
           value = actor;
         }
         if (path.endsWith('/media_admin_authorized')) value = granted;
+        if (path.endsWith('/media_console_account'))
+          value = {
+            userId: actor,
+            email: user.email,
+            createdAt: listed.createdAt,
+            lastSignInAt: null,
+            role: granted ? 'admin' : null,
+            workbench: false
+          };
         if (path.endsWith('/auth/v1/admin/users')) value = { users: [user], total: 1 };
         if (path.endsWith('/auth/v1/user')) value = user;
         if (path.endsWith('/auth/v1/token'))
@@ -123,6 +149,12 @@ async function fixture(managed) {
   };
 }
 
+test('打包前核对后台入口的根地址', () => {
+  requireAdminBase('<head><base href="/admin/"></head>');
+  for (const html of ['<base href="/">', '<base href="/admin">', '<head></head>'])
+    assert.throws(() => requireAdminBase(html), /缺少 <base href="\/admin\/">/);
+});
+
 for (const managed of [true, false])
   test(`浏览器完成${managed ? '预置服务' : '向导配置服务'}的初始化、登录和退出`, async () => {
     const server = await fixture(managed);
@@ -131,7 +163,7 @@ for (const managed of [true, false])
     try {
       await page.goto(server.origin);
       await page.getByRole('heading', { name: '首次初始化', exact: true }).waitFor();
-      assert.equal(new URL(page.url()).pathname, '/admin/users');
+      assert.match(new URL(page.url()).pathname, /^\/admin\//);
       assert.equal(await page.getByLabel('安装凭据', { exact: true }).count(), 0);
       await page.getByLabel('部署初始化密钥').fill(bootstrapSecret);
       if (!managed) {
@@ -153,9 +185,13 @@ for (const managed of [true, false])
       await page.getByLabel('邮箱', { exact: true }).fill('owner@example.test');
       await page.getByLabel('密码', { exact: true }).fill(password);
       await page.getByRole('button', { name: '登录后台', exact: true }).click();
-      await page.getByRole('heading', { name: '用户列表', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'owner@example.test', exact: true }).waitFor();
       const shell = page.getByTestId('admin-shell');
+      await shell.waitFor();
+      // 登录后先到哪一页由外壳决定，这里直接打开用户页，顺带核对深链接
+      await page.goto(`${server.origin}/admin/users`);
+      await page.getByRole('heading', { name: '用户与积分', exact: true, level: 2 }).waitFor();
+      // 表格画在画布上，行的内容从键盘入口的名称里读
+      await page.getByRole('row', { name: /owner@example\.test/ }).waitFor();
       assert.equal(await shell.evaluate(element => getComputedStyle(element).display), 'flex');
       const skipLink = shell.locator('.admin-skip-link');
       assert.equal(await skipLink.evaluate(element => getComputedStyle(element).position), 'absolute');
