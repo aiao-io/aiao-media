@@ -90,7 +90,9 @@ test('首页只有图片瀑布流：多列错落排开，点开详情完整显�
   await expect(dialog).toBeVisible();
   const image = dialog.locator('.media-stage img');
   await expect(image).toBeVisible();
-  expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth > 0)).toBe(true);
+  // 详情图按宽高比预留了空间，图片解码前占位就已经可见。
+  await image.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   expect(await image.evaluate(element => getComputedStyle(element).objectFit)).toBe('contain');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
