@@ -280,6 +280,31 @@ test('权限函数被换回默认、命令服务多一项权限等情况，核�
     });
   }));
 
+test('命令服务用自己的角色就能查出权限被改，启动前不用拿到数据库属主的口令', () =>
+  withDatabase(installedProject, async db => {
+    const startupProblems = role =>
+      as(
+        db,
+        null,
+        async () => (await rows(db, 'SELECT p FROM admin_private.media_startup_problems() AS p')).map(row => row.p),
+        role
+      );
+    await initialize(db, await account(db, 'admin'));
+    assert.deepEqual(await startupProblems('admin_collaboration'), []);
+    for (const role of ['anon', 'authenticated', 'service_role'])
+      await assert.rejects(startupProblems(role), { code: '42501' });
+
+    await db.exec('GRANT SELECT ON public.media_accounts TO admin_collaboration');
+    assert.ok(
+      (await startupProblems('admin_collaboration')).includes(
+        'admin_collaboration 多了一项权限：public.media_accounts SELECT'
+      )
+    );
+    await db.exec('REVOKE SELECT ON public.media_accounts FROM admin_collaboration');
+    await run(db, await packageMigration('_team_grants'));
+    assert.ok((await startupProblems('admin_collaboration')).includes('public.rx_caller_grants() 不是媒体版本'));
+  }));
+
 test('升级平台 SQL 之后权限函数被换掉，重跑安装就恢复', () =>
   withDatabase(installedProject, async db => {
     await initialize(db, await account(db, 'admin'));

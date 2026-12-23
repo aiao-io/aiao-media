@@ -2,26 +2,13 @@ BEGIN;
 
 -- 安装之后的核对：有一条不对就报错，命令服务不能启动。每条说明写清楚哪里不对。
 -- 单独执行这个文件也行，不改任何数据：试读试写都在里层事务里做完再退掉。
-CREATE OR REPLACE FUNCTION media_private.workbench_problems()
-RETURNS SETOF text LANGUAGE plpgsql SET search_path = '' AS $$
-DECLARE
-  v_workbench media_private.workbench;
-  v_active boolean;
-  v_merged boolean;
-  v_team text;
-  v_probe uuid;
-  v_record record;
-  v_relation text;
-  v_visible text[] := '{}';
-  v_scopes text[];
-  v_count bigint;
-BEGIN
-  SELECT * INTO v_workbench FROM media_private.workbench;
-  v_active := FOUND;
-  v_team := coalesce(v_workbench.team_id, (SELECT min(t.team_id) FROM rx_team.teams t), 'none');
-  v_merged := v_active AND EXISTS (SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = v_workbench.team_id
-    AND t.app_id = v_workbench.app_id AND t.mainline_seq IS NOT NULL);
 
+-- 光看定义和授权就能查出来的部分。命令服务每次启动都用自己的角色先查一遍，有问题就不启动；
+-- 它没有属主的口令，也不该有，所以这个函数以属主身份执行，只把问题说明交给它。
+-- 放在 admin_private：命令服务的角色本来就能用这个模式，不必再放开 media_private。
+CREATE OR REPLACE FUNCTION admin_private.media_startup_problems()
+RETURNS SETOF text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
   -- 一、媒体改过的权限函数还是媒体版本。重放平台 SQL 或协作包的迁移会把它们换回默认
   RETURN QUERY
     SELECT f.signature || ' 不是媒体版本' FROM (VALUES
@@ -87,6 +74,7 @@ BEGIN
       ('admin_collaboration', 'admin_private.broadcast(text, text, jsonb)', 'EXECUTE'),
       ('admin_collaboration', 'admin_private.candidate_meta', 'INSERT,SELECT'),
       ('admin_collaboration', 'admin_private.comments', 'INSERT,SELECT,UPDATE'),
+      ('admin_collaboration', 'admin_private.media_startup_problems()', 'EXECUTE'),
       ('admin_collaboration', 'admin_private.member_usage', 'INSERT,SELECT,UPDATE'),
       ('admin_collaboration', 'admin_private.memberships', 'SELECT'),
       ('admin_collaboration', 'admin_private.notifications', 'INSERT,SELECT,UPDATE'),
@@ -176,7 +164,55 @@ BEGIN
       AND p.proname ~ '^(workbench_|publish_|sync_|set_administrator$|deploy_administrator$|console_|trunk_templates$|public_template$)'
       AND pg_catalog.has_function_privilege(r.role, p.oid, 'EXECUTE');
 
-  -- 七、邮箱没验证的账号（用一个不存在的来试）也有个人分区，而且只有它
+  IF NOT EXISTS (SELECT 1 FROM media_private.workbench) THEN
+    RETURN;
+  END IF;
+
+  -- 七、停写的函数和表，登录用户和服务角色都写不进去
+  RETURN QUERY
+    SELECT r.role || ' 还能执行 ' || f.signature
+    FROM (VALUES
+      ('public.media_admin_content_self(text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated']),
+      ('public.release_media_template_commit(uuid)', ARRAY['anon', 'authenticated']),
+      -- 上面两个只认登录账号，服务角色有执行权也过不了管理员检查
+      ('public.media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated', 'service_role'])
+    ) AS f(signature, roles) CROSS JOIN LATERAL pg_catalog.unnest(f.roles) AS r(role)
+    WHERE pg_catalog.has_function_privilege(r.role, f.signature, 'EXECUTE')
+    UNION ALL
+    SELECT r.role || ' 还能写 ' || t.name
+    FROM pg_catalog.unnest(ARRAY['public.media_public_content', 'public.media_content_drafts']) AS t(name)
+      CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
+    WHERE pg_catalog.has_table_privilege(r.role, t.name, 'INSERT, UPDATE, DELETE, TRUNCATE')
+      OR pg_catalog.has_any_column_privilege(r.role, t.name, 'INSERT, UPDATE');
+END;
+$$;
+REVOKE ALL ON FUNCTION admin_private.media_startup_problems() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION admin_private.media_startup_problems() TO admin_collaboration;
+
+-- 全部核对，只有属主能执行：后半部分要换成别的账号试读试写。
+CREATE OR REPLACE FUNCTION media_private.workbench_problems()
+RETURNS SETOF text LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v_workbench media_private.workbench;
+  v_active boolean;
+  v_merged boolean;
+  v_team text;
+  v_probe uuid;
+  v_record record;
+  v_relation text;
+  v_visible text[] := '{}';
+  v_scopes text[];
+  v_count bigint;
+BEGIN
+  SELECT * INTO v_workbench FROM media_private.workbench;
+  v_active := FOUND;
+  v_team := coalesce(v_workbench.team_id, (SELECT min(t.team_id) FROM rx_team.teams t), 'none');
+  v_merged := v_active AND EXISTS (SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = v_workbench.team_id
+    AND t.app_id = v_workbench.app_id AND t.mainline_seq IS NOT NULL);
+
+  RETURN QUERY SELECT p FROM admin_private.media_startup_problems() AS p;
+
+  -- 八、邮箱没验证的账号（用一个不存在的来试）也有个人分区，而且只有它
   v_probe := pg_catalog.gen_random_uuid();
   PERFORM pg_catalog.set_config('request.jwt.claim.sub', v_probe::text, true);
   v_scopes := ARRAY(SELECT g.scope FROM public.rx_caller_grants() g);
@@ -227,7 +263,7 @@ BEGIN
   END IF;
   RETURN QUERY SELECT '不是成员的账号能用 ' || v.name FROM pg_catalog.unnest(v_visible) AS v(name);
 
-  -- 八、普通账号照常推送自己的记录。拿一条现有的记录原样推一次；还没有人同步过时不试
+  -- 九、普通账号照常推送自己的记录。拿一条现有的记录原样推一次；还没有人同步过时不试
   SELECT r.id, w.owner_id INTO v_record
     FROM public.media_sync_records r JOIN public.media_workspaces w ON w.id = r."workspaceId"
     WHERE NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = w.owner_id AND a.disabled)
@@ -260,23 +296,6 @@ BEGIN
   IF NOT v_active THEN
     RETURN;
   END IF;
-
-  -- 九、停写的函数和表，登录用户和服务角色都写不进去
-  RETURN QUERY
-    SELECT r.role || ' 还能执行 ' || f.signature
-    FROM (VALUES
-      ('public.media_admin_content_self(text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated']),
-      ('public.release_media_template_commit(uuid)', ARRAY['anon', 'authenticated']),
-      -- 上面两个只认登录账号，服务角色有执行权也过不了管理员检查
-      ('public.media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated', 'service_role'])
-    ) AS f(signature, roles) CROSS JOIN LATERAL pg_catalog.unnest(f.roles) AS r(role)
-    WHERE pg_catalog.has_function_privilege(r.role, f.signature, 'EXECUTE')
-    UNION ALL
-    SELECT r.role || ' 还能写 ' || t.name
-    FROM pg_catalog.unnest(ARRAY['public.media_public_content', 'public.media_content_drafts']) AS t(name)
-      CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
-    WHERE pg_catalog.has_table_privilege(r.role, t.name, 'INSERT, UPDATE, DELETE, TRUNCATE')
-      OR pg_catalog.has_any_column_privilege(r.role, t.name, 'INSERT, UPDATE');
 
   -- 十、管理员与成员一致，公开目录与主干一致
   RETURN QUERY
