@@ -594,8 +594,8 @@ importers:
         specifier: 1.91.0
         version: 1.91.0(@angular/common@22.3.3(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))(rxjs@7.8.2))(@angular/core@22.3.3(@angular/compiler@22.3.3)(rxjs@7.8.2)(zone.js@0.16.4))
       '@rx-admin-template/collaboration':
-        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz(b29efecf2827c62c744847bd91e3443e)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -883,8 +883,8 @@ importers:
         specifier: 0.0.31
         version: 0.0.31
       '@rx-admin-template/collaboration':
-        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz
-        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)
+        specifier: file:../../vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz
+        version: file:vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz(b29efecf2827c62c744847bd91e3443e)
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0
@@ -4209,9 +4209,9 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz':
-    resolution: {integrity: sha512-S1wrlPXtIOJAMYtpFsopFIduKfqcOTca92wB4+cFhjeCXh1sZWFUpJp/RWJArjswmnIRTDQ8B9VHar6oCKYCjA==, tarball: file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz}
-    version: 0.0.31-file.h200fa3ad3f
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz':
+    resolution: {integrity: sha512-l0AE9mZcoS1iiDyZ9qt22rZjBFsOwaTeVkLV7Bg0SbFLh7ecwHx9IOYlw9/nxsr7nv4PuYiLvZc3C7YdeZIzlQ==, tarball: file:vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz}
+    version: 0.0.31-file.hd19bed43ab
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -10516,7 +10516,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz(b29efecf2827c62c744847bd91e3443e)':
+  '@rx-admin-template/collaboration@file:vendor/rx-admin-template-collaboration-0.0.31-file.hd19bed43ab.tgz(b29efecf2827c62c744847bd91e3443e)':
     dependencies:
       '@aiao/error-reporting': 0.0.31
       '@aiao/rx': 0.0.31(vitest@4.1.12)
