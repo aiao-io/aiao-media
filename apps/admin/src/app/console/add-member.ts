@@ -1,13 +1,6 @@
 import type { RoleId } from '@rx-admin-template/collaboration';
 import { ProductRequestError, type ProductAuthorization, type ProductClient } from '../product-client';
-
-/** 可以加为成员的账号。 */
-export interface MemberCandidate {
-  readonly id: string;
-  readonly email: string | null;
-  readonly displayName: string | null;
-  readonly disabled: boolean;
-}
+import type { ConsoleUser } from '../product-client-console';
 
 /** 数据库函数在错误的 DETAIL 里给出的原因。 */
 const REASONS: Readonly<Record<string, string>> = {
@@ -17,13 +10,9 @@ const REASONS: Readonly<Record<string, string>> = {
   already_member: '这个账号已经是成员，到「成员与权限」调整角色。'
 };
 
-/** 按邮箱或账号标识找账号，最多十个。 */
-export async function findCandidates(client: ProductClient, search: string): Promise<MemberCandidate[]> {
-  const page = (await client.admin(`users?search=${encodeURIComponent(search.trim())}&page=1&perPage=10`)) as {
-    users?: MemberCandidate[];
-  };
-  if (!Array.isArray(page?.users)) throw new Error('服务返回的数据不完整，请重试。');
-  return page.users;
+/** 按邮箱或账号标识找账号，最多十个。停用的也列出来，页面上说明为什么选不了。 */
+export async function findCandidates(client: ProductClient, search: string): Promise<readonly ConsoleUser[]> {
+  return (await client.consoleUsers({ search, status: '' }, { page: 1, limit: 10 })).rows;
 }
 
 /**

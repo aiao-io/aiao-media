@@ -84,7 +84,6 @@ describe('失败归类', () => {
     [new ProductRequestError(409, '数据版本已变化，请重试。'), '数据版本已变化，请重试。', false, false],
     [new ProductRequestError(0, '服务没有及时响应，请重试。'), '服务没有及时响应，请重试。', false, true],
     [new ProductRequestError(504, '产品服务暂不可用，原数据保留。'), '产品服务暂不可用，原数据保留。', false, true],
-    [new Error('登录已过期，请重新登录。'), '登录已过期，请重新登录。', true, false],
     [new Error('账号服务暂不可用，请重试。'), '账号服务暂不可用，请重试。', false, false],
     [new TypeError('undefined is not a function'), '操作没有完成，请重试。', false, false]
   ] as const)('%s', (error, message, denied, unsettled) => {

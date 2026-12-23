@@ -49,12 +49,13 @@ describe('添加成员', () => {
     await expect(addMember(access, target, 'viewer')).rejects.toThrow('可能已经添加');
   });
 
-  it('按邮箱找账号，搜索内容编码后再拼进地址；结果不完整时报错', async () => {
-    const admin = vi.fn(async () => ({ users: [{ id: target }] }) as unknown);
-    const client = { admin } as unknown as ProductClient;
-    expect(await findCandidates(client, ' a+b@example.test&page=9 ')).toEqual([{ id: target }]);
-    expect(admin).toHaveBeenCalledWith('users?search=a%2Bb%40example.test%26page%3D9&page=1&perPage=10');
-    admin.mockResolvedValueOnce({});
-    await expect(findCandidates(client, 'a')).rejects.toThrow('数据不完整');
+  it('按邮箱找账号，和用户页读的是同一个函数，停用的也列出来', async () => {
+    const rows = [{ id: target, disabled: true }];
+    const consoleUsers = vi.fn(async () => ({ rows, total: 1 }));
+    expect(await findCandidates({ consoleUsers } as unknown as ProductClient, 'a+b@example.test')).toBe(rows);
+    expect(consoleUsers).toHaveBeenCalledExactlyOnceWith(
+      { search: 'a+b@example.test', status: '' },
+      { page: 1, limit: 10 }
+    );
   });
 });

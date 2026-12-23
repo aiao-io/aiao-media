@@ -15,9 +15,6 @@ export interface OpsFailure {
   readonly unsettled: boolean;
 }
 
-/** 外壳的登录检查在会话失效时抛出普通错误，只能从文字认出来。它改抛 401 之后就可以删掉。 */
-const isSignedOut = (message: string): boolean => /^登录已(?:失效|过期)/.test(message);
-
 export function describeFailure(error: unknown): OpsFailure {
   const message = error instanceof Error ? error.message : '';
   if (!(error instanceof ProductRequestError))
@@ -26,7 +23,7 @@ export function describeFailure(error: unknown): OpsFailure {
       message: /[\u4e00-\u9fff]/.test(message) ? message : '操作没有完成，请重试。',
       status: null,
       code: null,
-      denied: isSignedOut(message),
+      denied: false,
       unsettled: false
     };
   return {

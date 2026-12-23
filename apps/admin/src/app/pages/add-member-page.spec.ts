@@ -2,16 +2,30 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMember, findCandidates, type MemberCandidate } from '../console/add-member';
+import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { fakeConsole } from '../console/console.testing';
 import { CONSOLE_ACCESS } from '../ops/console-access';
+import type { ConsoleUser } from '../product-client-console';
 import AddMemberPage from './add-member-page';
 
 vi.mock('../console/add-member', () => ({ addMember: vi.fn(), findCandidates: vi.fn() }));
 
-const bob: MemberCandidate = { id: 'bob', email: 'bob@example.test', displayName: '小波', disabled: false };
-const eve: MemberCandidate = { id: 'eve', email: 'eve@example.test', displayName: null, disabled: true };
+const bob: ConsoleUser = {
+  id: 'bob',
+  email: 'bob@example.test',
+  displayName: '小波',
+  createdAt: '2026-12-01T00:00:00Z',
+  lastSignInAt: null,
+  bannedUntil: null,
+  disabled: false,
+  revision: 0,
+  admin: false,
+  balance: 0,
+  reserved: 0,
+  available: 0
+};
+const eve: ConsoleUser = { ...bob, id: 'eve', email: 'eve@example.test', displayName: null, disabled: true };
 
 async function setup() {
   const { gate } = fakeConsole();

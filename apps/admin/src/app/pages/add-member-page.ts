@@ -3,10 +3,11 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type { RoleId } from '@rx-admin-template/collaboration';
 import { roleLabel } from '@rx-admin-template/collaboration/auth';
-import { addMember, findCandidates, type MemberCandidate } from '../console/add-member';
+import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { submit } from '../console/public-page';
 import { CONSOLE_ACCESS } from '../ops/console-access';
+import type { ConsoleUser } from '../product-client-console';
 
 /** 五个角色各能做什么，按权限从多到少。 */
 const ROLES: readonly { readonly id: RoleId; readonly help: string }[] = [
@@ -98,7 +99,7 @@ export default class AddMemberPage {
   readonly busy = signal(false);
   readonly message = signal('');
   readonly added = signal('');
-  readonly candidates = signal<readonly MemberCandidate[] | null>(null);
+  readonly candidates = signal<readonly ConsoleUser[] | null>(null);
   text = '';
   target = '';
   selected: RoleId = 'editor';
