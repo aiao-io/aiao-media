@@ -29,7 +29,7 @@
       "dependsOn": ["release-check", "aiao-media-api:build-node"],
       "options": {
         "cwd": ".",
-        "command": "node deploy/self-sso-hosted/package.mjs && node scripts/supabase/build-template-seed.mjs tmp/media-self-sso-hosted/database/seed-templates.sql"
+        "command": "node deploy/self-sso-hosted/package.mjs"
       }
     },
     "prepare-self-sso-hosted": {
@@ -459,7 +459,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/supabase/workbench-install.test.mjs ../../scripts/supabase/workbench-members.test.mjs ../../scripts/supabase/workbench-publish.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs ../../scripts/release/check-local-first-release.test.mjs ../../scripts/release/cloudflare-assets.test.mjs ../../deploy/self-sso-hosted/package.test.mjs"
       },
       "dependsOn": ["aiao-media-api:script-test", "dev-test"]
     },
