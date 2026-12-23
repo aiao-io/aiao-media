@@ -43,6 +43,15 @@
         "cwd": "apps/workbench",
         "command": "node --test \"src/**/*.test.ts\""
       }
+    },
+    "stack-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "aiao-media-api:build-node"],
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node --test test/stack/acceptance.test.mjs"
+      }
     }
   }
 }

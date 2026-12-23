@@ -24,7 +24,11 @@ function token(role, secret) {
   return `${value}.${createHmac('sha256', secret).update(value).digest('base64url')}`;
 }
 
-/** 每次验收使用独立凭据、随机项目与数据卷，不读取开发或正式环境的私有配置。 */
+/**
+ * 每次验收使用独立凭据、随机项目与数据卷，不读取开发或正式环境的私有配置。
+ *
+ * `storage: false` 不启动对象存储，换成本地开发那份空表：不碰图片的验收用它，少一个镜像和一份内存。
+ */
 export async function storageAcceptanceEnvironment(browserOrigin, options = {}) {
   const temporary = resolve(root, 'tmp');
   await mkdir(temporary, { recursive: true, mode: 0o700 });
@@ -69,15 +73,17 @@ export async function storageAcceptanceEnvironment(browserOrigin, options = {}) 
     auth: { condition: 'service_healthy' },
     rest: { condition: 'service_healthy' },
     realtime: { condition: 'service_healthy' },
-    storage: { condition: 'service_healthy' }
+    ...(options.storage === false ? {} : { storage: { condition: 'service_healthy' } })
   };
   services['kong-config'].volumes = ['./kong.yml:/template/kong.yml:ro', 'kong-config:/config'];
-  services.storage = production.services.storage;
-  Object.assign(services.storage.environment, {
-    STORAGE_PUBLIC_URL: url,
-    TENANT_ID: project,
-    GLOBAL_S3_BUCKET: project
-  });
+  if (options.storage !== false) {
+    services.storage = production.services.storage;
+    Object.assign(services.storage.environment, {
+      STORAGE_PUBLIC_URL: url,
+      TENANT_ID: project,
+      GLOBAL_S3_BUCKET: project
+    });
+  }
   const config = {
     name: project,
     services,
@@ -193,8 +199,10 @@ export async function storageAcceptanceEnvironment(browserOrigin, options = {}) 
       );
     },
     async start() {
-      console.log('Starting isolated PostgreSQL, Auth, Storage and Kong.');
+      console.log(`Starting isolated PostgreSQL, Auth${options.storage === false ? '' : ', Storage'} and Kong.`);
       await compose(['up', '-d', '--wait', '--wait-timeout', '180']);
+      if (options.storage === false)
+        await execute(await readFile(resolve(root, 'infra/supabase/migrations/001-local-storage-standin.sql'), 'utf8'));
       const { sql } = await buildProductionBundle(resolve(directory, 'bootstrap.sql'));
       await execute(sql);
       await execute(
