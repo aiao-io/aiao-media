@@ -1,0 +1,309 @@
+BEGIN;
+
+-- 安装之后的核对：有一条不对就报错，命令服务不能启动。每条说明写清楚哪里不对。
+-- 单独执行这个文件也行，不改任何数据：试读试写都在里层事务里做完再退掉。
+CREATE OR REPLACE FUNCTION media_private.workbench_problems()
+RETURNS SETOF text LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v_workbench media_private.workbench;
+  v_active boolean;
+  v_merged boolean;
+  v_team text;
+  v_probe uuid;
+  v_record record;
+  v_relation text;
+  v_visible text[] := '{}';
+  v_scopes text[];
+  v_count bigint;
+BEGIN
+  SELECT * INTO v_workbench FROM media_private.workbench;
+  v_active := FOUND;
+  v_team := coalesce(v_workbench.team_id, (SELECT min(t.team_id) FROM rx_team.teams t), 'none');
+  v_merged := v_active AND EXISTS (SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = v_workbench.team_id
+    AND t.app_id = v_workbench.app_id AND t.mainline_seq IS NOT NULL);
+
+  -- 一、媒体改过的权限函数还是媒体版本。重放平台 SQL 或协作包的迁移会把它们换回默认
+  RETURN QUERY
+    SELECT f.signature || ' 不是媒体版本' FROM (VALUES
+      ('admin_private.host_admits_caller()', 'auth.uid() IS NULL OR media_private.console_access()'),
+      ('admin_private.caller_verified()', 'admin_private.host_admits_caller()'),
+      -- 协作包自己的版本也调准入函数，只有媒体版本是先按「没登录」返回
+      ('public.rx_caller_grants()', 'IF auth.uid() IS NULL THEN'),
+      ('public.rx_caller_can_edit(text,text,jsonb)', 'media_private.owns_workspace('),
+      ('public.rx_enable_sync_for_branch(jsonb)', 'media_private.account_enabled()'),
+      ('public.rx_change_broadcast()', 'COALESCE(inserted.bucket, ''user:'' || auth.uid()::text)'),
+      ('media_private.console_access()', 'media_private.account_enabled()'),
+      ('media_private.console_role()', 'rx_team.members')
+    ) AS f(signature, marker)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.signature)
+      AND pg_catalog.strpos(p.prosrc, f.marker) > 0);
+  RETURN QUERY
+    SELECT 'rx_caller_grants() 没有对 ' || r.role || ' 开放，云同步会失败'
+    FROM pg_catalog.unnest(ARRAY['anon', 'authenticated']) AS r(role)
+    WHERE NOT pg_catalog.has_function_privilege(r.role, 'public.rx_caller_grants()', 'EXECUTE');
+
+  -- 二、触发器都在，对普通会话生效
+  RETURN QUERY
+    SELECT '触发器 ' || t.name || ' 不在或没有生效' FROM (VALUES
+      ('media_members_guard', 'rx_team.members', 'media_private.guard_member_write()'),
+      ('media_invitations_guard', 'rx_team.invitations', 'media_private.guard_invitation_write()'),
+      ('media_members_sync', 'rx_team.members', 'media_private.sync_member()'),
+      ('media_publish_on_merge', 'rx_team.trunk_commits', 'media_private.publish_on_merge()')
+    ) AS t(name, relation, function)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger g WHERE g.tgname = t.name
+      AND g.tgrelid = pg_catalog.to_regclass(t.relation) AND g.tgfoid = pg_catalog.to_regprocedure(t.function)
+      AND g.tgenabled IN ('O', 'A'));
+
+  -- 三、协作包的示例迁移没有装上：它们只放行购物车的写入，装上以后用户端的推送全部被拒
+  RETURN QUERY
+    SELECT '装上了协作包的示例迁移：' || o.name
+    FROM pg_catalog.unnest(ARRAY['public.published_catalog_items', 'public.admin_orders', 'public.storefront_cart_items',
+      'public.storefront_my_orders']) AS o(name)
+    WHERE pg_catalog.to_regclass(o.name) IS NOT NULL
+    UNION ALL
+    SELECT '同步日志上有协作包的触发器：' || g.tgname FROM pg_catalog.pg_trigger g
+    WHERE g.tgrelid = 'public.rx_change'::regclass AND NOT g.tgisinternal AND g.tgname LIKE 'admin\_%';
+
+  -- 四、客户端碰不到团队的表；只读视图也只能读。给整个 public 授权的平台 SQL 重放一次就会打开它们
+  RETURN QUERY
+    SELECT c.role || ' 能访问 rx_team' FROM pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS c(role)
+    WHERE pg_catalog.has_schema_privilege(c.role, 'rx_team', 'USAGE')
+    UNION ALL
+    SELECT r.role || ' 对 ' || n.nspname || '.' || c.relname || ' 有多余的权限'
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated']) AS r(role)
+    WHERE c.relkind IN ('r', 'v', 'm', 'p') AND (
+      n.nspname IN ('rx_team', 'admin_private') OR n.nspname = 'public' AND c.relname ~ '^(admin_|rx_team_)'
+    ) AND (
+      pg_catalog.has_table_privilege(r.role, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+      OR pg_catalog.has_any_column_privilege(r.role, c.oid, 'INSERT, UPDATE')
+      OR (r.role = 'anon' OR n.nspname <> 'public') AND pg_catalog.has_any_column_privilege(r.role, c.oid, 'SELECT')
+    );
+
+  -- 五、命令服务的角色只有协作包给的那些权限。多出来的逐项指出
+  RETURN QUERY
+    WITH allowed(role, object, privileges) AS (VALUES
+      ('admin_collaboration', 'admin_private', 'USAGE'),
+      ('admin_collaboration', 'admin_private.broadcast(text, text, jsonb)', 'EXECUTE'),
+      ('admin_collaboration', 'admin_private.candidate_meta', 'INSERT,SELECT'),
+      ('admin_collaboration', 'admin_private.comments', 'INSERT,SELECT,UPDATE'),
+      ('admin_collaboration', 'admin_private.member_usage', 'INSERT,SELECT,UPDATE'),
+      ('admin_collaboration', 'admin_private.memberships', 'SELECT'),
+      ('admin_collaboration', 'admin_private.notifications', 'INSERT,SELECT,UPDATE'),
+      ('admin_collaboration', 'admin_private.operations', 'DELETE,INSERT,SELECT,UPDATE(at)'),
+      ('admin_collaboration', 'admin_private.pull_meta', 'INSERT,SELECT,UPDATE(candidate_id),UPDATE(revision),UPDATE(subscribers)'),
+      ('admin_collaboration', 'admin_private.review_meta', 'INSERT,SELECT'),
+      ('admin_collaboration', 'admin_private.schema_meta', 'SELECT'),
+      ('admin_collaboration', 'admin_private.task_comparisons', 'INSERT,SELECT'),
+      ('admin_collaboration', 'admin_private.task_states', 'INSERT,SELECT,UPDATE(archived_at),UPDATE(changed_at),UPDATE(changed_by),'
+        || 'UPDATE(deleted_at),UPDATE(name),UPDATE(owner_id),UPDATE(past_owners),UPDATE(revision),UPDATE(transfer_at),'
+        || 'UPDATE(transfer_by),UPDATE(transfer_to),UPDATE(version_authors)'),
+      ('admin_collaboration', 'admin_private.tasks', 'INSERT,SELECT'),
+      ('admin_collaboration', 'admin_private.threads', 'INSERT,SELECT,UPDATE'),
+      -- 没有 bootstrap_key：它能重新初始化工作台
+      ('admin_collaboration', 'admin_private.workspaces',
+        'SELECT(app_id),SELECT(initial_admin_id),SELECT(name),SELECT(quota_storage),SELECT(quota_versions),SELECT(team_id)'),
+      ('admin_collaboration', 'public.admin_audit', 'INSERT'),
+      ('admin_collaboration', 'public.admin_changes', 'INSERT'),
+      ('admin_collaboration', 'public.admin_workspace_versions',
+        'SELECT,UPDATE(audit_count),UPDATE(mainline_versions),UPDATE(revision),UPDATE(storage_bytes)'),
+      ('rx_team_commands', 'rx_team', 'USAGE'),
+      ('rx_team_commands', 'rx_team.commit_event(text, text)', 'EXECUTE'),
+      ('rx_team_commands', 'rx_team.commit_writer(text, text)', 'EXECUTE'),
+      ('rx_team_commands', 'rx_team.pull_event(text, text[], text[])', 'EXECUTE'),
+      ('rx_team_commands', 'rx_team.pull_lock(text)', 'EXECUTE'),
+      ('rx_team_commands', 'rx_team.pull_members(text, text[])', 'EXECUTE'),
+      ('rx_team_commands', 'public.rx_team_broadcast(text, text, jsonb)', 'EXECUTE'),
+      ('rx_team_commands', 'rx_team.audit', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.candidates', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.commit_changes', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.commit_operations', 'DELETE,INSERT,SELECT,UPDATE'),
+      ('rx_team_commands', 'rx_team.commits', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.pull_operations', 'DELETE,INSERT,SELECT,UPDATE'),
+      ('rx_team_commands', 'rx_team.pulls', 'INSERT,SELECT,UPDATE'),
+      ('rx_team_commands', 'rx_team.records', 'DELETE,INSERT,SELECT,UPDATE'),
+      ('rx_team_commands', 'rx_team.refs', 'INSERT,SELECT,UPDATE'),
+      ('rx_team_commands', 'rx_team.reviews', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.schema_versions', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.trunk_commits', 'INSERT,SELECT'),
+      ('rx_team_commands', 'rx_team.workbenches', 'INSERT,SELECT,UPDATE')
+    ), granted AS (
+      SELECT n.nspname::text AS object, n.nspacl AS acl, NULL::text AS col FROM pg_catalog.pg_namespace n
+      UNION ALL
+      SELECT n.nspname || '.' || c.relname, c.relacl, NULL
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      UNION ALL
+      SELECT n.nspname || '.' || c.relname, a.attacl, a.attname
+        FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE a.attacl IS NOT NULL
+      UNION ALL
+      SELECT n.nspname || '.' || p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')', p.proacl, NULL
+        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    )
+    SELECT r.rolname || ' 多了一项权限：' || g.object || ' ' || x.privilege
+    FROM granted g CROSS JOIN LATERAL pg_catalog.aclexplode(g.acl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee AND r.rolname IN ('admin_collaboration', 'rx_team_commands')
+      CROSS JOIN LATERAL (SELECT a.privilege_type || coalesce('(' || g.col || ')', '')
+        || CASE WHEN a.is_grantable THEN '（可转授）' ELSE '' END) AS x(privilege)
+    WHERE NOT EXISTS (SELECT 1 FROM allowed w WHERE w.role = r.rolname AND w.object = g.object
+      AND x.privilege = ANY (pg_catalog.string_to_array(w.privileges, ',')));
+  RETURN QUERY
+    SELECT m.rolname || ' 多加入了角色 ' || g.rolname
+    FROM pg_catalog.pg_auth_members a JOIN pg_catalog.pg_roles m ON m.oid = a.member JOIN pg_catalog.pg_roles g ON g.oid = a.roleid
+    WHERE m.rolname IN ('admin_collaboration', 'rx_team_commands')
+      AND (m.rolname, g.rolname) <> ('admin_collaboration', 'rx_team_commands')
+    UNION ALL
+    SELECT r.rolname || ' 带有管理数据库或绕过行级安全的属性' FROM pg_catalog.pg_roles r
+    WHERE r.rolname IN ('admin_collaboration', 'rx_team_commands')
+      AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls);
+  -- 授给所有人的权限不在上面的清单里，单看产品自己的对象
+  RETURN QUERY
+    SELECT 'admin_collaboration 能访问 ' || n.nspname || '.' || c.relname
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'v', 'm', 'p') AND (n.nspname = 'media_private' OR n.nspname = 'public' AND c.relname LIKE 'media\_%')
+      AND pg_catalog.has_any_column_privilege('admin_collaboration', c.oid, 'SELECT, INSERT, UPDATE')
+    UNION ALL
+    SELECT 'admin_collaboration 能执行 ' || p.oid::regprocedure::text
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname ~ '^(media_|apply_media_|release_media_|rollback_media_)'
+      AND pg_catalog.has_function_privilege('admin_collaboration', p.oid, 'EXECUTE');
+
+  -- 六、安装、启用和发布用的函数只有属主能执行
+  RETURN QUERY
+    SELECT r.role || ' 能执行 ' || p.oid::regprocedure::text
+    FROM pg_catalog.pg_proc p CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role', 'admin_collaboration']) AS r(role)
+    WHERE p.pronamespace = 'media_private'::regnamespace
+      AND p.proname ~ '^(workbench_|publish_|sync_|set_administrator$|deploy_administrator$|console_|trunk_templates$|public_template$)'
+      AND pg_catalog.has_function_privilege(r.role, p.oid, 'EXECUTE');
+
+  -- 七、邮箱没验证的账号（用一个不存在的来试）也有个人分区，而且只有它
+  v_probe := pg_catalog.gen_random_uuid();
+  PERFORM pg_catalog.set_config('request.jwt.claim.sub', v_probe::text, true);
+  v_scopes := ARRAY(SELECT g.scope FROM public.rx_caller_grants() g);
+  PERFORM pg_catalog.set_config('request.jwt.claim.sub', '', true);
+  -- 准入函数放行没有登录账号的调用，访客要由「账号存在、邮箱已验证」这一条拦住
+  IF admin_private.caller_verified() OR EXISTS (SELECT 1 FROM public.rx_caller_grants()) THEN
+    RETURN NEXT '访客被当成了已验证的账号';
+  END IF;
+  IF v_scopes IS DISTINCT FROM ARRAY['user:' || v_probe] THEN
+    RETURN NEXT '邮箱没验证的账号拿到的授权不对：' || pg_catalog.array_to_string(v_scopes, ', ');
+  END IF;
+
+  -- 不是成员的账号同样只有个人分区，读不到工作台，调团队函数被拒。
+  -- 挑一个真实的已验证账号来试；一个都没有时用不存在的账号
+  v_probe := coalesce((
+    SELECT u.id FROM auth.users u WHERE u.email_confirmed_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM rx_team.members m WHERE m.user_id = u.id::text AND m.active) LIMIT 1
+  ), pg_catalog.gen_random_uuid());
+  BEGIN
+    PERFORM pg_catalog.set_config('request.jwt.claim.sub', v_probe::text, true),
+      pg_catalog.set_config('request.jwt.claims', pg_catalog.jsonb_build_object('sub', v_probe, 'role', 'authenticated')::text, true);
+    SET LOCAL ROLE authenticated;
+    v_scopes := ARRAY(SELECT g.scope FROM public.rx_caller_grants() g);
+    FOR v_relation IN
+      SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+        AND c.relname ~ '^(admin_|rx_team_)' AND pg_catalog.has_table_privilege(c.oid, 'SELECT') ORDER BY 1
+    LOOP
+      EXECUTE pg_catalog.format('SELECT count(*) FROM (SELECT 1 FROM public.%I LIMIT 1) t', v_relation) INTO v_count;
+      IF v_count > 0 THEN
+        v_visible := v_visible || ('public.' || v_relation);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM public.rx_team_members(v_team)) THEN
+      v_visible := v_visible || 'public.rx_team_members()'::text;
+    END IF;
+    BEGIN
+      PERFORM public.rx_team_set_permissions(v_team, v_probe::text, ARRAY['read'], 0);
+      v_visible := v_visible || 'public.rx_team_set_permissions()'::text;
+    EXCEPTION WHEN insufficient_privilege THEN
+      NULL;
+    END;
+    RAISE EXCEPTION USING ERRCODE = 'MW000';
+  EXCEPTION WHEN SQLSTATE 'MW000' THEN
+    NULL;
+  END;
+  IF v_scopes IS DISTINCT FROM ARRAY['user:' || v_probe] THEN
+    RETURN NEXT '不是成员的账号拿到的授权不对：' || pg_catalog.array_to_string(v_scopes, ', ');
+  END IF;
+  RETURN QUERY SELECT '不是成员的账号能用 ' || v.name FROM pg_catalog.unnest(v_visible) AS v(name);
+
+  -- 八、普通账号照常推送自己的记录。拿一条现有的记录原样推一次；还没有人同步过时不试
+  SELECT r.id, w.owner_id INTO v_record
+    FROM public.media_sync_records r JOIN public.media_workspaces w ON w.id = r."workspaceId"
+    WHERE NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = w.owner_id AND a.disabled)
+      AND NOT EXISTS (SELECT 1 FROM rx_team.members m WHERE m.user_id = w.owner_id::text AND m.active)
+    LIMIT 1;
+  IF FOUND THEN
+    v_count := NULL;
+    BEGIN
+      PERFORM pg_catalog.set_config('request.jwt.claim.sub', v_record.owner_id::text, true),
+        pg_catalog.set_config('request.jwt.claims',
+          pg_catalog.jsonb_build_object('sub', v_record.owner_id, 'role', 'authenticated')::text, true);
+      SET LOCAL ROLE authenticated;
+      UPDATE public.media_sync_records SET "baseRevision" = revision, revision = revision + 1 WHERE id = v_record.id;
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+      RAISE EXCEPTION USING ERRCODE = 'MW000';
+    EXCEPTION
+      WHEN SQLSTATE 'MW000' THEN
+        NULL;
+      WHEN insufficient_privilege THEN
+        v_count := 0;
+      -- 其余的错误来自这个账号自己的数据，比如用量已满，和权限无关
+      WHEN OTHERS THEN
+        NULL;
+    END;
+    IF v_count = 0 THEN
+      RETURN NEXT '普通账号推送自己的记录被拒';
+    END IF;
+  END IF;
+
+  IF NOT v_active THEN
+    RETURN;
+  END IF;
+
+  -- 九、停写的函数和表，登录用户和服务角色都写不进去
+  RETURN QUERY
+    SELECT r.role || ' 还能执行 ' || f.signature
+    FROM (VALUES
+      ('public.media_admin_content_self(text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated']),
+      ('public.release_media_template_commit(uuid)', ARRAY['anon', 'authenticated']),
+      -- 上面两个只认登录账号，服务角色有执行权也过不了管理员检查
+      ('public.media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated', 'service_role'])
+    ) AS f(signature, roles) CROSS JOIN LATERAL pg_catalog.unnest(f.roles) AS r(role)
+    WHERE pg_catalog.has_function_privilege(r.role, f.signature, 'EXECUTE')
+    UNION ALL
+    SELECT r.role || ' 还能写 ' || t.name
+    FROM pg_catalog.unnest(ARRAY['public.media_public_content', 'public.media_content_drafts']) AS t(name)
+      CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
+    WHERE pg_catalog.has_table_privilege(r.role, t.name, 'INSERT, UPDATE, DELETE, TRUNCATE')
+      OR pg_catalog.has_any_column_privilege(r.role, t.name, 'INSERT, UPDATE');
+
+  -- 十、管理员与成员一致，公开目录与主干一致
+  RETURN QUERY
+    SELECT '管理员与成员角色不一致：' || coalesce(o.user_id::text, m.user_id)
+    FROM (SELECT * FROM rx_team.members WHERE team_id = v_workbench.team_id AND can_read AND 'manage' = ANY (permissions)
+        AND EXISTS (SELECT 1 FROM auth.users u WHERE u.id::text = user_id)) m
+      FULL JOIN (SELECT * FROM public.media_admin_memberships WHERE enabled) o ON o.user_id::text = m.user_id
+    WHERE o.user_id IS NULL OR m.user_id IS NULL;
+  IF v_merged THEN
+    RETURN QUERY
+      SELECT '公开目录与主干不一致：' || coalesce(t.key, p.key)
+      FROM (SELECT * FROM media_private.trunk_templates(v_workbench.team_id, v_workbench.app_id) WHERE payload IS NOT NULL) t
+        FULL JOIN (SELECT * FROM public.media_public_content WHERE kind = 'template') p ON p.key = t.key
+      WHERE media_private.payload_digest(p.payload) IS DISTINCT FROM t.digest;
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION media_private.workbench_problems() FROM PUBLIC, anon, authenticated, service_role;
+
+COMMIT;
+
+DO $$
+DECLARE
+  v_problems text := (SELECT pg_catalog.string_agg(p, E'\n  - ') FROM media_private.workbench_problems() AS p);
+BEGIN
+  IF v_problems IS NOT NULL THEN
+    RAISE EXCEPTION E'工作台没有通过安装核对，不要启动命令服务：\n  - %', v_problems USING ERRCODE = '55000';
+  END IF;
+END;
+$$;
