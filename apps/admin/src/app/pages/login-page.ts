@@ -1,0 +1,114 @@
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
+import { redirectTarget } from '@rx-admin-template/collaboration/auth';
+import { CONSOLE_SESSION } from '../console/console-session';
+import { PublicPage, submit } from '../console/public-page';
+import { pageAddress } from '../shell/page-address';
+
+/**
+ * 登录页（后台外壳之外）。协作包自带的是邮箱验证码登录，媒体用邮箱密码或平台统一登录，所以自己写。
+ *
+ * @remarks 独立部署登录成功后整页载入 `redirect` 指向的后台地址：页面按新账号重新启动，打开它自己的本机库，不沿用登录之前的。
+ * 联合部署的登录状态只在内存里，整页载入会丢，只能站内跳转。
+ */
+@Component({
+  selector: 'app-login-page',
+  imports: [FormsModule, PublicPage],
+  host: { style: 'display: contents' },
+  template: `<app-public-page [message]="message()" heading="管理员登录">
+    @if (!console.installation()) {
+      <p role="status">{{ busy() ? '正在检查安装状态…' : '无法读取安装状态。' }}</p>
+      <button class="btn self-start" [disabled]="busy()" (click)="check()" type="button">重新检查</button>
+    } @else if (console.installation()?.sso) {
+      <button class="btn btn-primary self-start" [disabled]="busy()" (click)="startPlatformLogin()" type="button">
+        前往平台统一登录
+      </button>
+    } @else {
+      <form class="contents" #form="ngForm" (ngSubmit)="form.valid && signIn()">
+        <fieldset class="flex flex-col gap-4" [disabled]="busy()">
+          <label class="flex flex-col gap-1 text-sm">
+            邮箱
+            <input
+              class="input w-full"
+              [(ngModel)]="email"
+              autocomplete="username"
+              name="email"
+              required
+              type="email"
+            />
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            密码
+            <input
+              class="input w-full"
+              [(ngModel)]="password"
+              autocomplete="current-password"
+              name="password"
+              required
+              type="password"
+            />
+          </label>
+          <button class="btn btn-primary self-start" [disabled]="form.invalid" type="submit">
+            {{ busy() ? '正在验证…' : '登录后台' }}
+          </button>
+        </fieldset>
+      </form>
+    }
+  </app-public-page>`
+})
+export default class LoginPage {
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private left = false;
+  readonly console = inject(CONSOLE_SESSION);
+  readonly busy = signal(false);
+  readonly message = signal('');
+  email = '';
+  password = '';
+
+  constructor() {
+    const { session, notice } = this.console;
+    const notes = notice();
+    notice.set('');
+    // 别的标签页登录了，这一页也接着往下走
+    const follow = () => this.leaveWhenSignedIn();
+    session.addEventListener('identity', follow);
+    inject(DestroyRef).onDestroy(() => session.removeEventListener('identity', follow));
+    void this.check().then(() => {
+      if (notes && !this.message()) this.message.set(notes);
+    });
+  }
+
+  check(): Promise<void> {
+    return submit(this, async () => {
+      const { status } = await this.console.load();
+      if (!status.initialized) {
+        await this.router.navigateByUrl('/install');
+        return;
+      }
+      await this.console.session.initialize();
+      this.leaveWhenSignedIn();
+    });
+  }
+
+  signIn(): Promise<void> {
+    return submit(this, async () => {
+      await this.console.signIn(this.email, this.password);
+      this.password = '';
+      this.leaveWhenSignedIn();
+    });
+  }
+
+  startPlatformLogin(): Promise<void> {
+    return submit(this, async () => pageAddress.leave(await this.console.startPlatformLogin()));
+  }
+
+  private leaveWhenSignedIn(): void {
+    if (this.left || !this.console.session.user) return;
+    this.left = true;
+    const target = redirectTarget(this.route.snapshot.queryParamMap.get('redirect'));
+    if (this.console.installation()?.sso) void this.router.navigateByUrl(target, { replaceUrl: true });
+    else pageAddress.open(target);
+  }
+}

@@ -2,6 +2,7 @@ import '@analogjs/vitest-angular/setup-snapshots';
 import { setupTestBed } from '@analogjs/vitest-angular/setup-testbed';
 import '@analogjs/vitest-angular/setup-zone';
 import '@angular/compiler';
+import { webcrypto } from 'node:crypto';
 import { beforeEach, vi } from 'vitest';
 
 setupTestBed({ zoneless: false });
@@ -31,5 +32,9 @@ if (!globalThis.crypto?.subtle || !globalThis.crypto.randomUUID) {
     randomUuidCounter += 1;
     return `10000000-0000-4000-8000-${String(randomUuidCounter).padStart(12, '0')}`;
   };
-  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { subtle, randomUUID } as Crypto });
+  const getRandomValues = webcrypto.getRandomValues.bind(webcrypto);
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: { subtle, randomUUID, getRandomValues } as Crypto
+  });
 }
