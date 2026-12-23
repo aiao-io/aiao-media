@@ -1220,6 +1220,24 @@ test('A 的生成响应迟到时不进入 B 的工作区，回到 A 仍能读取
   await verifyImageDownload(page, page.locator('.library-card'), png);
 });
 
+async function submitAdminLogin(page: Page, user: { email: string; password: string }) {
+  await page.getByLabel('邮箱', { exact: true }).fill(user.email);
+  await page.getByLabel('密码', { exact: true }).fill(user.password);
+  await page.getByLabel('密码', { exact: true }).press('Enter');
+  // 登录成功后整页回到原来要去的地址。先等会话写进本机，避免把还没提交时的地址当成已经登录
+  await page.waitForFunction(() =>
+    Object.keys(localStorage).some(key => key.startsWith('aiao-media-admin-supabase-session-v1:'))
+  );
+  await page.waitForURL(url => url.pathname.startsWith('/admin/') && url.pathname !== '/admin/login');
+}
+
+/** 顶栏和侧栏各有一个账号菜单，用看得见的那个。 */
+async function signOutAdmin(page: Page) {
+  await page.getByTestId('account-menu').filter({ visible: true }).first().locator('summary').click();
+  await page.getByRole('button', { name: '退出账号', exact: true }).filter({ visible: true }).click();
+  await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
+}
+
 async function signInAdmin(page: Page, path: string) {
   await page.context().clearCookies();
   await page.goto('/');
@@ -1228,13 +1246,7 @@ async function signInAdmin(page: Page, path: string) {
   const membership = await admin.from('media_admin_memberships').insert({ user_id: user.id, enabled: true });
   expect(membership.error).toBeNull();
   await page.goto(`/admin/${path}`);
-  await page.getByLabel('邮箱', { exact: true }).fill(user.email);
-  await page.getByLabel('密码', { exact: true }).fill(user.password);
-  await page.getByLabel('密码', { exact: true }).press('Enter');
-  // 登录成功后整页回到原来要去的地址。先等会话写进本机，避免把还没提交时的地址当成已经登录
-  await page.waitForFunction(() =>
-    Object.keys(localStorage).some(key => key.startsWith('aiao-media-admin-supabase-session-v1:'))
-  );
+  await submitAdminLogin(page, user);
   await page.waitForURL(`**/admin/${path}`);
   return user;
 }
@@ -1441,9 +1453,7 @@ test('后台直连与兼容：登录令牌过期后用续期的令牌继续操�
 
   const other = await context.newPage();
   await other.goto('/admin/users');
-  await other.getByTestId('account-menu').filter({ visible: true }).first().locator('summary').click();
-  await other.getByRole('button', { name: '退出账号', exact: true }).filter({ visible: true }).click();
-  await expect(other.getByLabel('密码', { exact: true })).toBeVisible();
+  await signOutAdmin(other);
   // 不管外壳是转到登录页还是留在原地，上一个账号读到的内容都不能再显示
   await expect(list).toHaveCount(0);
   await expect(page.getByLabel('邮箱或账号标识', { exact: true })).toHaveCount(0);
@@ -1700,22 +1710,8 @@ test('后台直连与兼容：任务列表与用量按能力和模型对得上�
   ]);
 });
 
-test('后台账户：身份下拉、名称保存、直接刷新和重新登录保持一致', async ({ page }, testInfo) => {
-  const user = await signInAdmin(page, 'users');
-  const trigger = page.getByRole('button', { name: `账户菜单：${user.email}` });
-  await expect(trigger).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: '退出登录' })).toHaveCount(0);
-  await trigger.focus();
-  await trigger.press('Space');
-  await expect(page.getByRole('menuitem', { name: '账户详情' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: '退出登录' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
-  await expect(page.getByRole('menu')).toHaveCount(0);
-  await trigger.click();
-  await page.getByRole('menuitem', { name: '账户详情' }).press('Space');
-  await expect(page).toHaveURL(/\/admin\/account$/);
+test('后台账户：名称保存后刷新和重新登录保持一致，用户列表显示新名称', async ({ page }, testInfo) => {
+  const user = await signInAdmin(page, 'account');
   await expect(page.getByRole('heading', { name: '账户详情' })).toBeVisible();
   const name = page.getByRole('textbox', { name: /名称/ });
   await expect(name).toBeEnabled();
@@ -1725,36 +1721,22 @@ test('后台账户：身份下拉、名称保存、直接刷新和重新登录�
   await name.fill('新管理员 👩‍💻');
   await page.getByRole('button', { name: '保存名称', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '名称已保存。' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '账户菜单：新管理员 👩‍💻' })).toBeVisible();
-  await page.getByRole('button', { name: '账户菜单：新管理员 👩‍💻' }).click();
   const accessibility = await new AxeBuilder({ page })
     .include('app-admin-account')
-    .include('app-admin-account-menu')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
   expect(accessibility.violations).toEqual([]);
-  await testInfo.attach('账户详情与身份菜单', { body: await page.screenshot(), contentType: 'image/png' });
-  await page.keyboard.press('Escape');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const mobileTrigger = page.getByRole('button', { name: '账户菜单：新管理员 👩‍💻' });
-  await expect
-    .poll(async () => {
-      const box = await mobileTrigger.boundingBox();
-      return box ? box.x + box.width : Infinity;
-    })
-    .toBeLessThanOrEqual(390);
-  await mobileTrigger.click();
-  const dropdown = await page.getByRole('menu', { name: '账户操作' }).boundingBox();
-  expect(dropdown?.x).toBeGreaterThanOrEqual(0);
-  await testInfo.attach('小屏账户菜单', { body: await page.screenshot(), contentType: 'image/png' });
-  await page.keyboard.press('Escape');
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await testInfo.attach('账户详情', { body: await page.screenshot(), contentType: 'image/png' });
   await page.reload();
-  await expect(page.getByRole('heading', { name: '账户详情' })).toBeVisible();
   await expect(name).toHaveValue('新管理员 👩‍💻');
-  await page.getByRole('button', { name: '账户菜单：新管理员 👩‍💻' }).click();
-  await page.getByRole('menuitem', { name: '退出登录' }).click();
-  await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible();
+
+  await page.goto('/admin/users');
+  await findAccount(page, user.email);
+  await expect(
+    page.getByRole('region', { name: '用户列表' }).getByRole('row', { name: `${user.email}（新管理员 👩‍💻）` })
+  ).toBeAttached();
+
+  await signOutAdmin(page);
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -1762,10 +1744,9 @@ test('后台账户：身份下拉、名称保存、直接刷新和重新登录�
       )
     )
     .toEqual([]);
-  await page.getByLabel('邮箱', { exact: true }).fill(user.email);
-  await page.getByLabel('密码', { exact: true }).fill(user.password);
-  await page.getByRole('button', { name: '登录后台', exact: true }).click();
-  await expect(page.getByRole('button', { name: '账户菜单：新管理员 👩‍💻' })).toBeVisible();
+  await submitAdminLogin(page, user);
+  await page.goto('/admin/account');
+  await expect(name).toHaveValue('新管理员 👩‍💻');
 });
 
 test('后台账户：多页面修改产生 CAS 冲突，重新读取后才能再次保存', async ({ page }) => {
@@ -1801,7 +1782,6 @@ test('后台账户：保存响应丢失不虚报成功，重新读取确认真�
   await expect(page.getByRole('status').filter({ hasText: '未能确认保存结果' })).toBeVisible();
   await expect(page.getByRole('button', { name: '保存名称', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: '重新读取资料' }).click();
-  await expect(page.getByRole('button', { name: '账户菜单：已到达服务器' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: /名称/ })).toHaveValue('已到达服务器');
 });
 
@@ -1811,7 +1791,6 @@ test('后台账户：资料读取失败保留会话，撤权后资料保存被�
   );
   const user = await signInAdmin(page, 'account');
   await expect(page.getByRole('heading', { name: '账户详情' })).toBeVisible();
-  await expect(page.getByRole('button', { name: `账户菜单：${user.email}` })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: '账户资料暂时无法读取' })).toBeVisible();
   await page.unroute('**/rest/v1/rpc/media_admin_profile');
   await page.getByRole('button', { name: '重新读取资料' }).click();

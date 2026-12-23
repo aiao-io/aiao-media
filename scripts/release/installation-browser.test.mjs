@@ -195,8 +195,8 @@ for (const managed of [true, false])
       assert.equal(await shell.evaluate(element => getComputedStyle(element).display), 'flex');
       const skipLink = shell.locator('.admin-skip-link');
       assert.equal(await skipLink.evaluate(element => getComputedStyle(element).position), 'absolute');
-      await page.getByRole('button', { name: /^账户菜单/ }).click();
-      await page.getByRole('menuitem', { name: '退出登录', exact: true }).click();
+      await page.getByTestId('account-menu').filter({ visible: true }).first().locator('summary').click();
+      await page.getByRole('button', { name: '退出账号', exact: true }).filter({ visible: true }).click();
       await page.getByRole('heading', { name: '管理员登录', exact: true }).waitFor();
       const status = await (await page.request.get(`${server.origin}/api/installation`)).json();
       assert.equal(status.initialized, true);
