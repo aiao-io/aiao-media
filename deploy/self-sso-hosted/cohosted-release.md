@@ -41,6 +41,8 @@
 
 将以下数据库准备操作纳入上传后、启动前的审核清单，不在本地构建时执行。数据库变更使用目标环境专用 DBA 会话执行 `psql -X -v ON_ERROR_STOP=1 -f <approved-sql-file>`。平台 migration ledger 不允许无账本的历史数据库直接套用或篡改已执行迁移。两套身份源未完成主档审核时停在本步骤。
 
+数据库准备好之后、启动新版 Web 之前，用同一个会话执行发布包的 `database/seed-templates.sql`，写入灵感页的首批模板；库里已有的模板不会改动，工作台已启用时它会拒绝执行，见[首批提示词模板](../supabase/platform-services.md#首批提示词模板)。
+
 中央网关须实际兼容 publishable/secret key、用户 Bearer JWT、精确 CORS、私有 Storage/TUS 和 Realtime。平台发布包的 `identity-stack/` 包含新库身份栈、双回环 Key 适配器、初次登记和运维脚本。未上线且尚无公网 DNS 或 SMTP 时，使用私有 HTTPS 入口及本机测试邮件箱。根据平台 `deploy/self-hosted/README.md` 配好 GoTrue OAuth、claims hook、SMTP 与登录模板。不要将测试网关的 Key 映射作为正式网关配置。
 
 ## 4. 注册 Media、构建及上传

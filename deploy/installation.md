@@ -17,6 +17,10 @@ self-hosted 与 Cloudflare 都使用同源 `/admin/` 完成首次设置。未初
 
 账号邮件、注册开放策略和站点 URL 仍由 Supabase 项目维护。向导创建的首个管理员已确认邮箱，其他用户的注册确认方式不随此操作改变。
 
+## 灵感页的首批模板
+
+新站点的灵感页是空的，用户端不内置模板。安装完成后执行一次 `apps/web/dist/browser/admin/seed-templates.sql` 写入首批 11 个，做法和限制见[首批提示词模板](supabase/platform-services.md#首批提示词模板)。不执行也能使用，之后在后台自己发布模板即可。
+
 ## 状态与恢复
 
 首次初始化无需额外安装凭据。服务端密钥保存在服务器 SQLite 或 Durable Object 存储中，公开接口只返回 URL 和公开 Key；管理员密码仅用于创建/验证账号，不写安装状态。
