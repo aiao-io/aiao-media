@@ -72,7 +72,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 
 ## 实现文件
 
-- [当前静态模板目录](../../../apps/web/src/app/image-mvp-catalog.ts)
+- [在线目录的读取与本机缓存](../../../apps/web/src/app/template-catalog.ts)、[首批模板](../../../packages/api-contracts/src/starter-templates.ts)
 - [目录结构与校验](../../../apps/web/src/app/prompts/prompt-catalog.ts)
 - [瀑布流分列与封面比例](../../../apps/web/src/app/inspiration-feed.ts)及[元素宽度观察](../../../apps/web/src/app/element-width.directive.ts)
 - [提示词状态与序列化](../../../apps/web/src/app/prompts/prompt-state.ts)及[单元测试](../../../apps/web/src/app/prompts/prompt-state.spec.ts)

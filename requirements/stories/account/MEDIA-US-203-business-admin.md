@@ -70,7 +70,7 @@ tags: [admin, users, templates, tasks, usage, supabase]
 
 ## 实现文件
 
-- [后台界面](../../../apps/admin/src/app/admin-console.ts)、[管理 API](../../../apps/api/src/admin-api.ts)、[服务端授权](../../../apps/api/src/product-http.ts)
+- [用户页](../../../apps/admin/src/app/ops/users-page.ts)、[任务与用量页](../../../apps/admin/src/app/ops/tasks-page.ts)、[操作记录页](../../../apps/admin/src/app/ops/operations-page.ts)、[管理 API](../../../apps/api/src/admin-api.ts)、[服务端授权](../../../apps/api/src/product-http.ts)
 - [模板与运行策略](../../../apps/api/src/product-content.ts)、[任务筛选与用量](../../../apps/api/src/product-reports.ts)
 - [后台授权与审计](../../../infra/supabase/migrations/004-admin-foundation.sql)、[内容与上报](../../../infra/supabase/migrations/005-product-content.sql)、[可信运维授权](../../../scripts/supabase/admin-membership.mjs)
 

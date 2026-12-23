@@ -74,7 +74,7 @@ tags: [supabase, auth, admin, database-function, rls]
 
 ## 技术笔记
 
-Admin 已通过 [app.ts](../../../apps/admin/src/app/app.ts) 和 [admin-auth.ts](../../../apps/admin/src/app/admin-auth.ts) 直连 Supabase Auth；[product-client.ts](../../../apps/admin/src/app/product-client.ts) 的全部请求都是带用户 JWT 的 PostgREST/RPC。RPC 必须使用 `auth.uid()`、RLS 或等价的调用者身份检查，不接受浏览器传入的操作者。
+Admin 已通过 [console-session.ts](../../../apps/admin/src/app/console/console-session.ts) 直连 Supabase Auth；[product-client.ts](../../../apps/admin/src/app/product-client.ts) 的全部请求都是带用户 JWT 的 PostgREST/RPC。RPC 必须使用 `auth.uid()`、RLS 或等价的调用者身份检查，不接受浏览器传入的操作者。
 
 `media_console_*` 读的是账号库里的全部账号，只适合账号库归媒体独用的部署。参数和返回与 `media_sso_admin_*` 一致，管理端按登录方式选用。
 
@@ -91,8 +91,8 @@ Admin 已通过 [app.ts](../../../apps/admin/src/app/app.ts) 和 [admin-auth.ts]
 
 ## 实现文件
 
-- `apps/admin/src/app/app.ts` — Admin Auth 会话接线。
-- `apps/admin/src/app/admin-auth.ts` — 登录会话与续期。
+- `apps/admin/src/app/console/console-session.ts` — 登录会话与续期。
+- `apps/admin/src/app/console/console-account.ts` — 当前账号的角色和停用状态。
 - `apps/admin/src/app/product-client.ts` — 业务直连与后台函数调用。
 - `infra/supabase/migrations/032-console-functions.sql` — 后台函数。
 - `infra/supabase/migrations/031-change-owner-scope.sql` — 变更历史与通知的范围。

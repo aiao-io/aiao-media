@@ -8,10 +8,10 @@
 | -------------- | -----: | ------------------------------------------------- |
 | ✅ Done        |     17 | 已合并且范围内验收通过，含本次核实合并记录的 9 条 |
 | 🚧 In Progress |      6 | 桌面、移动、队列、支付、平台同步和统一登录自托管  |
-| 👀 In Review   |      4 | 多模态正式验收，以及依赖平台同步的后台配置与同步  |
+| 👀 In Review   |      1 | 多模态正式验收                                    |
 | ⬜ Backlog     |      5 | 管理端改用共享工作台（D-22）                      |
 | 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                  |
-| **合计**       | **33** | 不含模板和上游故事                                |
+| **合计**       | **30** | 不含模板和上游故事                                |
 
 ## 按 Epic 索引
 
@@ -51,9 +51,6 @@
 - ✅ [MEDIA-US-302 多端草稿同步与冲突处理](stories/local-first/MEDIA-US-302-draft-sync.md)
 - 🚧 [MEDIA-US-303 平台账号与同步管理](stories/local-first/MEDIA-US-303-sync-targets.md)
 - 🚫 [MEDIA-US-305 图片原文件同步到平台 Supabase](stories/local-first/MEDIA-US-305-supabase-image-sync.md)
-- 👀 [MEDIA-US-306 后台服务 AiaoRX 双向同步](stories/local-first/MEDIA-US-306-backend-rx-sync.md)
-- 👀 [MEDIA-US-307 `rx-model` 驱动后台配置编辑](stories/local-first/MEDIA-US-307-admin-rx-model.md)
-- 👀 [MEDIA-US-308 配置分支提交与后台应用同步](stories/local-first/MEDIA-US-308-config-branch-commit-sync.md)
 
 ### [管理端共享工作台](epics/MEDIA-EPIC-005.md)
 
@@ -65,7 +62,7 @@
 
 ## 未完成验收与关闭条件
 
-33 条故事共 325 条 AC，197 条已通过（✅）、17 条部分通过（⚠️）、111 条待验（⬜）。下表是已开工且仍有未通过 AC 的八条；[管理端共享工作台](epics/MEDIA-EPIC-005.md)的 5 条故事尚未开工，AC 全部待验，关闭条件见各故事。
+30 条故事共 300 条 AC，172 条已通过（✅）、17 条部分通过（⚠️）、111 条待验（⬜）。下表是已开工且仍有未通过 AC 的八条；[管理端共享工作台](epics/MEDIA-EPIC-005.md)的 5 条故事尚未开工，AC 全部待验，关闭条件见各故事。
 
 | 故事                                                                    | 未通过的 AC | 关闭所需证据                                                                                                                                                   |
 | ----------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,8 +74,6 @@
 | [205 支付退款](stories/account/MEDIA-US-205-platform-billing.md)        | 6           | 正式商户、生产账本及真实购买、消费、退款、对账。需要另外授权。                                                                                                 |
 | [303 平台同步](stories/local-first/MEDIA-US-303-sync-targets.md)        | 5、6        | 同一账号两台物理设备、正式 Web 与 macOS Tauri、平台授权、配额及恢复。                                                                                          |
 | [305 原图同步](stories/local-first/MEDIA-US-305-supabase-image-sync.md) | 5、6、14    | 托管会话自然过期、正式平台只读或配额限制、双物理设备原图联验。正式库升级暂停，见[交接记录](plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)。 |
-
-另有三条功能 AC 全部通过，仍须满足硬依赖。306 依赖 303，307 依赖 306，308 依赖 306 和 307。双区域发布与隔离测试单独记录，见[后台同步](stories/local-first/MEDIA-US-306-backend-rx-sync.md#2026-12-06-隔离验收)及[配置发布](plans/config-sync-delivery-20261116.md#2026-12-06-分支发布与回滚验收)。
 
 ## 合并状态
 

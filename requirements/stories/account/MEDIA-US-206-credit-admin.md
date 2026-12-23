@@ -65,7 +65,7 @@ tags: [credits, admin, platform, billing]
 
 - [账本迁移](../../../infra/supabase/migrations/012-credits.sql) — 余额、不可变流水、预占与结算。
 - [积分 API](../../../apps/api/src/credits-api.ts)、[管理入口](../../../apps/api/src/admin-api.ts)。
-- [后台用户页](../../../apps/admin/src/app/admin-console.ts)、[用户积分面板](../../../apps/web/src/app/credits-panel.ts)。
+- [后台用户页](../../../apps/admin/src/app/ops/users-page.ts)、[账号详情与积分流水](../../../apps/admin/src/app/ops/account-detail.ts)、[用户积分面板](../../../apps/web/src/app/credits-panel.ts)。
 - [数据库契约](../../../scripts/product/credits-contract.test.mjs)、[真实本地验收](../../../scripts/product/test-credits-local.mjs)。
 
 ## References

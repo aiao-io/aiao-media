@@ -61,7 +61,7 @@ tags: [product-completion]
 
 - [测试账本契约](../../../packages/api-contracts/src/billing.ts)
 - [用户积分面板](../../../apps/web/src/app/credits-panel.ts)
-- [后台控制台](../../../apps/admin/src/app/admin-console.ts)
+- [测试账本页](../../../apps/admin/src/app/ops/dev-ledger-page.ts)
 - [本机路由](../../../apps/api/src/local-first-worker.ts)
 - [platform-api.ts](../../../apps/api/src/platform-api.ts)
 - [platform-coordinator.ts](../../../apps/api/src/platform-coordinator.ts)

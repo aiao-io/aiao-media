@@ -91,9 +91,9 @@ Supabase Auth 的系统身份字段保留在 `auth.users`，产品可编辑资�
 
 ## 实现文件
 
-- [后台根组件](../../../apps/admin/src/app/app.ts)、[后台模板](../../../apps/admin/src/app/app.html)、[后台样式](../../../apps/admin/src/app/app.css)
+- [后台根组件](../../../apps/admin/src/app/app.ts)、[当前账号与权限](../../../apps/admin/src/app/console/console-account.ts)
 - [后台路由](../../../apps/admin/src/app/app.routes.ts)、[Worker 静态导航](../../../apps/api/src/local-first-worker.ts)
-- [账户菜单](../../../apps/admin/src/app/admin-account-menu.ts)、[账户页](../../../apps/admin/src/app/admin-account.ts)、[资料状态](../../../apps/admin/src/app/admin-account-state.ts)
+- [账户菜单](../../../apps/admin/src/app/shell/account-menu.ts)、[账户页](../../../apps/admin/src/app/pages/account-page.ts)、[资料表单](../../../apps/admin/src/app/admin-account.ts)、[资料状态](../../../apps/admin/src/app/admin-account-state.ts)
 - [资料客户端](../../../apps/admin/src/app/product-client.ts)、[Supabase 资料迁移](../../../infra/supabase/migrations/022-admin-account-profile.sql)、[账号身份函数](../../../infra/supabase/migrations/032-console-functions.sql)
 - [管理员授权边界](../../../apps/api/src/product-http.ts)、[现有后台审计](../../../infra/supabase/migrations/002-product-workspaces.sql)
 
