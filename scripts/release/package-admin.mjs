@@ -4,7 +4,8 @@ import { buildProductionUpgrade, productionUpgrades } from '../supabase/build-pr
 
 /** 后台装在 /admin/ 下。构建时没设好根地址就停下来，不在打包时改写：路由和静态文件的地址在构建时已经按它算好。 */
 export function requireAdminBase(html) {
-  if (!html.includes('<base href="/admin/">'))
+  // 构建出来的页面写成 `<base href="/admin/"/>`，源码里是 `<base href="/admin/" />`
+  if (!/<base href="\/admin\/"\s*\/?>/.test(html))
     throw new Error('后台构建产物缺少 <base href="/admin/">，请检查 apps/admin/project.json 的 baseHref。');
 }
 

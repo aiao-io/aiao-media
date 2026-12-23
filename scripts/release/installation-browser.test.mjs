@@ -30,7 +30,7 @@ async function fixture(managed) {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-install-browser-'));
   const apiBase = { value: '' };
   let granted = false;
-  const user = { id: actor, email: 'owner@example.test' };
+  const user = { id: actor, email: 'owner@example.test', email_confirmed_at: '2026-12-01T00:00:00Z' };
   // 与 media_console_users 返回的形状一致，缺字段时页面会当作读取失败
   const listed = {
     ...user,
@@ -150,8 +150,9 @@ async function fixture(managed) {
 }
 
 test('打包前核对后台入口的根地址', () => {
-  requireAdminBase('<head><base href="/admin/"></head>');
-  for (const html of ['<base href="/">', '<base href="/admin">', '<head></head>'])
+  for (const html of ['<base href="/admin/">', '<base href="/admin/"/>', '<base href="/admin/" />'])
+    requireAdminBase(html);
+  for (const html of ['<base href="/">', '<base href="/admin">', '<base href="/admin/x/"/>', '<head></head>'])
     assert.throws(() => requireAdminBase(html), /缺少 <base href="\/admin\/">/);
 });
 
