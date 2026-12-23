@@ -1,61 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { catalogData } from './catalog-data';
-import { applyIssue, filterCatalog, templateState, validateCatalog, type CatalogQuery } from './prompt-catalog';
+import { applyIssue, templateState, type PromptTemplate } from './prompt-catalog';
 import { plainPrompt, serializePrompt } from './prompt-state';
-const query: CatalogQuery = {
-  search: '',
-  purpose: '',
-  style: '',
-  reference: 'all',
-  sort: 'featured'
+
+const plain: PromptTemplate = {
+  id: 'plain',
+  title: '不带参数的模板',
+  purpose: '创意设计',
+  style: '自然',
+  tags: ['海岸'],
+  prompt: '清晨的海岸，柔和金色光线。',
+  image: '/prompt-art/coastline.svg',
+  alt: '海岸构图示意',
+  updatedAt: '2026-10-23',
+  author: 'Aiao',
+  source: 'Aiao 原创文本与构图示意',
+  rights: 'aiao-original-text-and-svg',
+  referenceModel: null,
+  needsReference: false,
+  featuredRank: 1
 };
-describe('public inert prompt library', () => {
-  it('ships 12 unique original illustrative entries covering four purposes', () => {
-    const catalog = validateCatalog(catalogData);
-    expect(catalog).toHaveLength(12);
-    expect(new Set(catalog.map(x => x.purpose)).size).toBe(4);
-    expect(catalog.every(x => x.image.startsWith('/prompt-art/') && x.referenceModel === null)).toBe(true);
-  });
-  it('matches title, original body and tags without case sensitivity, intersects filters', () => {
-    expect(filterCatalog(catalogData, { ...query, search: 'PERFUME' })).toHaveLength(1);
-    expect(filterCatalog(catalogData, { ...query, search: '香水', purpose: '人像' })).toHaveLength(0);
-    expect(
-      filterCatalog(catalogData, {
-        ...query,
-        purpose: '产品营销',
-        style: '极简',
-        reference: 'yes'
-      }).map(x => x.id)
-    ).toEqual(['product-reference']);
-  });
-  it('sorts featured rank then stable ID and recent date then stable ID, without double-counting', () => {
-    const catalog = structuredClone(catalogData);
-    catalog[11].updatedAt = '2026-10-03';
-    expect(filterCatalog(catalog, { ...query, sort: 'recent' })[0].id).toBe(catalog[11].id);
-    expect(
-      filterCatalog(catalog, query)
-        .slice(0, 3)
-        .map(x => x.featuredRank)
-    ).toEqual([0, 1, 2]);
-    expect(filterCatalog(catalog, { ...query, search: 'no-match-123' })).toEqual([]);
-  });
-  it('rejects duplicate IDs, remote images and malformed declared parameter documents', () => {
-    expect(() => validateCatalog([...catalogData, catalogData[0]])).toThrow();
-    expect(() => validateCatalog([{ ...catalogData[1], image: 'https://private.invalid/result' }])).toThrow();
-    expect(() => validateCatalog([{ ...catalogData[1], rights: undefined }])).toThrow();
-    expect(() => validateCatalog([{ ...catalogData[1], rights: 'unverified-remote' }])).toThrow();
-    const bad = structuredClone(catalogData[0]);
-    bad.templateDocument = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [{ type: 'templateField', attrs: { fieldId: 'unknown' } }]
-        }
-      ]
-    };
-    expect(() => validateCatalog([bad])).toThrow();
-  });
+/** 产品出现两次，品牌必填但没有默认值。 */
+const parametrized: PromptTemplate = {
+  ...plain,
+  id: 'parametrized',
+  fields: [
+    { id: 'product', label: '产品', defaultValue: '香水', required: true },
+    { id: 'brand', label: '品牌', defaultValue: '', required: true }
+  ],
+  templateDocument: {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: '为 ' },
+          { type: 'templateField', attrs: { fieldId: 'product' } },
+          { type: 'text', text: ' 设计海报，品牌为 ' },
+          { type: 'templateField', attrs: { fieldId: 'brand' } },
+          { type: 'text', text: '，突出 ' },
+          { type: 'templateField', attrs: { fieldId: 'product' } },
+          { type: 'text', text: ' 的质感。' }
+        ]
+      }
+    ]
+  }
+};
+describe('prompt templates and parameters', () => {
   it('round trips JSON, multiline, literal braces and HTML as text with UTF16 accounting', () => {
     const text = '{"a":"{{not-a-field}}"}\n<script>alert(1)</script>\n😀';
     const result = serializePrompt(plainPrompt(text));
@@ -63,7 +53,7 @@ describe('public inert prompt library', () => {
     expect(result.text.length).toBe(text.length);
   });
   it('expands only declared nodes, requires fields and synchronizes repeated values', () => {
-    const state = templateState(catalogData[0]);
+    const state = templateState(parametrized);
     expect(serializePrompt(state).valid).toBe(false);
     state.values['brand'] = '<Aiao>{{inert}}';
     state.values['product'] = '陶器';
@@ -74,7 +64,7 @@ describe('public inert prompt library', () => {
     expect(result.text).not.toContain('fieldId');
   });
   it('rejects unknown nodes, unknown field values and removed required nodes', () => {
-    const state = templateState(catalogData[0]);
+    const state = templateState(parametrized);
     state.values['brand'] = 'Aiao';
     state.document.content = [{ type: 'paragraph', content: [{ type: 'text', text: '正文仍在' }] }];
     expect(serializePrompt(state).issues.join(' ')).toContain('缺少');
@@ -94,17 +84,17 @@ describe('public inert prompt library', () => {
     expect(serializePrompt(plainPrompt('字'.repeat(2000))).valid).toBe(true);
     expect(serializePrompt(plainPrompt('字'.repeat(2001))).text).toHaveLength(2001);
     expect(serializePrompt(plainPrompt('字'.repeat(2001))).valid).toBe(false);
-    const state = templateState(catalogData[0]);
+    const state = templateState(parametrized);
     state.values['brand'] = 'Aiao';
     state.values['product'] = '字'.repeat(1100);
     expect(serializePrompt(state).text.length).toBeGreaterThan(2200);
     expect(serializePrompt(state).valid).toBe(false);
   });
   it('protects busy, reference-required and over-limit apply but allows copying full catalog text', () => {
-    expect(applyIssue(catalogData[1], true)).toContain('正在生成');
-    expect(applyIssue(catalogData[11], false)).toContain('参考图');
-    expect(applyIssue({ ...catalogData[1], prompt: 'x'.repeat(2001) }, false)).toContain('2000');
-    expect(applyIssue({ ...catalogData[1], prompt: 'x'.repeat(2000) }, false)).toBeNull();
-    expect(applyIssue(catalogData[0], false)).toBeNull(); // Required parameters can be filled after applying.
+    expect(applyIssue(plain, true)).toContain('正在生成');
+    expect(applyIssue({ ...plain, needsReference: true }, false)).toContain('参考图');
+    expect(applyIssue({ ...plain, prompt: 'x'.repeat(2001) }, false)).toContain('2000');
+    expect(applyIssue({ ...plain, prompt: 'x'.repeat(2000) }, false)).toBeNull();
+    expect(applyIssue(parametrized, false)).toBeNull(); // Required parameters can be filled after applying.
   });
 });
