@@ -1,4 +1,6 @@
-import { Component, input } from '@angular/core';
+import { Component, effect, inject, input } from '@angular/core';
+import { Title } from '@angular/platform-browser';
+import { appConfig } from '../app-config';
 
 /** 登录、安装这些公开页面共用的外框：居中的一张卡片，不带后台外壳。 */
 @Component({
@@ -24,6 +26,12 @@ export class PublicPage {
   readonly heading = input.required<string>();
   /** 上一步的结果或失败原因，显示在卡片上方。 */
   readonly message = input('');
+
+  constructor() {
+    const title = inject(Title);
+    // 外壳不在时没人管页面标题，退出后不能留着上一页的
+    effect(() => title.setTitle(`${this.heading()} · ${appConfig.brandTitle}`));
+  }
 }
 
 /** 公开页面上提交一次操作：同时只有一个，失败时把原因写进提示。 */

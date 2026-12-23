@@ -56,7 +56,7 @@ const ENTITY_VISIBILITY: WorkbenchEntityVisibility = { namespaces: WORKBENCH_NAM
   // 路由的门（ADMIN-US-242）：包住协作界面与实体页出口；不放行时内容区是无权访问页，地址不变
   template: `<div class="flex min-h-0 flex-1 flex-col" data-testid="space-page">
     @if (addsMembers()) {
-      <p class="flex flex-wrap items-center gap-2 px-4 pt-3 text-sm">
+      <p class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
         还缺人手时，把已经注册的账号直接加进来。
         <a class="btn btn-sm" [routerLink]="addMemberUrl" data-testid="space-add-member">添加成员</a>
       </p>

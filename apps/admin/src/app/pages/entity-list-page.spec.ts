@@ -43,7 +43,6 @@ vi.mock('../entities/entity-registry', () => ({ findWorkbenchEntity: () => ({}) 
 /** 实体列表的替身：把收到的初始筛选与固定条件写出来。 */
 @Component({
   // 替身替换页面模板里的平台组件，必须与它同一个选择器
-   
   selector: 'rx-entity-list',
   template: `<pre data-testid="entity-list-probe">{{ state() }}</pre>
     @if (readOnly()) {

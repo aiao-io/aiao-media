@@ -5,7 +5,6 @@ import { BasePathLinks } from './base-path-links';
 
 /** 外壳布局的替身：选择器和内容区的标识与平台组件相同。 */
 @Component({
-   
   selector: 'rx-admin-layout',
   template: '<ng-content />'
 })

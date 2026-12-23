@@ -82,6 +82,7 @@ describe('登录页', () => {
     const { session, visit, fill, submit, open, element } = await setup(STANDALONE, { signIn });
     await visit('/login?redirect=%2Ftasks%3Fstatus%3Dfailed');
     expect(element.textContent).toContain('管理员登录');
+    expect(document.title).toBe('管理员登录 · Aiao Media');
     await fill({ email: 'owner@example.test', password: 'password' });
     await submit();
     expect(signIn).toHaveBeenCalledWith('owner@example.test', 'password');
