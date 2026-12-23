@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -60,6 +61,7 @@ import { pageAddress } from '../shell/page-address';
 export default class LoginPage {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly location = inject(Location);
   private left = false;
   readonly console = inject(CONSOLE_SESSION);
   readonly busy = signal(false);
@@ -105,9 +107,13 @@ export default class LoginPage {
   }
 
   private leaveWhenSignedIn(): void {
-    if (this.left || !this.console.session.user) return;
+    const { user } = this.console.session;
+    if (this.left || !user) return;
     this.left = true;
-    const target = redirectTarget(this.route.snapshot.queryParamMap.get('redirect'));
+    // 换了一个人就从首页开始：上一个账号停在哪一页、看着什么，不带给下一个账号
+    const leftBy = (this.location.getState() as { leftBy?: string } | null)?.leftBy;
+    const back = leftBy === undefined || leftBy === user.id;
+    const target = redirectTarget(back ? this.route.snapshot.queryParamMap.get('redirect') : null);
     if (this.console.installation()?.sso) void this.router.navigateByUrl(target, { replaceUrl: true });
     else pageAddress.open(target);
   }
