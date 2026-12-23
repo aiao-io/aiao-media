@@ -176,6 +176,62 @@ test('无需审核时直接合并：标识互换对得上，重复标识被拒�
     await assert.rejects(editor.client.push(own, own.records, '没改'), /内容没有变化/);
   }));
 
+test('两个人改了同一个字段：合并前要逐处选择，合并出来的就是选中的值', () =>
+  withTeam(async ({ stack, admin, editor, reviewer }) => {
+    await admin.client.setPolicy('none');
+    const first = admin.client.branch('两条', await admin.latest());
+    await admin.client.push(
+      first,
+      new Map([
+        ['one', template('cup', { name: '杯' })],
+        ['two', template('map', { name: '图' })]
+      ]),
+      '两条'
+    );
+    await admin.client.mergeBranch(first, '两条');
+
+    const start = await admin.latest();
+    const rename = async (person: typeof admin, suffix: string) => {
+      const branch = person.client.branch(suffix, start);
+      const records = change(change(start.records, 'one', { name: `杯${suffix}` }), 'two', { name: `图${suffix}` });
+      await person.client.push(branch, records, suffix);
+      return branch;
+    };
+    const theirs = await rename(admin, '甲');
+    const mine = await rename(editor, '乙');
+    const pull = await editor.client.submit(mine, '乙');
+    assert.deepEqual(pull.candidate?.conflicts, []);
+    await admin.client.mergeBranch(theirs, '甲');
+
+    const before = await editor.pullRevision(pull.pullId);
+    const conflicted = await editor.client.resolve(pull.pullId, before, () => null);
+    assert.deepEqual(
+      conflicted.candidate?.conflicts.map(({ entityId, field, source, target }) => [entityId, field, source, target]),
+      [
+        ['one', 'name', '杯乙', '杯甲'],
+        ['two', 'name', '图乙', '图甲']
+      ]
+    );
+    assert.ok(conflicted.blockers.includes('conflicts'), conflicted.blockers.join());
+    await assert.rejects(admin.client.merge(pull.pullId), refusedWith('conflict'));
+
+    // 预览已经重算过，照旧修订号再选一次会被拒绝
+    await assert.rejects(
+      editor.client.resolve(pull.pullId, before, () => 'source'),
+      refusedWith('stale')
+    );
+    await assert.rejects(
+      reviewer.client.resolve(pull.pullId, await reviewer.pullRevision(pull.pullId), () => 'source'),
+      refusedWith('forbidden')
+    );
+    const chosen = await editor.client.resolve(pull.pullId, await editor.pullRevision(pull.pullId), conflict =>
+      conflict.entityId === 'one' ? 'source' : { value: '两人商量的名字' }
+    );
+    assert.deepEqual(chosen.candidate?.conflicts, []);
+    await admin.client.merge(pull.pullId);
+    assert.deepEqual(await published(stack), { cup: ['杯乙', 3], map: ['两人商量的名字', 3] });
+  }));
+
 test('不是成员的账号读不到主干', () =>
   withTeam(async ({ stack }) => {
     const visitor = await stack.database.exclusive(db => fixture.account(db, 'visitor'));

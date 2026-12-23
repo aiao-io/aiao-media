@@ -1,6 +1,6 @@
 /** 整套本地环境：临时数据库、假的 PostgREST 和真的命令服务。 */
 import type { AddressInfo } from 'node:net';
-import { EditorClient, readTrunk, type TrunkVersion } from '../src/editor-client.ts';
+import { EditorClient, readPullRevision, readTrunk, type TrunkVersion } from '../src/editor-client.ts';
 import { workbenchService } from '../src/service.ts';
 import type { Environment } from '../src/settings.ts';
 import { fixture, serveDatabase, type TestDatabase } from './database.ts';
@@ -55,7 +55,12 @@ export async function withService(env: Environment, work: (base: string) => Prom
 /** 某个账号的编辑者：假的 PostgREST 拿账号标识当令牌。 */
 export function editorOf({ rest }: Stack, base: string, userId: string, teamId = 'aiao-media') {
   const client = new EditorClient({ commands: `${base}/collaboration-api`, teamId, userId, token: userId });
-  const trunk = (): Promise<TrunkVersion[]> =>
-    readTrunk({ supabaseUrl: rest.url, supabaseKey: publicKey(), teamId, token: userId });
-  return { client, trunk, latest: async () => (await trunk()).at(-1)! };
+  const reading = { supabaseUrl: rest.url, supabaseKey: publicKey(), teamId, token: userId };
+  const trunk = (): Promise<TrunkVersion[]> => readTrunk(reading);
+  return {
+    client,
+    trunk,
+    latest: async () => (await trunk()).at(-1)!,
+    pullRevision: (pullId: string) => readPullRevision(reading, pullId)
+  };
 }

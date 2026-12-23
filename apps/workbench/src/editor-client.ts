@@ -3,7 +3,7 @@
  *
  * 管理端的本机副本和冲突界面不在这里：每次从主干的完整内容出发，算出要改的部分直接推送。
  */
-import type { TeamPullView } from '@aiao/rx-plugin-team';
+import type { TeamConflict, TeamPullView, TeamResolution } from '@aiao/rx-plugin-team';
 import {
   computeCommitExchangeRecordFingerprint,
   serializeCommitExchangeRecord,
@@ -42,6 +42,9 @@ export interface PullState {
   /** 现在不能合并的原因。`ext:` 开头的来自协作包，例如 `ext:checks` 表示有记录没通过检查。 */
   readonly blockers: readonly string[];
 }
+
+/** 一处冲突怎么选：用这条分支的、用主干的，或者另填一个值。 */
+export type ConflictChoice = 'source' | 'target' | { readonly value: FieldValue };
 
 /** 一次合并的结果。 */
 export interface MergeResult {
@@ -137,6 +140,27 @@ function replay(before: Records, units: readonly PageUnit[]): Records {
     else records.set(entityId, { ...(operation === 'update' ? records.get(entityId) : {}), ...patch });
   }
   return records;
+}
+
+/**
+ * 读变更请求的修订号，{@link EditorClient.resolve} 要带上它：读完之后别人先动过，选择就会被拒绝。
+ * 命令接口不返回这个数，管理端也是从这个只读视图拿的。
+ */
+export async function readPullRevision(options: TrunkOptions, pullId: string): Promise<number> {
+  const { supabaseKey, teamId, appId = defaultApp, token, fetch = globalThis.fetch } = options;
+  const query = new URLSearchParams({
+    select: 'revision',
+    team_id: `eq.${teamId}`,
+    app_id: `eq.${appId}`,
+    id: `eq.${pullId}`
+  });
+  const response = await fetch(`${options.supabaseUrl}/rest/v1/admin_prs?${query}`, {
+    headers: { apikey: supabaseKey, authorization: `Bearer ${token}` }
+  });
+  if (!response.ok) throw new Error(`读不到变更请求：${response.status} ${await response.text()}`);
+  const [pull] = (await response.json()) as { revision: number }[];
+  if (!pull) throw new Error(`读不到变更请求 ${pullId}`);
+  return pull.revision;
 }
 
 type Unit = CommitExchangeRecord['units'][number];
@@ -247,6 +271,34 @@ export class EditorClient {
   /** 读一条变更请求。 */
   async pull(pullId: string): Promise<PullState> {
     return stateOf(await this.#view(pullId));
+  }
+
+  /**
+   * 重算合并预览，并给每处冲突一个选择。主干在送审之后变过时先要这样重算，才看得到冲突。
+   *
+   * @param revision - {@link readPullRevision} 的结果
+   * @param choose - 逐处决定，返回 `null` 表示先不选，冲突留在预览里
+   */
+  async resolve(
+    pullId: string,
+    revision: number,
+    choose: (conflict: TeamConflict) => ConflictChoice | null
+  ): Promise<PullState> {
+    const { pull, candidate } = await this.#view(pullId);
+    const resolutions = (candidate?.conflicts ?? []).flatMap((conflict): TeamResolution[] => {
+      const choice = choose(conflict);
+      if (choice === null) return [];
+      const { namespace, entity, entityId, field } = conflict;
+      const place = { namespace, entity, entityId, field };
+      return [typeof choice === 'string' ? { ...place, choice } : { ...place, choice: 'custom', value: choice.value }];
+    });
+    await this.#command(
+      `pulls/${pullId}/candidates`,
+      'candidate',
+      { expectedRevision: pull.revision, resolutions: [...(candidate?.resolutions ?? []), ...resolutions] },
+      { revision }
+    );
+    return this.pull(pullId);
   }
 
   /** 批准当前的合并预览。自己提交的不能自己批准。 */
