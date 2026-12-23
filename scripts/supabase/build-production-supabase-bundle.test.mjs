@@ -2304,7 +2304,8 @@ test('后台函数没有重载，升级库和新装库的签名与授权一致�
   }
 });
 
-test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共用账号库时不开放后台运营函数', async () => {
+/** 当前版本加上联合部署的 SQL，账号库由几个应用共用；返回给账号授权的办法。 */
+async function jointProject() {
   const db = await supabaseProject();
   const directory = await mkdtemp(join(tmpdir(), 'aiao-media-sso-sql-'));
   const [app, tenant] = ['media-fixture', crypto.randomUUID()];
@@ -2333,12 +2334,14 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
     const sql = source.replaceAll(":'app_id'", `'${app}'`).replaceAll(":'tenant_id'", `'${tenant}'`);
     await apply(db, sql);
     await apply(db, sql);
-
     const code = action => `${app}:workspace:${action}`;
-    const platformAdmin = {
-      async seed(target) {
+    return {
+      db,
+      sql,
+      async seed(target, actions = ['use', 'admin']) {
         const account = await seedAdmin(target, { admin: false });
-        for (const action of ['use', 'admin'])
+        await target.query('INSERT INTO platform_registry.tenant_memberships VALUES ($1,$2)', [tenant, account.userId]);
+        for (const action of actions)
           await target.query('INSERT INTO platform_registry.grants VALUES ($1,$2,$3)', [
             account.userId,
             tenant,
@@ -2349,6 +2352,17 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
       revoke: (target, userId) =>
         target.query('DELETE FROM platform_registry.grants WHERE user_id=$1 AND code=$2', [userId, code('admin')])
     };
+  } catch (error) {
+    await db.close();
+    throw error;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共用账号库时不开放后台运营函数', async () => {
+  const { db, ...platformAdmin } = await jointProject();
+  try {
     await assertAccountIsolation(db, platformAdmin);
 
     const { userId } = await platformAdmin.seed(db);
@@ -2365,7 +2379,233 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离，共
     await assert.rejects(rpc(db, 'media_console_account'), { code: '42501' });
   } finally {
     await db.close();
-    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('联合部署的运营函数与独立部署同一套参数和形状，只看得到本组织的 Media 成员', async t => {
+  const { db, sql, ...platform } = await jointProject();
+  try {
+    const owner = await platform.seed(db);
+    const peer = await platform.seed(db);
+    const member = await platform.seed(db, ['use']);
+    // 同一个组织、没开通 Media 的账号，以及别的应用的账号
+    const colleague = await platform.seed(db, []);
+    const outsider = await seedAdmin(db, { admin: false });
+    for (const [user, email] of [
+      [owner, 'Owner@example.test'],
+      [peer, 'peer@example.test'],
+      [member, 'member@example.test'],
+      [colleague, 'colleague@example.test'],
+      [outsider, 'outsider@example.test']
+    ])
+      await db.query("UPDATE auth.users SET email=$2, created_at='2026-01-02T03:04:05Z' WHERE id=$1", [
+        user.userId,
+        email
+      ]);
+    for (const [user, name] of [
+      [member, '小满'],
+      [outsider, '外人']
+    ])
+      await db.query('INSERT INTO public.media_profiles VALUES ($1, $2, 1, now())', [user.userId, name]);
+    const call = (name, args) => rpc(db, `media_sso_admin_${name}`, args);
+    const invalid = (name, args) =>
+      assert.rejects(call(name, args), { code: '22023' }, `${name} ${JSON.stringify(args)}`);
+
+    await t.test('没有重载，旧页面的参数照样能调，返回旧形状', async () => {
+      assertConsoleSignatures(await consoleSignatures(db), 'media_sso_admin_', legacyConsoleArguments);
+      await actAs(db, owner.userId);
+      assert.equal((await call('users', { p_query: '', p_page: 1, p_limit: 25 })).total, 3);
+      const credits = await call('credit_read', { p_target: member.userId, p_before: null });
+      assert.deepEqual(credits, { account: { balance: 0, reserved: 0, available: 0 }, entries: [] });
+      assert.deepEqual(await call('audit', {}), { entries: [] });
+    });
+
+    await t.test('普通成员一个也调不动，身份为空；管理员的身份带角色，没有工作台', async () => {
+      await actAs(db, member.userId);
+      for (const [name, args] of [
+        ['users', {}],
+        ['set_account', { p_target: peer.userId, p_revision: 0, p_disabled: true, p_request_id: crypto.randomUUID() }],
+        ['credit_read', { p_target: member.userId, p_page: 1 }],
+        ['audit', { p_page: 1 }]
+      ])
+        await assert.rejects(call(name, args), { code: '42501' }, name);
+      assert.equal(await call('account', {}), null);
+      await actAs(db, owner.userId);
+      const account = await call('account', {});
+      assert.deepEqual(account, {
+        userId: owner.userId,
+        email: 'Owner@example.test',
+        createdAt: account.createdAt,
+        lastSignInAt: null,
+        role: 'admin',
+        workbench: false
+      });
+      await assert.rejects(call('credit_read', { p_target: outsider.userId, p_page: 1 }), { code: '42501' });
+    });
+
+    await t.test('停用要写原因就记进操作记录；管理员和自己停不掉，成功后的重放不受对方身份变化影响', async () => {
+      const args = {
+        p_target: member.userId,
+        p_revision: 0,
+        p_disabled: true,
+        p_request_id: crypto.randomUUID(),
+        p_reason: ' 多次违规 '
+      };
+      await invalid('set_account', { ...args, p_reason: ' ' });
+      await invalid('set_account', { ...args, p_reason: '长'.repeat(501) });
+      for (const p_target of [owner.userId, peer.userId])
+        await assert.rejects(call('set_account', { ...args, p_target }), { code: '23514' });
+      const disabled = await call('set_account', args);
+      assert.deepEqual([disabled.account.disabled, 'reason' in disabled.account], [true, false]);
+      assert.deepEqual(await call('set_account', args), disabled);
+      await assert.rejects(call('set_account', { ...args, p_reason: '别的原因' }), { code: 'PT409' });
+      const [entry] = (await call('audit', {})).entries;
+      assert.deepEqual(
+        [entry.action, entry.target_id, entry.after_data.reason],
+        ['account-state', member.userId, '多次违规']
+      );
+
+      const other = { ...args, p_target: peer.userId, p_request_id: crypto.randomUUID(), p_reason: null };
+      await db.exec('RESET ROLE');
+      await platform.revoke(db, peer.userId);
+      await actAs(db, owner.userId);
+      const result = await call('set_account', other);
+      await db.exec('RESET ROLE');
+      await db.query(
+        `INSERT INTO platform_registry.grants SELECT user_id, tenant_id, replace(code, ':use', ':admin')
+         FROM platform_registry.grants WHERE user_id=$1`,
+        [peer.userId]
+      );
+      await actAs(db, owner.userId);
+      assert.deepEqual(await call('set_account', other), result);
+    });
+
+    await t.test('用户列表带名称、余额和管理员标记，按媒体访问筛选', async () => {
+      const { entry } = await call('credit_adjust', {
+        p_target: member.userId,
+        p_delta: 9,
+        p_reason: '发放',
+        p_request_id: crypto.randomUUID()
+      });
+      const { users, ...page } = await call('users', {});
+      assert.deepEqual(page, { page: 1, perPage: 25, total: 3 });
+      assert.deepEqual(
+        users.map(user => [user.id, user.displayName, user.admin, user.balance, user.available, user.disabled]),
+        [
+          [member.userId, '小满', false, 9, 9, true],
+          [owner.userId, null, true, 0, 0, false],
+          [peer.userId, null, true, 0, 0, true]
+        ]
+      );
+      const ids = async args => (await call('users', args)).users.map(user => user.id);
+      assert.deepEqual(await ids({ p_status: 'disabled' }), [member.userId, peer.userId]);
+      assert.deepEqual(await ids({ p_status: 'active' }), [owner.userId]);
+      assert.deepEqual(await ids({ p_query: ' OWNER@ ' }), [owner.userId]);
+      assert.deepEqual(await ids({ p_page: 2, p_limit: 1 }), [owner.userId]);
+      for (const args of [{ p_status: 'banned' }, { p_page: 0 }, { p_limit: 101 }, { p_query: null }])
+        await invalid('users', args);
+
+      const credits = await call('credit_read', { p_target: member.userId, p_page: 1, p_limit: 1 });
+      assert.deepEqual(credits, {
+        account: { balance: 9, reserved: 0, available: 9 },
+        entries: [entry],
+        page: 1,
+        perPage: 1,
+        total: 1,
+        people: {
+          [owner.userId]: { email: 'Owner@example.test', displayName: null },
+          [member.userId]: { email: 'member@example.test', displayName: '小满' }
+        }
+      });
+      for (const args of [{ p_page: 0 }, { p_page: 1, p_limit: 0 }, { p_target: null }])
+        await invalid('credit_read', { p_target: member.userId, ...args });
+    });
+
+    await t.test('操作记录能翻页和筛选；别的应用的账号不给邮箱，也不能按邮箱试出来', async () => {
+      await db.exec('RESET ROLE; DELETE FROM public.media_admin_audit');
+      for (const [day, actor, action, target] of [
+        [1, owner.userId, 'account-state', member.userId],
+        [2, outsider.userId, 'credits-adjust', colleague.userId],
+        [3, owner.userId, 'content-publish', 'template:首页']
+      ])
+        await db.query(
+          `INSERT INTO public.media_admin_audit(actor_id, action, target_id, request_id, created_at)
+           VALUES ($1,$2,$3,gen_random_uuid(),$4)`,
+          [actor, action, target, `2026-12-0${day}T00:00:00Z`]
+        );
+      await actAs(db, owner.userId);
+      const all = await call('audit', { p_page: 1 });
+      assert.deepEqual([all.page, all.perPage, all.total, all.entries.length], [1, 50, 3, 3]);
+      assert.deepEqual(all.people, {
+        [owner.userId]: { email: 'Owner@example.test', displayName: null },
+        [member.userId]: { email: 'member@example.test', displayName: '小满' }
+      });
+      const days = async args =>
+        (await call('audit', { p_page: 1, ...args })).entries.map(row => Number(row.created_at.slice(8, 10)));
+      for (const [args, expected] of [
+        [{}, [3, 2, 1]],
+        [{ p_page: 2, p_limit: 1 }, [2]],
+        [{ p_action: 'account-state' }, [1]],
+        [{ p_query: 'MEMBER@' }, [1]],
+        [{ p_query: 'outsider@' }, []],
+        [{ p_query: 'colleague@' }, []],
+        [{ p_query: outsider.userId }, [2]],
+        [{ p_from: '2026-12-02T00:00:00Z', p_to: '2026-12-03T00:00:00Z' }, [2]]
+      ])
+        assert.deepEqual(await days(args), expected, JSON.stringify(args));
+      for (const args of [
+        { p_page: 0 },
+        { p_limit: 101 },
+        { p_action: 'Account State' },
+        { p_query: null },
+        { p_from: '2026-12-02T00:00:00Z', p_to: '2026-12-02T00:00:00Z' }
+      ])
+        await invalid('audit', { p_page: 1, ...args });
+    });
+
+    await t.test('API 的运行时凭据能调新的预占、放弃和结算，旧版 API 用的两个也还在，别的都不行', async () => {
+      await db.exec('RESET ROLE; SET ROLE media_sso_runtime');
+      const usage = ['text-to-image', 'image-a', '图片 A'];
+      const hold = (name, extra = []) => {
+        const values = [member.userId, crypto.randomUUID(), 2, 'a'.repeat(64), 'b'.repeat(64), ...extra];
+        const slots = values.map((_, index) => `$${index + 1}`).join(',');
+        return db.query(`SELECT public.${name}(${slots}) AS value`, values);
+      };
+      assert.deepEqual((await hold('media_abort_task', usage)).rows[0].value, { state: 'released' });
+      assert.equal((await hold('media_abort_credits')).rows[0].value.state, 'released');
+      // 账号在上面停用了：权限够，拒绝来自账号状态
+      await assert.rejects(hold('media_reserve_task', usage), { code: '42501', message: /Account/i });
+      for (const statement of [
+        'SELECT * FROM public.media_credit_reservations',
+        'SELECT public.media_console_tasks()',
+        'SELECT public.media_sso_admin_users()',
+        "SELECT media_private.console_task_rows(NULL,NULL,NULL,NULL,NULL,'')"
+      ])
+        await assert.rejects(db.query(statement), { code: '42501' }, statement);
+      await db.exec('RESET ROLE');
+      await db.query('UPDATE public.media_accounts SET disabled=false WHERE user_id=$1', [member.userId]);
+      await db.exec('SET ROLE media_sso_runtime');
+      const reserved = await hold('media_reserve_task', usage);
+      assert.deepEqual(reserved.rows[0].value, { state: 'reserved' });
+      assert.equal((await hold('media_reserve_credits')).rows[0].value.state, 'reserved');
+      await db.exec('RESET ROLE');
+    });
+
+    await t.test('先升级数据库、还没重跑 media-sso.sql 时，重放迁移不放宽人员范围', async () => {
+      for (const file of ['035-console-operations.sql', '036-task-ledger.sql'])
+        await apply(db, await readFile(resolve(application, 'infra/supabase/migrations', file), 'utf8'));
+      await actAs(db, owner.userId);
+      assert.deepEqual(
+        Object.keys((await call('audit', { p_page: 1 })).people).sort(),
+        [owner.userId, member.userId].sort()
+      );
+      await assertConsoleRefused(db, member.userId);
+      await db.exec('RESET ROLE');
+      await apply(db, sql);
+      assertConsoleSignatures(await consoleSignatures(db), 'media_sso_admin_', legacyConsoleArguments);
+    });
+  } finally {
+    await db.close();
   }
 });
 
