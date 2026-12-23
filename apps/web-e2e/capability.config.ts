@@ -23,8 +23,8 @@ export default defineConfig({
         { name: 'catalog-preview', testMatch: 'product-local.spec.mts', grep: /目录预览/ },
         { name: 'admin-boundary', testMatch: 'product-local.spec.mts', grep: /后台直连与兼容/ },
         { name: 'billing', testMatch: 'billing-supabase.spec.mts' },
-        { name: 'capability', testMatch: 'capability-supabase.spec.mts', dependencies: ['catalog-preview'] },
-        { name: 'image-generation', testMatch: 'image-generation-supabase.spec.mts', dependencies: ['capability'] }
+        { name: 'capability', testMatch: 'capability-supabase.spec.mts' },
+        { name: 'image-generation', testMatch: 'image-generation-supabase.spec.mts' }
       ],
   timeout: 120000,
   workers: 1,

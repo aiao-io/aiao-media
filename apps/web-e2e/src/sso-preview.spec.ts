@@ -60,7 +60,8 @@ async function environment(context: BrowserContext, name: string, admin = true) 
     if (path.startsWith('/api/')) return route.fulfill({ status: 404, json: {} });
     const entry =
       path === '/' || path === '/auth/callback' ? 'index.html'
-      : path === '/admin/' || path === '/admin/auth/callback' || path === '/admin/preview' ? 'admin/index.html'
+        // 和线上一样：/admin/ 下不带扩展名的地址都是后台页面
+      : /^\/admin\/[^.]*$/.test(path) ? 'admin/index.html'
       : path.slice(1);
     const file = resolve(root, entry);
     if (!file.startsWith(root)) return route.abort();

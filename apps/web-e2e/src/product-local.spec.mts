@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { capabilityApiUrl, localEnvironment } from '../../../scripts/supabase/supabase-local.mjs';
+import { clearPlatformConfiguration } from './capability-fixture.mts';
 import { importBackup, key, pngFixture, verifyImageDownload } from './local-first.helpers';
 import { productGenerationFixture } from './product-generation.fixture.mts';
 import { seedRemoteImagePreviews } from './remote-image-preview.fixture.mts';
@@ -12,7 +13,6 @@ import { storageObjectFixture } from './storage-object.fixture.mts';
 let admin: SupabaseClient;
 let anonKey: string;
 const ids = new Set<string>();
-const adminDrafts = new Set<string>();
 const storageFixtures = new Set<Awaited<ReturnType<typeof storageObjectFixture>>>();
 test.beforeAll(async () => {
   const fixture = process.env['AIAO_FIXTURE_SUPABASE'];
@@ -34,17 +34,6 @@ test.beforeAll(async () => {
   });
 });
 test.afterEach(async () => {
-  if (adminDrafts.size) {
-    for (const table of ['media_public_content', 'media_content_drafts']) {
-      const result = await admin
-        .from(table)
-        .delete()
-        .eq('kind', 'template')
-        .in('key', [...adminDrafts]);
-      expect(result.error).toBeNull();
-    }
-  }
-  adminDrafts.clear();
   for (const fixture of storageFixtures) await fixture.close();
   storageFixtures.clear();
   for (const id of ids) {
@@ -1238,18 +1227,24 @@ async function signOutAdmin(page: Page) {
   await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
 }
 
-async function signInAdmin(page: Page, path: string) {
-  await page.context().clearCookies();
-  await page.goto('/');
-  await page.evaluate(() => localStorage.removeItem('aiao-media-supabase-session-v1'));
+async function administrator() {
   const user = await account();
   const membership = await admin.from('media_admin_memberships').insert({ user_id: user.id, enabled: true });
   expect(membership.error).toBeNull();
-  await page.goto(`/admin/${path}`);
-  await submitAdminLogin(page, user);
-  await page.waitForURL(`**/admin/${path}`);
   return user;
 }
+
+/** 登录后要回到原来打开的地址；只有首页会再转到 `landing`。 */
+async function signInAdmin(page: Page, path: string, landing = path) {
+  const user = await administrator();
+  await page.goto(`/admin/${path}`);
+  await submitAdminLogin(page, user);
+  await page.waitForURL(`**/admin/${landing}`);
+  return user;
+}
+
+const adminMenu = (page: Page) => page.getByRole('complementary', { name: '主导航', exact: true });
+const adminTabs = (page: Page) => page.getByRole('navigation', { name: '页签', exact: true }).getByRole('link');
 
 /** 运营页面的一次数据库函数调用。页面自己翻页和筛选，用参数认出要等的那一次。 */
 function consoleCall(page: Page, name: string, matches: (params: Record<string, unknown>) => boolean = () => true) {
@@ -1277,36 +1272,36 @@ async function openAccount(page: Page, email: string) {
   return detail;
 }
 
-test('后台 P0 回归：真实配置表格、中文弹窗及切页和窗口尺寸恢复', async ({ page }) => {
-  const key = `admin-review-${randomUUID()}`;
-  const seeded = await admin.from('media_content_drafts').insert({
-    kind: 'template',
-    key,
-    revision: 1,
-    payload: { title: '后台回归模板', prompt: '验证真实配置渲染', tags: [], enabled: true }
-  });
-  expect(seeded.error).toBeNull();
-  adminDrafts.add(key);
+test('后台 P0 回归：表格在切页和改窗口大小后仍有高度，页面和确认框不出现没翻译的文案', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await signInAdmin(page, 'templates');
-  const list = page.locator('app-admin-config-model rx-entity-list');
-  await expect(list).toBeVisible();
-  const canvas = list.locator('canvas').first();
-  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
-  await expect(page.getByTestId('admin-page')).toContainText('提示词模板');
-  await expect(page.getByTestId('admin-page')).not.toContainText(/text\.[a-f0-9]{10}|detail\.basic|common\.save/);
-  await list.getByRole('button', { name: '+ 新增', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeVisible();
-  await expect(dialog).not.toContainText(/text\.[a-f0-9]{10}|detail\.basic|common\.save/);
+  const user = await signInAdmin(page, 'users');
+  const heightOf = (list: string) =>
+    page
+      .getByRole('region', { name: list, exact: true })
+      .locator('canvas')
+      .first()
+      .evaluate(element => element.getBoundingClientRect().height);
+  await expect.poll(() => heightOf('用户列表')).toBeGreaterThan(200);
+
+  const untranslated = /text\.[a-f0-9]{10}|\b(?:detail|common|shell|table)\.[a-z][A-Za-z]+\b/;
+  const detail = await openAccount(page, user.email);
+  await detail.getByRole('button', { name: '增加积分', exact: true }).click();
+  await detail.getByLabel('增加多少积分', { exact: true }).fill('1');
+  await detail.getByLabel('原因（必填）', { exact: true }).fill('核对文案');
+  await detail.getByRole('button', { name: '核对并增加', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('button', { name: '增加 1 积分', exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText(untranslated);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(untranslated);
+
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
-  await page.goto('/admin/users');
-  await expect(page.getByRole('heading', { name: '用户与积分', exact: true, level: 2 })).toBeVisible();
-  await page.goto('/admin/templates');
-  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(200);
+  await expect.poll(() => heightOf('用户列表')).toBeGreaterThan(200);
+  await adminMenu(page).getByRole('link', { name: '操作记录', exact: true }).click();
+  await expect.poll(() => heightOf('操作记录列表')).toBeGreaterThan(200);
+  await adminTabs(page).filter({ hasText: '用户与积分' }).click();
+  await expect.poll(() => heightOf('用户列表')).toBeGreaterThan(200);
 });
 
 test('后台 P0 回归：时间选择器同时约束任务列表与用量请求', async ({ page }) => {
@@ -1325,25 +1320,6 @@ test('后台 P0 回归：时间选择器同时约束任务列表与用量请求'
     page.getByRole('button', { name: '查找', exact: true }).click()
   ]);
 });
-
-/**
- * 先核对工作区拉取后的草稿响应，再等导入、推送与页面同步完成。任何阶段的错误都要带出原因。
- */
-async function openSyncedConfig(page: Page, tab: string) {
-  const state = page.locator('app-admin-config-model app-admin-config-state');
-  const alert = state.getByRole('alert');
-  const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
-  drafts.catch(() => undefined);
-  await page.goto('/admin/' + tab);
-  const response = await Promise.race([drafts, alert.waitFor()]);
-  if (!response) throw new Error('配置页读取失败：' + (await alert.allTextContents()).join(' '));
-  expect(response.ok()).toBe(true);
-  const settled = state.getByText(/同步状态：(已与工作区同步|最近提交已应用)/);
-  await settled.or(alert).first().waitFor();
-  expect(await alert.allTextContents(), '配置页同步失败').toEqual([]);
-  await expect(settled).toBeVisible();
-  return response.json();
-}
 
 async function legacyAdmin(request: APIRequestContext, origin: string, user: { email: string; password: string }) {
   const login = await request.post('/api/admin/login', {
@@ -1427,25 +1403,105 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
   expect(business.every(r => r.publicKey && r.role === 'authenticated' && r.subject === user.id)).toBe(true);
 });
 
+test('后台直连与兼容：没有启用工作台时运营和平台页面照常，刷新停在原地，工作台的地址说明还没有启用', async ({
+  page
+}) => {
+  const violations: string[] = [];
+  page.on('console', message => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text());
+  });
+  // 命令服务，以及只有装过工作台的库才有的视图和函数
+  const workbench: string[] = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/collaboration-api/') || /\/(?:rx_team|admin)_/.test(pathname)) workbench.push(pathname);
+  });
+  await signInAdmin(page, '', 'users');
+  const menu = adminMenu(page);
+  const entries = menu.getByRole('listitem').getByRole('link');
+  await expect(entries).toHaveText(['媒体平台', '用户与积分', '任务与用量', '操作记录']);
+  await menu.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(entries).toHaveText(['账户资料']);
+  await menu.getByRole('button', { name: '返回主菜单', exact: true }).click();
+
+  for (const [segment, entry, heading] of [
+    ['platforms', '媒体平台', '媒体平台配置'],
+    ['users', '用户与积分', '用户与积分'],
+    ['tasks', '任务与用量', '任务与用量'],
+    ['operations', '操作记录', '操作记录']
+  ]) {
+    await entries.filter({ hasText: entry }).click();
+    const title = page.getByRole('main').getByRole('heading', { name: heading, exact: true, level: 2 });
+    await expect(title).toBeVisible();
+    await page.reload();
+    await expect(title).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/admin/${segment}$`));
+  }
+
+  const off = page.getByRole('main').getByRole('status').filter({ hasText: '协作工作台还没有启用' });
+  const template = 'entities/media/PromptTemplate';
+  for (const [path, landing = path] of [
+    ['dashboard'],
+    ['my-changes'],
+    ['pulls'],
+    ['members'],
+    ['add-member'],
+    [template],
+    ['templates', template]
+  ]) {
+    await page.goto('/admin/' + path);
+    await expect(off).toContainText('其他页面不受影响');
+    await expect(page).toHaveURL(new RegExp(`/admin/${landing}$`));
+  }
+  await entries.filter({ hasText: '用户与积分' }).click();
+  await expect(page.getByRole('region', { name: '用户列表', exact: true })).toBeVisible();
+
+  // 供应商策略已经没有这个页面，旧地址回到首页
+  await page.goto('/admin/policies');
+  await page.waitForURL('**/admin/users');
+  expect(workbench).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
+test('后台直连与兼容：退出后换另一个管理员登录，上一个账号的运营和账户页签都已关闭', async ({ page }) => {
+  const first = await signInAdmin(page, 'users');
+  const menu = adminMenu(page);
+  await menu.getByRole('link', { name: '任务与用量', exact: true }).click();
+  await menu.getByRole('button', { name: '设置', exact: true }).click();
+  await menu.getByRole('link', { name: '账户资料', exact: true }).click();
+  const content = page.getByRole('main');
+  await expect(content.getByText(first.id, { exact: true })).toBeVisible();
+  await expect(adminTabs(page)).toHaveText(['用户与积分', '任务与用量', '账户资料']);
+
+  await signOutAdmin(page);
+  const second = await administrator();
+  await submitAdminLogin(page, second);
+  await expect(content.getByText(second.id, { exact: true })).toBeVisible();
+  await expect(content).not.toContainText(first.id);
+  await expect(content).not.toContainText(first.email);
+  await expect(adminTabs(page)).toHaveText(['账户资料']);
+});
+
 test('后台直连与兼容：登录令牌过期后用续期的令牌继续操作，别的标签页退出后不再沿用旧身份', async ({
   page,
   context
 }) => {
   // 只把登录返回的有效期改短，令牌和续期都来自真实账号服务。令牌的时间精确到秒，同一秒内续期会签出一模一样的令牌，
-  // 所以晚一秒再把登录结果交给页面，才能从请求里看出用的是哪一个。
+  // 所以等签发的那一秒过去再把登录结果交给页面，才能从请求里看出用的是哪一个。
+  const past = (moment: number) => expect.poll(() => Date.now()).toBeGreaterThan(moment);
   let issued = '';
+  let expires = 0;
   await context.route('**/auth/v1/token?grant_type=password', async route => {
     const response = await route.fetch();
     const session = await response.json();
     issued = session.access_token;
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    await route.fulfill({
-      response,
-      json: { ...session, expires_in: 3, expires_at: Math.floor(Date.now() / 1000) + 3 }
-    });
+    const { iat } = JSON.parse(Buffer.from(issued.split('.')[1], 'base64url').toString('utf8'));
+    await past((iat + 1) * 1000);
+    expires = Math.floor(Date.now() / 1000) + 3;
+    await route.fulfill({ response, json: { ...session, expires_in: 3, expires_at: expires } });
   });
   const user = await signInAdmin(page, 'users');
-  await page.waitForTimeout(4000);
+  await past(expires * 1000);
   const listed = await findAccount(page, user.email);
   expect(listed.request().headers()['authorization']).not.toBe('Bearer ' + issued);
   const list = page.getByRole('region', { name: '用户列表' });
@@ -1588,55 +1644,6 @@ test('后台直连与兼容：自己和其他管理员不能停用，权限被�
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: '页面上的内容已经清空。' })).toBeVisible();
   await expect(page.getByText(colleague.email)).toHaveCount(0);
-});
-
-test('后台直连与兼容：模板与策略页面读取同一组已保存草稿', async ({ page, request }) => {
-  const actor = await signInAdmin(page, 'users');
-  const legacy = await legacyAdmin(request, new URL(page.url()).origin, actor);
-  const key = 'boundary-' + randomUUID();
-  const fixtures = [
-    {
-      kind: 'template',
-      tab: 'templates',
-      payload: { title: '边界验收模板', prompt: '已保存的正文', tags: [], enabled: true }
-    },
-    { kind: 'provider-policy', tab: 'policies', payload: { version: 1, providers: [], enabled: true } }
-  ];
-  const seeded = await admin
-    .from('media_content_drafts')
-    .insert(fixtures.map(({ kind, payload }) => ({ kind, key, revision: 1, payload })));
-  expect(seeded.error).toBeNull();
-  try {
-    const old = await legacy('content');
-    for (const { kind, tab, payload } of fixtures) {
-      const rows = await openSyncedConfig(page, tab);
-      expect(rows).toContainEqual(expect.objectContaining({ kind, key, payload }));
-      expect(rows).toEqual(old.drafts);
-      await expect(page.locator('app-admin-config-model rx-entity-list')).toBeVisible();
-    }
-  } finally {
-    const cleaned = await admin.from('media_content_drafts').delete().eq('key', key);
-    expect(cleaned.error).toBeNull();
-  }
-});
-
-test('后台直连与兼容：同步进行中切到另一配置页，下一页与回到原页的同步都能完成', async ({ page }) => {
-  await signInAdmin(page, 'users');
-  const key = 'interrupted-' + randomUUID();
-  const seeded = await admin.from('media_content_drafts').insert({
-    kind: 'template',
-    key,
-    revision: 1,
-    payload: { title: '中途离开的模板', prompt: '同步途中切页', tags: [], enabled: true }
-  });
-  expect(seeded.error).toBeNull();
-  adminDrafts.add(key);
-  const drafts = page.waitForResponse(r => new URL(r.url()).pathname === '/rest/v1/media_content_drafts');
-  await page.goto('/admin/templates');
-  // 模板页刚取到旧草稿、正要导入并推送时立刻离开：用户切页不会等同步结束。
-  await drafts;
-  await openSyncedConfig(page, 'policies');
-  await openSyncedConfig(page, 'templates');
 });
 
 test('后台直连与兼容：任务列表与用量按能力和模型对得上，升级前的任务显示未记录', async ({ page }) => {
@@ -1808,164 +1815,9 @@ test('后台账户：资料读取失败保留会话，撤权后资料保存被�
   expect(profiles.data).toEqual([]);
 });
 
-/** 读取管理员工作区下的配置模板（服务端视角）。 */
-async function workspaceTemplates(ownerId: string) {
-  const workspace = await admin.from('media_workspaces').select('id').eq('owner_id', ownerId).single();
-  expect(workspace.error).toBeNull();
-  const rows = await admin
-    .from('media_prompt_templates')
-    .select('id,key,title,revision')
-    .eq('workspaceId', workspace.data!.id)
-    .order('key');
-  expect(rows.error).toBeNull();
-  return { workspaceId: workspace.data!.id as string, rows: rows.data ?? [] };
-}
-
-/** 进入配置页并等到本机库打开、权限确认、首轮同步完成。 */
-async function openTemplates(page: Page) {
-  const config = page.locator('app-admin-config-model');
-  await expect(config.locator('rx-entity-list')).toBeVisible({ timeout: 30000 });
-  await expect(
-    config
-      .locator('app-admin-config-state')
-      .getByRole('status')
-      .filter({ hasText: /同步状态：(已与工作区同步|最近提交已应用)/ })
-  ).toBeVisible({ timeout: 30000 });
-  return config;
-}
-
-const rightsLabels = { 'aiao-original-text-and-svg': 'Aiao 原创', 'community-reference': '社区参考' };
-
-/** 经模型驱动的新增弹窗创建一条模板；系统字段由页面固定带入。 */
-async function createTemplate(
-  page: Page,
-  values: { key: string; title: string; prompt: string },
-  enable = false,
-  attribution?: { image: string; alt: string; author: string; source: string; rights: keyof typeof rightsLabels }
-) {
-  await page
-    .locator('app-admin-config-model rx-entity-list')
-    .getByRole('button', { name: '+ 新增', exact: true })
-    .click();
-  const dialog = page.getByRole('dialog');
-  // 模型表单把标签放在字段组上，输入框本身没有关联标签（rx-model-angular 的可访问性缺口），按字段组定位。
-  const field = (label: string) => dialog.getByRole('group', { name: `${label} *`, exact: true }).getByRole('textbox');
-  await field('标识').fill(values.key);
-  await field('标题').fill(values.title);
-  await field('提示词').fill(values.prompt);
-  if (attribution) {
-    for (const [label, value] of [
-      ['封面路径', attribution.image],
-      ['封面替代文本', attribution.alt],
-      ['作者', attribution.author],
-      ['来源', attribution.source]
-    ]) {
-      await dialog.getByRole('group', { name: label, exact: true }).getByRole('textbox').fill(value);
-    }
-    const rights = dialog.getByRole('combobox', { name: '使用依据', exact: true });
-    await rights.click();
-    await page.getByRole('option', { name: rightsLabels[attribution.rights], exact: true }).click();
-    await expect(rights).toHaveAttribute('data-rx-value', attribution.rights);
-  }
-  if (enable) await dialog.getByRole('switch', { name: '启用', exact: true }).check();
-  await dialog.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-}
-
-async function commitChanges(page: Page, message: string) {
-  const form = page.getByRole('form', { name: '提交本机修改' });
-  await form.getByLabel('提交说明').fill(message);
-  await form.getByRole('button', { name: '提交修改', exact: true }).click();
-  await expect(form).toHaveCount(0);
-}
-
-test('后台配置：断网时的修改保存在本机，刷新后恢复未提交状态，联网后同步到工作区草稿', async ({ page }) => {
-  const user = await signInAdmin(page, 'templates');
-  const config = await openTemplates(page);
-  const suffix = randomUUID().slice(0, 8);
-  await createTemplate(page, { key: `e2e-online-${suffix}`, title: '联网新增', prompt: '联网时写入的模板' });
-  await expect(config.getByRole('form', { name: '提交本机修改' })).toContainText('本机有 1 项未提交的修改');
-
-  await page.context().setOffline(true);
-  await expect(config.locator('app-admin-config-state').getByRole('status')).toContainText('离线：修改只保存在本机');
-  await createTemplate(page, { key: `e2e-offline-${suffix}`, title: '断网新增', prompt: '断网时写入的模板' });
-  await expect(config.getByRole('form', { name: '提交本机修改' })).toContainText('本机有 2 项未提交的修改');
-
-  await page.context().setOffline(false);
-  await page.reload();
-  const restored = await openTemplates(page);
-  await expect(restored.getByRole('form', { name: '提交本机修改' })).toContainText('本机有 2 项未提交的修改');
-  await expect
-    .poll(async () => (await workspaceTemplates(user.id)).rows.map(row => row.key), { timeout: 30000 })
-    .toEqual([`e2e-offline-${suffix}`, `e2e-online-${suffix}`]);
-});
-
-test('后台配置：提交后应用，状态与服务端修订号可见且不留簿记修改，回滚需二次确认，状态区与提交详情无 WCAG 2.1 AA 违规', async ({
-  page
-}) => {
-  const user = await signInAdmin(page, 'templates');
-  const config = await openTemplates(page);
-  const key = `e2e-apply-${randomUUID().slice(0, 8)}`;
-  await createTemplate(page, { key, title: '首页', prompt: '生成海报' });
-  await commitChanges(page, '新增首页模板');
-  const detail = config.locator('app-admin-config-commit');
-  await expect(detail).toContainText('新增首页模板');
-  await expect(detail).toContainText('已同步，待应用', { timeout: 30000 });
-
-  await detail.getByRole('button', { name: '应用提交', exact: true }).click();
-  await expect(detail).toContainText('已应用', { timeout: 30000 });
-  const { workspaceId, rows } = await workspaceTemplates(user.id);
-  const template = rows.find(row => row.key === key)!;
-  const applied = await admin
-    .from('media_config_records')
-    .select('revision,deleted')
-    .eq('workspace_id', workspaceId)
-    .eq('entity_id', template.id)
-    .single();
-  expect(applied.data).toEqual({ revision: 1, deleted: false });
-  await expect(config.getByRole('form', { name: '提交本机修改' })).toHaveCount(0);
-
-  await page.reload();
-  const reloaded = await openTemplates(page);
-  const reloadedDetail = reloaded.locator('app-admin-config-commit');
-  await expect(reloadedDetail).toContainText('新增首页模板');
-  await expect(reloadedDetail).toContainText('已应用');
-  await expect(reloadedDetail).toContainText(user.id);
-  await expect(reloaded.getByRole('form', { name: '提交本机修改' })).toHaveCount(0);
-
-  const accessibility = await new AxeBuilder({ page })
-    .include('app-admin-config-state')
-    .include('app-admin-config-commit')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
-    .analyze();
-  expect(accessibility.violations).toEqual([]);
-
-  await detail.getByRole('button', { name: '执行安全回滚', exact: true }).click();
-  await expect(detail).toContainText('确认回滚「新增首页模板」');
-  await detail.getByRole('button', { name: '确认回滚', exact: true }).click();
-  await expect
-    .poll(
-      async () =>
-        (
-          await admin
-            .from('media_config_records')
-            .select('revision,deleted')
-            .eq('workspace_id', workspaceId)
-            .eq('entity_id', template.id)
-            .single()
-        ).data
-    )
-    .toEqual({ revision: 2, deleted: true });
-  await expect(detail).toContainText('配置已回滚');
-  await createTemplate(page, { key: key + '-next', title: '下一个模板', prompt: '保持待应用' });
-  await commitChanges(page, '保留待应用状态');
-  await page.reload();
-  await openTemplates(page);
-  await expect(detail).toContainText('保留待应用状态');
-  await expect(config.getByRole('button', { name: '发布「新增首页模板」' })).toHaveCount(0);
-});
-
 test('目录预览：取消保留两种模型和语音能力，确认后公开目录只剩选中的模型', async ({ page, request }) => {
+  // 隔离库里可以清掉重来；开发库里的那一行可能带着真实密钥，留着不动，跳过这条用例
+  if (process.env['AIAO_FIXTURE_SUPABASE']) await clearPlatformConfiguration(admin);
   const user = await signInAdmin(page, 'platforms');
   const model = {
     id: 'preview-keep',
@@ -2024,7 +1876,7 @@ test('目录预览：取消保留两种模型和语音能力，确认后公开�
     expect(await capabilities()).toEqual(['preview-voice']);
     await page.getByRole('button', { name: '预览变更' }).click();
     await page.getByRole('button', { name: '确认保存并启用' }).click();
-    await expect(page.getByRole('status')).toContainText('新的目录已生效');
+    await expect(page.getByRole('status').filter({ hasText: '新的目录已生效' })).toBeVisible();
     expect(await publicModels()).toEqual(['preview-keep']);
     expect(await capabilities()).toEqual([]);
   } finally {
@@ -2032,222 +1884,4 @@ test('目录预览：取消保留两种模型和语音能力，确认后公开�
       (await admin.from('media_platform_configuration').delete().eq('id', 'default').eq('updated_by', user.id)).error
     ).toBeNull();
   }
-});
-
-test('配置分支发布：草稿合并到 main 后显式发布，回滚配置保留访客已看到的版本', async ({ page, request }) => {
-  const user = await signInAdmin(page, 'templates');
-  const config = await openTemplates(page);
-  const key = 'branch-' + randomUUID().slice(0, 8);
-  const title = '分支海报 ' + key;
-  const publicTemplate = async () => {
-    const response = await request.get('/api/templates');
-    expect(response.ok()).toBe(true);
-    const { templates } = await response.json();
-    return templates.find((row: { template: { id: string } }) => row.template.id === key)?.template ?? null;
-  };
-  const latest = config.locator('app-admin-config-commit');
-  const { workspaceId } = await workspaceTemplates(user.id);
-  adminDrafts.add(key);
-  await config.getByRole('textbox', { name: '新分支' }).fill(key);
-  await config.getByRole('button', { name: '创建并切换' }).click();
-  await expect(config.getByTestId('config-active-branch')).toContainText(key);
-  await createTemplate(page, { key, title, prompt: '绘制分支海报' }, true, {
-    image: '/prompt-art/coffee-launch.svg',
-    alt: '海报',
-    author: 'Aiao',
-    source: 'Aiao 原创',
-    rights: 'aiao-original-text-and-svg'
-  });
-  await commitChanges(page, '分支草稿');
-  await config.getByRole('combobox', { name: '切换配置分支' }).selectOption('main');
-  await expect(config.getByTestId('config-active-branch')).toContainText('main');
-  const projections = await admin.from('media_config_projection_commits').select('id').eq('workspaceId', workspaceId);
-  expect(projections.error).toBeNull();
-  expect(projections.data).toEqual([]);
-  expect(await publicTemplate()).toBeNull();
-
-  await config.getByRole('button', { name: `预览 ${key} → main` }).click();
-  await expect(config.getByTestId('config-merge-preview')).toContainText('可合并 1 项变更');
-  await config.getByRole('button', { name: '合并到当前分支' }).click();
-  await commitChanges(page, '合并分支海报');
-  await latest.getByRole('button', { name: '应用提交' }).click();
-  const publish = latest.getByRole('button', { name: '发布模板到灵感页' });
-  await expect(publish).toBeEnabled();
-  expect(await publicTemplate()).toBeNull();
-  await publish.click();
-  await expect(latest).toContainText('已发布');
-  expect(await publicTemplate()).toMatchObject({ id: key, title });
-
-  const rollbackIds: string[] = [];
-  await page.route('**/rest/v1/rpc/rollback_media_config_commit', async route => {
-    rollbackIds.push(route.request().postDataJSON().p_operation_id);
-    const reply = await route.fetch();
-    expect(reply.ok()).toBe(true);
-    if (rollbackIds.length === 1) await route.abort('failed');
-    else await route.fulfill({ response: reply });
-    await reply.dispose();
-  });
-  await latest.getByRole('button', { name: '执行安全回滚' }).click();
-  await expect(latest).toContainText('已发布的灵感目录保留当前版本');
-  await latest.getByRole('button', { name: '确认回滚' }).click();
-  await expect(latest.getByRole('button', { name: '执行安全回滚' })).toBeEnabled();
-  await latest.getByRole('button', { name: '执行安全回滚' }).click();
-  await latest.getByRole('button', { name: '确认回滚' }).click();
-  await expect(latest).toContainText('已回滚');
-  expect(rollbackIds).toHaveLength(2);
-  expect(rollbackIds[1]).toBe(rollbackIds[0]);
-  const audit = await admin
-    .from('media_admin_audit')
-    .select('id')
-    .eq('actor_id', user.id)
-    .eq('action', 'config-commit-rollback');
-  expect(audit.error).toBeNull();
-  expect(audit.data).toHaveLength(1);
-  await expect
-    .poll(async () => {
-      const records = await admin
-        .from('media_config_records')
-        .select('revision,deleted')
-        .eq('workspace_id', workspaceId);
-      expect(records.error).toBeNull();
-      return records.data;
-    })
-    .toEqual([{ revision: 2, deleted: true }]);
-  await page.reload();
-  await openTemplates(page);
-  await expect(latest).toContainText('已回滚');
-  await expect(latest.getByRole('button', { name: '执行安全回滚' })).toHaveCount(0);
-  expect(await publicTemplate()).toMatchObject({ id: key, title });
-});
-
-test('模板发布：后续提交保留待发布入口，发布旧版本保留署名，新模板使用编辑器填写的封面和来源', async ({
-  page,
-  browser,
-  baseURL
-}) => {
-  const publisher = await signInAdmin(page, 'templates');
-  const config = await openTemplates(page);
-  const key = `release-${randomUUID().slice(0, 8)}`;
-  const oldTitle = '旧版海报 ' + key;
-  const newTitle = '新版海报 ' + key;
-  const attribution = {
-    image: '/image-examples/portrait.jpg',
-    alt: '参考海报',
-    author: '外部作者',
-    source: 'https://github.com/example/poster',
-    rights: 'community-reference'
-  } as const;
-  const legacy = {
-    id: key,
-    title: oldTitle,
-    prompt: '生成海报',
-    purpose: '设计',
-    style: '简洁',
-    tags: [],
-    image: '/prompt-art/coffee-launch.svg',
-    alt: '海报',
-    updatedAt: '2026-11-01',
-    author: '原版署名',
-    source: 'Aiao 原创',
-    rights: 'aiao-original-text-and-svg',
-    needsReference: false,
-    referenceModel: null,
-    featuredRank: null
-  };
-  const row = { kind: 'template', key, payload: legacy, revision: 1 };
-  expect((await admin.from('media_content_drafts').insert(row)).error).toBeNull();
-  adminDrafts.add(key);
-  adminDrafts.add(key + '-b');
-  const visitor = await browser.newContext({ baseURL });
-  try {
-    expect((await admin.from('media_public_content').insert(row)).error).toBeNull();
-    const feed = await visitor.newPage();
-    await feed.goto('/');
-    await expect(feed.getByRole('button', { name: '查看' + oldTitle })).toBeVisible();
-    await createTemplate(page, { key, title: newTitle, prompt: legacy.prompt }, true);
-    await commitChanges(page, '更新灵感页标题');
-    const detail = config.locator('app-admin-config-commit');
-    await detail.getByRole('button', { name: '应用提交' }).click();
-    await expect(detail.getByRole('button', { name: '发布模板到灵感页' })).toBeEnabled();
-    await createTemplate(page, { key: key + '-b', title: '后续模板', prompt: '保持待应用' }, true, attribution);
-    await commitChanges(page, '后续独立提交');
-    await page.reload();
-    await openTemplates(page);
-    await feed.reload();
-    await expect(feed.getByRole('button', { name: '查看' + oldTitle })).toBeVisible();
-    await expect(detail).toContainText('后续独立提交');
-    const earlier = config.getByRole('button', { name: '发布「更新灵感页标题」' });
-    await earlier.click();
-    await expect(earlier).toHaveCount(0);
-    await expect(detail.getByRole('button', { name: '应用提交' })).toBeEnabled();
-    await feed.reload();
-    await expect(feed.getByRole('button', { name: '查看' + newTitle })).toBeVisible();
-    await expect(feed.getByRole('button', { name: '查看' + oldTitle })).toHaveCount(0);
-    await detail.getByRole('button', { name: '应用提交' }).click();
-    await detail.getByRole('button', { name: '发布模板到灵感页' }).click();
-    await expect(detail).toContainText('已发布');
-    const response = await feed.request.get('/api/templates');
-    expect(response.ok()).toBe(true);
-    const { templates } = await response.json();
-    expect(templates).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          template: expect.objectContaining({ id: key, image: legacy.image, author: legacy.author, title: newTitle })
-        }),
-        expect.objectContaining({ template: expect.objectContaining({ id: key + '-b', ...attribution }) })
-      ])
-    );
-    await page.goto('/admin/audit');
-    const update = page.locator('article').filter({ hasText: '更新灵感页标题' });
-    await expect(update).toContainText('发布模板');
-    await expect(update).toContainText(publisher.email);
-    await expect(update).toContainText(publisher.id);
-    await expect(update.locator('time')).toBeVisible();
-    await update.locator('summary').click();
-    await expect(update).toContainText(oldTitle);
-    await expect(update).toContainText(newTitle);
-    const added = page.locator('article').filter({ hasText: '后续独立提交' });
-    await added.locator('summary').click();
-    await expect(added).toContainText(key + '-b');
-    await expect(added).toContainText(attribution.image);
-    await expect(added).toContainText(attribution.author);
-  } finally {
-    await visitor.close();
-  }
-});
-
-test('后台配置：其他设备已应用同一配置时，应用被服务端拒绝并显示冲突，不写入配置', async ({ page }) => {
-  const user = await signInAdmin(page, 'templates');
-  const config = await openTemplates(page);
-  const key = `e2e-conflict-${randomUUID().slice(0, 8)}`;
-  await createTemplate(page, { key, title: '冲突模板', prompt: '本机版本' });
-  await commitChanges(page, '本机新增模板');
-  const detail = config.locator('app-admin-config-commit');
-  await expect(detail).toContainText('已同步，待应用', { timeout: 30000 });
-
-  await expect.poll(async () => (await workspaceTemplates(user.id)).rows.map(row => row.key)).toEqual([key]);
-  const { workspaceId, rows } = await workspaceTemplates(user.id);
-  const otherDevice = await admin.from('media_config_records').insert({
-    workspace_id: workspaceId,
-    branch_id: 'main',
-    entity: 'MediaPromptTemplate',
-    entity_id: rows[0]!.id,
-    revision: 1,
-    payload: { key, title: '另一台设备的版本', prompt: '先应用' },
-    deleted: false,
-    updated_by: user.id
-  });
-  expect(otherDevice.error).toBeNull();
-
-  await detail.getByRole('button', { name: '应用提交', exact: true }).click();
-  await expect(detail.getByRole('alert')).toContainText('冲突：数据版本已变化');
-  await expect(config.locator('app-admin-config-state').getByRole('alert')).toHaveCount(0);
-  await expect(detail).toContainText('已同步，待应用');
-  const record = await admin
-    .from('media_config_records')
-    .select('payload')
-    .eq('workspace_id', workspaceId)
-    .eq('entity_id', rows[0]!.id)
-    .single();
-  expect(record.data?.payload).toEqual({ key, title: '另一台设备的版本', prompt: '先应用' });
 });
