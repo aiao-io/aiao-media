@@ -77,8 +77,11 @@ function isMiniMaxTranscription(protocol: unknown, path: unknown): boolean {
   return protocol === 'minimax' && typeof path === 'string' && /\/speech_to_text\/*$/.test(path);
 }
 
+/** 一个选项发给供应商的取值：音色看编号，其余就是它自己。 */
+const optionValue = (option: unknown) => (option && typeof option === 'object' ? Reflect.get(option, 'id') : option);
+
 /**
- * 校验存着的一项音视频能力，换成用户看到的样子。
+ * 校验存着的一项音视频能力，换成用户看到的样子。同一个列表里的选项不能重复，公开目录的校验不查这一条。
  *
  * @throws Error 有一处不合格，或者带着不认识的字段
  */
@@ -92,10 +95,8 @@ export function validateStoredCapability(value: unknown): MediaCapability {
     const [capability] = validateMediaCapabilityCatalog({ revision: 1, capabilities: [published] }).capabilities;
     if (capability.operation === 'speech-to-text')
       demand(!isMiniMaxTranscription(protocol, path) || capability.input.maxDurationMs <= MINIMAX_ASR_MAX_DURATION_MS);
-    if (capability.operation === 'text-to-speech') {
-      const { voices } = capability.parameters;
-      demand(new Set(voices.map(voice => voice.id)).size === voices.length);
-    }
+    for (const options of Object.values<unknown[]>({ ...capability.parameters }))
+      demand(new Set(options.map(optionValue)).size === options.length);
     return capability;
   } catch (cause) {
     throw new Error('平台媒体能力配置无效。', { cause });

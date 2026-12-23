@@ -104,11 +104,19 @@ describe('平台配置里存的音视频能力', () => {
     expect(() => validateStoredCapability({ ...long, protocol: 'openai' })).not.toThrow();
   });
 
-  it('一项语音合成里音色不能重复', () => {
+  it('同一项里可选的语言、语速和音色不能重复，否则用户看到两个一样的选项', () => {
     const [voice] = speech.parameters.voices;
     expect(() => validateStoredCapability(speech)).not.toThrow();
+    for (const repeated of [{ languages: ['zh-CN', 'zh-CN'] }, { speeds: [1, 1] }])
+      expect(() => validateStoredCapability({ ...speech, parameters: { ...speech.parameters, ...repeated } })).toThrow(
+        '平台媒体能力配置无效'
+      );
+    // 名称不同也算同一个音色：发给供应商的是编号
     expect(() =>
-      validateStoredCapability({ ...speech, parameters: { ...speech.parameters, voices: [voice, voice] } })
+      validateStoredCapability({
+        ...speech,
+        parameters: { ...speech.parameters, voices: [voice, { ...voice, label: '女声二' }] }
+      })
     ).toThrow('平台媒体能力配置无效');
   });
 
