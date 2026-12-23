@@ -6,11 +6,9 @@ import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { initSettings, people } from './install.mjs';
 import {
   check,
-  command,
   current,
   editor,
   freePort,
@@ -24,12 +22,14 @@ import {
   run,
   supabase,
   teamId,
-  value,
   without
 } from './stack.mjs';
 import { syncWork } from './sync.mjs';
 import { template } from './template.mjs';
 import { publish } from './templates.mjs';
+
+/** 清空之后换一个团队标识重建。 */
+const next = 'aiao-media-next';
 
 /** 用本地迁移脚本的副本迁移这一套数据库：配置只写在临时目录，不碰开发环境的 `.env`。 */
 async function migrate(directory) {
@@ -151,57 +151,51 @@ check('009 AC10：测试环境能清空，公开目录和管理员保留；其�
   assert.deepEqual(await stored(), records);
   await restart();
 });
-/** 清空之后换一个团队标识重建。 */
-const next = 'aiao-media-next';
-
-/** 给模板加一个字段的下一版数据模式。 */
-async function withNextSchema(work) {
-  const schema = JSON.parse(await readFile(join(root, 'schema/collaboration-schema.json'), 'utf8'));
-  const [entity] = schema.entities;
-  const { fields } = entity;
-  const note = fields.find(({ field }) => field === 'note');
-  const file = join(await mkdtemp(join(tmpdir(), 'aiao-media-schema-')), 'schema.json');
-  try {
-    await writeFile(
-      file,
-      JSON.stringify({
-        ...schema,
-        schemaVersion: schema.schemaVersion + 1,
-        entities: [{ ...entity, fields: [...fields, { ...note, field: 'mood', displayName: '氛围' }] }]
-      })
+check('009 AC9：登记前不能按新的数据模式编辑，演练不改数据，主干上有内容也能登记，登记后可以编辑', async () => {
+  const own = editor(people.admin, next);
+  const attempt = async key =>
+    own.client.mergeBranch(await own.edit(key, { [key]: template(key, { visibility: null }) }), key);
+  const refused = error => {
+    assert.deepEqual(
+      error.details.findings.map(({ problem, field }) => [problem, field]),
+      [['required', 'visibility']]
     );
-    await work({ ADMIN_SCHEMA_FILE: file, ADMIN_RELEASE_ID: 'stack-test' }, schema.schemaVersion);
-  } finally {
-    await rm(join(file, '..'), { recursive: true, force: true });
-  }
-}
-const registeredVersion = () => value('SELECT schema_version FROM rx_team.workbenches WHERE team_id = $1', [next]);
+    return true;
+  };
+  const versions = () =>
+    rows(
+      `SELECT b.schema_version AS registered, w.schema_version AS published
+       FROM rx_team.workbenches b JOIN media_private.workbench w USING (team_id) WHERE team_id = $1`,
+      [next]
+    );
 
-test('009 AC9：主干上有内容时也能登记新的数据模式', { todo: '等协作包修好：它把创建和更新信息当成不认识的字段' }, () =>
-  withNextSchema(async settings => {
-    const { code, output } = await command('register-schema --dry-run', settings);
-    assert.equal(code, 0, output.slice(0, 400));
-  })
-);
-
-check('009 AC9（主干没有内容时）：登记前新字段合不进去，演练不改数据，登记后可以', () =>
-  withNextSchema(async (settings, version) => {
-    const own = editor(people.admin, next);
-    const all = [...(await own.latest()).records.values()].map(({ key }) => [key, null]);
-    await own.client.mergeBranch(await own.edit('清空主干', Object.fromEntries(all)), '清空主干');
-    const attempt = async title =>
-      own.client.mergeBranch(await own.edit(title, { mood: template('mood', { mood: '安静' }) }), title);
-    const refused = { name: 'CommandRefused' };
-    await assert.rejects(attempt('登记之前'), refused);
+  // 下一版：可见范围不再必填。已有实体加字段不是支持的升级，旧浏览器补不上新列
+  const schema = JSON.parse(await readFile(join(root, 'schema/collaboration-schema.json'), 'utf8'));
+  const { schemaVersion: version } = schema;
+  schema.schemaVersion++;
+  Object.assign(
+    schema.entities[0].fields.find(({ field }) => field === 'visibility'),
+    { required: false, nullable: true }
+  );
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-schema-'));
+  const settings = { ADMIN_SCHEMA_FILE: join(directory, 'schema.json'), ADMIN_RELEASE_ID: 'stack-test' };
+  try {
+    await writeFile(settings.ADMIN_SCHEMA_FILE, JSON.stringify(schema));
+    assert.ok((await own.latest()).records.size > 10);
+    await assert.rejects(attempt('before-registration'), refused);
 
     assert.match(await run('register-schema --dry-run', settings), /只是演练，没有改数据/);
-    assert.equal(await registeredVersion(), version);
-    await assert.rejects(attempt('只演练过'), refused);
+    assert.deepEqual(await versions(), [{ registered: version, published: version }]);
+    await assert.rejects(attempt('after-dry-run'), refused);
 
     assert.match(await run('register-schema', settings), new RegExp(`已登记数据模式 ${version + 1}`));
-    assert.equal(await registeredVersion(), version + 1);
-    await attempt('登记之后');
-    assert.deepEqual(Object.keys(await publicTemplates()), ['mood']);
+    assert.deepEqual(await versions(), [{ registered: version + 1, published: version + 1 }]);
+    const before = await publicTemplates();
+    await attempt('after-registration');
+    // 可见范围缺失时按内部处理
+    assert.deepEqual(await publicTemplates(), before);
     await run('verify');
-  })
-);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
