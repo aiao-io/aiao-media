@@ -1,0 +1,349 @@
+{
+  "entities": [
+    {
+      "dtoVersion": 1,
+      "entity": "PromptTemplate",
+      "namespace": "media",
+      "fields": [
+        {
+          "field": "id",
+          "displayName": "ID",
+          "source": "system",
+          "cardinality": "single",
+          "valueType": "uuid",
+          "readonly": true,
+          "nullable": false,
+          "required": false,
+          "unique": true,
+          "encrypted": false,
+          "sortable": false,
+          "primary": true
+        },
+        {
+          "field": "createdAt",
+          "displayName": "创建时间",
+          "source": "system",
+          "cardinality": "single",
+          "valueType": "date",
+          "readonly": true,
+          "nullable": false,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false
+        },
+        {
+          "field": "updatedAt",
+          "displayName": "更新时间",
+          "source": "system",
+          "cardinality": "single",
+          "valueType": "date",
+          "readonly": true,
+          "nullable": false,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false
+        },
+        {
+          "field": "createdBy",
+          "displayName": "创建者",
+          "source": "system",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": true,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "updatedBy",
+          "displayName": "更新者",
+          "source": "system",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": true,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "name",
+          "displayName": "标题",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": false,
+          "required": true,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": true,
+          "primary": false
+        },
+        {
+          "field": "key",
+          "displayName": "标识",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": false,
+          "required": true,
+          "unique": true,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": true,
+          "primary": false
+        },
+        {
+          "field": "prompt",
+          "displayName": "提示词",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "format": {
+            "kind": "multilineText"
+          },
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": true,
+          "primary": false
+        },
+        {
+          "field": "purpose",
+          "displayName": "用途",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "style",
+          "displayName": "风格",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "tags",
+          "displayName": "标签（每行一个）",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "format": {
+            "kind": "multilineText"
+          },
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "image",
+          "displayName": "封面",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "alt",
+          "displayName": "封面替代文本",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "author",
+          "displayName": "作者",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "source",
+          "displayName": "来源",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "rights",
+          "displayName": "使用依据",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "enum",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "enum": ["aiao-original-text-and-svg", "community-reference"],
+          "options": {
+            "aiao-original-text-and-svg": {
+              "label": "Aiao 原创"
+            },
+            "community-reference": {
+              "label": "社区参考"
+            }
+          }
+        },
+        {
+          "field": "needsReference",
+          "displayName": "需要参考图",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "boolean",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false
+        },
+        {
+          "field": "referenceModel",
+          "displayName": "参考模型",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        },
+        {
+          "field": "featuredRank",
+          "displayName": "推荐位",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "integer",
+          "format": {
+            "kind": "number",
+            "min": 0,
+            "max": 1000000
+          },
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "primary": false
+        },
+        {
+          "field": "visibility",
+          "displayName": "可见范围",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "enum",
+          "readonly": false,
+          "nullable": false,
+          "required": true,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "enum": ["internal", "public"],
+          "options": {
+            "internal": {
+              "label": "内部"
+            },
+            "public": {
+              "label": "公开"
+            }
+          }
+        },
+        {
+          "field": "note",
+          "displayName": "备注",
+          "source": "property",
+          "cardinality": "single",
+          "valueType": "string",
+          "format": {
+            "kind": "multilineText"
+          },
+          "readonly": false,
+          "nullable": true,
+          "required": false,
+          "unique": false,
+          "encrypted": false,
+          "sortable": false,
+          "searchable": false,
+          "primary": false
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -1,0 +1,28 @@
+{
+  "versions": [
+    {
+      "schemaVersion": 1,
+      "fingerprint": "sha256:f8a8dd72c932be1ff638a613d68ddec52e8c5fcb16f6febed6ff23c4c74ac1b2",
+      "entities": {
+        "media/PromptTemplate": {
+          "name": "string",
+          "key": "string",
+          "prompt": "string",
+          "purpose": "string",
+          "style": "string",
+          "tags": "string",
+          "image": "string",
+          "alt": "string",
+          "author": "string",
+          "source": "string",
+          "rights": "enum",
+          "needsReference": "boolean",
+          "referenceModel": "string",
+          "featuredRank": "integer",
+          "visibility": "enum",
+          "note": "string"
+        }
+      }
+    }
+  ]
+}
