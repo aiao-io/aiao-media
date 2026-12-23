@@ -69,7 +69,7 @@ test('公开配置不含服务端的东西，没有商品目录接口，健康�
     });
   }));
 
-test('权限函数被换回默认，或者角色多了权限，服务不启动并说明是哪一条', () =>
+test('授权函数被换回默认，或者角色多了权限，服务不启动并说明是哪一条', () =>
   withStack(async ({ database, env }) => {
     await database.exclusive(db => db.exec('GRANT SELECT ON public.media_accounts TO admin_collaboration'));
     await assert.rejects(workbenchService(env), (error: Error & { problems: string[] }) => {
@@ -79,10 +79,10 @@ test('权限函数被换回默认，或者角色多了权限，服务不启动�
     });
     await database.exclusive(async db => {
       await db.exec('REVOKE SELECT ON public.media_accounts FROM admin_collaboration');
-      await fixture.run(db, await fixture.packageMigration('_team_grants'));
+      await fixture.resetCallerGrants(db);
     });
     await assert.rejects(workbenchService(env), (error: Error & { problems: string[] }) => {
-      assert.ok(error.problems.includes('public.rx_caller_grants() 不是媒体版本'));
+      assert.ok(error.problems.some(problem => problem.startsWith('public.rx_caller_grants() 不是协作包的版本')));
       return true;
     });
   }));
@@ -90,10 +90,14 @@ test('权限函数被换回默认，或者角色多了权限，服务不启动�
 test('还没装工作台、连不上数据库时不启动', async () => {
   const database = await serveDatabase(await fixture.mediaProject());
   const env = serviceSettings(database, 'http://127.0.0.1:1');
-  // 真的数据库里这时连角色都没有；这里先建出来，走到查函数的那一步
-  await database.exclusive(db => db.exec('CREATE ROLE admin_collaboration'));
-  await assert.rejects(workbenchService(env), { message: '数据库里没有工作台，或者版本太旧：先运行 install' });
-  await database.close();
+  try {
+    await assert.rejects(workbenchService(env), { code: '28P01' });
+    // 角色有了、媒体的 SQL 还没装
+    await database.exclusive(db => db.exec('CREATE ROLE admin_collaboration LOGIN'));
+    await assert.rejects(workbenchService(env), { message: '数据库里没有工作台，或者版本太旧：先运行 install' });
+  } finally {
+    await database.close();
+  }
   await assert.rejects(workbenchService(env), { code: 'ECONNREFUSED' });
 });
 

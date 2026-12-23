@@ -1,4 +1,8 @@
-import { CollaborationRepository, parseSchemaManifest } from '@rx-admin-template/collaboration/server';
+import {
+  CollaborationRepository,
+  confirmedAccount,
+  parseSchemaManifest
+} from '@rx-admin-template/collaboration/server';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type pg from 'pg';
@@ -40,13 +44,13 @@ export async function initialize(db: pg.Pool, input: InitializeInput, log: Log):
   if (current && (current.teamId !== teamId || current.environment !== environment))
     throw new Refusal(`已经启用了工作台 ${current.teamId}（${current.environment}），先回退或清空它`);
 
-  const email = await usableEmail(db, adminId);
+  const admin = await usableAccount(db, adminId);
   await new CollaborationRepository(db).initialize({
     teamId,
     appId,
     name,
     bootstrapKey: await bootstrapKey(db, teamId),
-    admin: { id: adminId, email, verified: true },
+    admin,
     schema,
     protection: 'none'
   });
@@ -55,22 +59,18 @@ export async function initialize(db: pg.Pool, input: InitializeInput, log: Log):
     appId,
     environment
   ]);
-  log(rows[0]?.first ? `工作台 ${teamId} 已启用，管理员 ${email}` : `工作台 ${teamId} 早已启用，没有改动`);
+  log(rows[0]?.first ? `工作台 ${teamId} 已启用，管理员 ${admin.email}` : `工作台 ${teamId} 早已启用，没有改动`);
   return { teamId, appId, environment };
 }
 
-/** 账号的邮箱。邮箱没验证或账号停用时拒绝：直接读账号表，不用账号服务的最高权限密钥。 */
-async function usableEmail(db: pg.Pool, userId: string): Promise<string> {
-  const { rows } = await db.query<{ email: string | null; verified: boolean; usable: boolean }>(
-    `SELECT u.email, u.email_confirmed_at IS NOT NULL AS verified, media_private.member_account_usable(u.id::text) AS usable
-     FROM auth.users u WHERE u.id = $1`,
-    [userId]
-  );
-  const [account] = rows;
-  if (!account) throw new Refusal(`没有这个账号：${userId}`);
-  if (!account.email || !account.verified) throw new Refusal(`账号 ${userId} 的邮箱还没有验证，不能当管理员`);
-  if (!account.usable) throw new Refusal(`账号 ${userId} 已停用，不能当管理员`);
-  return account.email;
+/** 邮箱已验证、没有停用的账号。直接读账号表，不用账号服务的最高权限密钥。 */
+async function usableAccount(db: pg.Pool, userId: string) {
+  const account = await confirmedAccount(db, userId);
+  const { rows } = await db.query<{ usable: boolean }>('SELECT media_private.member_account_usable($1) AS usable', [
+    account.id
+  ]);
+  if (!rows[0]?.usable) throw new Refusal(`账号 ${userId} 已停用，不能当管理员`);
+  return account;
 }
 
 /**

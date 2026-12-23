@@ -13,10 +13,7 @@ import { describe, Refusal } from './refusal.ts';
 
 type Log = (line: string) => void;
 
-/**
- * 安装或升级工作台，可以重复执行。先由协作包装它自己的部分并核对，再执行媒体的 SQL：媒体会换掉协作包的授权函数，
- * 所以协作包的核对只能放在中间。最后一个文件是媒体自己的核对，有一条不对就失败。
- */
+/** 安装或升级工作台，可以重复执行：协作包的部分，媒体的 SQL，最后是两边的核对。有一条不对就失败。 */
 export async function install(db: pg.Pool, log: Log): Promise<void> {
   const files = await installFiles();
   const client = await db.connect();
@@ -26,10 +23,11 @@ export async function install(db: pg.Pool, log: Log): Promise<void> {
     );
     if (!rows[0]?.ready) throw new Refusal('产品的数据库还没升级到 schema 36，先执行编号迁移');
 
+    const { migrations, team } = files;
     const baseline = await readInstallBaseline(files.baseline);
-    const { migrations, platform, team } = files;
-    await installAdmin(client, { mode: 'host', migrations, platform, team, baseline, log });
-    const deviations = await verifyInstallSet(client, { mode: 'host', baseline });
+    await installAdmin(client, { mode: 'host', migrations, team, baseline, log });
+    // 先确认地基没问题，再往上装媒体的
+    const deviations = await packageDeviations(client);
     if (deviations.length > 0) throw new Refusal('协作包没有装好：', deviations);
 
     for (const name of await numbered(files.workbench)) {
@@ -55,18 +53,27 @@ async function runScript(client: pg.PoolClient, directory: string, name: string)
   }
 }
 
-/** 全部核对，包括命令服务自己查不了的那几条：换成别的账号试读试写，以及公开目录和主干是否一致。 */
+/**
+ * 全部核对：协作包的安装清单，加上媒体自己的。命令服务自己查不了的那几条也在里面：换成别的账号试读试写，
+ * 公开目录和主干是否一致。
+ */
 export async function verify(db: pg.Pool, log: Log): Promise<void> {
   await demandInstalled(db);
-  const { rows } = await db.query<{ problem: string }>(
-    'SELECT p AS problem FROM media_private.workbench_problems() AS p'
-  );
-  if (rows.length > 0)
-    throw new Refusal(
-      '工作台没有通过核对，不要启动命令服务：',
-      rows.map(row => row.problem)
+  const client = await db.connect();
+  try {
+    const { rows } = await client.query<{ problem: string }>(
+      'SELECT p AS problem FROM media_private.workbench_problems() AS p'
     );
+    const problems = [...rows.map(row => row.problem), ...(await packageDeviations(client))];
+    if (problems.length > 0) throw new Refusal('工作台没有通过核对，不要启动命令服务：', problems);
+  } finally {
+    client.release();
+  }
   log('核对全部通过');
+}
+async function packageDeviations(client: pg.PoolClient): Promise<string[]> {
+  const { baseline } = await installFiles();
+  return verifyInstallSet(client, { mode: 'host', baseline: await readInstallBaseline(baseline) });
 }
 
 /** 停用工作台，旧页面恢复可写；协作数据和成员保留。 */

@@ -1,14 +1,15 @@
 import { packageFiles, teamSqlDirectory } from '@rx-admin-template/collaboration/server';
 import { join, resolve } from 'node:path';
 
-/** 安装要读的文件都在哪里。协作包打进单文件之后找不到自己的目录，所以每一项都明确给出。 */
+/**
+ * 安装要读的文件都在哪里。协作包打进单文件之后找不到自己的目录，所以每一项都明确给出。
+ * 平台的同步 SQL 不在里面：它由产品的编号迁移装，协作包装进已有的数据库时不读它。
+ */
 export interface InstallFiles {
   /** 协作包的迁移。 */
   readonly migrations: string;
   /** 协作包的安装基线，核对时用。 */
   readonly baseline: string;
-  /** 平台的同步 SQL。装进已有数据库时不执行它，只用来核对。 */
-  readonly platform: string;
   /** 团队 SQL 的根目录，下面是 `sql/01-…`。 */
   readonly team: string;
   /** 媒体自己的工作台 SQL。 */
@@ -24,7 +25,6 @@ declare const WORKBENCH_BUNDLED: boolean | undefined;
 export const bundledFiles: InstallFiles = {
   migrations: 'sql/collaboration',
   baseline: 'sql/install-baseline-host.json',
-  platform: 'sql/platform',
   team: 'sql/team',
   workbench: 'sql/workbench',
   schema: 'collaboration-schema.json'
@@ -35,12 +35,11 @@ export async function installFiles(): Promise<InstallFiles> {
     return Object.fromEntries(
       Object.entries(bundledFiles).map(([name, path]) => [name, join(import.meta.dirname, path as string)])
     ) as unknown as InstallFiles;
-  const { supabase, platform } = await packageFiles();
+  const { supabase } = await packageFiles();
   const repository = resolve(import.meta.dirname, '../../..');
   return {
     migrations: join(supabase, 'migrations'),
     baseline: join(supabase, 'install-baseline-host.json'),
-    platform,
     team: await teamSqlDirectory(),
     workbench: join(repository, 'infra/supabase/workbench'),
     schema: join(repository, 'schema/collaboration-schema.json')

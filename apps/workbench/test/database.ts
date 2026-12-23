@@ -24,8 +24,7 @@ export interface Fixture {
   catalogue(db: PGlite): Promise<Record<string, Record<string, unknown>>>;
   initialize(db: PGlite, admin: string, options?: { teamId?: string; environment?: string }): Promise<boolean>;
   template(key: string, fields?: Record<string, unknown>): Record<string, string | number | null>;
-  packageMigration(name: string): Promise<string>;
-  run(db: PGlite, path: string): Promise<void>;
+  resetCallerGrants(db: PGlite): Promise<void>;
   roles: Record<'admin' | 'merger' | 'editor' | 'reviewer' | 'viewer', string[]>;
 }
 export const fixture: Fixture = await import(
@@ -54,6 +53,14 @@ function messageLength(buffer: Buffer, started: boolean): number {
 /** 应答末尾是不是「可以接着发，且不在事务里」。 */
 const idle = (reply: Uint8Array) =>
   reply.length >= 6 && Buffer.from(reply.slice(-6)).equals(Buffer.from([0x5a, 0, 0, 0, 5, 0x49]));
+
+const loginRefused = (user: string) => {
+  const fields = ['SFATAL', 'VFATAL', 'C28P01', `Mpassword authentication failed for user "${user}"`];
+  const body = Buffer.from(`${fields.join('\0')}\0\0`);
+  const header = Buffer.from([0x45, 0, 0, 0, 0]);
+  header.writeInt32BE(body.length + 4, 1);
+  return Buffer.concat([header, body]);
+};
 
 export async function serveDatabase(db: PGlite): Promise<TestDatabase> {
   let queue: Promise<unknown> = Promise.resolve();
@@ -90,7 +97,10 @@ export async function serveDatabase(db: PGlite): Promise<TestDatabase> {
         const parameters = message.subarray(8).toString().split('\0');
         user = parameters[parameters.indexOf('user') + 1]!;
         release = await acquire();
-        socket.write(await db.execProtocolRaw(message));
+        const { rows } = await db.query('SELECT 1 FROM pg_roles WHERE rolname = $1 AND rolcanlogin', [user]);
+        // 数据库对「没有这个账号」「不能登录」「口令不对」的回答是一样的
+        if (rows.length > 0) socket.write(await db.execProtocolRaw(message));
+        else socket.end(loginRefused(user));
         return leave();
       }
       if (!release) {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fixture, serveDatabase, type TestDatabase } from '../test/database.ts';
+import { openInstalled } from '../test/stack.ts';
 import { runCommand } from './commands.ts';
 import { installFiles } from './install-files.ts';
 import { describe } from './refusal.ts';
@@ -67,9 +68,12 @@ test('安装、再安装、回退、再安装；没装时别的命令都说清�
   }));
 
 test('权限被改过时核对逐条指出来；重跑安装能修好换掉的函数，修不了多给的权限', () =>
-  withBench(fixture.installedProject, async bench => {
-    await bench.exclusive(async db => fixture.run(db, await fixture.packageMigration('_team_grants')));
-    assert.match(await bench.refuse('verify'), /不要启动命令服务：\n {2}- public\.rx_caller_grants\(\) 不是媒体版本/);
+  withBench(openInstalled, async bench => {
+    await bench.exclusive(db => fixture.resetCallerGrants(db));
+    assert.match(
+      await bench.refuse('verify'),
+      /不要启动命令服务：[\s\S]*public\.rx_caller_grants\(\) 不是协作包的版本/
+    );
     await bench.run('install');
     await bench.exclusive(db => db.exec('GRANT SELECT ON public.media_accounts TO admin_collaboration'));
     assert.match(
@@ -85,8 +89,11 @@ test('产品的迁移没做完时不安装', () =>
     assert.equal(await bench.exclusive(db => fixture.value(db, "SELECT to_regnamespace('rx_team')")), null);
   }));
 
-test('口令只以校验值发给数据库，命令的输出里也没有', () =>
+test('设口令之前命令服务登录不了；口令只以校验值发给数据库，命令的输出里也没有', () =>
   withBench(fixture.installedProject, async bench => {
+    const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    assert.match(await bench.refuse('init', env), /数据库拒绝登录（28P01）[\s\S]*service-password/);
     assert.match(await bench.refuse('service-password'), /ADMIN_SERVICE_PASSWORD/);
     const output = await bench.run('service-password', { ADMIN_SERVICE_PASSWORD: 'correct-horse' });
     assert.doesNotMatch(output, /correct-horse/);
@@ -95,18 +102,20 @@ test('口令只以校验值发给数据库，命令的输出里也没有', () =>
     );
     assert.equal(role!['rolcanlogin'], true);
     assert.match(String(role!['rolpassword']), /^SCRAM-SHA-256\$/);
+    // 上一次停在半路，接着执行就能做完
+    assert.match(await bench.run('init', env), /导入了 11 条模板/);
   }));
 
 test('初始化只收邮箱已验证、没停用的账号；被拒时什么都没建', () =>
-  withBench(fixture.installedProject, async bench => {
+  withBench(openInstalled, async bench => {
     const { unverified, disabled } = await bench.exclusive(async db => ({
       unverified: await fixture.account(db, 'unverified', { verified: false }),
       disabled: await fixture.account(db, 'disabled', { disabled: true })
     }));
     const missing = '00000000-0000-4000-8000-000000000000';
-    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: unverified }), /邮箱还没有验证/);
+    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: unverified }), /邮箱还没有确认/);
     assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: disabled }), /已停用/);
-    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: missing }), /没有这个账号/);
+    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: missing }), /找不到这个账号/);
     assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: 'someone@example.test' }), /UUID/);
     assert.match(
       await bench.refuse('init', { ADMIN_INITIAL_USER_ID: disabled, MEDIA_WORKBENCH_ENVIRONMENT: 'staging' }),
@@ -120,7 +129,7 @@ test('初始化只收邮箱已验证、没停用的账号；被拒时什么都�
   }));
 
 test('初始化：旧管理员都成为成员，线上已有的和打包的模板一次合并导入，重跑不改任何东西', () =>
-  withBench(fixture.installedProject, async bench => {
+  withBench(openInstalled, async bench => {
     const { admin, colleague, former } = await bench.exclusive(async db => {
       const publish = async (id: string, changes: object = {}) => {
         await db.query(
@@ -184,7 +193,7 @@ test('初始化：旧管理员都成为成员，线上已有的和打包的模�
   }));
 
 test('需要审核时不导入，并说明怎么办；主干保护能来回改', () =>
-  withBench(fixture.installedProject, async bench => {
+  withBench(openInstalled, async bench => {
     await bench.exclusive(async db => {
       const admin = await fixture.account(db, 'admin');
       await fixture.initialize(db, admin);
@@ -229,7 +238,7 @@ const addRemark = (fields: Manifest['entities'][0]['fields']) => {
 };
 
 test('换一份数据模式：先演练不改数据，再登记；主干上有不满足的记录时拒绝', () =>
-  withBench(fixture.installedProject, bench =>
+  withBench(openInstalled, bench =>
     withNextSchema(async (write, current) => {
       const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
       await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
@@ -266,7 +275,7 @@ test('换一份数据模式：先演练不改数据，再登记；主干上有�
 // 协作包 h200fa3ad3f 登记数据模式时不认系统字段，而浏览器写的和导入的记录都带着它们，所以有内容以后升不了级。
 // 要在协作包里修：schemaViolations() 改用 entity.accepts()。修好后去掉 todo
 test('导入过模板的工作台能升级数据模式', { todo: '等协作包放行系统字段' }, () =>
-  withBench(fixture.installedProject, bench =>
+  withBench(openInstalled, bench =>
     withNextSchema(async write => {
       const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
       await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
@@ -276,7 +285,7 @@ test('导入过模板的工作台能升级数据模式', { todo: '等协作包�
 );
 
 test('重新指定管理员只收能登录的账号', () =>
-  withBench(fixture.installedProject, async bench => {
+  withBench(openInstalled, async bench => {
     const { admin, next, disabled } = await bench.exclusive(async db => ({
       admin: await fixture.account(db, 'admin'),
       next: await fixture.account(db, 'next'),
@@ -300,7 +309,7 @@ test('重新指定管理员只收能登录的账号', () =>
   }));
 
 test('只有本地和测试环境能清空，清空后换一个团队能重建，公开目录一直在', () =>
-  withBench(fixture.installedProject, async bench => {
+  withBench(openInstalled, async bench => {
     const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
     await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
     assert.match(await bench.refuse('wipe', { ADMIN_TEAM_ID: 'other' }), /other 没有启用/);

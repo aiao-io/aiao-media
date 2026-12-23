@@ -18,13 +18,20 @@ export const serviceSettings = (database: TestDatabase, restUrl: string): Enviro
   ADMIN_ALLOWED_ORIGINS: 'https://media.example.test'
 });
 
+/** 装好的数据库，命令服务的账号已经能登录，相当于执行过 `service-password`。 */
+export async function openInstalled() {
+  const db = await fixture.installedProject();
+  await db.exec('ALTER ROLE admin_collaboration LOGIN');
+  return db;
+}
+
 export interface Stack {
   readonly database: TestDatabase;
   readonly rest: TestRest;
   readonly env: Environment;
 }
 export async function withStack(work: (stack: Stack) => Promise<void>): Promise<void> {
-  const database = await serveDatabase(await fixture.installedProject());
+  const database = await serveDatabase(await openInstalled());
   const rest = await serveRest(database);
   try {
     await work({ database, rest, env: serviceSettings(database, rest.url) });
