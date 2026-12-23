@@ -7,7 +7,6 @@ export interface OperationChange {
 }
 export interface TemplateRelease {
   readonly actorName: string | null;
-  readonly message: string;
   readonly templates: readonly {
     readonly key: string;
     readonly operation: string;
@@ -73,11 +72,10 @@ const releaseValue = (name: string, value: unknown): string =>
 /** 模板发布保存的是公开内容的前后快照。早期的记录没有保存，返回 null。 */
 export function templateRelease(after: unknown): TemplateRelease | null {
   const receipt = fields(after);
-  const { templates, message, actorName } = receipt;
+  const { templates, actorName } = receipt;
   if (!Array.isArray(templates)) return null;
   return {
     actorName: typeof actorName === 'string' ? actorName : null,
-    message: show('message', message),
     templates: templates.map(item => {
       const { key, before, after: published } = fields(item);
       const [old, next] = [fields(before), fields(published)];

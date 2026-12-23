@@ -129,12 +129,12 @@ export function operationLabel(action: string, after: unknown): string {
   return labelled(operationActions, action);
 }
 export function operationSummary(action: string, after: unknown): string {
-  const reason = field(after, 'reason');
   const delta = field(after, 'delta');
   const amount = action === 'credits-adjust' && typeof delta === 'number' ? `${formatDelta(delta)} 积分` : '';
-  return [amount, typeof reason === 'string' ? reason : ''].filter(Boolean).join('，') || '—';
+  return [amount, operationReason(after)].filter(Boolean).join('，') || '—';
 }
+/** 模板发布没有单独填原因，用的是提交说明。 */
 export const operationReason = (after: unknown): string | null => {
-  const reason = field(after, 'reason');
+  const reason = field(after, 'reason') ?? field(after, 'message');
   return typeof reason === 'string' && reason ? reason : null;
 };

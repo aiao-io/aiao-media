@@ -99,7 +99,7 @@ describe('操作记录', () => {
     const page = await mount();
     await page.view(0);
     const detail = () => page.text('[aria-labelledby="operation-title"]');
-    expect(detail()).toContain('调整海报');
+    expect(detail()).toContain('提交说明 调整海报');
     expect(detail()).toContain('更新 · poster');
     expect(detail()).toContain('标题 海报 新海报');
     expect(detail()).toContain('使用依据 — 社区参考');

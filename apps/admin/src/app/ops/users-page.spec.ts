@@ -170,6 +170,8 @@ describe('用户与积分', () => {
     const detail = 'app-ops-account-detail .alert';
     expect(page.text(detail)).toContain('这次操作可能已经生效');
     expect(page.field('增加多少积分').value).toBe('20');
+    // 说明在面板顶部，提交按钮在下面，焦点不跟过去就看不到
+    expect(document.activeElement).toBe(document.querySelector(detail));
 
     adjust.mockRejectedValueOnce(new ProductRequestError(503, '产品服务暂不可用，原数据保留。'));
     await page.click('重试');

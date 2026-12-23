@@ -78,12 +78,11 @@ export class AccountDetailComponent {
       untracked(() => this.reset());
     });
     effect(() => {
-      if (!this.store.completed()) return;
-      untracked(() => {
-        this.reset();
-        // 提交按钮随表单一起消失，焦点移到结果上
-        this.focus(this.noticeBox);
-      });
+      if (this.store.completed()) untracked(() => this.reset());
+    });
+    // 结果写在面板顶部，提交按钮在下面，成功后按钮还会消失，所以每次有新结果都把焦点移过去
+    effect(() => {
+      if (this.store.notice()) untracked(() => this.focus(this.noticeBox));
     });
   }
 

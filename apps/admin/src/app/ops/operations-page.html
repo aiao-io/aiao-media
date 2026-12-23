@@ -78,11 +78,10 @@
             <dt class="text-base-content/70">请求标识</dt>
             <dd><app-ops-copy-id [value]="requestId" label="请求标识" /></dd>
           }
-          <dt class="text-base-content/70">原因</dt>
+          <dt class="text-base-content/70">{{ entry.release ? '提交说明' : '原因' }}</dt>
           <dd class="break-words whitespace-pre-wrap">{{ entry.reason ?? '没有记录' }}</dd>
         </dl>
         @if (entry.release; as release) {
-          <p class="break-words">{{ release.message }}</p>
           @for (template of release.templates; track $index) {
             <h4 class="font-medium break-all">{{ template.operation }} · {{ template.key }}</h4>
             @if (template.changes.length) {
