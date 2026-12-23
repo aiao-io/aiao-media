@@ -67,11 +67,21 @@ export function templateFormFields(fields: readonly FormFieldConfig[], cover?: u
 }
 
 /**
- * 表单上要显示的问题，与送审、发布时用的是同一套检查。标识还空着时不提，保存时表单自己会说必填。
+ * 公开的模板用了用户端没有的图片。送审和发布只看地址的写法，看不出图片在不在；列表里直接改封面不经过选择，
+ * 所以打开表单时在这里提醒。
+ */
+function missingCover({ image, visibility }: EntityFormData): FormFieldValidationError[] {
+  if (visibility !== 'public' || typeof image !== 'string' || image in TEMPLATE_COVERS) return [];
+  return [{ field: 'image', message: '用户端没有这张图片，请从清单里重选' }];
+}
+
+/**
+ * 表单上要显示的问题，与送审、发布时用的是同一套检查，再加上封面图片在不在。标识还空着时不提，保存时表单自己会说必填。
  * 整条记录的问题没有对应的字段，显示在可见范围旁边。
  */
 export function templateFormErrors(data: EntityFormData): FormFieldValidationError[] {
-  return templateProblems(data as RecordFields)
+  const problems = templateProblems(data as RecordFields)
     .filter(problem => !(problem.field === 'key' && isBlank(data['key'] as string | null)))
     .map(({ field, message }) => ({ field: field === '$record' ? 'visibility' : field, message }));
+  return problems.some(problem => problem.field === 'image') ? problems : [...problems, ...missingCover(data)];
 }

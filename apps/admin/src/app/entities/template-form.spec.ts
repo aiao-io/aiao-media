@@ -1,3 +1,4 @@
+import { workbenchRecordCheck } from '@aiao-media/domain/workbench';
 import { getEntityMetadata } from '@aiao/rx';
 import type { FormFieldConfig } from '@aiao/rx-model/headless';
 import { readdirSync } from 'node:fs';
@@ -81,6 +82,33 @@ describe('提示词模板的表单', () => {
       { field: 'image', message: expect.stringMatching(/[一-龥]/) }
     ]);
     expect(templateFormErrors({ ...complete, prompt: null }).map(error => error.field)).toEqual(['prompt']);
+  });
+
+  it('列表里直接改封面绕过了选择：清单以外的地址送审时不通过，表单在封面旁边说原因', () => {
+    const check = (image: string) =>
+      workbenchRecordCheck({
+        schema: { schemaVersion: 1, entities: [] },
+        changed: [{ id: 'cup', before: undefined, after: { entity: 'PromptTemplate', fields: { ...complete, image } } }]
+      });
+    for (const image of [
+      'https://images.example.test/cup.svg',
+      '/prompt-art/../secret.svg',
+      '/prompt-art/ceramic-still.png',
+      'ceramic-still.svg',
+      ''
+    ]) {
+      const [problem, ...rest] = check(image);
+      expect(rest, image).toEqual([]);
+      expect(problem, image).toMatchObject({ recordId: 'cup', field: 'image' });
+      expect(templateFormErrors({ ...complete, image }), image).toEqual([{ field: 'image', message: problem.message }]);
+    }
+    expect(check(complete.image)).toEqual([]);
+  });
+
+  it('地址的写法对、但没有这张图片时，公开的模板在封面旁边提醒', () => {
+    const missing = { ...complete, image: '/prompt-art/retired.svg' };
+    expect(templateFormErrors(missing)).toEqual([{ field: 'image', message: '用户端没有这张图片，请从清单里重选' }]);
+    expect(templateFormErrors({ ...missing, visibility: 'internal' })).toEqual([]);
   });
 
   it('新记录的标识还空着时先不提，填错了才提', () => {
