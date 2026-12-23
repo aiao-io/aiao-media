@@ -18,7 +18,7 @@
     "@aiao/supabase-jwt": "0.0.31",
     "@aiao/supabase-sql": "0.0.31",
     "@aiao/utils": "0.0.31",
-    "@rx-admin-template/collaboration": "file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h7e72396bb2.tgz",
+    "@rx-admin-template/collaboration": "file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h200fa3ad3f.tgz",
     "@supabase/supabase-js": "^2.120.0",
     "@visactor/vtable": "~1.26.9",
     "@visactor/vtable-editors": "~1.26.9",
