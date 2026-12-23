@@ -22,6 +22,8 @@ export interface Fixture {
   rows(db: PGlite, sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
   value(db: PGlite, sql: string, params?: unknown[]): Promise<unknown>;
   catalogue(db: PGlite): Promise<Record<string, Record<string, unknown>>>;
+  initialize(db: PGlite, admin: string, options?: { teamId?: string; environment?: string }): Promise<boolean>;
+  template(key: string, fields?: Record<string, unknown>): Record<string, string | number | null>;
   packageMigration(name: string): Promise<string>;
   run(db: PGlite, path: string): Promise<void>;
   roles: Record<'admin' | 'merger' | 'editor' | 'reviewer' | 'viewer', string[]>;

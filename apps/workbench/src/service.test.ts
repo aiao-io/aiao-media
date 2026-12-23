@@ -1,42 +1,10 @@
 import assert from 'node:assert/strict';
-import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import { fixture, serveDatabase, type TestDatabase } from '../test/database.ts';
-import { anonToken, serveRest, type TestRest } from '../test/rest.ts';
+import { fixture, serveDatabase } from '../test/database.ts';
+import { anonToken } from '../test/rest.ts';
+import { publicKey, serviceSettings, withService, withStack } from '../test/stack.ts';
 import { listenAddress, workbenchService } from './service.ts';
 import type { Environment } from './settings.ts';
-
-const encoded = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-/** 只看声明，签名是假的：服务不验它，网关才验。 */
-const key = (role: string) => `${encoded({ alg: 'HS256' })}.${encoded({ role })}.x`;
-
-const settings = (database: TestDatabase, rest: { url: string }): Environment => ({
-  SUPABASE_URL: rest.url,
-  SUPABASE_ANON_KEY: key('anon'),
-  ADMIN_DATABASE_URL: database.url('admin_collaboration'),
-  ADMIN_ALLOWED_ORIGINS: 'https://media.example.test'
-});
-
-async function withStack(work: (stack: { database: TestDatabase; rest: TestRest; env: Environment }) => Promise<void>) {
-  const database = await serveDatabase(await fixture.installedProject());
-  const rest = await serveRest(database);
-  try {
-    await work({ database, rest, env: settings(database, rest) });
-  } finally {
-    await rest.close();
-    await database.close();
-  }
-}
-
-async function withService(env: Environment, work: (base: string) => Promise<void>) {
-  const { server, close } = await workbenchService(env);
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  try {
-    await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
-  } finally {
-    await close();
-  }
-}
 
 test('默认只监听本机的 8790，不用协作包的 8088', () => {
   assert.deepEqual(listenAddress({}), { host: '127.0.0.1', port: 8790 });
@@ -121,7 +89,7 @@ test('权限函数被换回默认，或者角色多了权限，服务不启动�
 
 test('还没装工作台、连不上数据库时不启动', async () => {
   const database = await serveDatabase(await fixture.mediaProject());
-  const env = settings(database, { url: 'http://127.0.0.1:1' });
+  const env = serviceSettings(database, 'http://127.0.0.1:1');
   // 真的数据库里这时连角色都没有；这里先建出来，走到查函数的那一步
   await database.exclusive(db => db.exec('CREATE ROLE admin_collaboration'));
   await assert.rejects(workbenchService(env), { message: '数据库里没有工作台，或者版本太旧：先运行 install' });
@@ -132,14 +100,14 @@ test('还没装工作台、连不上数据库时不启动', async () => {
 test('数据库用户、公开 key 不对或缺设置时不启动，说明里没有口令', async () => {
   const env: Environment = {
     SUPABASE_URL: 'http://127.0.0.1:1',
-    SUPABASE_ANON_KEY: key('anon'),
+    SUPABASE_ANON_KEY: publicKey(),
     ADMIN_DATABASE_URL: 'postgres://admin_collaboration:hidden@127.0.0.1:1/postgres',
     ADMIN_ALLOWED_ORIGINS: 'https://media.example.test'
   };
   const refused: [Environment, RegExp][] = [
     [{ ADMIN_DATABASE_URL: 'postgres://postgres:hidden@127.0.0.1:1/postgres' }, /必须使用协作专用数据库角色/],
     [{ ADMIN_DATABASE_URL: 'postgres://supabase_admin:hidden@127.0.0.1:1/postgres' }, /必须使用协作专用数据库角色/],
-    [{ SUPABASE_ANON_KEY: key('service_role') }, /必须是公开 anon 或 publishable key/],
+    [{ SUPABASE_ANON_KEY: publicKey('service_role') }, /必须是公开 anon 或 publishable key/],
     [{ SUPABASE_ANON_KEY: 'sb_secret_hidden' }, /必须是公开 anon 或 publishable key/],
     [{ SUPABASE_URL: '' }, /SUPABASE_URL/],
     [{ SUPABASE_ANON_KEY: undefined }, /SUPABASE_ANON_KEY/],
