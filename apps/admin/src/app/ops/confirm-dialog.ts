@@ -13,7 +13,7 @@ export interface ConfirmRequest {
 
 /** 写入前的第二次确认。打开时焦点在「取消」上，关闭后由 CDK 把焦点还给原来的按钮。 */
 @Component({
-  selector: 'aiao-media-confirm-dialog',
+  selector: 'app-ops-confirm',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class:
