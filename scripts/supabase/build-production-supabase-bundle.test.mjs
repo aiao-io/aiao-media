@@ -1934,6 +1934,302 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
   }
 });
 
+/** 一行预占，创建时间和去向由用例指定；扣费的同时记一条流水，两边的数字才能互相核对。 */
+async function seedTask(db, userId, { at, state = 'charged', cost = 1, usage = [null, null, null], id }) {
+  const task = id ?? crypto.randomUUID();
+  await db.query(
+    `INSERT INTO public.media_credit_reservations
+       (task_id, user_id, cost, fingerprint, token_hash, state, created_at, operation, model_id, model_label)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [task, userId, cost, 'f'.repeat(64), 'e'.repeat(64), state, at, ...usage]
+  );
+  if (state === 'charged')
+    await db.query(
+      `INSERT INTO public.media_credit_ledger(user_id, actor_id, delta, balance_after, reason, source, request_id)
+       VALUES ($1::uuid,$1::uuid,$2,0,'生成','generation',$3)`,
+      [userId, -cost, task]
+    );
+  return task;
+}
+const spent = async db =>
+  (await db.query("SELECT -sum(delta)::int AS spent FROM public.media_credit_ledger WHERE source='generation'")).rows[0]
+    .spent;
+
+test('任务列表和用量汇总：筛选、翻页、按时区分天，合计与积分流水一致，不带任何摘要', async t => {
+  const db = await supabaseProject();
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-task-ledger-'));
+  try {
+    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    const owner = await seedAdmin(db);
+    const member = await seedAdmin(db, { admin: false });
+    await db.query("UPDATE auth.users SET email='Owner@example.test' WHERE id=$1", [owner.userId]);
+    await db.query("UPDATE auth.users SET email='member@example.test' WHERE id=$1", [member.userId]);
+    const image = ['text-to-image', 'image-a', '图片 A'];
+    const speech = ['text-to-speech', 'voice-a', '配音 A'];
+    // 纽约 2026-11-01 02:00 从夏令时回到标准时间，这一天有 25 小时；2026-03-08 只有 23 小时
+    const tasks = [];
+    for (const [who, task] of [
+      [member, { at: '2026-11-01T03:59:59Z', cost: 2, usage: image }], // 纽约 10-31 23:59（-4）
+      [member, { at: '2026-11-01T04:00:00Z', cost: 3, usage: image }], // 纽约 11-01 00:00（-4）
+      [member, { at: '2026-11-02T04:59:59Z', cost: 5, usage: ['text-to-image', 'image-a', '图片 A2'] }], // 11-01 23:59（-5）
+      [member, { at: '2026-11-02T05:00:00Z', cost: 7, usage: speech }], // 纽约 11-02 00:00（-5）
+      [owner, { at: '2026-11-02T06:00:00Z', cost: 11, state: 'released', usage: speech }],
+      [owner, { at: '2026-11-02T07:00:00Z', cost: 13, state: 'reserved', usage: speech }],
+      [member, { at: '2026-11-02T08:00:00Z', cost: 17 }],
+      [owner, { at: '2026-03-08T04:59:59Z', cost: 19, usage: image }], // 纽约 03-07 23:59（-5）
+      [owner, { at: '2026-03-09T03:59:59Z', cost: 23, usage: image }] // 纽约 03-08 23:59（-4）
+    ])
+      tasks.push(await seedTask(db, who.userId, task));
+    const total = await spent(db);
+    await actAs(db, owner.userId);
+    const list = args => rpc(db, 'media_console_tasks', args);
+    const ids = async args => (await list(args)).tasks.map(task => tasks.indexOf(task.id));
+
+    await t.test('按创建时间倒序翻页，返回页面需要的全部字段', async () => {
+      const all = await list({});
+      assert.deepEqual([all.page, all.perPage, all.total], [1, 50, 9]);
+      assert.deepEqual(await ids({}), [6, 5, 4, 3, 2, 1, 0, 8, 7]);
+      assert.deepEqual(await ids({ p_page: 2, p_limit: 4 }), [2, 1, 0, 8]);
+      assert.equal((await list({ p_page: 2, p_limit: 4 })).total, 9);
+      assert.deepEqual(await ids({ p_page: 4, p_limit: 4 }), []);
+      const row = all.tasks[3];
+      assert.deepEqual(row, {
+        id: tasks[3],
+        userId: member.userId,
+        email: 'member@example.test',
+        operation: 'text-to-speech',
+        modelId: 'voice-a',
+        modelLabel: '配音 A',
+        state: 'charged',
+        credits: 7,
+        createdAt: row.createdAt,
+        endedAt: row.endedAt
+      });
+      assert.equal(Date.parse(row.createdAt), Date.parse('2026-11-02T05:00:00Z'));
+      assert.ok(Date.parse(row.endedAt));
+      assert.equal(all.tasks[1].endedAt, null);
+      const old = all.tasks[0];
+      assert.deepEqual([old.operation, old.modelId, old.modelLabel], [null, null, null]);
+    });
+
+    await t.test('创建时间相同时按任务标识排，翻页不重不漏', async () => {
+      await db.exec('RESET ROLE; BEGIN');
+      const same = Array.from({ length: 5 }, () => crypto.randomUUID());
+      for (const id of same)
+        await seedTask(db, member.userId, { id, at: '2026-12-01T00:00:00Z', state: 'released', usage: image });
+      await actAs(db, owner.userId);
+      const seen = [];
+      for (const p_page of [1, 2, 3])
+        seen.push(...(await list({ p_from: '2026-12-01T00:00:00Z', p_page, p_limit: 2 })).tasks.map(task => task.id));
+      assert.deepEqual(seen, same.toSorted());
+      await db.exec('ROLLBACK');
+      await actAs(db, owner.userId);
+    });
+
+    await t.test('按时间、能力、模型、状态和人员筛选，时间左闭右开', async () => {
+      for (const [args, expected] of [
+        [{ p_from: '2026-11-01T04:00:00Z', p_to: '2026-11-02T05:00:00Z' }, [2, 1]],
+        [{ p_operation: 'text-to-speech' }, [5, 4, 3]],
+        [{ p_model: 'image-a', p_query: 'MEMBER@' }, [2, 1, 0]],
+        [{ p_state: 'released' }, [4]],
+        [{ p_state: 'reserved' }, [5]],
+        [{ p_query: ` ${owner.userId.slice(0, 18).toUpperCase()} ` }, [5, 4, 8, 7]],
+        [{ p_query: tasks[6].toUpperCase() }, [6]],
+        [{ p_query: '%' }, []]
+      ])
+        assert.deepEqual(await ids(args), expected, JSON.stringify(args));
+    });
+
+    await t.test('夏令时切换的那两天按当地日历归天，合计等于积分流水', async () => {
+      const usage = args =>
+        rpc(db, 'media_console_usage', {
+          p_from: '2026-10-31T04:00:00Z',
+          p_to: '2026-11-03T05:00:00Z',
+          p_timezone: 'America/New_York',
+          ...args
+        });
+      const { rows, totals } = await usage({});
+      const speechRow = { operation: 'text-to-speech', modelId: 'voice-a', modelLabel: '配音 A' };
+      const imageRow = { operation: 'text-to-image', modelId: 'image-a' };
+      const charged = (count, credits) => ({
+        tasks: count,
+        charged: count,
+        released: 0,
+        reserved: 0,
+        credits,
+        reservedCredits: 0
+      });
+      assert.deepEqual(rows, [
+        { day: '2026-11-02', operation: null, modelId: null, modelLabel: null, ...charged(1, 17) },
+        {
+          day: '2026-11-02',
+          ...speechRow,
+          tasks: 3,
+          charged: 1,
+          released: 1,
+          reserved: 1,
+          credits: 7,
+          reservedCredits: 13
+        },
+        // 同一天里模型改过名：按模型标识合成一行，名称取最近一次的
+        { day: '2026-11-01', ...imageRow, modelLabel: '图片 A2', ...charged(2, 8) },
+        { day: '2026-10-31', ...imageRow, modelLabel: '图片 A', ...charged(1, 2) }
+      ]);
+      assert.deepEqual(totals, { tasks: 7, charged: 5, released: 1, reserved: 1, credits: 34, reservedCredits: 13 });
+
+      const spring = await usage({ p_from: '2026-03-07T05:00:00Z', p_to: '2026-03-09T04:00:00Z' });
+      assert.deepEqual(
+        spring.rows.map(row => [row.day, row.credits]),
+        [
+          ['2026-03-08', 23],
+          ['2026-03-07', 19]
+        ]
+      );
+      assert.equal(totals.credits + spring.totals.credits, total);
+
+      // 同一批任务换个时区就归到别的天，合计不变
+      const shanghai = await usage({ p_timezone: 'Asia/Shanghai' });
+      assert.deepEqual([...new Set(shanghai.rows.map(row => row.day))], ['2026-11-02', '2026-11-01']);
+      assert.deepEqual(shanghai.totals, totals);
+
+      const filtered = await usage({ p_operation: 'text-to-image', p_query: 'member' });
+      assert.deepEqual([filtered.rows.length, filtered.totals.credits], [2, 10]);
+      assert.deepEqual(await usage({ p_query: 'nobody' }), {
+        rows: [],
+        totals: { tasks: 0, charged: 0, released: 0, reserved: 0, credits: 0, reservedCredits: 0 }
+      });
+      for (const value of [rows, spring, shanghai, await list({})])
+        assert.doesNotMatch(JSON.stringify(value), /fingerprint|token|f{64}|e{64}/i);
+    });
+
+    await t.test('范围最多 93 个当地日历日，跨过 25 小时的那天也算', async () => {
+      const usage = (p_from, p_to, p_timezone) => rpc(db, 'media_console_usage', { p_from, p_to, p_timezone });
+      // 纽约 2026-09-01 到 2026-12-03 正好 93 天，绝对时长多一小时
+      await usage('2026-09-01T04:00:00Z', '2026-12-03T05:00:00Z', 'America/New_York');
+      for (const args of [
+        ['2026-09-01T04:00:00Z', '2026-12-04T05:00:00Z', 'America/New_York'],
+        ['2026-09-01T04:00:00Z', '2026-12-03T05:00:00Z', 'UTC'],
+        ['2026-11-02T00:00:00Z', '2026-11-02T00:00:00Z', 'UTC'],
+        ['-infinity', '2026-11-02T00:00:00Z', 'UTC'],
+        [null, '2026-11-02T00:00:00Z', 'UTC'],
+        ['2026-11-01T00:00:00Z', null, 'UTC'],
+        // 认不出的时区，以及 PostgreSQL 会按相反方向理解的写法
+        ['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', 'Mars/Olympus'],
+        ['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', 'UTC+8'],
+        ['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', '+08:00'],
+        ['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', ''],
+        ['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', null]
+      ])
+        await assert.rejects(usage(...args), { code: '22023' }, JSON.stringify(args));
+      await usage('2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', 'Etc/GMT-8');
+      for (const args of [
+        { p_page: 0 },
+        { p_page: null },
+        { p_limit: 101 },
+        { p_limit: null },
+        { p_query: null },
+        { p_query: 'x'.repeat(255) },
+        { p_model: 'x'.repeat(129) },
+        { p_state: 'failed' },
+        { p_operation: 'text-to-text' },
+        { p_from: '2026-11-02T00:00:00Z', p_to: '2026-11-01T00:00:00Z' }
+      ])
+        await assert.rejects(list(args), { code: '22023' }, JSON.stringify(args));
+    });
+
+    await t.test('翻页沿创建时间的索引取，不排序也不读完全表', async () => {
+      await db.exec('RESET ROLE');
+      await db.exec(`
+        INSERT INTO public.media_credit_reservations(task_id, user_id, cost, fingerprint, token_hash, state, created_at)
+          SELECT gen_random_uuid(), '${member.userId}', 1, repeat('f', 64), repeat('e', 64), 'released',
+            '2025-01-01T00:00:00Z'::timestamptz + n * interval '1 minute' FROM generate_series(1, 20000) n;
+        ANALYZE public.media_credit_reservations; ANALYZE auth.users;
+      `);
+      const explained = await db.query(`
+        EXPLAIN (ANALYZE, BUFFERS OFF, TIMING OFF, FORMAT JSON)
+        SELECT * FROM media_private.console_task_rows(NULL, NULL, NULL, NULL, NULL, '') r
+        ORDER BY r.created_at DESC, r.id LIMIT 50 OFFSET 50`);
+      const nodes = [];
+      const visit = node => {
+        nodes.push(node);
+        node.Plans?.forEach(visit);
+      };
+      visit(explained.rows[0]['QUERY PLAN'][0].Plan);
+      const scan = nodes.find(node => node['Relation Name'] === 'media_credit_reservations');
+      assert.equal(scan['Index Name'], 'media_credit_reservations_created', JSON.stringify(nodes));
+      assert.ok(scan['Actual Rows'] <= 200, `读了 ${scan['Actual Rows']} 行`);
+      assert.ok(!nodes.some(node => node['Node Type'] === 'Sort'));
+
+      // 上面看的是展开后的查询，这里确认真正的入口函数也走了同一个索引
+      const scans = async () =>
+        (
+          await db.query(
+            `SELECT pg_stat_get_xact_numscans('public.media_credit_reservations_created'::regclass)::int AS n`
+          )
+        ).rows[0].n;
+      await db.exec('BEGIN');
+      const before = await scans();
+      await db.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [owner.userId]);
+      // 同一连接上连着调几次：PL/pgSQL 可能换成通用计划，换了也要走索引
+      for (let round = 1; round <= 8; round++) {
+        const page = await rpc(db, 'media_console_tasks', { p_page: 2, p_limit: 50 });
+        assert.deepEqual([page.tasks.length, page.total], [50, 20009]);
+        assert.ok((await scans()) >= before + round, `第 ${round} 次`);
+      }
+      await db.exec('ROLLBACK');
+    });
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('升级前的任务没有能力和模型就如实留空；已扣费的以流水时间为结束时间，重放升级包不改', async () => {
+  const db = await historicalProject(35);
+  try {
+    const { userId } = await seedAdmin(db);
+    await db.query("UPDATE auth.users SET email='old@example.test' WHERE id=$1", [userId]);
+    await db.query('INSERT INTO public.media_credit_accounts(user_id, balance) VALUES ($1, 10)', [userId]);
+    const [charged, released, reserved] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    for (const task of [charged, released, reserved])
+      await db.query('SELECT public.media_reserve_credits($1,$2,2,$3,$4)', [
+        userId,
+        task,
+        'f'.repeat(64),
+        'e'.repeat(64)
+      ]);
+    await db.query('SELECT public.media_settle_credits($1, true)', [charged]);
+    await db.query('SELECT public.media_settle_credits($1, false)', [released]);
+    await db.query("UPDATE public.media_credit_ledger SET created_at='2026-10-01T00:00:00Z' WHERE request_id=$1", [
+      charged
+    ]);
+    await upgradeToLatest(db, 35);
+
+    const list = async () => {
+      await actAs(db, userId);
+      const { tasks } = await rpc(db, 'media_console_tasks');
+      await db.exec('RESET ROLE');
+      return Object.fromEntries(tasks.map(task => [task.id, task]));
+    };
+    const before = await list();
+    assert.deepEqual(
+      Object.values(before).map(task => [task.operation, task.modelId, task.modelLabel, task.credits]),
+      Array(3).fill([null, null, null, 2])
+    );
+    assert.equal(Date.parse(before[charged].endedAt), Date.parse('2026-10-01T00:00:00Z'));
+    assert.deepEqual([before[released].endedAt, before[reserved].endedAt], [null, null]);
+
+    // 升级前接的任务由升级后的 API 结算
+    await db.query('SELECT public.media_settle_credits($1, true)', [reserved]);
+    const after = await list();
+    assert.equal(after[reserved].state, 'charged');
+    assert.ok(after[reserved].endedAt);
+    assert.deepEqual(after[charged], before[charged]);
+  } finally {
+    await db.close();
+  }
+});
+
 /** 后台函数的签名。同名两份时 PostgREST 按参数名选不出来，会回 PGRST203。 */
 const consoleSignatures = async db =>
   (
