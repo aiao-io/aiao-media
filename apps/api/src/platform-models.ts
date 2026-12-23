@@ -2,11 +2,11 @@ import {
   imageGenerationRequest,
   imageMetadata,
   isMiniMaxImageProvider,
+  officialImagePresets,
   validatePlatformModels,
   type ImageResponseProtocol,
   type PlatformModel
 } from '@aiao-media/api-contracts';
-import { officialImagePresets } from './image-presets.ts';
 import { platformConfigurationEnvironment, readPlatformConfiguration } from './platform-config.ts';
 import { body, fields, reject } from './product-http.ts';
 import type { RelayTaskUsage } from './relay-credits.ts';
