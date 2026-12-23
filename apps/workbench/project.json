@@ -1,0 +1,48 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "aiao-media-workbench",
+  "projectType": "application",
+  "sourceRoot": "apps/workbench/src",
+  "tags": ["scope:aiao-media", "type:app", "runtime:node"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/infra/supabase/workbench/**/*",
+        "{workspaceRoot}/schema/**/*",
+        "{workspaceRoot}/vendor/**/*"
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node scripts/build.mjs"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "tsc --noEmit -p tsconfig.json"
+      },
+      "dependsOn": ["^build"]
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "eslint src scripts test --max-warnings=0"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node --test \"src/**/*.test.ts\""
+      }
+    }
+  }
+}
