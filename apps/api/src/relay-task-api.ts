@@ -57,6 +57,7 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
             url: input.url,
             body: input.body,
             protocol: input.protocol,
+            usage: { operation: input.operation, modelId: input.request.modelId, modelLabel: input.modelLabel },
             operation: input.operation,
             resultKind: input.resultKind,
             maxResultBytes: input.maxResultBytes,
@@ -79,7 +80,8 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           cost: input.cost,
           url: input.url,
           body: input.body,
-          protocol: input.protocol
+          protocol: input.protocol,
+          usage: input.usage
         })
       });
     }

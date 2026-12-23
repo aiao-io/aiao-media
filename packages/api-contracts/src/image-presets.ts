@@ -1,4 +1,4 @@
-import type { PlatformModel } from '@aiao-media/api-contracts';
+import type { PlatformModel } from './platform-model.ts';
 
 type Capabilities = Omit<PlatformModel, 'id' | 'name' | 'credits'>;
 const counts = [1, 2, 3, 4];
@@ -49,7 +49,7 @@ function gemini(dimensions: Record<string, number[]>, levels: string[], thinking
 }
 
 /** 部署显式选择的静态图片能力；未知上游必须自行声明，不按名称猜测。 */
-export const officialImagePresets = new Map<string, Capabilities>([
+export const officialImagePresets: ReadonlyMap<string, Capabilities> = new Map<string, Capabilities>([
   ['gpt-image-2.6-flare', gpt26],
   ['gpt-image-2.6-sunburst', gpt26],
   ['gpt-image-2.5-flare', gpt],

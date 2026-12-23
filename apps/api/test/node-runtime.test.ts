@@ -69,6 +69,11 @@ test('国内任务持久化密文与状态，重启后可取回，同标识重�
     assert.equal((await t.send('PUT')).status, 202);
     await t.runtime.settled();
     assert.equal(((await (await t.send('GET')).json()) as { status: string }).status, 'received');
+    assert.deepEqual(t.platform.holds.get(t.id), {
+      state: 'reserved',
+      cost: 3,
+      usage: ['text-to-image', 'standard', '平台生图']
+    });
     await t.send('PUT');
     assert.equal(calls, 1);
     await t.runtime.close();

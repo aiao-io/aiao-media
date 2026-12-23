@@ -55,16 +55,6 @@ export async function manageContent(request: Request, client: BackendClient, act
       : 'draft'
   };
 }
-/** 读取已发布的供应商运行策略及修订号。 */
-export async function runtimePolicy(env: WorkerEnv) {
-  if (!env.MEDIA_SUPABASE_URL) return null;
-  const rows = await backend(env).call<{ payload: unknown; revision: number }[]>(
-    '/rest/v1/media_public_content?kind=eq.provider-policy&key=eq.runtime&select=payload,revision',
-    { privileged: false }
-  );
-  if (!Array.isArray(rows) || rows.length > 1) reject(502, '运行策略不可读。');
-  return rows.length ? { ...validateProviderPolicy(rows[0].payload), revision: rows[0].revision } : null;
-}
 /** 读取并校验已发布模板。 */
 export async function publishedTemplates(env: WorkerEnv) {
   if (!env.MEDIA_SUPABASE_URL) return { templates: [] };
