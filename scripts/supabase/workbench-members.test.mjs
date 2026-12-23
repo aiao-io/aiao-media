@@ -1,0 +1,344 @@
+/** 工作台的成员规则（MEDIA-US-210 AC1～AC9 的 SQL 部分）。 */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import {
+  account,
+  addMember,
+  as,
+  initialize,
+  install,
+  installedProject,
+  memberOf,
+  roles,
+  rollback,
+  rows,
+  setDisabled,
+  setPermissions,
+  team,
+  value
+} from './workbench-fixture.mjs';
+
+/** 初始化好的工作台，跑完关掉。 */
+async function withWorkbench(work, prepare = async () => undefined) {
+  const db = await installedProject();
+  try {
+    const admin = await account(db, 'admin');
+    const extra = await prepare(db);
+    await initialize(db, admin);
+    await work(db, admin, extra);
+  } finally {
+    await db.close();
+  }
+}
+const oldAdmin = (db, user) =>
+  value(db, 'SELECT enabled FROM public.media_admin_memberships WHERE user_id = $1', [user]);
+const add = (db, user, permissions = roles.editor) =>
+  value(db, 'SELECT public.media_console_add_member($1, $2)', [user, permissions]);
+const adjustCredits = (db, user) =>
+  db.query(`SELECT public.media_console_credit_adjust($1, 5, '补偿', $2)`, [user, randomUUID()]);
+const invite = db =>
+  db.query(`SELECT public.rx_team_invite($1, $2, 'new@example.test', '{read}', $3)`, [
+    team,
+    randomUUID(),
+    Date.now() + 86_400_000
+  ]);
+const audit = db =>
+  rows(
+    db,
+    `SELECT actor_id AS actor, action, details->'details'->>'userId' AS target FROM public.admin_audit
+     WHERE action <> 'bootstrap' ORDER BY seq`
+  );
+const denied = { code: '42501' };
+
+test('初始化时已启用的旧管理员都成为管理员成员；撤掉管理权限后旧管理员表随之停用', () =>
+  withWorkbench(
+    async (db, admin, { second, retired }) => {
+      assert.deepEqual((await memberOf(db, second)).permissions, roles.admin);
+      assert.equal(await memberOf(db, retired), undefined);
+      assert.deepEqual(
+        [await oldAdmin(db, admin), await oldAdmin(db, second), await oldAdmin(db, retired)],
+        [true, true, false]
+      );
+      await as(db, second, () => adjustCredits(db, second));
+      await as(db, admin, () => setPermissions(db, second, roles.editor));
+      assert.equal(await oldAdmin(db, second), false);
+      await as(db, second, () => assert.rejects(adjustCredits(db, second), denied));
+      await as(db, admin, () => setPermissions(db, second, roles.admin));
+      assert.equal(await oldAdmin(db, second), true);
+    },
+    async db => {
+      const second = await account(db, 'second', { admin: true });
+      const retired = await account(db, 'retired', { admin: true });
+      await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [retired]);
+      return { second, retired };
+    }
+  ));
+
+test('首名管理员的邮箱没验证或账号已停用，初始化被拒，什么都没启用', async () => {
+  const db = await installedProject();
+  try {
+    const disabled = await account(db, 'disabled', { disabled: true });
+    await assert.rejects(initialize(db, disabled), { code: '23514' });
+    assert.deepEqual(await rows(db, 'SELECT * FROM media_private.workbench'), []);
+
+    const unverified = await account(db, 'unverified', { verified: false, admin: true });
+    const admin = await account(db, 'admin');
+    await assert.rejects(initialize(db, admin, { teamId: 'second' }), error => {
+      assert.equal(error.code, '23514');
+      assert.match(error.message, new RegExp(`邮箱没验证.*${unverified}`));
+      return true;
+    });
+    assert.deepEqual(await rows(db, 'SELECT * FROM media_private.workbench'), []);
+  } finally {
+    await db.close();
+  }
+});
+
+test('添加成员：直接加入，移出以后还能再加；操作记录里是添加他的那位管理员', () =>
+  withWorkbench(async (db, admin) => {
+    const user = await account(db, 'user');
+    const added = await as(db, admin, () => add(db, user));
+    assert.deepEqual(added, {
+      userId: user,
+      email: 'user@example.test',
+      permissions: roles.editor,
+      role: 'editor',
+      generation: 1
+    });
+    await as(db, user, async () =>
+      assert.deepEqual(
+        (await rows(db, 'SELECT scope FROM public.rx_caller_grants()')).map(row => row.scope),
+        [`team:${team}`, `team:${team}:app:media`, `user:${user}`]
+      )
+    );
+    await as(db, admin, () => assert.rejects(add(db, user), { code: 'PT409', detail: 'already_member' }));
+
+    await as(db, admin, () => setPermissions(db, user, []));
+    assert.equal((await memberOf(db, user)).active, false);
+    // 移出期间换了邮箱
+    await db.query(`UPDATE auth.users SET email = ' New@Example.test ' WHERE id = $1`, [user]);
+    const again = await as(db, admin, () => add(db, user, roles.admin));
+    assert.deepEqual([again.role, again.email], ['admin', 'new@example.test']);
+    assert.equal(await oldAdmin(db, user), true);
+
+    assert.deepEqual(await audit(db), Array(3).fill({ actor: admin, action: 'member', target: user }));
+  }));
+
+test('添加成员：邮箱没验证、已停用、不存在的账号和预设以外的角色都被拒，不留下成员行', () =>
+  withWorkbench(async (db, admin) => {
+    const user = await account(db, 'user');
+    const banned = await account(db, 'banned');
+    await db.query(`UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1`, [banned]);
+    const cases = [
+      [
+        await account(db, 'unverified', { verified: false }),
+        roles.editor,
+        { code: '23514', detail: 'email_unverified' }
+      ],
+      [await account(db, 'disabled', { disabled: true }), roles.editor, { code: '23514', detail: 'account_disabled' }],
+      [banned, roles.editor, { code: '23514', detail: 'account_disabled' }],
+      [randomUUID(), roles.editor, { code: 'PT404' }],
+      [user, ['read', 'manage'], { code: '22023', detail: 'role_invalid' }],
+      [user, [], { code: '22023', detail: 'role_invalid' }],
+      [user, null, { code: '22023', detail: 'role_invalid' }]
+    ];
+    for (const [target, permissions, expected] of cases)
+      await as(db, admin, () => assert.rejects(add(db, target, permissions), expected));
+    assert.equal(await value(db, 'SELECT count(*)::int FROM rx_team.members'), 1);
+  }));
+
+test('没启用工作台时不能添加成员，管理员照常用运营页', async () => {
+  const db = await installedProject();
+  try {
+    const admin = await account(db, 'admin', { admin: true });
+    const user = await account(db, 'user');
+    await as(db, admin, async () => {
+      await assert.rejects(add(db, user), { code: 'PT409', detail: 'workbench_inactive' });
+      await adjustCredits(db, user);
+    });
+  } finally {
+    await db.close();
+  }
+});
+
+test('不是管理员的成员和外人不能添加、改权限、邀请，也不能直接写表；管理员也不能邀请', () =>
+  withWorkbench(async (db, admin) => {
+    const editor = await account(db, 'editor');
+    const user = await account(db, 'user');
+    await addMember(db, editor, roles.editor);
+    for (const caller of [editor, user])
+      await as(db, caller, async () => {
+        await assert.rejects(add(db, user), denied);
+        await assert.rejects(setPermissions(db, editor, roles.admin), denied);
+        await assert.rejects(invite(db), denied);
+      });
+    await as(db, admin, () => assert.rejects(invite(db), denied));
+    for (const caller of [editor, admin])
+      await as(db, caller, async () => {
+        await assert.rejects(db.query(`UPDATE rx_team.members SET permissions = '{read}'`), denied);
+        await assert.rejects(db.query('DELETE FROM rx_team.invitations'), denied);
+      });
+    assert.deepEqual(await rows(db, 'SELECT * FROM rx_team.invitations'), []);
+    assert.deepEqual((await memberOf(db, editor)).permissions, roles.editor);
+  }));
+
+test('其他管理员都登录不了时，不能撤掉、降级最后一名，他自己也不能退出', () =>
+  withWorkbench(async (db, admin) => {
+    const second = await account(db, 'second');
+    await addMember(db, second, roles.admin);
+    const refused = { code: '22023', message: 'state', detail: /whose account can sign in/ };
+    const lockedOut = [
+      () => setDisabled(db, second, true),
+      () => db.query(`UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1`, [second]),
+      () => db.query('UPDATE auth.users SET email_confirmed_at = NULL WHERE id = $1', [second])
+    ];
+    for (const lock of lockedOut) {
+      await lock();
+      await as(db, admin, async () => {
+        await assert.rejects(setPermissions(db, admin, roles.editor), refused);
+        await assert.rejects(setPermissions(db, admin, []), refused);
+        await assert.rejects(db.query('SELECT public.rx_team_leave($1)', [team]), refused);
+      });
+      assert.deepEqual((await memberOf(db, admin)).permissions, roles.admin);
+      assert.equal(await oldAdmin(db, admin), true);
+      await setDisabled(db, second, false);
+      await db.query('UPDATE auth.users SET banned_until = NULL, email_confirmed_at = now() WHERE id = $1', [second]);
+    }
+    await as(db, admin, () => setPermissions(db, admin, roles.editor));
+    assert.equal(await oldAdmin(db, admin), false);
+  }));
+
+test('撤掉角色以后，读工作台、团队频道、改成员和调积分都被拒', () =>
+  withWorkbench(async (db, admin) => {
+    const user = await account(db, 'user');
+    await as(db, admin, () => add(db, user, roles.admin));
+    const readable = async () => [
+      (await rows(db, 'SELECT * FROM public.admin_workspaces')).length,
+      (await rows(db, 'SELECT * FROM public.rx_team_members($1)', [team])).length
+    ];
+    await as(db, user, async () => {
+      assert.deepEqual(await readable(), [1, 2]);
+      await adjustCredits(db, user);
+    });
+    await as(db, admin, () => setPermissions(db, user, []));
+    await as(db, user, async () => {
+      assert.deepEqual(await readable(), [0, 0]);
+      // 团队频道按授权快照放行
+      assert.deepEqual(
+        (await rows(db, 'SELECT scope FROM public.rx_caller_grants()')).map(row => row.scope),
+        [`user:${user}`]
+      );
+      await assert.rejects(adjustCredits(db, user), denied);
+      await assert.rejects(setPermissions(db, admin, []), denied);
+      await assert.rejects(add(db, user, roles.admin), denied);
+    });
+  }));
+
+test('停用的管理员进不了后台，个人分区还在；恢复以后照常', () =>
+  withWorkbench(async (db, admin) => {
+    const second = await account(db, 'second');
+    await addMember(db, second, roles.admin);
+    await setDisabled(db, second, true);
+    await as(db, second, async () => {
+      await assert.rejects(db.query('SELECT public.media_console_identity()'), denied);
+      await assert.rejects(adjustCredits(db, second), denied);
+      await assert.rejects(setPermissions(db, admin, roles.viewer), denied);
+      await assert.rejects(db.query('SELECT public.rx_team_leave($1)', [team]), denied);
+      assert.deepEqual(await rows(db, 'SELECT * FROM public.admin_workspaces'), []);
+      assert.deepEqual(await rows(db, 'SELECT scope FROM public.rx_caller_grants()'), [{ scope: `user:${second}` }]);
+    });
+    await setDisabled(db, second, false);
+    await as(db, second, async () => assert.equal((await rows(db, 'SELECT * FROM public.admin_workspaces')).length, 1));
+  }));
+
+test('每种角色都认得出来；没有角色、停用、邮箱没验证的为空', () =>
+  withWorkbench(async (db, admin) => {
+    const roleOf = async user => {
+      await db.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [user]);
+      return value(db, 'SELECT media_private.console_role()');
+    };
+    assert.equal(await roleOf(admin), 'admin');
+    for (const [role, permissions] of [...Object.entries(roles), ['custom', ['read', 'merge']]]) {
+      const user = await account(db, `role-${role}`);
+      await addMember(db, user, permissions);
+      assert.equal(await roleOf(user), role);
+      await setDisabled(db, user, true);
+      assert.equal(await roleOf(user), null);
+      await setDisabled(db, user, false);
+      await db.query('UPDATE auth.users SET email_confirmed_at = NULL WHERE id = $1', [user]);
+      assert.equal(await roleOf(user), null);
+    }
+    assert.equal(await roleOf(await account(db, 'nobody')), null);
+    // 编辑者确认得了自己的身份，运营函数仍然只给管理员
+    const editor = await account(db, 'editor');
+    await addMember(db, editor, roles.editor);
+    await as(db, editor, async () => {
+      assert.equal((await value(db, 'SELECT public.media_console_identity()')).userId, editor);
+      await assert.rejects(adjustCredits(db, editor), denied);
+      await assert.rejects(db.query('SELECT public.media_console_audit()'), denied);
+    });
+  }));
+
+test('应急指定管理员：只有数据库属主能执行，两边都留下操作记录', () =>
+  withWorkbench(async (db, admin) => {
+    const viewer = await account(db, 'viewer');
+    await addMember(db, viewer, roles.viewer);
+    const newcomer = await account(db, 'newcomer');
+    const appoint = user => db.query('SELECT media_private.workbench_appoint_admin($1)', [user]);
+    await setDisabled(db, admin, true);
+
+    for (const role of ['authenticated', 'service_role', 'admin_collaboration'])
+      await as(db, admin, () => assert.rejects(appoint(newcomer), denied), role);
+    await assert.rejects(appoint(admin), { code: '23514' });
+    await assert.rejects(appoint(randomUUID()), { code: '23514' });
+
+    for (const user of [newcomer, viewer]) {
+      await appoint(user);
+      assert.deepEqual((await memberOf(db, user)).permissions, roles.admin);
+      assert.equal(await oldAdmin(db, user), true);
+      await as(db, user, () => adjustCredits(db, user));
+    }
+    assert.deepEqual(await audit(db), [
+      { actor: 'deploy:emergency', action: 'add_member', target: newcomer },
+      { actor: 'deploy:emergency', action: 'add_member', target: viewer }
+    ]);
+    assert.deepEqual(
+      await rows(
+        db,
+        `SELECT target_id, after_data->'enabled' AS enabled FROM public.media_admin_audit WHERE action = 'trusted-membership' ORDER BY id`
+      ),
+      [
+        { target_id: newcomer, enabled: true },
+        { target_id: viewer, enabled: true }
+      ]
+    );
+    // 成员表里已经是管理员、只是旧管理员表被别处改掉的，也能救回来
+    await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [viewer]);
+    await appoint(viewer);
+    assert.equal(await oldAdmin(db, viewer), true);
+  }));
+
+test('回退期间浏览器改不了成员；期间撤掉的管理员，重新启用后不会变回来', () =>
+  withWorkbench(async (db, admin) => {
+    const second = await account(db, 'second');
+    const third = await account(db, 'third');
+    await addMember(db, second, roles.admin);
+    await rollback(db);
+    await as(db, admin, () => assert.rejects(setPermissions(db, second, roles.viewer), denied));
+
+    // 旧管理员表这时重新说了算：撤掉一个，新加一个
+    await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [second]);
+    await db.query('INSERT INTO public.media_admin_memberships (user_id) VALUES ($1)', [third]);
+    await as(db, second, () => assert.rejects(adjustCredits(db, second), denied));
+    await as(db, third, () => adjustCredits(db, third));
+
+    await install(db);
+    await initialize(db, admin);
+    assert.deepEqual((await memberOf(db, second)).permissions, roles.merger);
+    assert.deepEqual((await memberOf(db, third)).permissions, roles.admin);
+    assert.deepEqual(
+      [await oldAdmin(db, admin), await oldAdmin(db, second), await oldAdmin(db, third)],
+      [true, false, true]
+    );
+  }));
