@@ -5,14 +5,15 @@ import { roleLabel } from '@rx-admin-template/collaboration/auth';
 import { filter, map } from 'rxjs';
 import { ConsoleAccount } from './console-account';
 import { CONSOLE_PAGES } from './console-pages';
+import { WorkbenchOff } from './workbench-gate';
 
 /**
- * 普通页面的门：角色不够时内容区说明原因，地址不变，页面本身不创建，也就不会去读数据。
+ * 普通页面的门：角色不够，或者页面要用到还没启用的工作台时，内容区说明原因，地址不变，页面本身不创建，也就不会去读数据。
  * 门只决定显示什么，能不能读写由数据库函数判断。
  */
 @Component({
   selector: 'app-console-gate',
-  imports: [RouterOutlet],
+  imports: [RouterOutlet, WorkbenchOff],
   host: { class: 'flex min-h-0 flex-1 flex-col', 'data-testid': 'console-gate' },
   template: `@if (account.role() === undefined) {
       <div class="page-host items-center justify-center gap-3 p-8">
@@ -32,6 +33,8 @@ import { CONSOLE_PAGES } from './console-pages';
         <h1 class="text-lg font-semibold">没有权限打开「{{ page.menu.label }}」</h1>
         <p class="text-base-content/70 text-sm">需要{{ label(page.role) }}角色。要用这个页面，请联系工作台的管理员。</p>
       </div>
+    } @else if (page()?.workbench && account.workbench() === false) {
+      <app-workbench-off />
     } @else {
       <router-outlet />
     }`
@@ -47,9 +50,12 @@ export class ConsoleGate {
   );
   readonly account = inject(ConsoleAccount);
   readonly label = roleLabel;
-  readonly refused = computed(() => {
+  readonly page = computed(() => {
     const segment = this.url().split(/[/?#]/)[1];
-    const page = CONSOLE_PAGES.find(item => item.segment === segment);
+    return CONSOLE_PAGES.find(item => item.segment === segment);
+  });
+  readonly refused = computed(() => {
+    const page = this.page();
     return page && this.account.role() !== page.role ? page : null;
   });
 }

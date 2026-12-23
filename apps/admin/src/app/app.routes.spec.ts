@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { routes } from './app.routes';
 import { ConsoleAccount } from './console/console-account';
 import { ConsoleGate } from './console/console-gate';
-import { CONSOLE_SEGMENTS } from './console/console-pages';
+import { CONSOLE_PAGES, CONSOLE_SEGMENTS } from './console/console-pages';
 import { CONSOLE_SESSION } from './console/console-session';
 import { EMPTY, fakeConsole } from './console/console.testing';
 import { WorkbenchGate } from './console/workbench-gate';
@@ -150,9 +150,11 @@ describe('工作台或命令服务不可用时', () => {
     await open('/entities/media/PromptTemplate');
     expect(find('workbench-off')?.textContent).toContain('还没有启用');
     expect(find('page')).toBeNull();
-    for (const segment of CONSOLE_SEGMENTS) {
-      await open(`/${segment}`);
-      expect(find('page'), segment).not.toBeNull();
+    for (const { segment, workbench } of CONSOLE_PAGES) {
+      expect(await open(`/${segment}`)).toBe(`/${segment}`);
+      // 添加成员要用到工作台：直接打开地址也说明一句，不给一张提交不了的表单
+      expect(find('page') === null, segment).toBe(workbench === true);
+      expect(find('workbench-off') !== null, segment).toBe(workbench === true);
     }
     expect(loads).toBeLessThanOrEqual(1);
   });
