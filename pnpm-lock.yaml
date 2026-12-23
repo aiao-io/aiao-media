@@ -908,6 +908,9 @@ importers:
 
   packages/domain:
     dependencies:
+      '@aiao-media/api-contracts':
+        specifier: workspace:*
+        version: link:../api-contracts
       '@aiao/rx':
         specifier: 0.0.31
         version: 0.0.31(vitest@4.1.12)
