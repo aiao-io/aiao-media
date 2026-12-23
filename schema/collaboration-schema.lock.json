@@ -23,6 +23,87 @@
           "note": "string"
         }
       }
+    },
+    {
+      "schemaVersion": 2,
+      "fingerprint": "sha256:4b9d92c1bead3abfcf8995ddf6bdeda6ff63ea865a29ff850d3d14bfff159a8b",
+      "entities": {
+        "media/PromptTemplate": {
+          "name": "string",
+          "key": "string",
+          "prompt": "string",
+          "purpose": "string",
+          "style": "string",
+          "tags": "string",
+          "image": "string",
+          "alt": "string",
+          "author": "string",
+          "source": "string",
+          "rights": "enum",
+          "needsReference": "boolean",
+          "referenceModel": "string",
+          "featuredRank": "integer",
+          "visibility": "enum",
+          "note": "string"
+        },
+        "media/ProviderConnection": {
+          "name": "string",
+          "key": "string",
+          "note": "string"
+        },
+        "media/ImageModel": {
+          "name": "string",
+          "key": "string",
+          "upstreamModel": "string",
+          "preset": "enum",
+          "protocol": "enum",
+          "credits": "integer",
+          "sizes": "string",
+          "qualities": "string",
+          "complexities": "string",
+          "thinkingLevels": "string",
+          "counts": "string",
+          "supportsImageEditing": "boolean",
+          "visibility": "enum",
+          "position": "integer",
+          "note": "string",
+          "connectionId": "uuid -> media/ProviderConnection"
+        },
+        "media/ImageModelOption": {
+          "aspectRatio": "enum",
+          "resolution": "enum",
+          "outputSize": "string",
+          "position": "integer",
+          "modelId": "uuid -> media/ImageModel"
+        },
+        "media/MediaCapability": {
+          "name": "string",
+          "modelKey": "string",
+          "operation": "enum",
+          "protocol": "enum",
+          "upstreamModel": "string",
+          "path": "string",
+          "credits": "integer",
+          "maxBytes": "integer",
+          "maxDurationMs": "integer",
+          "languages": "string",
+          "speeds": "string",
+          "durationsSeconds": "string",
+          "ratios": "string",
+          "resolutions": "string",
+          "instrumental": "enum",
+          "visibility": "enum",
+          "position": "integer",
+          "note": "string",
+          "connectionId": "uuid -> media/ProviderConnection"
+        },
+        "media/CapabilityVoice": {
+          "name": "string",
+          "voiceKey": "string",
+          "position": "integer",
+          "capabilityId": "uuid -> media/MediaCapability"
+        }
+      }
     }
   ]
 }

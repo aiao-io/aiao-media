@@ -52,6 +52,27 @@ test('仓库里的清单由真实的实体声明生成，重跑没有改动，�
   });
 });
 
+// 装过的库里登记着编号 1。提示词模板在那之后有任何变化，升级就不只是「多了几个实体」
+test('提示词模板和编号 1 登记时完全一样', async () => {
+  const entity = path.join(path.dirname(defaultPaths.entities), 'prompt-template.ts');
+  await withWorkspace(async ({ run, read }) => {
+    const first = await run(`
+export { PromptTemplate } from ${JSON.stringify(entity)};
+import { PromptTemplate } from ${JSON.stringify(entity)};
+export const ENTITIES = [PromptTemplate] as const;
+export const WORKBENCH_SCHEMA_VERSION = 1;
+`);
+    assert.equal(first.ok, true, first.lines.join('\n'));
+    const [manifest, lock] = (await read()).map(text => JSON.parse(text));
+    const registered = JSON.parse(await readFile(defaultPaths.lock, 'utf8')).versions;
+    // 指纹按整份清单算，显示名、约束和选项变了都对不上
+    assert.deepEqual(lock.versions[0], registered[0]);
+    assert.equal(registered[0].fingerprint, 'sha256:f8a8dd72c932be1ff638a613d68ddec52e8c5fcb16f6febed6ff23c4c74ac1b2');
+    const current = JSON.parse(await readFile(defaultPaths.manifest, 'utf8'));
+    assert.deepEqual(current.entities[0], manifest.entities[0]);
+  });
+});
+
 test('实体声明写错时，生成和门禁都失败，并指出哪个实体的哪个字段', async () => {
   await withWorkspace(async ({ run, read }) => {
     assert.equal((await run(declaration(1, [name]))).ok, true);
