@@ -528,7 +528,7 @@
         "command": "node ../../scripts/supabase/supabase-local.mjs migrate",
         "cwd": "apps/web"
       },
-      "dependsOn": ["supabase-up"]
+      "dependsOn": ["supabase-up", "aiao-media-workbench:build"]
     },
     "supabase-serve": {
       "executor": "nx:run-commands",
