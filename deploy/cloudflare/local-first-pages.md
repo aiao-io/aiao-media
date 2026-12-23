@@ -1,6 +1,16 @@
 # Local-first Cloudflare 部署
 
-首次安装流程已统一到 `/admin/`，直接配置 Supabase 与管理员邮箱、密码，见[首次安装](../installation.md)。新安装可在向导提交账号服务配置，不再要求构建时提供公开 Key；下文构建变量仍兼容已部署站点。部署前应用 `011-installation.sql`。已存在管理员的站点必须由原管理员接入，不能再次自助提权。
+## 管理端
+
+Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明：命令服务只有 Node 版，管理端在这里装上也用不了。原因和补上的条件见[实施计划](../../requirements/plans/admin-workbench-20261222.md#2-已确认的决定)。目前的影响：
+
+- 新站点不能在页面上初始化，首页会跳到说明页。已经初始化过的站点照常使用。
+- 不能在页面上发积分、停用账号、改模板和模型；急用时由维护者直接操作数据库。
+- 升级 SQL、新项目 SQL 和模板种子仍从 `/admin/*.sql` 下载。
+
+发版脚本在上传前把产物复制到 `apps/web/.wrangler/local-first/browser`，只在这一份里换掉 `admin/`。`apps/web/dist/browser` 不变，独立部署、联合部署和安装测试照旧使用。所以 `release.json` 里 `browser/admin/` 的清单对应的是构建产物，不是线上的说明页。
+
+已初始化的站点沿用原来的管理员和账号服务配置，下文的构建变量也照旧兼容。
 
 更新：2026-11-13。Angular 应用使用 CSR；灵感、草稿与本机作品无需登录，生成要求平台账号和可用积分。按 [D-19](../../requirements/decisions.md#d-19登录用户经平台积分生图移除用户自配供应商)，模型与凭据由服务端托管，结果由 Durable Object 任务加密暂存于私有 R2。正式发布与验收身份见[公网交付记录](../../requirements/plans/public-delivery-verification.md)。
 
@@ -41,15 +51,15 @@ pnpm nx run aiao-media:offline-assets
 - `aiao-media:build`：生产 CSR 编译到 `apps/web/dist/browser`。
 - `aiao-media:offline-assets`：先 build，再写带摘要的离线壳和 Service Worker。
 - `aiao-media:preview`：4398，使用 Wrangler 本地运行生产形态。
-- `aiao-media:release-check`：检查凭据、文件数量/大小、旧 API 调用、SSR 残留、必需资源，以及用户端产物不含首批提示词模板。
-- `aiao-media:deploy-check`：以上检查完成后执行 Wrangler dry-run，不发布。
+- `aiao-media:release-check`：检查凭据、文件数量/大小、旧 API 调用、SSR 残留、必需资源（含升级 SQL 和模板种子），以及用户端产物不含首批提示词模板。
+- `aiao-media:deploy-check`：以上检查完成后换上管理端说明页，执行 Wrangler dry-run，不发布。
 - `aiao-media:deploy`：以上检查完成后执行真实发布。
 
-构建只读取公开账号配置，不读取服务端管理 Key 或模型凭据。模型、媒体能力和供应商凭据统一由 Admin「媒体平台」页面保存到服务端。Wrangler 已固定为开发依赖，运行统一经 Nx 封装。
+构建只读取公开账号配置，不读取服务端管理 Key 或模型凭据。模型、媒体能力和供应商凭据保存在服务端数据库。Wrangler 已固定为开发依赖，运行统一经 Nx 封装。
 
 ## 平台模型与凭据
 
-按[平台服务配置](../supabase/platform-services.md#平台模型与任务配置)在 Admin「媒体平台」页面保存服务端模型、媒体能力和供应商凭据。服务端从已保存目录生成出站地址边界，用户提交内容不能扩展目标。
+服务端模型、媒体能力和供应商凭据的格式见[平台服务配置](../supabase/platform-services.md#平台模型与任务配置)；这里暂时没有「媒体平台」页面，已经保存的配置继续生效。服务端从已保存目录生成出站地址边界，用户提交内容不能扩展目标。
 
 接单只接收公开模型 ID、提示词、单张尺寸和设备令牌，使用平台会话验证账号与余额。DO 保存令牌摘要、请求指纹、账号与积分状态，同一标识不重复调用上游；原始 JSON 有界读取后用令牌派生密钥加密写入 `RELAY_RESULTS`。浏览器解密并校验 PNG/JPEG 后确认扣费，保存到本机后删除服务端结果；保存失败保留密文供刷新恢复。错误令牌与不存在均为 404。24 小时清理与 R2 生命周期分别验收。
 
@@ -76,7 +86,7 @@ NX_NO_CLOUD=true NX_LOAD_DOT_ENV_FILES=false \
 pnpm nx run aiao-media:deploy --skipRemoteCache
 ```
 
-用户端不再内置提示词模板。第一次发布这一版之前，先在平台项目执行[首批提示词模板](../supabase/platform-services.md#首批提示词模板)的种子 SQL，否则灵感页是空的。桌面版读同一个站点的目录，也要等这一步做完再发布。
+用户端不再内置提示词模板。第一次发布这一版之前，先按[升级顺序](../supabase/platform-services.md#升级到管理端工作台这一版)升级数据库，再在平台项目执行[首批提示词模板](../supabase/platform-services.md#首批提示词模板)的种子 SQL，否则灵感页是空的。桌面版读同一个站点的目录，也要等这一步做完再发布。
 
 以上是当前发布流程，执行结果以真实构建、dry-run 和部署回执为准；本页修改不表示已经部署或通过生产账号/Storage 验收。
 

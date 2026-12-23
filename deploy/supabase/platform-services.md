@@ -40,6 +40,34 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 
 封禁账号从此只停媒体访问，不再在账号服务里限制登录。以前由 `admin-api` 设过的登录限制仍然有效，用户列表的「登录限制」一列显示「限制登录中」，要在 Supabase 的账号管理里解除。
 
+## 升级到管理端工作台这一版
+
+这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
+
+1. 核对供应商运行策略，见下一节。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34、35、36](#工作台基础运营页与任务台账schema-3436)。版本守卫不允许跳过或调换。
+3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
+4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
+5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
+
+以后给工作台加内容类型时注意：已经登记过的实体不能再加字段，可空的也不行。打开过旧版本的浏览器得不到新的列，会读不了也写不了这个实体。要加信息就新建实体；`scripts/schema-manifest.mjs` 会拒绝这种改动。
+
+### 供应商运行策略不再起作用
+
+以前可以在后台发布一份供应商策略，停用某个图片供应商，或只放行部分图片模型和尺寸。新版 API 不再读它，**只靠策略停用的图片模型升级后会重新出现，并且可以生成和扣费**。ASR、TTS、音乐和视频一直不受它限制。升级前先查有没有这份策略：
+
+```sql
+SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' AND key = 'runtime';
+```
+
+没有结果就不用处理。有结果时，在「媒体平台」里删掉不该开放的模型，并去掉不该开放的尺寸，再发布新版 API。以下几种以前都不开放：
+
+- 供应商不在策略里，或者 `enabled`、`proxy` 是 `false`；
+- 模型不在这个供应商的 `models` 里；
+- 尺寸不在这个供应商的 `sizes` 里。
+
+原来的数据留在库里不动。旧版 Admin 的策略页还能打开，但保存和发布都没有效果；走旧接口的会收到 410 和说明。
+
 ## 平台同步 SQL 0.0.31（schema 33）
 
 `@aiao/*` 升到 0.0.31，同步函数随之更新：待拉数把同一次事务里的多行变更算成一条，变更日志和通知带上事务编号。表结构不变，也不动已有数据。
@@ -64,7 +92,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 
 种子 SQL 从 `packages/api-contracts/src/starter-templates.ts` 生成，三个地方拿到的内容相同：
 
-- `apps/web/dist/browser/admin/seed-templates.sql`：随 `aiao-media:package-admin` 生成；
+- `apps/web/dist/browser/admin/seed-templates.sql`：随 `aiao-media:package-admin` 生成，发布检查要求它存在；
 - `tmp/media-self-sso-hosted/database/seed-templates.sql`：随 `aiao-media:package-self-sso-hosted` 生成；
 - `tmp/template-seed.sql`：单独执行 `pnpm nx run aiao-media:template-seed`。
 
@@ -79,7 +107,8 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 
 - 只写入库里没有的标识，并且只公开这一次写入的那些。后台已经有的草稿、改过的内容、撤下的模板都不动，重复执行没有副作用。
 - 公开模板最多 200 个，超过就整批放弃。
-- 工作台启用后拒绝执行：那时模板以工作台为准。启用工作台之后又回滚的，也不要再执行，直接沿用库里已有的公开模板。
+- 工作台启用后拒绝执行：那时模板以工作台为准。
+- **启用工作台之后又回退的，不要再执行。** 回退后种子不再拒绝，会把在工作台里撤下的首批模板重新公开。直接沿用库里已有的公开模板。
 - 旧版 Admin 的「模板」页会多出这 11 个草稿，可以照常编辑和撤下。
 
 ## 账号与跨设备同步

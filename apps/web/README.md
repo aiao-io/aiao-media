@@ -35,12 +35,12 @@ pnpm install --frozen-lockfile
 pnpm nx run aiao-media:serve
 ```
 
-打开 `http://localhost:4300`，四个页面分别为 `/`、`/create`、`/images`、`/providers`。图片、ASR、TTS、音乐和视频能力由服务端 Admin「媒体平台」页面配置，用户端只读取公开目录，不再填写供应商地址或 API Key。
+打开 `http://localhost:4300`，四个页面分别为 `/`、`/create`、`/images`、`/providers`。图片、ASR、TTS、音乐和视频能力由管理端「媒体平台」页面配置，用户端只读取公开目录，不再填写供应商地址或 API Key。
 
 - 前端是 Angular 开发服务器，改源码自动刷新。首次运行会先构建依赖包和 wasm 资源，之后命中缓存。
 - 后端是 [proxy.conf.mjs](proxy.conf.mjs) 在同一进程内启动的 Worker，代理全部 `/api/**`，包括 `/api/models`、`/api/installation`、`/api/templates` 和任务接口；未配置的产品服务返回 JSON 错误，不会落到前端 HTML。此入口不启动 Supabase；需要本地账号、后台和完整平台服务时，使用 `pnpm nx run aiao-media:dev`。
 - 数据保存在浏览器的 OPFS / IndexedDB，不需要数据库或 `.env`。
-- 灵感页只显示 `/api/templates` 返回的模板。这个入口没有 Supabase，目录是空的，页面写明「现在没有上架的灵感」；要看到模板，用 `aiao-media:dev`，它会给本地库写入首批模板（`aiao-media:dev-templates`，库里已有的不改）。
+- 灵感页只显示 `/api/templates` 返回的模板。这个入口没有 Supabase，接口返回 503，页面提示「灵感需要联网加载，请联网后再试」，以前读到过目录就显示那一份；要看到模板，用 `aiao-media:dev`，它会给本地库写入首批模板（`aiao-media:dev-templates`，库里已有的不改）。
 - 读到的目录在 `localStorage` 存一份（`aiao-media-template-catalog-v1`）。下次打开先显示它，线上读不到时加一句说明；从没读到过就提示联网后再试，其他页面不受影响。
 - 首批模板的清单在 `packages/api-contracts/src/starter-templates.ts`，只给种子 SQL、工作台导入和测试用。产品代码引用它会让模板重新打进产物，`aiao-media:release-check` 会拦下来。
 - 开发构建自动接入 AiaoRX DevTools 浏览器扩展，检查当前工作区的媒体数据库；切换工作区时连接随之切换。生产和桌面构建使用空实现，产物不包含 `@aiao/rx-devtools`。
@@ -55,7 +55,7 @@ pnpm nx run aiao-media:preview          # Wrangler 本地运行，不需要登�
 
 打开 `http://localhost:4398`。`preview` 不会自己构建，改了前端要重新执行 `offline-assets` 再重启。用来验证完整 Worker（Durable Object 与 R2 由 Wrangler 本地模拟）、Service Worker 离线、CSP 和 `/api/provider-probe`。
 
-Wrangler 会自动读取被 Git 忽略的 `../../deploy/cloudflare/.dev.vars`（Worker 私有 Supabase 配置，模板见 [.dev.vars.example](../../deploy/cloudflare/.dev.vars.example)）。平台模型和媒体能力不在该文件中维护，统一由 Admin「媒体平台」页面保存到服务端。文件不存在时，依赖 Supabase 的接口不可用（返回 503 或空列表）。
+Wrangler 会自动读取被 Git 忽略的 `../../deploy/cloudflare/.dev.vars`（Worker 私有 Supabase 配置，模板见 [.dev.vars.example](../../deploy/cloudflare/.dev.vars.example)）。平台模型和媒体能力不在该文件中维护，统一由 Admin「媒体平台」页面保存到服务端。文件不存在时，依赖 Supabase 的接口返回 503，灵感页按读取失败处理，不影响本机创作。
 
 ### 供应商与生成
 
@@ -132,7 +132,7 @@ node scripts/supabase/supabase-local.mjs preview
 
 1. 点账号入口注册。本地 Auth 不自动确认邮箱，到 `http://127.0.0.1:54324`（Inbucket）收信并点确认链接，再登录。
 2. 登录不会自动上传。在账号窗口里点「启用同步」后，才同步草稿、供应商公开配置和作品信息；API Key 留在本机，原图需单独确认才上传。设置页的「同步」分区（`/providers#sync`）只提供平台账号入口；另一设备使用同一账号即可继续同步。
-3. 首个管理员用 `pnpm nx run aiao-media:admin-membership --user-id=<Auth 用户 UUID> --state=enabled` 授权（UUID 在 Studio 的 `auth.users` 表里取）。后台界面属于独立 `apps/admin` 应用，通过内部部署入口访问；主站不公开后台路由，直达 `/admin` 返回 404。后台接口在 Worker 里，只有生产形态预览提供。
+3. 首个管理员用 `pnpm nx run aiao-media:admin-membership --user-id=<Auth 用户 UUID> --state=enabled` 授权（UUID 在 Studio 的 `auth.users` 表里取）。管理端是单独的 `apps/admin` 应用，本地开发地址是 `http://localhost:4302/admin/`，打包后随站点发布在 `/admin/`；它的工作台页面还需要命令服务，只有 `pnpm nx dev aiao-media` 会一起启动。
 
 ### 验收、状态和停止
 
