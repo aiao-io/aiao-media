@@ -1,6 +1,6 @@
 # 首次安装
 
-self-hosted 与 Cloudflare 都使用同源 `/admin/` 完成首次设置。未初始化时用户端自动进入此页面；完成后此页面变为管理员登录，不能再次创建首个管理员。
+self-hosted 使用同源 `/admin/` 完成首次设置。未初始化时用户端自动进入此页面；完成后此页面变为管理员登录，不能再次创建首个管理员。Cloudflare 部署暂时没有管理端，不能在页面上安装，见下文。
 
 ## self-hosted
 
@@ -16,15 +16,13 @@ self-hosted 与 Cloudflare 都使用同源 `/admin/` 完成首次设置。未初
 
 ## Cloudflare
 
-1. 先配置 Worker secrets `MEDIA_SUPABASE_URL`、`MEDIA_SUPABASE_ANON_KEY`、`MEDIA_SUPABASE_SERVICE_ROLE_KEY` 和一次性 `MEDIA_INSTALLATION_BOOTSTRAP_SECRET`，再使用 `aiao-media:deploy-check` 检查产物并按正式发布流程部署。产物包含 admin 和 Installation SQLite Durable Object；保留现有绑定及迁移顺序。
-2. 首次访问直接进入向导。填写部署初始化密钥、管理员邮箱和密码；服务端已配置的 Supabase 项目会自动使用，不把服务端密钥交给浏览器。初始化成功后部署密钥不再接受任何请求。
-3. 新 Supabase 项目在 SQL 编辑器执行向导提供的新项目安装 SQL；已有 Aiao Media 站点只执行增量 `011-installation.sql`，使用原管理员账号和密码。新项目 SQL 带空库保护，不能用于覆盖已有数据库。
+Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明，新站点不能在页面上完成首次设置。已经初始化过的站点照常升级和使用。现状、影响和发布步骤见 [Cloudflare 部署](cloudflare/local-first-pages.md#管理端)。
 
-账号邮件、注册开放策略和站点 URL 仍由 Supabase 项目维护。向导创建的首个管理员已确认邮箱，其他用户的注册确认方式不随此操作改变。
+账号邮件、注册开放策略和站点 URL 由 Supabase 项目维护，不随部署改变。
 
 ## 灵感页的首批模板
 
-新站点的灵感页是空的，用户端不内置模板。安装完成后执行一次 `apps/web/dist/browser/admin/seed-templates.sql` 写入首批 11 个，做法和限制见[首批提示词模板](supabase/platform-services.md#首批提示词模板)。不执行也能使用，之后在后台自己发布模板即可。
+用户端不内置模板。self-hosted 在上面第 6 步初始化工作台时导入首批 11 个，不用另外执行 SQL，之后在后台改。没有启用工作台的部署（包括 Cloudflare）执行一次 `apps/web/dist/browser/admin/seed-templates.sql`，做法和限制见[首批提示词模板](supabase/platform-services.md#首批提示词模板)；不执行时灵感页是空的。
 
 ## 状态与恢复
 

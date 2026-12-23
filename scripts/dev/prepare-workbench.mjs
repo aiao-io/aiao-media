@@ -114,5 +114,5 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   await prepareWorkbench(await localEnvironment());
-  console.log('内容工作台已准备：命令服务 http://127.0.0.1:8790，经管理端 http://localhost:4302 使用');
+  console.log('内容工作台已准备：命令服务 http://127.0.0.1:8790，经管理端 http://localhost:4302/admin/ 使用');
 }

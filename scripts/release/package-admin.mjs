@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { buildProductionUpgrade, productionUpgrades } from '../supabase/build-production-supabase-bundle.mjs';
+import { writeTemplateSeed } from '../supabase/build-template-seed.mjs';
 
 /** 后台装在 /admin/ 下。构建时没设好根地址就停下来，不在打包时改写：路由和静态文件的地址在构建时已经按它算好。 */
 export function requireAdminBase(html) {
@@ -22,6 +23,7 @@ async function packageAdmin() {
     const { sql } = await buildProductionUpgrade(name);
     await writeFile(resolve(target, `upgrade-${name}.sql`), sql);
   }
+  await writeTemplateSeed(resolve(target, 'seed-templates.sql'));
   console.log('Packaged admin initialization and login at /admin/.');
 }
 

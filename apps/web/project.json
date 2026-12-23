@@ -353,7 +353,7 @@
       "dependsOn": ["offline-assets", "aiao-media-admin:build", "production-bundle"],
       "options": {
         "cwd": ".",
-        "command": "node scripts/release/package-admin.mjs && node scripts/supabase/build-template-seed.mjs apps/web/dist/browser/admin/seed-templates.sql"
+        "command": "node scripts/release/package-admin.mjs"
       }
     },
     "installation-browser-test": {
