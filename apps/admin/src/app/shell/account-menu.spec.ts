@@ -3,6 +3,8 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { AccountMenuOptions } from '@rx-admin-template/collaboration/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConsoleAccount } from '../console/console-account';
+import { fakeConsole } from '../console/console.testing';
 import { createWorkbenchI18n } from '../i18n/workbench-i18n';
 import { createTeamDatabase } from '../rx/team-database';
 import { AccountMenu } from './account-menu';
@@ -27,12 +29,16 @@ function lastMount(): { host: HTMLElement; options: AccountMenuOptions } {
 }
 
 describe('顶栏的账号菜单（ADMIN-US-237 AC#12）', () => {
+  let parts: ReturnType<typeof fakeConsole>;
   beforeEach(() => {
     mocks.shell.i18n = createWorkbenchI18n();
     mocks.shell.navigate.mockReset();
     mocks.mount.mockReset().mockReturnValue(mocks.dispose);
     mocks.dispose.mockReset();
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    parts = fakeConsole();
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection(), { provide: ConsoleAccount, useValue: parts.account }]
+    });
   });
   afterEach(() => {
     TestBed.resetTestingModule();
@@ -75,6 +81,56 @@ describe('顶栏的账号菜单（ADMIN-US-237 AC#12）', () => {
     history.replaceState(null, '', '/admin/tasks?status=failed#row');
     expect(options.currentUrl()).toBe('/tasks?status=failed#row');
     history.replaceState(null, '', '/');
+  });
+
+  it('MEDIA-US-207 AC1、AC2：管理员有名称时给出名称，没有时为空，由菜单显示邮箱', async () => {
+    await parts.signInAs('admin');
+    const fixture = await render();
+    const { options } = lastMount();
+    expect(options.displayName?.()).toBeNull();
+    const redraw = vi.fn();
+    const stop = options.subscribeDisplayName?.(redraw);
+    await fixture.whenStable();
+    redraw.mockClear();
+    parts.account.displayName.set('小明');
+    await fixture.whenStable();
+    expect(redraw).toHaveBeenCalled();
+    expect(options.displayName?.()).toBe('小明');
+    stop?.();
+    redraw.mockClear();
+    parts.account.displayName.set('小红');
+    await fixture.whenStable();
+    expect(redraw).not.toHaveBeenCalled();
+  });
+
+  it('MEDIA-US-207 AC3：只有管理员的菜单里有「账户详情」', async () => {
+    await parts.signInAs('admin');
+    await render();
+    const { options } = lastMount();
+    expect(options.links?.()).toEqual([{ label: '账户详情', url: '/account' }]);
+    await parts.signInAs('editor', true, 'bob');
+    expect(options.links?.()).toEqual([]);
+  });
+
+  it('MEDIA-US-207 AC1、AC3：真的菜单里有名称、邮箱和「账户详情」，链接带 /admin', async () => {
+    const { mountAccount, setBasePath } = await vi.importActual<typeof import('@rx-admin-template/collaboration/auth')>(
+      '@rx-admin-template/collaboration/auth'
+    );
+    setBasePath('/admin/');
+    mocks.mount.mockImplementation((host, options) => mountAccount(host, { ...options, session: parts.gate.session }));
+    await parts.signInAs('admin');
+    parts.account.displayName.set('小明');
+    const fixture = TestBed.createComponent(AccountMenu);
+    fixture.componentRef.setInput('sidebar', true);
+    document.body.append(fixture.nativeElement);
+    await fixture.whenStable();
+    const menu = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="account-menu"]');
+    expect(menu?.querySelector('summary')?.textContent).toContain('小明');
+    expect(menu?.textContent).toContain('alice@example.test');
+    const link = menu?.querySelector('[data-testid="account-link"]');
+    expect(link?.textContent?.trim()).toBe('账户详情');
+    expect(link?.getAttribute('href')).toBe('/admin/account');
+    fixture.nativeElement.remove();
   });
 
   it('销毁时释放菜单', async () => {

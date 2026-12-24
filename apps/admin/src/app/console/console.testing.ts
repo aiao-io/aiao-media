@@ -60,6 +60,7 @@ export class FakeSession extends EventTarget {
 export function fakeConsole(installation: Installation | Error = STANDALONE) {
   const session = new FakeSession();
   const reply = { value: { role: 'admin', workbench: true } as Partial<AdminAccountIdentity> | Error };
+  const profile = { name: null as string | null | Error };
   const state = { installation };
   const answer = async (): Promise<Installation> => {
     if (state.installation instanceof Error) throw state.installation;
@@ -83,6 +84,17 @@ export function fakeConsole(installation: Installation | Error = STANDALONE) {
         lastSignInAt: null,
         ...reply.value
       };
+    },
+    adminProfile: async () => {
+      if (profile.name instanceof Error) throw profile.name;
+      return {
+        userId: session.user?.id ?? '',
+        displayName: profile.name,
+        revision: 1,
+        updatedAt: null,
+        adminEnabled: true,
+        accessDisabled: false
+      };
     }
   });
   return {
@@ -92,6 +104,8 @@ export function fakeConsole(installation: Installation | Error = STANDALONE) {
     /** 换账号函数的结果，或让它失败。 */
     answerWith: (value: Partial<AdminAccountIdentity> | Error) => (reply.value = value),
     install: (value: Installation | Error) => (state.installation = value),
+    /** 换管理员资料里的名称，或让它读不出来。 */
+    nameIs: (value: string | null | Error) => (profile.name = value),
     /** 登录成某个角色，并等账号核对完。 */
     async signInAs(role: ConsoleRole | null, workbench = true, id = 'alice') {
       reply.value = { role, workbench };
