@@ -80,17 +80,17 @@ capabilities:
 
 验收证据：第 23、25 条要在真实部署上做，还没有记录；其余各条由下面的自动用例覆盖，用例名以 AC 编号开头。
 
-| AC             | 用例                                                                                                                                        | 复验命令                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 1–8、10–12、14 | `apps/workbench/test/stack/templates.mjs`、`install.mjs`、`lifecycle.mjs`：一次性环境里的真实数据库、PostgREST 和命令服务                   | `pnpm nx run aiao-media-workbench:stack-test`                                                              |
-| 2–9、11、12    | `scripts/supabase/workbench-publish.test.mjs`、`workbench-install.test.mjs`：发布函数、停写和回退                                           | `pnpm nx run aiao-media-workbench:test`                                                                    |
-| 13             | `scripts/schema-manifest.spec.mjs`，以及 `domain:test` 依赖的清单门禁                                                                       | `pnpm nx run @aiao-media/product:test`、`pnpm nx run domain:test`                                          |
-| 1–6、14、16–18 | `apps/web-e2e/src/workbench-templates.spec.mts`：在管理端里操作，核对访客看到的目录                                                         | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                                 |
-| 15、19–22      | `apps/web-e2e/src/workbench-user.spec.mts`：合并之后打开灵感页                                                                              | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                                 |
-| 19–22          | `apps/web-e2e/src/local-first.spec.ts`：目录由测试夹具提供，含断网                                                                          | `pnpm nx run aiao-media-e2e:local-first-e2e`                                                               |
-| 22             | `apps/web-e2e/src/upgrade.spec.ts`：旧构建建的 `coffee` 草稿换成新构建后打开和生成，核对库名、文件和存储键                                  | `pnpm nx run aiao-media-e2e:upgrade-e2e`，要用 `AIAO_MEDIA_BASELINE` 指定旧构建，不在 CI 里                |
-| 23（顺序以外） | `scripts/supabase/build-template-seed.test.mjs`、`scripts/release/check-local-first-release.test.mjs`：种子和导入同一份清单，缺种子不能发布 | `pnpm nx run aiao-media:script-test`                                                                       |
-| 24             | `apps/admin/src/app/app.routes.spec.ts`、`apps/api/src/product-content.test.ts`；需求门禁                                                   | `pnpm nx run-many -t test -p aiao-media-admin aiao-media-api`、`pnpm nx run aiao-media:requirements-check` |
+| 验收标准          | 用例                                                                                                                                        | 复验命令                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| AC 1–8、10–12、14 | `apps/workbench/test/stack/templates.mjs`、`install.mjs`、`lifecycle.mjs`：一次性环境里的真实数据库、PostgREST 和命令服务                   | `pnpm nx run aiao-media-workbench:stack-test`                                                              |
+| AC 2–9、11、12    | `scripts/supabase/workbench-publish.test.mjs`、`workbench-install.test.mjs`：发布函数、停写和回退                                           | `pnpm nx run aiao-media-workbench:test`                                                                    |
+| AC 13             | `scripts/schema-manifest.spec.mjs`，以及 `domain:test` 依赖的清单门禁                                                                       | `pnpm nx run @aiao-media/product:test`、`pnpm nx run domain:test`                                          |
+| AC 1–6、14、16–18 | `apps/web-e2e/src/workbench-templates.spec.mts`：在管理端里操作，核对访客看到的目录                                                         | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                                 |
+| AC 15、19–22      | `apps/web-e2e/src/workbench-user.spec.mts`：合并之后打开灵感页                                                                              | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                                 |
+| AC 19–22          | `apps/web-e2e/src/local-first.spec.ts`：目录由测试夹具提供，含断网                                                                          | `pnpm nx run aiao-media-e2e:local-first-e2e`                                                               |
+| AC 22             | `apps/web-e2e/src/upgrade.spec.ts`：旧构建建的 `coffee` 草稿换成新构建后打开和生成，核对库名、文件和存储键                                  | `pnpm nx run aiao-media-e2e:upgrade-e2e`，要用 `AIAO_MEDIA_BASELINE` 指定旧构建，不在 CI 里                |
+| AC 23（顺序以外） | `scripts/supabase/build-template-seed.test.mjs`、`scripts/release/check-local-first-release.test.mjs`：种子和导入同一份清单，缺种子不能发布 | `pnpm nx run aiao-media:script-test`                                                                       |
+| AC 24             | `apps/admin/src/app/app.routes.spec.ts`、`apps/api/src/product-content.test.ts`；需求门禁                                                   | `pnpm nx run-many -t test -p aiao-media-admin aiao-media-api`、`pnpm nx run aiao-media:requirements-check` |
 
 ## 交付阶段
 

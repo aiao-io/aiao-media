@@ -73,18 +73,18 @@ capabilities:
 
 验收证据：第 12～16 条的前提是独立部署，目前只在一次性环境里按同样的配置验过，还没有真实部署的记录；第 20、21 条要平台侧确认和真实的联合部署。其余各条由下面的自动用例和演练覆盖。
 
-| AC               | 用例                                                                                                                                        | 复验命令                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 1                | `scripts/ci/rx-version.spec.mjs`：锁文件里只有一份 `@aiao/rx`，版本一致；lint、typecheck、test、build 在 CI 的 `main` 和 `desktop-native`   | `pnpm nx run @aiao-media/product:test`                                                           |
-| 2、7、13、14、16 | `apps/web-e2e/src/workbench-shell.spec.mts`：正式构建、真实 Supabase 和命令服务，内容安全策略取自 `deploy/self-hosted/Caddyfile`            | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                       |
-| 3–10、12         | `apps/workbench/test/stack/install.mjs`、`lifecycle.mjs`：安装、核对、回退、登记、清空，第 12 条只含数据库部分                              | `pnpm nx run aiao-media-workbench:stack-test`                                                    |
-| 6                | 用户端同步用例，库里先装好工作台                                                                                                            | `pnpm nx run aiao-media-e2e:sync-management-supabase-e2e`                                        |
-| 7、9、11、15     | `apps/workbench/src/service.test.ts`、`commands.test.ts`：错误码、请求体上限、新实体登记前后                                                | `pnpm nx run aiao-media-workbench:test`                                                          |
-| 8、15、16        | `scripts/release/self-hosted-caddy.test.mjs`：用真的 Caddy 跑部署用的配置                                                                   | `pnpm nx run aiao-media:self-hosted-caddy-test`                                                  |
-| 8、15            | `scripts/release/self-hosted-config.test.mjs`：命令服务的网络、端口、内存限额和它拿得到的密钥                                               | `pnpm nx run aiao-media:script-test`                                                             |
-| 2、11            | 从空环境执行 `pnpm nx dev aiao-media`：三个账号的角色、主干保护、命令服务、11 条模板和 8088 端口都核对过；2026-12-24 在本机做的，不在 CI 里 | `pnpm nx dev aiao-media`                                                                         |
-| 12–17            | `scripts/release/self-hosted-install.test.mjs`：在空的 Linux 机器上照安装文档从头装到能进后台，再升级、启用和停用能力发布、回退、重新启用   | CI 的 `self-hosted`；本机用 `pnpm nx run aiao-media:self-hosted-install-test`，只能在 Linux 上跑 |
-| 18               | `scripts/release/bundle-secrets.mjs`                                                                                                        | `pnpm nx run-many -t bundle-security -p aiao-media-workbench aiao-media-admin`                   |
+| 验收标准            | 用例                                                                                                                                        | 复验命令                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| AC 1                | `scripts/ci/rx-version.spec.mjs`：锁文件里只有一份 `@aiao/rx`，版本一致；lint、typecheck、test、build 在 CI 的 `main` 和 `desktop-native`   | `pnpm nx run @aiao-media/product:test`                                                           |
+| AC 2、7、13、14、16 | `apps/web-e2e/src/workbench-shell.spec.mts`：正式构建、真实 Supabase 和命令服务，内容安全策略取自 `deploy/self-hosted/Caddyfile`            | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                       |
+| AC 3–10、12         | `apps/workbench/test/stack/install.mjs`、`lifecycle.mjs`：安装、核对、回退、登记、清空，第 12 条只含数据库部分                              | `pnpm nx run aiao-media-workbench:stack-test`                                                    |
+| AC 6                | 用户端同步用例，库里先装好工作台                                                                                                            | `pnpm nx run aiao-media-e2e:sync-management-supabase-e2e`                                        |
+| AC 7、9、11、15     | `apps/workbench/src/service.test.ts`、`commands.test.ts`：错误码、请求体上限、新实体登记前后                                                | `pnpm nx run aiao-media-workbench:test`                                                          |
+| AC 8、15、16        | `scripts/release/self-hosted-caddy.test.mjs`：用真的 Caddy 跑部署用的配置                                                                   | `pnpm nx run aiao-media:self-hosted-caddy-test`                                                  |
+| AC 8、15            | `scripts/release/self-hosted-config.test.mjs`：命令服务的网络、端口、内存限额和它拿得到的密钥                                               | `pnpm nx run aiao-media:script-test`                                                             |
+| AC 2、11            | 从空环境执行 `pnpm nx dev aiao-media`：三个账号的角色、主干保护、命令服务、11 条模板和 8088 端口都核对过；2026-12-24 在本机做的，不在 CI 里 | `pnpm nx dev aiao-media`                                                                         |
+| AC 12–17            | `scripts/release/self-hosted-install.test.mjs`：在空的 Linux 机器上照安装文档从头装到能进后台，再升级、启用和停用能力发布、回退、重新启用   | CI 的 `self-hosted`；本机用 `pnpm nx run aiao-media:self-hosted-install-test`，只能在 Linux 上跑 |
+| AC 18               | `scripts/release/bundle-secrets.mjs`                                                                                                        | `pnpm nx run-many -t bundle-security -p aiao-media-workbench aiao-media-admin`                   |
 
 命令服务自己的上限是 4 MiB，超过时推送回 413，其余命令回 409。
 

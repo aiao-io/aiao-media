@@ -75,13 +75,13 @@ capabilities:
 
 验收证据：第 16～23 条要联合部署；第 9 条在独立部署上验过，联合部署没有。其余各条由下面的自动用例覆盖。
 
-| AC          | 用例                                                                                                                      | 复验命令                                        |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| 1–9、13、14 | `apps/workbench/test/stack/install.mjs`、`members.mjs`：一次性环境里的真实数据库、账号服务和命令服务；第 9 条只含独立部署 | `pnpm nx run aiao-media-workbench:stack-test`   |
-| 1–7、9      | `scripts/supabase/workbench-members.test.mjs`：成员同步、前置触发器、最后管理员保护；团队的写函数逐个试                   | `pnpm nx run aiao-media-workbench:test`         |
-| 8           | `scripts/supabase/build-production-supabase-bundle.test.mjs`：编辑者调不了要求管理员的函数                                | `pnpm nx run aiao-media:production-bundle-test` |
-| 10–15       | `apps/web-e2e/src/workbench-members.spec.mts`：在管理端里登录、加成员、审核                                               | `pnpm nx run aiao-media-e2e:workbench-e2e`      |
-| 11          | `apps/admin/src/app/app.routes.spec.ts`、`shell/auth-gate.spec.ts`                                                        | `pnpm nx run aiao-media-admin:test`             |
+| 验收标准       | 用例                                                                                                                      | 复验命令                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| AC 1–9、13、14 | `apps/workbench/test/stack/install.mjs`、`members.mjs`：一次性环境里的真实数据库、账号服务和命令服务；第 9 条只含独立部署 | `pnpm nx run aiao-media-workbench:stack-test`   |
+| AC 1–7、9      | `scripts/supabase/workbench-members.test.mjs`：成员同步、前置触发器、最后管理员保护；团队的写函数逐个试                   | `pnpm nx run aiao-media-workbench:test`         |
+| AC 8           | `scripts/supabase/build-production-supabase-bundle.test.mjs`：编辑者调不了要求管理员的函数                                | `pnpm nx run aiao-media:production-bundle-test` |
+| AC 10–15       | `apps/web-e2e/src/workbench-members.spec.mts`：在管理端里登录、加成员、审核                                               | `pnpm nx run aiao-media-e2e:workbench-e2e`      |
+| AC 11          | `apps/admin/src/app/app.routes.spec.ts`、`shell/auth-gate.spec.ts`                                                        | `pnpm nx run aiao-media-admin:test`             |
 
 已装好的站点上，打开首次安装页、`/preview` 或不带授权码的登录回调，会再转到登录页。
 
