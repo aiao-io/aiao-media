@@ -19,9 +19,9 @@ export async function install(db: pg.Pool, log: Log): Promise<void> {
   const client = await db.connect();
   try {
     const { rows } = await client.query<{ ready: boolean }>(
-      "SELECT to_regclass('media_private.workbench') IS NOT NULL AS ready"
+      "SELECT to_regclass('media_private.provider_credentials') IS NOT NULL AS ready"
     );
-    if (!rows[0]?.ready) throw new Refusal('产品的数据库还没升级到 schema 36，先执行编号迁移');
+    if (!rows[0]?.ready) throw new Refusal('产品的数据库还没升级到 schema 37，先执行编号迁移');
 
     const { migrations, team } = files;
     const baseline = await readInstallBaseline(files.baseline);

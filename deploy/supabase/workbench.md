@@ -21,7 +21,7 @@
 
 ## 第一次启用（自托管）
 
-先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 36。以下命令都在部署目录（`tmp/self-hosted`）里执行。
+先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 37。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
 1. **准备文件**。重跑 `aiao-media:prepare-self-hosted`。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。`compose.yaml` 或 `Caddyfile` 改过的旧部署不要整份覆盖，只合入 `workbench`、`workbench-install` 两个服务、`workbench` 网络、Caddy 的 `MEDIA_WORKBENCH_ADDRESS`，以及 Caddyfile 里 `/admin/*` 和 `/collaboration-api/*` 两段。
 2. **安装工作台**。最后一行必须是「安装完成，核对全部通过」；不是就停下，按列出的问题处理，不要往下走。

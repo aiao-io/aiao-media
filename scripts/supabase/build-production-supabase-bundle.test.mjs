@@ -80,7 +80,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 39);
+    assert.equal(first.sources.length, 40);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -306,7 +306,8 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['rx-record-count', 32, 33],
     ['workbench-foundation', 33, 34],
     ['console-operations', 34, 35],
-    ['task-ledger', 35, 36]
+    ['task-ledger', 35, 36],
+    ['provider-credentials', 36, 37]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1615,7 +1616,8 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
         createdAt: account.createdAt,
         lastSignInAt: null,
         role: 'admin',
-        workbench: false
+        workbench: false,
+        capabilities: false
       });
       const as = async (userId, setup = '') => {
         await db.exec('RESET ROLE');
@@ -1629,7 +1631,8 @@ test('后台运营函数以当前登录的管理员身份读写用户、积分�
         createdAt: account.createdAt,
         lastSignInAt: null,
         role: null,
-        workbench: false
+        workbench: false,
+        capabilities: false
       });
 
       // 工作台启用后角色由它的安装命令换成读成员表的版本；这里只看两处接得上，看完换回 034 的那一版
@@ -2447,7 +2450,8 @@ test('联合部署的运营函数与独立部署同一套参数和形状，只�
         createdAt: account.createdAt,
         lastSignInAt: null,
         role: 'admin',
-        workbench: false
+        workbench: false,
+        capabilities: false
       });
       await assert.rejects(call('credit_read', { p_target: outsider.userId, p_page: 1 }), { code: '42501' });
     });
@@ -2601,7 +2605,7 @@ test('联合部署的运营函数与独立部署同一套参数和形状，只�
     });
 
     await t.test('先升级数据库、还没重跑 media-sso.sql 时，重放迁移不放宽人员范围', async () => {
-      for (const file of ['035-console-operations.sql', '036-task-ledger.sql'])
+      for (const file of ['035-console-operations.sql', '036-task-ledger.sql', '037-provider-credentials.sql'])
         await apply(db, await readFile(resolve(application, 'infra/supabase/migrations', file), 'utf8'));
       await actAs(db, owner.userId);
       assert.deepEqual(

@@ -42,7 +42,7 @@ pnpm nx run aiao-media:prepare-self-sso-hosted
 
 ## 业务模式（先在隔离数据库验收）
 
-- 使用已完成平台迁移且已有 Media schema 36 的隔离库，专用 DBA 连接应用发布包中的 `media-sso.sql`。通过 `psql -v app_id=… -v tenant_id=…` 注入注册的应用和组织；同一套 Media 数据只绑定一个组织，不接受串绑。中央账号、权限和 OAuth 客户端由平台运维管理。
+- 使用已完成平台迁移且已有 Media schema 37 的隔离库，专用 DBA 连接应用发布包中的 `media-sso.sql`。通过 `psql -v app_id=… -v tenant_id=…` 注入注册的应用和组织；同一套 Media 数据只绑定一个组织，不接受串绑。中央账号、权限和 OAuth 客户端由平台运维管理。
 - 先在隔离副本应用 `media-sso.sql`，再由只可访问该副本的 DBA 会话设置 `MEDIA_SSO_ADMIN_DATABASE_FILE` 并运行 `node api/dist-node/sso-role.mjs`。脚本生成独立后台登录角色与 `MEDIA_SSO_DATABASE_FILE` 0600 连接文件，重复运行前核对已有状态；泄露时先撤销该角色再重建。DBA 凭据只给一次性准备命令，不能挂载或注入业务容器；业务容器只读挂载专用登录连接文件。连接文件由 `MEDIA_API_UID` 对应的运行用户持有，保持 `0600`；该用户也必须能读 `sso.json` 并写入独立任务目录。
 - 提供 `MEDIA_SSO_GATEWAY_URL`（平台本机私有网关的规范 `http://127.0.0.1:<port>`）及 `MEDIA_SSO_DATABASE_FILE`（只含 Media 专用 PostgreSQL 登录连接地址，文件私有）及 `MEDIA_TASK_DIRECTORY`（独立持久任务目录），再启动 `docker compose -f compose.business.yaml up -d --wait`。服务启动验证绑定、OAuth 客户端和连接角色，不读取中央私钥或旧安装状态。
 - 以 `MEDIA_SSO_BUSINESS=1` 和 `IDENTITY_GATEWAY_PORT` 生成 `media-identity.caddy`，平台按 `MEDIA_IDENTITY_ROUTES` 导入该文件；只暴露明确的 Media 资源，ACL 不绕开 RLS。中央网关仍须支持 publishable key、用户 JWT、精确 CORS、私有 Storage/TUS 与 Realtime。
