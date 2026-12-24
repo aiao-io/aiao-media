@@ -10,7 +10,7 @@ import { ConsoleAccount } from './console-account';
     'data-testid': 'workbench-off',
     role: 'status'
   },
-  template: `<h1 class="text-lg font-semibold">协作工作台还没有启用</h1>
+  template: `<h2 class="text-lg font-semibold">协作工作台还没有启用</h2>
     <p class="text-base-content/70 text-sm">提示词模板、成员和审核要等部署者装好工作台才能用。其他页面不受影响。</p>`
 })
 export class WorkbenchOff {}
