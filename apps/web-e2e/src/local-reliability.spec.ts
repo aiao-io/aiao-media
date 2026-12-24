@@ -11,7 +11,7 @@ import {
   prompt,
   verifyImageDownload
 } from './local-first.helpers';
-import { platformAccount, platformAuthUrl, setupPlatform, taskFixture } from './platform-fixture';
+import { holdAccountCheck, platformAccount, setupPlatform, taskFixture } from './platform-fixture';
 
 const generate = async (page: Page) => {
   const result = page.getByRole('region', { name: '生成结果' }).getByRole('link', { name: '下载图片' });
@@ -426,40 +426,14 @@ test('账号还在核对时接着打字，一个字不少，焦点也还在输�
   const product = page.getByRole('textbox', { name: '模板参数：产品' });
   const draftStatus = page.locator('.draft-status');
   await expect(draftStatus).toHaveText('输入已保存到本机');
-  let finishLogin!: () => void;
-  const login = new Promise<void>(resolve => (finishLogin = resolve));
-  await page.route(`${platformAuthUrl}/auth/v1/user`, async route => {
-    await login;
-    await route.fallback();
-  });
+  const check = await holdAccountCheck(page);
   await page.reload();
   await product.fill('');
   await page.keyboard.type('oat ');
-  // 占着工作区锁，核对会一直停在中途，直到这里放开
-  await page.evaluate(
-    () =>
-      new Promise<void>(locked => {
-        void navigator.locks.request(
-          'aiao-local-profile-v1',
-          () =>
-            new Promise<void>(release => {
-              document.addEventListener('release-profile', () => release(), { once: true });
-              locked();
-            })
-        );
-      })
-  );
-  finishLogin();
-  await expect
-    .poll(() =>
-      page.evaluate(async () =>
-        (await navigator.locks.query()).pending?.some(lock => lock.name === 'aiao-local-profile-v1')
-      )
-    )
-    .toBe(true);
+  await check.start();
   await page.keyboard.type('milk ');
   await expect(product).toBeFocused();
-  await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
+  await check.finish();
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
   await page.keyboard.type('latte');
   await expect(product).toHaveValue('oat milk latte');

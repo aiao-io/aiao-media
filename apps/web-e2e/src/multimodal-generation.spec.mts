@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installMediaFixture } from './multimodal-fixture.ts';
+import { holdAccountCheck } from './platform-fixture.ts';
 
 for (const width of [1280, 390]) {
   test(`作品库音频标签避开播放器，${width}px 下可点击播放已保存的 WAV`, async ({ page }) => {
@@ -21,6 +22,23 @@ for (const width of [1280, 390]) {
     await expect.poll(() => audio.evaluate(el => (el as HTMLAudioElement).ended)).toBe(true);
   });
 }
+
+test('账号还在核对时先不能提交媒体任务，写的字留着，核对完就能提交', async ({ page }) => {
+  await installMediaFixture(page);
+  const check = await holdAccountCheck(page);
+  await page.goto('/tts');
+  await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
+  await check.start();
+  const text = page.locator('#media-prompt');
+  await text.fill('核对期间写的配音');
+  const submit = page.getByRole('button', { name: '生成媒体', exact: true });
+  await expect(submit).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await expect(page.getByText('登录平台账号并取得积分后即可生成媒体。')).toHaveCount(0);
+  await check.finish();
+  await expect(submit).toBeEnabled();
+  await expect(text).toHaveValue('核对期间写的配音');
+});
 
 test.describe('aiao-media 图片工作台', () => {
   test('图片页只展示图片工作台，主导航可进入各自的媒体生成页', async ({ page }) => {

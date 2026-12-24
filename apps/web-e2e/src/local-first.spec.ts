@@ -14,7 +14,7 @@ import {
   sealRelayAnswer,
   verifyImageDownload
 } from './local-first.helpers';
-import { platformAccount, setupPlatform, taskFixture } from './platform-fixture';
+import { holdAccountCheck, platformAccount, setupPlatform, taskFixture } from './platform-fixture';
 import {
   catalogBody,
   fixtureTemplates,
@@ -206,54 +206,20 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     page
   }) => {
     await page.emulateMedia({ reducedMotion });
-    let finishLogin!: () => void;
-    const login = new Promise<void>(resolve => (finishLogin = resolve));
-    await page.route('**/auth/v1/user', async route => {
-      await login;
-      await route.fallback();
-    });
+    const check = await holdAccountCheck(page);
     await page.goto('/');
     await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
     const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
     await card.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
-    // 模拟另一标签页持有工作区锁，等弹窗关闭后才允许账号核对完成。
-    await page.evaluate(
-      () =>
-        new Promise<void>(locked => {
-          void navigator.locks.request(
-            'aiao-local-profile-v1',
-            () =>
-              new Promise<void>(release => {
-                document.addEventListener('release-profile', () => release(), { once: true });
-                locked();
-              })
-          );
-        })
-    );
-    finishLogin();
-    await expect
-      .poll(() =>
-        page.evaluate(async () =>
-          (await navigator.locks.query()).pending?.some(lock => lock.name === 'aiao-local-profile-v1')
-        )
-      )
-      .toBe(true);
+    await check.start();
     await expect(page.getByText('正在切换本机工作区…')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
     await expect(card).toBeFocused();
-    await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => {
-          const { held, pending } = await navigator.locks.query();
-          return [...(held ?? []), ...(pending ?? [])].some(lock => lock.name === 'aiao-local-profile-v1');
-        })
-      )
-      .toBe(false);
+    await check.finish();
     await expect(card).toBeFocused();
   });
 }

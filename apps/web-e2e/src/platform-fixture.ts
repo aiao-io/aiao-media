@@ -90,6 +90,50 @@ export async function setupPlatform(
   return state;
 }
 
+/**
+ * 让账号核对停在中途：扣住登录结果，占住本机工作区的锁再放行。打开或刷新页面前调用；`start()` 之后核对一直等锁，
+ * 直到 `finish()`。
+ */
+export async function holdAccountCheck(page: Page) {
+  const lock = 'aiao-local-profile-v1';
+  let answer!: () => void;
+  const login = new Promise<void>(resolve => (answer = resolve));
+  await page.route(`${platformAuthUrl}/auth/v1/user`, async route => {
+    await login;
+    await route.fallback();
+  });
+  const waiting = () =>
+    page.evaluate(async name => {
+      const { held, pending } = await navigator.locks.query();
+      const count = (locks?: LockInfo[]) => locks?.filter(item => item.name === name).length ?? 0;
+      return { held: count(held), pending: count(pending) };
+    }, lock);
+  return {
+    start: async () => {
+      await page.evaluate(
+        name =>
+          new Promise<void>(locked => {
+            void navigator.locks.request(
+              name,
+              () =>
+                new Promise<void>(release => {
+                  document.addEventListener('release-profile', () => release(), { once: true });
+                  locked();
+                })
+            );
+          }),
+        lock
+      );
+      answer();
+      await expect.poll(async () => (await waiting()).pending).toBeGreaterThan(0);
+    },
+    finish: async () => {
+      await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
+      await expect.poll(waiting).toEqual({ held: 0, pending: 0 });
+    }
+  };
+}
+
 interface ModelAnswer {
   json?: unknown;
   status?: number;
