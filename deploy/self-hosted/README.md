@@ -29,6 +29,8 @@ AIAO_DEPLOY_ALIASES=www.media.example.com \
 pnpm nx run aiao-media:prepare-self-hosted
 ```
 
+以后重跑时不写 `AIAO_DEPLOY_ALIASES` 就沿用已有的别名；要去掉别名，写 `AIAO_DEPLOY_ALIASES=`（空值）。
+
 部署前应确认规范域名与所有别名的 DNS A 记录都指向目标主机。
 
 ## 内容工作台

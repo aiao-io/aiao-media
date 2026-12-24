@@ -15,7 +15,9 @@ await mkdir(resolve(directory, 'api/scripts'), { recursive: true });
 await mkdir(resolve(directory, 'api/dist-node'), { recursive: true });
 await mkdir(resolve(directory, '../data/relay'), { recursive: true, mode: 0o700 });
 const origin = new URL(process.env.AIAO_DEPLOY_ORIGIN);
-const aliases = (process.env.AIAO_DEPLOY_ALIASES ?? '')
+// 没给别名时沿用上次的，给空的才是去掉：升级时重跑只写规范域名，别名不能跟着没了
+const requestedAliases = process.env.AIAO_DEPLOY_ALIASES;
+const aliases = (requestedAliases ?? '')
   .split(',')
   .map(value => value.trim())
   .filter(Boolean);
@@ -73,7 +75,8 @@ try {
 let env = parseEnv(await readFile(envFile, 'utf8'));
 if (env.MEDIA_PUBLIC_HOST !== origin.host) throw new Error('Existing deployment credentials belong to another origin.');
 const additions = [];
-if (env.MEDIA_PUBLIC_HOSTS !== publicHosts) additions.push(`MEDIA_PUBLIC_HOSTS=${publicHosts}`);
+if (!env.MEDIA_PUBLIC_HOSTS || (requestedAliases !== undefined && env.MEDIA_PUBLIC_HOSTS !== publicHosts))
+  additions.push(`MEDIA_PUBLIC_HOSTS=${publicHosts}`);
 if (!env.MEDIA_INSTALLATION_BOOTSTRAP_SECRET) additions.push(`MEDIA_INSTALLATION_BOOTSTRAP_SECRET=${bootstrapSecret}`);
 if (!env.MEDIA_WORKBENCH_DB_PASSWORD) additions.push(`MEDIA_WORKBENCH_DB_PASSWORD=${workbenchPassword}`);
 if (!env.MEDIA_API_UID) additions.push(`MEDIA_API_UID=${apiUid}`);

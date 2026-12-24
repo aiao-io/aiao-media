@@ -66,9 +66,9 @@ async function configuration(extra = {}) {
 async function withPrepared(work) {
   const parent = await mkdtemp(join(tmpdir(), 'aiao-self-hosted-prepare-'));
   const directory = join(parent, 'self-hosted');
-  const prepare = () =>
+  const prepare = (extra = {}) =>
     run(process.execPath, [prepareScript, directory], {
-      env: { PATH: process.env.PATH, AIAO_DEPLOY_ORIGIN: 'https://media.example.test' }
+      env: { PATH: process.env.PATH, AIAO_DEPLOY_ORIGIN: 'https://media.example.test', ...extra }
     });
   try {
     await prepare();
@@ -228,4 +228,18 @@ test('准备脚本：命令服务的数据库口令随机生成；旧部署补�
     const { services } = await composeConfig(directory);
     assert.ok(services.workbench.environment.ADMIN_DATABASE_URL.includes(added));
     assert.equal(services['workbench-install'].environment.ADMIN_SERVICE_PASSWORD, added);
+  }));
+
+test('准备脚本：重跑时没写别名就沿用已有的，写了空的才去掉', () =>
+  withPrepared(async (directory, prepare) => {
+    const hosts = async () => (await readEnv(directory)).MEDIA_PUBLIC_HOSTS;
+    assert.equal(await hosts(), 'media.example.test');
+    await prepare({ AIAO_DEPLOY_ALIASES: 'www.example.test, old.example.test' });
+    assert.equal(await hosts(), 'media.example.test www.example.test old.example.test');
+    await prepare();
+    assert.equal(await hosts(), 'media.example.test www.example.test old.example.test');
+    await prepare({ AIAO_DEPLOY_ALIASES: '' });
+    assert.equal(await hosts(), 'media.example.test');
+    await prepare();
+    assert.equal(await hosts(), 'media.example.test');
   }));
