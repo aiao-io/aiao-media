@@ -6,6 +6,8 @@ export interface ReturnPage {
   readonly hash: string;
   /** 媒体页里还没提交的文字 */
   readonly text: string;
+  /** 离开前最后核对过的账号：回来的是别人，文字就不给看。没登录过是 null */
+  readonly account: string | null;
 }
 
 /** 离开本站之前记下来。浏览器不让存时返回 false。 */

@@ -744,6 +744,55 @@ describe('联合部署：去统一登录再回来', () => {
     expect(left()).toBe(true);
   });
 
+  it('退出以后换个人登录，看不到上一个人没提交的文字', async () => {
+    history.replaceState(null, '', '/tts');
+    const r = await open({ state: signedIn(accountA) });
+    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => r.publish(signedOut));
+    r.component.mediaText.set(text);
+    await r.component.signOut();
+    expect(r.component.mediaText()).toBe('');
+    r.component.mediaText.set('没登录时写的');
+    await r.publish(signedIn(accountB));
+    expect(r.component.mediaText()).toBe('没登录时写的');
+  });
+
+  it.each([
+    ['换个人', accountB, ''],
+    ['自己', accountA, text]
+  ])('会话失效以后%s登录，不离开页面', async (_name, next, left) => {
+    history.replaceState(null, '', '/tts');
+    const r = await open({ state: signedIn(accountA) });
+    r.component.mediaText.set(text);
+    await r.publish(offline);
+    await r.publish(signedOut);
+    expect(r.component.mediaText()).toBe(text);
+    await r.publish(signedIn(next));
+    expect(r.component.mediaText()).toBe(left);
+  });
+
+  it.each([
+    ['换个人', accountB, ''],
+    ['自己', accountA, text]
+  ])('会话失效以后%s去统一登录再回来', async (_name, next, left) => {
+    history.replaceState(null, '', '/tts');
+    const before = await open({ state: signedIn(accountA) });
+    before.component.mediaText.set(text);
+    await before.publish(signedOut);
+    await before.component.beginPlatformLogin();
+    const after = await visit('/auth/callback?code=fixture');
+    await after.publish(signedIn(next));
+    expect(after.component.mediaText()).toBe(left);
+  });
+
+  it('没登录时写的文字，去统一登录再回来还在', async () => {
+    const before = await visit('/tts');
+    before.component.mediaText.set(text);
+    await before.component.beginPlatformLogin();
+    const after = await visit('/auth/callback?code=fixture');
+    await after.publish(signedIn(accountB));
+    expect(after.component.mediaText()).toBe(text);
+  });
+
   it('本机保存不可用时，写了一半的生图提示词也要先问', async () => {
     const { component } = await visit('/');
     component.draftStatus.set('inactive');
@@ -1056,7 +1105,8 @@ describe('联合部署：旧平台的本机副本', () => {
       expect(r.registry().profiles).toEqual([
         {
           ...unsynced(accountA, origin, local),
-          binding: profile.binding && { ...profile.binding, state: 'paused', remoteWorkspaceId: null }
+          binding: profile.binding && { ...profile.binding, state: 'paused', remoteWorkspaceId: null },
+          ...(profile.binding ? { replicaWorkspaceId: remoteId } : {})
         }
       ]);
       expect([r.component.previousCopies(), r.component.syncPaused()]).toEqual([[], false]);

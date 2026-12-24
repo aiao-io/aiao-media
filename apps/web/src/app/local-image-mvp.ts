@@ -375,6 +375,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 当前草稿来自哪个模板。目录里没有这个模板（撤下了，或目录还没读到）时也要留着，再次保存才不会丢。 */
   private draftTemplateId: string | null = null;
   private identityVersion = 0;
+  /** 最后核对过的账号，退出才清掉；会话失效时还记着，好认出回来的是不是同一个人。 */
+  private lastAccount: string | null = null;
   private identitySelection: string | null = null;
   /** 切换到账号的本机副本没有走完；`version` 是哪一次核对。 */
   private readonly identityFailure = signal<{ error: Error; version: number } | null>(null);
@@ -880,7 +882,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   ngOnInit() {
     const initialPath = location.pathname;
     const kept = takeReturnPage();
-    if (kept) this.mediaText.set(kept.text);
+    if (kept) {
+      this.mediaText.set(kept.text);
+      this.lastAccount = kept.account;
+    }
     this.view.set(routeView(initialPath));
     if (initialPath === '/create') history.replaceState(null, '', `${paths.studio}${location.search}${location.hash}`);
     this.settingsTab.set(hashTab(location.hash));
@@ -1230,6 +1235,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!this.auth || this.authBusy()) return;
     this.authBusy.set(true);
     this.clearAuthPassword();
+    this.mediaText.set('');
+    this.lastAccount = null;
     try {
       await this.auth.signOut();
       if (!this.disposed) {
@@ -2964,7 +2971,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async readyToLeave(): Promise<boolean> {
     await this.studio?.flush();
     const text = this.mediaText();
-    const kept = keepReturnPage({ path: location.pathname, hash: location.hash, text });
+    const kept = keepReturnPage({
+      path: location.pathname,
+      hash: location.hash,
+      text,
+      account: this.lastAccount
+    });
     const lost = [
       this.referenceImage() && '选好的参考图',
       this.mediaAudio() && '上传的音频',
@@ -3025,6 +3037,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.syncReady.set(false);
       if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
       this.clearIdentityFailure();
+      if (state.user) this.mediaTextFor(state.user.id);
       this.authUser.set(state.user);
       this.authStatus.set(state.status);
       this.authRefusal.set(state.refused ? state.message : '');
@@ -3038,6 +3051,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.retryAccount();
     });
     if (restore) void this.restoreAuth();
+  }
+  /** 换了个人登录，上一个人没提交的文字不给看；没登录时写的、自己重新登录的都留着。 */
+  private mediaTextFor(account: string): void {
+    if (this.lastAccount && this.lastAccount !== account) this.mediaText.set('');
+    this.lastAccount = account;
   }
   private acceptCatalog(entries: CatalogEntry[]): void {
     // 读到之后「重试」按钮会消失；焦点还在它上面时交给标题，键盘和读屏用户不会掉回页首。
