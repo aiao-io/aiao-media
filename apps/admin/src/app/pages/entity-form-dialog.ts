@@ -1,3 +1,4 @@
+import { getEntityStatus } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import type {
   EntityFormController,
@@ -112,14 +113,30 @@ function watchTabs(
   onCleanup(() => watching.forEach(subscription => subscription.unsubscribe()));
 }
 
-function fieldsEffect({ form, detail, data, setInput }: OpenForm, usedTabs: () => readonly string[]): () => void {
+/**
+ * 新建的记录里，已经加了子记录的页签。这些子记录要等整份保存才进数据库，{@link watchTabs} 查不到，只记在草稿的关系里。
+ *
+ * @remarks 关系里的变化没有通知，所以读一下当前页签：加完子记录切回来时重新算一遍。
+ */
+function draftTabs({ form, detail, data }: OpenForm): readonly string[] {
+  detail.activeTabKey();
+  const draft = detail.draftEntitySignal();
+  if (!form.unusedTabs || !draft) return [];
+  const status = getEntityStatus(draft);
+  return [...(data.metadata?.relationMap?.values() ?? [])]
+    .filter(relation => status.getRelationCache(relation).size > 0)
+    .map(relation => `${relation.mappedNamespace}:${relation.mappedEntity}`);
+}
+
+function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => void {
+  const { form, detail, data, setInput } = open;
   const visibility = new FieldVisibility(form);
   const view = data.formMode === 'view';
   let fields = '';
   let hiddenTabs = '';
   return () => {
     const draft = detail.draftFormData();
-    const used = usedTabs();
+    const used = [...usedTabs(), ...draftTabs(open)];
     if (!view) untracked(() => fillDerived(form, detail, draft));
     const nextFields = visibility.apply(data.formFields, draft, { usedTabs: used, view });
     const nextTabs = (form.unusedTabs?.(draft) ?? []).filter(tab => !used.includes(tab));

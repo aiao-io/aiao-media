@@ -26,6 +26,8 @@ class FormProbe {
   readonly formErrors = signal<FormValidationResult | null>(null);
   readonly options$ = new BehaviorSubject<unknown[]>([]);
   readonly parentEntityForRelation = signal({ options$: this.options$ });
+  readonly draftEntitySignal = signal(null);
+  readonly activeTabKey = signal('');
   readonly detailForm = () => ({
     setField: (field: string, value: unknown) => this.draftFormData.update(data => ({ ...data, [field]: value }))
   });

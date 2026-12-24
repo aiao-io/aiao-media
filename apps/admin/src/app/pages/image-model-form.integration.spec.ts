@@ -157,6 +157,27 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     expect(tabs()).toContain('画幅组合');
   });
 
+  it('新建时先加了画幅组合再换协议：页签留着，提醒去删；存完组合还在', async () => {
+    await open('create');
+    await type('name', '新组合');
+    await type('key', 'draft-options');
+    await choose('protocol', 'gemini');
+    const option = new ImageModelOption({ aspectRatio: '1:1', resolution: '1K', outputSize: '1024x1024' });
+    // 表格组件给还没存的记录加子记录时就是这样做的
+    const draft = ref.componentInstance!.parentEntityForRelation() as unknown as {
+      options$: { add(child: ImageModelOption): void };
+    };
+    draft.options$.add(option);
+    await choose('protocol', 'openai');
+    await vi.waitFor(async () => {
+      await outlet.whenStable();
+      expect(field('protocol')!.textContent).toContain('公开前要到「画幅组合」里删掉');
+    });
+    expect(ref.componentInstance!.tabs().map(tab => tab.label)).toContain('画幅组合');
+    await save();
+    expect((await stored('draft-options')).id).toBe(option.modelId);
+  });
+
   it('连接还有模型在用时删不掉，数据库报的是外键错误', async () => {
     const connection = new ProviderConnection({ name: '在用', key: 'in-use' });
     await connection.save();
