@@ -8,7 +8,7 @@
 | -------------- | -----: | ------------------------------------------------------------------ |
 | ✅ Done        |     16 | 已合并且范围内验收通过                                             |
 | 🚧 In Progress |     11 | 桌面、移动、队列、支付、平台同步、统一登录自托管和管理端共享工作台 |
-| 👀 In Review   |      2 | 多模态正式验收、灵感库的替换确认                                   |
+| 👀 In Review   |      2 | 多模态正式验收；灵感库已全部通过，等合并                           |
 | ⬜ Backlog     |      0 | 无                                                                 |
 | 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                                   |
 | **合计**       | **30** | 不含模板和上游故事                                                 |
@@ -62,13 +62,12 @@
 
 ## 未完成验收与关闭条件
 
-30 条故事共 300 条 AC，256 条已通过（✅）、34 条部分通过（⚠️）、10 条待验（⬜）。下表是仍有未通过 AC 的十四条。
+30 条故事共 300 条 AC，257 条已通过（✅）、33 条部分通过（⚠️）、10 条待验（⬜）。下表是仍有未通过 AC 的十三条。
 
 | 故事                                                                             | 未通过的 AC  | 关闭所需证据                                                                                                                                                   |
 | -------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [005 桌面安装](stories/platform/MEDIA-US-005-tauri-desktop.md)                   | 1、5         | 干净的 Apple Silicon Mac 首装、Developer ID 签名、公证、正式包升级和重装。本地签名重装已复验。                                                                 |
 | [008 统一登录自托管](stories/platform/MEDIA-US-008-self-sso-hosted.md)           | 3、4         | 目标环境经实际入口和网关复验；正式数据副本、真实浏览器双设备续接和写入后回迁。                                                                                 |
-| [106 灵感库](stories/generation/MEDIA-US-106-prompt-gallery.md)                  | 2            | 套用模板替换已经改过的内容时要不要先确认，由产品决定。                                                                                                         |
 | [107 移动](stories/generation/MEDIA-US-107-mobile-verification.md)               | 1–3          | 真实中文输入法、焦点、粘贴与生成参数，实际离线、系统文件下载及存储受限后的恢复。                                                                               |
 | [110 PGMQ](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)               | 5、9、10     | 目标运行时长任务、双区域故障演练及幂等、成本和切换评审。继续使用 Durable Object。                                                                              |
 | [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)           | 3–6          | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。                                                                                             |
@@ -83,7 +82,7 @@
 
 ## 合并状态
 
-上游 [PR #154](https://github.com/aiao-io/rxdb/pull/154) 已关闭，未合入。产品实现随 [PR #269](https://github.com/aiao-io/rxdb/pull/269) 合入上游主线，后续修复见 [PR #275](https://github.com/aiao-io/rxdb/pull/275)。独立仓库由 `acf9944` 导入，[PR #13](https://github.com/aiao-io/aiao-media/pull/13) 已合入 `main`。核对每项 AC 和前置依赖后，将 006、007、102、106、108、109、206、207、208 记为 Done。管理端换成共享工作台之后重新核对，106 有一条没通过的 AC，改回评审中。此结论不包含当前 [PR #22](https://github.com/aiao-io/aiao-media/pull/22) 的新增改动或任何未验的线上切换。
+上游 [PR #154](https://github.com/aiao-io/rxdb/pull/154) 已关闭，未合入。产品实现随 [PR #269](https://github.com/aiao-io/rxdb/pull/269) 合入上游主线，后续修复见 [PR #275](https://github.com/aiao-io/rxdb/pull/275)。独立仓库由 `acf9944` 导入，[PR #13](https://github.com/aiao-io/aiao-media/pull/13) 已合入 `main`。核对每项 AC 和前置依赖后，将 006、007、102、106、108、109、206、207、208 记为 Done。管理端换成共享工作台之后重新核对，106 有一条 AC 没通过，改回评审中；这一条已按 [D-23](decisions.md) 补上，合并后记为 Done。此结论不包含当前 [PR #22](https://github.com/aiao-io/aiao-media/pull/22) 的新增改动或任何未验的线上切换。
 
 ## 范围说明
 

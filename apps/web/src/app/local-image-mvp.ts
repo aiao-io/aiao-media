@@ -1430,7 +1430,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.studio?.keepCurrent();
     await this.reconcileIdentity();
   }
-  applyTemplate(template: PromptTemplate) {
+  async applyTemplate(template: PromptTemplate) {
     if (this.inFlight()) {
       this.notify('请先等待当前图片任务完成。');
       return;
@@ -1440,6 +1440,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.notify(issue);
       return;
     }
+    if (this.promptEdited() && !(await this.confirm(`用「${template.title}」替换当前输入？改过的内容不会保留。`)))
+      return;
     this.useTemplate(template);
     this.selectedVersion.set(this.catalog()?.find(entry => entry.template.id === template.id)?.revision ?? 1);
     this.onPromptChanged(templateState(template));
@@ -2817,6 +2819,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } catch {
       // 空间不足或存储被禁用：线上目录已经显示，本机上次的那一份还在。
     }
+  }
+  /** 换掉当前输入会不会丢东西：空的、或者套用以后没动过的模板不会。 */
+  private promptEdited(): boolean {
+    const { fields, values } = this.promptState();
+    if (fields.some(field => values[field.id] !== field.defaultValue)) return true;
+    const template = this.selected();
+    const text = this.serialized().text;
+    return !!text.trim() && (!template || text !== serializePrompt(templateState(template)).text);
   }
   private useTemplate(template: PromptTemplate | null): void {
     this.draftTemplateId = template?.id ?? null;

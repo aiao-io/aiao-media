@@ -49,7 +49,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 | #   | 前置条件                               | 操作                             | 预期结果                                                                                                       | 状态 |
 | --- | -------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---- |
 | 1   | 线上目录已加载，或本机有上次加载的一份 | 浏览、搜索、筛选并查看详情       | 显示目录里的全部模板，首批 11 条覆盖四类用途；可查看完整正文、作者和来源；没有搜索结果或没有上架的模板时有说明 | ✅   |
-| 2   | 已有正文或修改后的字段                 | 套用另一模板并取消替换           | 保留整份编辑状态；确认后只替换草稿，不创建生成任务                                                             | ⚠️   |
+| 2   | 已有正文或修改后的字段                 | 套用另一模板并取消替换           | 保留整份编辑状态；确认后只替换草稿，不创建生成任务                                                             | ✅   |
 | 3   | 普通模板与参数模板                     | 修改正文、重复字段并预览最终文本 | 内容按顺序展开，不包含节点标签、HTML 或字段 ID                                                                 | ✅   |
 | 4   | 必填字段缺失、节点非法或最终文本超长   | 尝试复制最终文本或提交           | 明确阻止且保留输入；删除节点不能绕过必填校验                                                                   | ✅   |
 | 5   | 同一模板内编辑后切换模板               | 撤销/重做与刷新                  | 模板历史不串联；本机正文、字段及画幅可恢复                                                                     | ✅   |
@@ -60,7 +60,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 
 状态符号：⬜ 未开始 / ⚠️ 进行中或有保留 / ✅ 通过。
 
-有保留的一条，AC2：文字要求替换已修改的输入前先确认，产品是直接替换，[local-image-mvp.behavior.spec.ts](../../../apps/web/src/app/local-image-mvp.behavior.spec.ts) 里「replaces edited text with a template directly and blocks it during generation」等三条用例也按直接替换断言。这个行为在迁入独立仓库（`acf9944`）时就有，没有决定记录，要由产品负责人选择改代码还是改文字。
+AC2 按 [D-23](../../decisions.md) 实现：正文或字段改过，套用前先问；输入是空的，或上一个模板套用后没动过，直接替换。模板已不在目录里、看不出改没改过的草稿也会问。取消后详情仍然开着，正文、字段、画幅和来源都不变；确认后只换草稿，不发请求。生成中和校验不通过时不问，直接说明原因。用例见 [local-image-mvp.behavior.spec.ts](../../../apps/web/src/app/local-image-mvp.behavior.spec.ts)「asks before a template replaces edited text and keeps everything when cancelled」等五条，浏览器里的键盘操作、取消和确认见 [local-reliability.spec.ts](../../../apps/web-e2e/src/local-reliability.spec.ts)「模板字段可撤销重做，刷新恢复画幅，换模板前先确认，换完撤销不串回旧内容」。确认框沿用产品里其他确认的做法：网页用浏览器自带的，桌面版用系统对话框；桌面版没有单独实测这一步。
 
 AC1 的作者和来源链接见 [discover-feed.spec.ts](../../../apps/web/src/app/discover-feed.spec.ts)「点开卡片显示完整媒体、提示词和套用入口，Esc 关闭」；AC9 的手机宽度见 [local-first.spec.ts](../../../apps/web-e2e/src/local-first.spec.ts)「手机宽度的首页只有图片卡片，点开能看到整张图，Esc 关闭回到卡片」。
 

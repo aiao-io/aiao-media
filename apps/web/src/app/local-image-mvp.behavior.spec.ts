@@ -1747,38 +1747,63 @@ describe('drafts and browsing', () => {
     expect(component.filtered()).toEqual(component.templates());
   });
 
-  it('replaces edited text with a template directly and blocks it during generation', () => {
+  it('asks before a template replaces edited text and keeps everything when cancelled', async () => {
     const { component } = rig();
+    component.setRatio('landscape');
     component.onPromptChanged(plainPrompt('未保存的创作'));
-    const template = component.templates()[0];
+    const [first, second] = component.templates();
+    const original = component.promptState();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    component.applyTemplate(template);
-    expect(confirm).not.toHaveBeenCalled();
+    component.detail.set(first);
+    await component.applyTemplate(first);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(`用「${first.title}」替换当前输入？改过的内容不会保留。`);
+    expect(component.promptState()).toBe(original);
+    expect([component.selected(), component.ratio(), component.detail()]).toEqual([null, 'landscape', first]);
+
+    confirm.mockReturnValue(true);
+    vi.mocked(fetch).mockClear();
+    await component.applyTemplate(first);
     expect(component.serialized().text).toContain('手冲咖啡');
-    expect(component.selected()).toBe(template);
-    expect(component.view()).toBe('studio');
+    expect([component.selected(), component.ratio(), component.view()]).toEqual([first, 'landscape', 'studio']);
+    expect([component.job(), component.sending()]).toEqual([null, false]);
+    expect(fetch).not.toHaveBeenCalled();
+
+    confirm.mockClear();
     component.sending.set(true);
-    component.applyTemplate(component.templates()[1]);
-    expect(component.selected()).toBe(template);
+    await component.applyTemplate(second);
+    expect(component.selected()).toBe(first);
     expect(component.toast()).toContain('当前图片任务');
+    expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('replaces a restored draft with a template without confirmation', () => {
+  it('asks before a template replaces a restored draft', async () => {
     const { component } = rig();
     const original = plainPrompt('刷新后恢复的草稿');
     component.promptState.set(original);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    const template = component.templates()[0];
-    component.applyTemplate(template);
-    expect(confirm).not.toHaveBeenCalled();
-    expect(component.serialized().text).toContain('手冲咖啡');
-    expect(component.selected()).toBe(template);
-    expect(component.view()).toBe('studio');
+    await component.applyTemplate(component.templates()[0]);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(component.promptState()).toBe(original);
+    expect(component.selected()).toBeNull();
   });
 
-  it('replaces empty template fields without confirmation', () => {
+  it('replaces an empty input or an untouched template without asking', async () => {
     const { component } = rig();
-    const original = {
+    component.onPromptChanged(plainPrompt(' \n'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    for (const template of component.templates().slice(0, 2)) {
+      await component.applyTemplate(template);
+      expect(component.selected()).toBe(template);
+    }
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still at its default', '', 0],
+    ['changed', '一只猫', 1]
+  ])('asks before replacing a template field only when it is changed: %s', async (_case, subject, asked) => {
+    const { component } = rig();
+    component.onPromptChanged({
       document: {
         type: 'doc' as const,
         content: [
@@ -1786,22 +1811,41 @@ describe('drafts and browsing', () => {
         ]
       },
       fields: [{ id: 'subject', label: '主体', defaultValue: '', required: true }],
-      values: { subject: '' }
-    };
-    component.onPromptChanged(original);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      values: { subject }
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const template = component.templates()[0];
-    component.applyTemplate(template);
-    expect(confirm).not.toHaveBeenCalled();
+    await component.applyTemplate(template);
+    expect(confirm).toHaveBeenCalledTimes(asked);
     expect(component.serialized().text).toContain('手冲咖啡');
     expect(component.selected()).toBe(template);
   });
 
-  it('rejects a structurally invalid template before changing the existing draft', () => {
+  it('asks when a field of an applied template was cleared', async () => {
+    const { component } = rig();
+    const template: PromptTemplate = {
+      ...component.templates()[0],
+      templateDocument: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'templateField', attrs: { fieldId: 'subject' } }] }]
+      },
+      fields: [{ id: 'subject', label: '主体', defaultValue: '猫', required: true }]
+    };
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await component.applyTemplate(template);
+    component.onPromptChanged({ ...component.promptState(), values: { subject: '' } });
+    confirm.mockClear().mockReturnValue(false);
+    await component.applyTemplate(component.templates()[1]);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(component.selected()).toBe(template);
+    expect(component.promptState().values).toEqual({ subject: '' });
+  });
+
+  it('rejects a structurally invalid template before changing the existing draft', async () => {
     const { component } = rig();
     const original = component.promptState();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    component.applyTemplate({
+    await component.applyTemplate({
       ...component.templates()[0],
       templateDocument: {
         type: 'doc',
@@ -1815,7 +1859,7 @@ describe('drafts and browsing', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('applies a valid empty parameter template for editing while keeping generation blocked', () => {
+  it('applies a valid empty parameter template for editing while keeping generation blocked', async () => {
     const { component } = rig();
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const template = {
@@ -1828,7 +1872,7 @@ describe('drafts and browsing', () => {
       },
       fields: [{ id: 'subject', label: '主体', defaultValue: '', required: true }]
     };
-    component.applyTemplate(template);
+    await component.applyTemplate(template);
     expect(component.selected()).toBe(template);
     expect(component.promptState().values).toEqual({ subject: '' });
     expect(component.canGenerate()).toBe(false);
@@ -2113,7 +2157,8 @@ describe('线上灵感目录', () => {
       [added.id, 7],
       [kept.id, 7]
     ]);
-    r.component.applyTemplate(r.component.templates()[0]);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await r.component.applyTemplate(r.component.templates()[0]);
     expect(r.component.selectedVersion()).toBe(7);
   });
 
@@ -2315,7 +2360,10 @@ describe('草稿来源模板不在目录里', () => {
   it('在旧草稿上套用不带参数的模板，来源换成新模板', async () => {
     const r = await boot(withDraft(draft(parametrizedTemplate, 'coffee')));
     const plain = r.component.templates()[1];
-    r.component.applyTemplate(plain);
+    // 旧草稿的模板已经不在目录里，看不出改没改过，也先问
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await r.component.applyTemplate(plain);
+    expect(confirm).toHaveBeenCalledOnce();
     expect(r.component.selected()).toBe(plain);
     expect(await lastSaved(r)).toMatchObject({ templateId: plain.id, templateVersion: 1 });
   });
