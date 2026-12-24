@@ -69,7 +69,7 @@ describe('安装状态', () => {
       answer(ready);
       const online = await readInstallation();
       offline(error);
-      expect(await readInstallation()).toEqual(online);
+      expect(await readInstallation()).toEqual({ ...online, remembered: true });
     });
 
     it('没读到过时说明连不上，不给英文原文', async () => {

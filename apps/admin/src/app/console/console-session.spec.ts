@@ -6,6 +6,7 @@ import {
   type User
 } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pageAddress } from '../shell/page-address';
 import {
   ADMIN_SUPABASE_SESSION_KEY,
   ConsoleSession,
@@ -47,6 +48,7 @@ const sso = {
 function fakeClient(store: { session: Session | null }) {
   const auth = {
     getSession: vi.fn(async () => ({ data: { session: store.session }, error: null as Error | null })),
+    refreshSession: vi.fn(async () => ({ data: { session: store.session, user }, error: null })),
     getUser: vi.fn(async () => ({ data: { user: store.session?.user ?? user }, error: null })),
     onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: () => undefined } } })),
     signInWithPassword: vi.fn(async () => {
@@ -185,6 +187,76 @@ describe('断网打开后台', () => {
     await console.load();
     await console.session.initialize();
     expect(console.session.user).toBeNull();
+  });
+});
+
+describe('断网打开之后恢复联网', () => {
+  /** 联网登录过一次，再断网打开；`reply` 换成服务器现在的安装状态，或者还是连不上。 */
+  async function reopened() {
+    const reload = vi.spyOn(pageAddress, 'reload').mockImplementation(() => undefined);
+    await setup({ session: stored }).console.session.initialize();
+    const parts = setup({ session: stored });
+    const reply = { status: null as object | null };
+    const request = vi.mocked(fetch).mockImplementation(async () => {
+      if (!reply.status) throw new TypeError('Failed to fetch');
+      return Response.json({ ...STANDALONE.status, ...reply.status });
+    });
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await parts.console.load();
+    await parts.console.session.initialize();
+    expect(parts.console.session.online).toBe(false);
+    request.mockClear();
+    return { ...parts, reload, reply, request, onLine };
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('登录设置没变：重新读一次，换成新的，接着续期登录，不重新载入', async () => {
+    const { console, auth, reload, reply, request, onLine } = await reopened();
+    reply.status = { business: true };
+    onLine.mockReturnValue(true);
+    await Promise.all([console.session.reconnect(), console.session.reconnect()]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/installation']);
+    expect(console.installation()).toMatchObject({ status: { business: true } });
+    expect(auth.refreshSession).toHaveBeenCalled();
+    expect(console.session.online).toBe(true);
+    expect(console.session.user?.id).toBe(user.id);
+    await console.session.reconnect();
+    expect(request).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['换了公开密钥', { auth: { url: origin, anonKey: 'rotated-key' } }],
+    ['改成联合部署', { auth: sso, business: true }],
+    ['重新装过，还没初始化', { initialized: false, bootstrapRequired: true }]
+  ])('%s：整页重来，不拿旧设置去续期', async (_case, status) => {
+    const { console, auth, reload, reply, request, onLine } = await reopened();
+    reply.status = status;
+    onLine.mockReturnValue(true);
+    const settled = vi.fn();
+    void console.session.reconnect().then(settled, settled);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    await new Promise(resolve => setTimeout(resolve));
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/installation']);
+    expect(auth.refreshSession).not.toHaveBeenCalled();
+    expect(auth.signOut).not.toHaveBeenCalled();
+    // 页面就要没了，等着续期结果的地方都不再往下走
+    expect(settled).not.toHaveBeenCalled();
+    expect(console.session.user?.id).toBe(user.id);
+  });
+
+  it('还是连不上安装接口：和以前一样接着续期；下次恢复联网再读', async () => {
+    const { console, reload, reply, request, onLine } = await reopened();
+    await console.session.reconnect();
+    expect(request).not.toHaveBeenCalled();
+    onLine.mockReturnValue(true);
+    await console.session.reconnect();
+    expect(request).toHaveBeenCalledOnce();
+    expect(console.session.online).toBe(true);
+    reply.status = {};
+    await console.session.reconnect();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

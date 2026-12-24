@@ -7,6 +7,8 @@ export interface Installation {
   readonly sso: MediaPlatformSso | null;
   /** 联合部署的登录预发环境：只验证平台身份，不开放后台。 */
   readonly preview: boolean;
+  /** 连不上，用的是上次存下的那份：部署可能已经变了，恢复联网要重新读 */
+  readonly remembered?: boolean;
 }
 
 /** 上次读到的安装状态，断网时靠它启动。里面只有公开配置；用户端另存一份，两边互不读写。 */
@@ -61,7 +63,7 @@ function installationOf(status: InstallationStatus): Installation {
 function lastInstallation(): Installation | null {
   try {
     const status = JSON.parse(localStorage.getItem(INSTALLATION_KEY) ?? 'null') as InstallationStatus | null;
-    if (status?.initialized && status.auth) return installationOf(status);
+    if (status?.initialized && status.auth) return { ...installationOf(status), remembered: true };
   } catch {
     // 坏了和没有一样，下面删掉
   }
