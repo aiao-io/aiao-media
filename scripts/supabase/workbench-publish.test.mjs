@@ -12,6 +12,7 @@ import {
   install,
   installedProject,
   merge,
+  platformConfiguration,
   rows,
   template,
   value
@@ -330,6 +331,7 @@ test('只碰提示词模板：供应商策略和模型配置不动', () =>
     await db.exec(`
       INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('provider-policy', 'policy', '{"a":1}', 4);
       INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('provider-policy', 'policy', '{"a":1}', 4);
+      ${platformConfiguration}
     `);
     const others = async () => [
       await rows(db, `SELECT * FROM public.media_public_content WHERE kind <> 'template'`),

@@ -15,6 +15,7 @@ import {
   memberOf,
   merge,
   packageDeviations,
+  platformConfiguration,
   platformSource,
   resetCallerGrants,
   roles,
@@ -332,6 +333,7 @@ test('已有公开目录时安装，还没初始化也不清空；模型和能�
     await db.exec(`
       INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', 'old', '{"id":"old"}', 7);
       INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', 'old', '{"id":"old"}', 7);
+      ${platformConfiguration}
     `);
     const state = async () => [
       await rows(db, 'SELECT * FROM public.media_public_content'),
@@ -453,6 +455,52 @@ test('回退之后旧页面能撤下工作台新建的模板，改成内部的�
     // 停掉以后合并不再改公开目录
     await merge(db, admin, { four: template('plate') });
     assert.deepEqual(Object.keys(await catalogue(db)), ['vase']);
+  }));
+
+test('回退之后旧页面的整批提交还能用：停用的一条撤下，别的内容不变，工作台撤下过的不会回来', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin');
+    await initialize(db, admin);
+    await merge(db, admin, { one: template('cup'), two: template('lamp'), three: template('vase') });
+    await merge(db, admin, { two: template('lamp', { visibility: 'internal' }) });
+    const { vase } = await catalogue(db);
+    await rollback(db);
+
+    // 旧页面第一次打开时把服务器上的草稿全部导入本机，提交时一条不少地带上，这里只停用杯子
+    const drafts = await rows(
+      db,
+      `SELECT key, payload FROM public.media_content_drafts WHERE kind = 'template' ORDER BY key`
+    );
+    const commit = randomUUID();
+    const workspace = await value(db, 'SELECT id FROM public.media_workspaces WHERE owner_id = $1', [admin]);
+    await as(db, admin, async () => {
+      await db.query(
+        `INSERT INTO public.media_config_projection_commits
+           (id, "workspaceId", "branchId", "authorId", message, "operationId", "contentFingerprint", "changeCount")
+         VALUES ($1, $2, 'main', $3, '撤下杯子', $4, $5, $6)`,
+        [commit, workspace, admin, randomUUID(), 'a'.repeat(64), drafts.length]
+      );
+      for (const [index, { key, payload }] of drafts.entries()) {
+        const { title, prompt, image, alt, author, source, rights } = payload;
+        const fields = { key, title, prompt, image, alt, author, source, rights, enabled: key !== 'cup' };
+        await db.query(
+          `INSERT INTO public.media_config_projection_changes
+             (id, "workspaceId", "commitId", sequence, entity, "entityId", operation, patch, "contentFingerprint")
+           VALUES ($1, $2, $3, $4, 'MediaPromptTemplate', $5, 'insert', $6, $7)`,
+          [randomUUID(), workspace, commit, index + 1, randomUUID(), JSON.stringify({ value: fields }), 'b'.repeat(64)]
+        );
+      }
+      await db.query(`UPDATE public.media_config_projection_commits SET status = 'synced' WHERE id = $1`, [commit]);
+      await db.query(
+        `SELECT public.apply_media_config_commit(id, "operationId")
+         FROM public.media_config_projection_commits WHERE id = $1`,
+        [commit]
+      );
+      await db.query('SELECT public.release_media_template_commit($1)', [commit]);
+    });
+    const after = await catalogue(db);
+    assert.deepEqual(Object.keys(after), ['vase']);
+    assert.deepEqual({ ...after.vase, revision: 0 }, { ...vase, revision: 0 });
   }));
 
 test('回退只删工作台公开过又撤下的草稿：之前就有的、回退期间写的，还没启用过的，都留着', () =>

@@ -27,7 +27,7 @@ const types = {
   '.woff2': 'font/woff2'
 };
 // 与 Caddyfile 里同名的几条规则一致
-const hashed = /^\/(media\/)?[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/;
+const hashed = /^\/(media\/)?[^/]+-[A-Za-z0-9_-]{8}\.(?!sql$)[a-z0-9]+$/;
 const code = /\.(js|mjs|css|wasm|map)$/;
 const offline = /^\/(offline-worker\.js|offline-shell\.html|offline-manifest\.json|app-config[^/]*\.js)$/;
 const supabasePaths = /^\/(auth|rest|realtime|storage)\/v1\//;
@@ -124,8 +124,9 @@ export async function startGate(supabaseUrl) {
  * @param upstreams.supabaseUrl - Supabase 网关的地址
  * @param upstreams.api - 返回 API 的地址
  * @param upstreams.commands - 返回命令服务的地址；没有启动时返回 undefined
+ * @param upstreams.port - 固定端口，不给就由系统分
  */
-export async function startOrigin({ web, supabaseUrl, api, commands }) {
+export async function startOrigin({ web, supabaseUrl, api, commands, port: fixedPort }) {
   // 内容安全策略里写着入口自己的地址，知道端口之后才填
   const headers = {};
   const supabaseProxy = proxy(() => supabaseUrl);
@@ -177,7 +178,7 @@ export async function startOrigin({ web, supabaseUrl, api, commands }) {
     if (supabasePaths.test(incoming.url)) supabaseProxy.upgrade(incoming, socket, head);
     else socket.destroy();
   });
-  const port = await listen(server);
+  const port = await listen(server, fixedPort);
   Object.assign(headers, await deployedHeaders(`127.0.0.1:${port}`));
   return { url: `http://127.0.0.1:${port}`, close: () => close(server) };
 }

@@ -153,6 +153,11 @@ describe('发现灵感首页', () => {
     expect(dialog.querySelector('.media-stage img')?.getAttribute('src')).toBe(coffee.image);
     expect(dialog.querySelector('h2')?.textContent?.trim()).toBe(coffee.title);
     expect(dialog.querySelector('blockquote')?.textContent).toContain('手冲咖啡');
+    expect(dialog.querySelector('small')?.textContent).toContain('作者：蛋黄堡');
+    const source = [...dialog.querySelectorAll('a')].find(link => link.textContent?.startsWith('来源：'))!;
+    expect(source.href).toBe('https://github.com/YouMind-OpenLab/awesome-gpt-image-2');
+    expect(source.target).toBe('_blank');
+    expect(source.rel).toBe('noopener noreferrer');
     expect([...dialog.querySelectorAll('button')].some(button => button.textContent?.trim() === '用这个灵感创作')).toBe(
       true
     );
@@ -160,6 +165,18 @@ describe('发现灵感首页', () => {
     r.settle();
     expect(dialog.open).toBe(false);
     expect(r.element.querySelector('dialog')).toBeNull();
+  });
+
+  it('原创示意写作者和「Aiao 原创」，不给一条点不开的来源链接', () => {
+    const r = home();
+    const original = r.component.templates().find(template => template.rights === 'aiao-original-text-and-svg')!;
+    r.cardOf(original).querySelector<HTMLButtonElement>('button.feed-link')!.click();
+    r.settle();
+    const dialog = r.element.querySelector<HTMLDialogElement>('dialog.template-panel')!;
+    const note = dialog.querySelector('small')?.textContent;
+    expect(note).toContain(`作者：${original.author}`);
+    expect(note).toContain('Aiao 原创文本与构图示意');
+    expect(dialog.querySelectorAll('a')).toHaveLength(0);
   });
 
   it('分类和搜索只改变卡片，并向读屏用户播报结果数', () => {

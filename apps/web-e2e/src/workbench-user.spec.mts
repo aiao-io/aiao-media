@@ -10,6 +10,7 @@ import {
   client,
   desk,
   expect,
+  field,
   fillTemplate,
   landing,
   merge,
@@ -23,6 +24,7 @@ import {
   signIn,
   site,
   submit,
+  syncButton,
   templateRow,
   test,
   workbenchReady,
@@ -259,22 +261,22 @@ test('009 AC6：装了工作台之后，不是成员的普通账号读不到工�
   await expect(composer(second)).toContainText('第一台设备上写的');
 });
 
-/** 这个浏览器里登记的 Service Worker：范围和脚本。 */
+/** 这个浏览器里启用了的 Service Worker：范围和脚本。在一张图片上问，页面不会自己跳走；已登录时登录页会。 */
 const workers = async (context: BrowserContext): Promise<string[]> => {
   const page = await context.newPage();
-  await page.goto('/admin/login');
+  await page.goto('/favicon.ico');
   const found = await page.evaluate(async () =>
-    (await navigator.serviceWorker.getRegistrations()).map(
-      item => `${new URL(item.scope).pathname} ${new URL(item.active!.scriptURL).pathname}`
-    )
+    (await navigator.serviceWorker.getRegistrations())
+      .flatMap(({ active, scope }) =>
+        active ? [`${new URL(scope).pathname} ${new URL(active.scriptURL).pathname}`] : []
+      )
+      .sort()
   );
   await page.close();
   return found;
 };
 
-test('209 AC11：管理端开着时，用户端断网能冷启动，联网后云同步照常，管理端不登记站点根的离线外壳', async ({
-  device
-}) => {
+test('209 AC11：管理端开着时，用户端断网能冷启动，联网后云同步照常，管理端不占站点根的离线外壳', async ({ device }) => {
   const context = await device();
   const page = await context.newPage();
   const account = await newAccount('both');
@@ -286,7 +288,7 @@ test('209 AC11：管理端开着时，用户端断网能冷启动，联网后云
   await admin.goto('/admin/entities/media/PromptTemplate');
   await signIn(admin, site.accounts.admin);
   await workbenchReady(admin);
-  // 站点根只归用户端；管理端以后有自己的离线外壳，也只能管 /admin/
+  // 站点根只归用户端；管理端自己的那一个只管 /admin/，登记得对不对在 admin-offline.spec.ts 里核对
   expect((await workers(context)).filter(worker => !worker.startsWith('/admin/ '))).toEqual(['/ /offline-worker.js']);
 
   await page.close();
@@ -303,4 +305,46 @@ test('209 AC11：管理端开着时，用户端断网能冷启动，联网后云
   await expect.poll(() => uploadedDraft(account), landing).toContain('断网的时候写的');
   await expect(synchronized(cold)).toBeVisible();
   await expect(templateRow(admin)).toBeVisible();
+});
+
+test('209 AC17：管理端联网打开过一次，断网冷启动仍能看和改工作台里的内容，联网后推送；用户端也能冷启动', async ({
+  device
+}) => {
+  const author = await desk('admin');
+  const item = publicTemplate({ prompt: '断网时也要看得到的一句' });
+  await author.client.mergeBranch(await author.edit(`上架 ${item.key}`, { [item.key]: item }), `上架 ${item.key}`);
+  const context = await device();
+  const user = await context.newPage();
+  await user.goto('/images');
+  await offlineReady(user);
+  const page = await context.newPage();
+  await page.goto('/admin/entities/media/PromptTemplate');
+  await signIn(page, site.accounts.admin);
+  await workbenchReady(page);
+  await expect(templateRow(page)).toBeVisible();
+  await newBranch(page, `断网改 ${item.key}`);
+  // 协作包确认这一版的文件都在本机之后才写上
+  await expect(page.locator('[data-offline-ready="true"]')).toBeAttached(landing);
+  await expect(page.getByTestId('offline-status')).toBeHidden();
+
+  for (const opened of context.pages()) await opened.close();
+  await context.setOffline(true);
+  const cold = await context.newPage();
+  await cold.goto('/admin/entities/media/PromptTemplate');
+  const form = await openTemplate(cold, item.key);
+  await expect(field(form, 'prompt').getByRole('textbox')).toHaveValue('断网时也要看得到的一句');
+  await fillTemplate(form, { name: `断网改的 ${item.key}` });
+  await saveTemplate(form);
+  await expect(syncButton(cold, /待推送 1 条记录/)).toBeVisible();
+  await cold.goto('/admin/users');
+  await expect(cold.getByRole('heading', { name: '「用户与积分」要联网才能打开' })).toBeVisible();
+  const offlineUser = await context.newPage();
+  await offlineUser.goto('/images');
+  await expect(composer(offlineUser)).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(cold.getByRole('heading', { name: '用户与积分', exact: true })).toBeVisible(landing);
+  await cold.goto('/admin/entities/media/PromptTemplate');
+  await workbenchReady(cold);
+  await push(cold);
 });

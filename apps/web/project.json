@@ -362,7 +362,7 @@
       "dependsOn": ["package-admin"],
       "options": {
         "cwd": ".",
-        "command": "eslint scripts/release/installation-browser.test.mjs scripts/release/package-admin.mjs scripts/release/check-local-first-release.mjs --max-warnings=0 && node --test scripts/release/installation-browser.test.mjs"
+        "command": "eslint apps/admin/scripts scripts/release/installation-browser.test.mjs scripts/release/package-admin.mjs scripts/release/package-admin.test.mjs scripts/release/check-local-first-release.mjs --max-warnings=0 && node --test scripts/release/installation-browser.test.mjs"
       }
     },
     "auth-config": {
@@ -449,7 +449,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/supabase/workbench-install.test.mjs ../../scripts/supabase/workbench-members.test.mjs ../../scripts/supabase/workbench-publish.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs ../../scripts/release/check-local-first-release.test.mjs ../../scripts/release/cloudflare-assets.test.mjs ../../deploy/self-sso-hosted/package.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../admin/scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/supabase/workbench-install.test.mjs ../../scripts/supabase/workbench-members.test.mjs ../../scripts/supabase/workbench-publish.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs ../../scripts/release/check-local-first-release.test.mjs ../../scripts/release/cloudflare-assets.test.mjs ../../scripts/release/package-admin.test.mjs ../../deploy/self-sso-hosted/package.test.mjs"
       },
       "dependsOn": ["aiao-media-api:script-test", "aiao-media-api:build-node", "aiao-media-workbench:build", "dev-test"]
     },

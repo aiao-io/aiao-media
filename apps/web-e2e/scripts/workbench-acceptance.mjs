@@ -152,7 +152,12 @@ async function site() {
       await run('init', initSettings(admin));
     },
     'capabilities/enable': () => run('enable-capabilities'),
-    'capabilities/disable': () => run('disable-capabilities')
+    'capabilities/disable': () => run('disable-capabilities'),
+    // 换新版本时的两步：初始化只在第一次做，之后换成登记数据模式
+    'workbench/upgrade': async () => {
+      await run('install');
+      await run('register-schema', { ADMIN_RELEASE_ID: 'browser-test' });
+    }
   });
   closing.push(controls.close);
 

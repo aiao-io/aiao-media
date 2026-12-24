@@ -212,7 +212,9 @@ test('309 AC14：工作台里有原来打包的 11 条模板，没有 coffee', a
   await expect(goToTemplate(viewer, 'coffee')).rejects.toThrow('列表里没有模板 coffee');
 });
 
-test('309 AC16：无需审核时，保存和推送后访客看到的不变，确认合并到主干后立即变', async ({ visit }) => {
+test('309 AC16、209 AC2：无需审核时，保存和推送后访客看到的不变，「我的修改」里没有合并按钮，确认合并到主干后立即变', async ({
+  visit
+}) => {
   const item = publicTemplate();
   const editor = await desk('admin');
   await editor.client.mergeBranch(await editor.edit('要改的', { [item.key]: item }), '要改的');
@@ -225,9 +227,49 @@ test('309 AC16：无需审核时，保存和推送后访客看到的不变，确
   expect((await catalog())[item.key].title).toBe(item.name);
   await push(admin);
   expect((await catalog())[item.key].title).toBe(item.name);
+  // 分支已经推送、可以合并，这一页也不给合并按钮，只能从分支菜单合并
+  await admin.goto('/admin/my-changes');
+  await workbenchReady(admin);
+  await expect(position(admin)).toContainText(`分支：改标题 ${item.key}`);
+  await expect(admin.getByTestId('my-changes-suggestions')).toBeVisible();
+  await expect(admin.getByRole('main').getByRole('button', { name: /合并/ })).toHaveCount(0);
   await mergeBranch(admin);
   await expect(admin.getByText('已合并到主干，本机已在这次合并上')).toBeVisible(landing);
   expect((await catalog())[item.key].title).toBe('只推送还看不到');
+});
+
+test('309 AC18：在历史页恢复到主干的某个版本，推送后访客看到的不变，合并后和那个版本一致', async ({ visit }) => {
+  const [kept, removed, added] = [publicTemplate(), publicTemplate(), publicTemplate()];
+  const author = await desk('admin');
+  const title = `要恢复的 ${kept.key}`;
+  await author.client.mergeBranch(await author.edit(title, { [kept.key]: kept, [removed.key]: removed }), title);
+  const chosen = await catalog();
+  // 之后的版本改一条、删一条、加一条
+  const changes = { [kept.key]: { name: '改乱了' }, [removed.key]: null, [added.key]: added };
+  await author.client.mergeBranch(await author.edit(`改乱了 ${kept.key}`, changes), `改乱了 ${kept.key}`);
+  const latest = await catalog();
+  expect(latest).not.toEqual(chosen);
+
+  const admin = await visit('admin', '/admin/my-changes/history');
+  await workbenchReady(admin);
+  await admin
+    .getByRole('main')
+    .getByRole('button', { name: `合并：${title}` })
+    .click();
+  await admin.getByRole('button', { name: '恢复到此版本', exact: true }).click();
+  const dialog = admin.getByRole('dialog', { name: '恢复到此版本' });
+  await expect(dialog).toContainText('会撤销这个版本之后 1 个版本带来的改动');
+  await dialog.getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(position(admin)).toContainText(`分支：恢复到 合并：${title}`, landing);
+  await push(admin, 3);
+  expect(await catalog()).toEqual(latest);
+
+  await mergeBranch(admin);
+  await expect(admin.getByText('已合并到主干，本机已在这次合并上')).toBeVisible(landing);
+  // 更新日期跟着这次发布走，其余和那个版本一样
+  const content = (shown: typeof chosen) =>
+    Object.entries(shown).map(([key, item]) => [key, { ...item, updatedAt: null }]);
+  expect(content(await catalog())).toEqual(content(chosen));
 });
 
 test('309 AC17：两个人改同一条的同一个字段，后合并的要选留哪一边', async ({ visit }) => {

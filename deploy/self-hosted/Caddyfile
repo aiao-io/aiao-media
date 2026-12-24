@@ -44,7 +44,8 @@
 			header Cache-Control "public, max-age=31536000, immutable"
 			file_server
 		}
-		# 换版以后旧页面还会来要旧脚本。没有就回 404，不能回首页：浏览器会把首页当成脚本执行，也看不出要刷新
+		# 换版以后旧页面还会来要旧脚本。没有就回 404，不能回首页：浏览器会把首页当成脚本执行，也看不出要刷新。
+		# 后台的离线脚本 offline-worker.js 也走这里：不缓存，换版才及时；退回没有它的版本时，浏览器靠 404 知道该停用
 		@code path_regexp \.(js|mjs|css|wasm|map)$
 		handle @code {
 			header Cache-Control no-store

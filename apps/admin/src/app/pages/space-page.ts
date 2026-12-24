@@ -17,6 +17,7 @@ import { WORKBENCH_NAMESPACES } from '../entities/entity-registry';
 import { SPACE_ACCESS, WORKBENCH_SCHEMA_VERSION } from '../entities/workbench-entities';
 import { createTeamDatabase } from '../rx/team-database';
 import { loginUrl } from '../shell/auth-gate';
+import { offlineShell } from '../shell/offline-shell';
 import { pageAddress } from '../shell/page-address';
 import { SpaceAccessGate } from '../shell/space-access-gate';
 import { workbenchPageSettings } from '../shell/workbench-page-settings';
@@ -133,8 +134,7 @@ export default class SpacePage {
           return () => sub.unsubscribe();
         },
         labels: collaborationLabels,
-        // 协作包的 Service Worker 注册在站点根，会顶掉用户端的那一个；后台先不支持断网冷启动
-        offlineShell: false,
+        offlineShell: offlineShell(),
         createTeamDatabase,
         // 应用内置的数据模式编号（ADMIN-US-246 步骤二）：与工作台登记的编号比对
         schemaVersion: WORKBENCH_SCHEMA_VERSION,

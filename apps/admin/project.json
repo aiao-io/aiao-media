@@ -41,14 +41,11 @@
           {
             "glob": "**/*",
             "input": "apps/admin/public"
-          },
-          {
-            "glob": "*.wasm",
-            "input": "node_modules/@subframe7536/sqlite-wasm/dist",
-            "output": "sqlite-wasm/",
-            "followSymlinks": true
           }
         ],
+        "loader": {
+          ".wasm": "file"
+        },
         "styles": ["apps/admin/src/styles.css"],
         "allowedCommonJsDependencies": [
           "earcut",

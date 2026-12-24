@@ -2456,6 +2456,30 @@ test('联合部署的运营函数与独立部署同一套参数和形状，只�
       await assert.rejects(call('credit_read', { p_target: outsider.userId, p_page: 1 }), { code: '42501' });
     });
 
+    await t.test('组织外的账号和没开通 Media 的同事，管理员停用不了，也调不了积分；对方的状态和余额不变', async () => {
+      const targets = [outsider.userId, colleague.userId];
+      const untouched = async () => {
+        await db.exec('RESET ROLE');
+        const read = async (sql, params = [targets]) => (await db.query(sql, params)).rows;
+        const state = [
+          await read('SELECT * FROM public.media_accounts WHERE user_id = ANY($1)'),
+          await read('SELECT * FROM public.media_credit_accounts WHERE user_id = ANY($1)'),
+          await read('SELECT * FROM public.media_admin_audit', [])
+        ];
+        await actAs(db, owner.userId);
+        return state;
+      };
+      const before = await untouched();
+      for (const p_target of targets) {
+        const p_request_id = crypto.randomUUID();
+        const state = { p_target, p_revision: 0, p_disabled: true, p_request_id, p_reason: '违规' };
+        await assert.rejects(call('set_account', state), { code: '42501' });
+        const credits = { p_target, p_delta: 5, p_reason: '补偿', p_request_id };
+        await assert.rejects(call('credit_adjust', credits), { code: '42501' });
+      }
+      assert.deepEqual(await untouched(), before);
+    });
+
     await t.test('停用要写原因就记进操作记录；管理员和自己停不掉，成功后的重放不受对方身份变化影响', async () => {
       const args = {
         p_target: member.userId,

@@ -75,10 +75,10 @@
     "sync-management-supabase-e2e": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["aiao-media:package-admin"],
+      "dependsOn": ["aiao-media:package-admin", "aiao-media-workbench:build"],
       "options": {
         "cwd": "apps/web-e2e",
-        "command": "node scripts/capability-supabase.mjs --sync-management"
+        "command": "node scripts/capability-supabase.mjs --sync-management --workbench"
       }
     },
     "workbench-e2e": {
@@ -187,6 +187,15 @@
       "options": {
         "command": "node scripts/provider-acceptance-fixture.mjs",
         "cwd": "apps/web-e2e"
+      }
+    },
+    "admin-offline-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["aiao-media:package-admin"],
+      "options": {
+        "command": "pnpm exec playwright test -c apps/web-e2e/admin-offline.config.ts",
+        "cwd": "."
       }
     },
     "offline-update-e2e": {
