@@ -97,8 +97,15 @@ async function signIn(page: Page): Promise<void> {
   await page.getByRole('button', { name: '登录后台' }).click();
   await expect(page).not.toHaveURL(/\/login/);
 }
+/** 清掉浏览器自己的缓存。带哈希的文件长期缓存在里面，不清就分不出是不是离线脚本给的。 */
+async function dropBrowserCache(page: Page): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Network.clearBrowserCache');
+  await session.detach();
+}
 /** 断网、没有一个页面开着，重新打开。 */
 async function coldStart(context: BrowserContext, path: string): Promise<Page> {
+  await dropBrowserCache(context.pages()[0]);
   for (const page of context.pages()) await page.close();
   await context.setOffline(true);
   const page = await context.newPage();
@@ -216,9 +223,14 @@ test('209 AC17：换版时旧页面整个是旧版、新页面整个是新版；
     old.evaluate(async () => (await navigator.serviceWorker.getRegistration('/admin/'))?.waiting?.state ?? null);
   await expect.poll(waiting, { timeout: 30_000 }).toBe('installed');
 
-  // 旧页面第一次打开的页面要一个新的分包，服务器上已经没有它了
-  const gone = await request.get(before.paths.find(path => /chunk-/.test(path))!);
-  expect(gone.status()).toBe(404);
+  // 旧页面还没用到的脚本，服务器上已经没有了，只能从本机拿
+  await dropBrowserCache(old);
+  const used = await loaded(old);
+  const later = before.paths.filter(path => /\/chunk-[^/]+\.js$/.test(path) && !used.includes(path));
+  expect(later.length).toBeGreaterThan(5);
+  expect((await request.get(later[0])).status()).toBe(404);
+  const answers = await old.evaluate(paths => Promise.all(paths.map(async path => (await fetch(path)).status)), later);
+  expect(answers).toEqual(later.map(() => 200));
   await old.getByRole('link', { name: '任务与用量' }).click();
   await expect(heading(old, '任务与用量')).toBeVisible();
   const next = await context.newPage();
@@ -242,6 +254,7 @@ test('209 AC17：换版时旧页面整个是旧版、新页面整个是新版；
   expect(await waiting()).toBe('installed');
 
   // 旧页面还开着时断网，新开的仍整个是新版
+  await dropBrowserCache(next);
   await context.setOffline(true);
   await next.goto('/admin/users');
   await expect(next.getByRole('heading', { name: '「用户与积分」要联网才能打开' })).toBeVisible();
