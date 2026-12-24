@@ -13,6 +13,7 @@ import {
   input,
   output,
   signal,
+  untracked,
   viewChild
 } from '@angular/core';
 import type { Editor, JSONContent } from '@tiptap/core';
@@ -64,8 +65,10 @@ export class PromptInput implements AfterViewInit, OnDestroy {
   private lastState?: PromptState;
   private destroyed = false;
   private initializing = false;
-  private restoreFocusAfterDisable = false;
+  private restoreFocusAfterDisable: 'editor' | HTMLInputElement | null = null;
   private readonly focusPending = signal(false);
+  /** 每个参数框怎么把框里的字交给编辑器。 */
+  private readonly fieldCommits = new Set<() => void>();
   private historyBoundary?: () => void;
   readonly state = input.required<PromptState>();
   readonly disabled = input(false);
@@ -95,12 +98,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       const state = this.state(),
         disabled = this.disabled();
       if (!this.editor) return;
-      if (disabled && this.editor.isEditable)
-        this.restoreFocusAfterDisable = document.activeElement === this.editor.view.dom;
-      if (!disabled && this.restoreFocusAfterDisable) {
-        this.restoreFocusAfterDisable = false;
-        if (document.activeElement === document.body) this.focusPending.set(true);
-      }
+      const resumed = !disabled && !this.editor.isEditable;
+      if (disabled && this.editor.isEditable) this.restoreFocusAfterDisable = this.focusedPart(this.editor);
       this.editor.setEditable(!disabled, false);
       // ProseMirror editability does not update native inputs inside node views.
       for (const input of this.host().nativeElement.querySelectorAll<HTMLInputElement>('.prompt-field input'))
@@ -112,7 +111,18 @@ export class PromptInput implements AfterViewInit, OnDestroy {
         });
         this.historyBoundary?.();
       }
+      if (resumed) untracked(() => this.resumeTyping());
     });
+  }
+  /** 输入法还没选完字时，参数框里的字不在草稿里。保存草稿前先调用。 */
+  commitFields() {
+    for (const commit of this.fieldCommits) commit();
+  }
+  /** 要换副本了：先放开焦点，让输入法结束选字，剩下的字不会晚到新副本里。 */
+  finishTyping() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.host().nativeElement.contains(active)) active.blur();
+    this.commitFields();
   }
   serialized() {
     return serializePrompt(this.state());
@@ -165,7 +175,6 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             input.disabled = !editor.isEditable;
             const fieldId = node.attrs['fieldId'];
             const commit = () => {
-              if (this.disabled()) return;
               const transaction = editor.state.tr;
               editor.state.doc.descendants((current, pos) => {
                 if (
@@ -189,11 +198,12 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             });
             input.addEventListener('compositionend', () => {
               composing = false;
-              commit();
+              if (!this.disabled()) commit();
             });
             input.addEventListener('input', () => {
-              if (!composing) commit();
+              if (!composing && !this.disabled()) commit();
             });
+            this.fieldCommits.add(commit);
             input.addEventListener('keydown', event => {
               if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !composing) {
                 event.preventDefault();
@@ -211,7 +221,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
                 if (!composing && input.value !== updated.attrs['value']) input.value = updated.attrs['value'];
                 input.disabled = this.disabled();
                 return true;
-              }
+              },
+              destroy: () => this.fieldCommits.delete(commit)
             };
           };
         }
@@ -306,6 +317,25 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       this.preview.set(true);
       this.message.set('复制失败，请在预览中手动选择正文');
     }
+  }
+  private resumeTyping() {
+    // 输入法选字时被停用，框里的字还没交出来
+    this.commitFields();
+    const focused = this.restoreFocusAfterDisable;
+    this.restoreFocusAfterDisable = null;
+    if (!focused || document.activeElement !== document.body) return;
+    if (focused === 'editor') this.focusPending.set(true);
+    else
+      schedulePromptFocus(
+        this.host().nativeElement,
+        () => !this.disabled() && focused.isConnected && document.activeElement === document.body,
+        () => focused.focus()
+      );
+  }
+  private focusedPart(editor: Editor): 'editor' | HTMLInputElement | null {
+    const active = document.activeElement;
+    if (active === editor.view.dom) return 'editor';
+    return active instanceof HTMLInputElement && editor.view.dom.contains(active) ? active : null;
   }
   private editorDocument(state: PromptState): JSONContent {
     const doc = structuredClone(state.document);

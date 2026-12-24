@@ -15,7 +15,7 @@ export class StudioDraftSession {
   private dirty = false;
   private closed = false;
   private saving = false;
-  private pending?: Promise<void>;
+  private pending?: Promise<boolean>;
   private conflict = false;
   private timer?: ReturnType<typeof setTimeout>;
   private subscription?: Subscription;
@@ -55,16 +55,19 @@ export class StudioDraftSession {
     if (this.ready && !this.conflict) this.schedule();
   }
   async checkpoint(): Promise<void> {
-    await this.flush();
+    // 保存途中又打了字就接着存；存不进去就停下，由下面说明
+    while ((await this.flush()) && this.dirty);
     if (!this.ready || this.closed || this.dirty || this.conflict)
       throw new Error('当前输入尚未保存，请先处理草稿冲突或重试保存。');
   }
-  async flush(): Promise<void> {
-    if (this.pending) await this.pending;
+  /** 返回这一次有没有写进去；没有要写的也是 false。 */
+  async flush(): Promise<boolean> {
+    // 可能有几处同时在等上一次写入，轮到自己时又有别人在写
+    while (this.pending) await this.pending;
     const writing = this.save();
     this.pending = writing;
     try {
-      await writing;
+      return await writing;
     } finally {
       if (this.pending === writing) this.pending = undefined;
     }
@@ -129,8 +132,8 @@ export class StudioDraftSession {
     this.desired = null;
     this.report('closed');
   }
-  private async save() {
-    if (this.closed || !this.ready || this.saving || !this.dirty || this.conflict || !this.desired) return;
+  private async save(): Promise<boolean> {
+    if (this.closed || !this.ready || this.saving || !this.dirty || this.conflict || !this.desired) return false;
     if (this.timer) clearTimeout(this.timer);
     const version = this.editVersion,
       state = structuredClone(this.desired);
@@ -138,7 +141,7 @@ export class StudioDraftSession {
     this.report('saving');
     try {
       const saved = await this.port.saveStudioDraft(state, this.revision);
-      if (this.closed) return;
+      if (this.closed) return false;
       this.revision = saved.revision;
       if (version === this.editVersion) {
         this.dirty = false;
@@ -147,11 +150,13 @@ export class StudioDraftSession {
         this.report('dirty');
         this.schedule();
       }
+      return true;
     } catch (error) {
       if (!this.closed) {
         this.conflict = (error as { code?: string })?.code === 'conflict';
         this.report(this.conflict ? 'conflict' : 'failed');
       }
+      return false;
     } finally {
       this.saving = false;
       const observed = this.observed;

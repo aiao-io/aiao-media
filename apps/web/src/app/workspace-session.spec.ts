@@ -33,7 +33,10 @@ async function rig() {
     discard: vi.fn(async () => undefined),
     selected: vi.fn(),
     canActivate: vi.fn(() => true),
-    transition: vi.fn()
+    transition: vi.fn(),
+    leave: vi.fn(async () => {
+      events.push('leave');
+    })
   };
   return { registry, events, port, session: new WorkspaceSession(id(3), registry, port) };
 }
@@ -51,6 +54,43 @@ describe('workspace activation and late response isolation', () => {
     await expect(r.session.select(b)).rejects.toThrow('disk full');
     expect(r.port.open).not.toHaveBeenCalled();
     expect((await r.registry.read()).selectedId).toBe(id(3));
+  });
+  it('核对完还是同一份副本时不停止输入，也不重新挂接', async () => {
+    const r = await rig();
+    await r.session.select(a);
+    await r.session.follow();
+    expect(r.port.transition.mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(r.port.leave).not.toHaveBeenCalled();
+    expect(r.port.activate).not.toHaveBeenCalled();
+  });
+  it('确定要换成另一份时，先把核对期间写的存回原来那份，再打开新的', async () => {
+    const r = await rig();
+    r.port.open.mockImplementationOnce(async profileId => {
+      r.events.push('open');
+      return { id: profileId };
+    });
+    await r.session.select(b);
+    expect(r.events).toEqual(['pause', 'checkpoint', 'leave', 'open', expect.stringMatching(/^activate:/)]);
+  });
+  it('最后写的存不进原来那份时不换，也不打开新的', async () => {
+    const r = await rig();
+    r.port.leave.mockRejectedValueOnce(new Error('disk full'));
+    await expect(r.session.select(b)).rejects.toThrow('disk full');
+    expect(r.port.open).not.toHaveBeenCalled();
+    expect(r.port.activate).not.toHaveBeenCalled();
+    expect(r.port.transition).toHaveBeenLastCalledWith(false);
+  });
+  it('存最后的输入时又换了账号，这一次不再继续', async () => {
+    const r = await rig();
+    let saved!: () => void;
+    r.port.leave.mockImplementationOnce(() => new Promise(resolve => (saved = resolve)));
+    const first = r.session.select(b);
+    await vi.waitFor(() => expect(r.port.leave).toHaveBeenCalledOnce());
+    const second = r.session.select(a);
+    saved();
+    await Promise.all([first, second]);
+    expect(r.port.open).not.toHaveBeenCalled();
+    expect(r.port.activate).not.toHaveBeenCalled();
   });
   it('discards an opened store when a newer account selection overtakes it', async () => {
     const r = await rig();

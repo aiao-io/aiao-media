@@ -562,7 +562,7 @@
             sending() ? '正在生成…'
             : modelBusy() ? '正在读取模型…'
             : sync().busy ? '正在同步…'
-            : inFlight() ? '请先核对原请求'
+            : taskBusy() ? '请先核对原请求'
             : authStatus() !== 'signed-in' || targetKind() !== 'platform' ? '登录后生成图片'
             : '✧ 生成图片'
           }}
@@ -803,7 +803,7 @@
     @if (libraryFilterError()) {
       <p class="notice" role="alert">{{ libraryFilterError() }}</p>
     }
-    @if (inFlight()) {
+    @if (taskBusy()) {
       <p class="notice" role="status">当前任务处理期间，删除暂不可用；仍可查看和下载图片。</p>
     }
     @if (localWorksError()) {
@@ -1198,7 +1198,7 @@
     @if (storageMessage()) {
       <div class="notice" role="status">{{ storageMessage() }}</div>
     }
-    @if (inFlight() && view() === 'library') {
+    @if (taskBusy() && view() === 'library') {
       <div class="notice">
         <button (click)="navigate('studio')">还有一个图片任务等待处理，查看进度 →</button>
       </div>

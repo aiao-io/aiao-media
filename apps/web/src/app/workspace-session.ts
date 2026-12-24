@@ -13,7 +13,10 @@ export interface WorkspaceSessionPort<T> {
   activate(store: T, profile: WorkspaceProfile): void;
   discard(store: T): Promise<void>;
   selected(state: WorkspaceRegistryState): void | Promise<void>;
+  /** 核对开始和结束。大多数核对完还是同一份，这期间不能打断输入。 */
   transition?(active: boolean): void;
+  /** 确定要换成另一份：停止输入，把核对期间写的存回现在这份。抛错就不换。 */
+  leave?(): Promise<void>;
   canActivate?(profile: WorkspaceProfile): boolean;
 }
 
@@ -96,6 +99,8 @@ export class WorkspaceSession<T> {
         await this.port.selected(state);
         return;
       }
+      await this.port.leave?.();
+      if (!this.current(generation)) return;
       const store = await this.port.open(state.selectedId);
       if (!this.current(generation)) return this.port.discard(store);
       const latest = await this.registry.read();

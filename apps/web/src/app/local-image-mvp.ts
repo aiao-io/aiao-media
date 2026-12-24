@@ -21,6 +21,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
   afterNextRender,
   afterRenderEffect,
+  ApplicationRef,
   ChangeDetectionStrategy,
   Component,
   computed,
@@ -417,7 +418,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.modelBusy() ||
       this.dataBusy() ||
       this.sync().busy ||
-      this.workspaceSwitching()
+      this.workspaceChecking()
   );
 
   private studio: StudioDraftSession | null = null;
@@ -454,6 +455,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private releasing = false;
   private releaseAgain = false;
   private readonly injector = inject(Injector);
+  private readonly application = inject(ApplicationRef);
   private readonly promptInput = viewChild(PromptInput);
   private readonly promptFocusRequested = signal(false);
   private confirmationPending = false;
@@ -477,6 +479,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly formatBytes = formatBytes;
   readonly coverRatio = coverRatio;
   readonly authorInitial = authorInitial;
+  /** 正在核对该用哪一份副本。先不开始新任务，页面和输入照常。 */
+  readonly workspaceChecking = signal(false);
+  /** 确定要换成另一份副本，页面先收起来。 */
   readonly workspaceSwitching = signal(false);
   readonly identityBlocked = signal(false);
   readonly sync = signal<ProductWorkspaceState>({
@@ -757,7 +762,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 启用同步以后，有旧副本会从此接不进来。 */
   readonly syncBlocksAdoption = computed(() => this.previousCopies().some(copy => copy.synced && copy.adoptable));
   readonly adoptingWorkspace = signal(false);
-  readonly inFlight = computed(
+  readonly taskBusy = computed(
     () =>
       this.sending() ||
       this.uncertain() ||
@@ -767,10 +772,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           (this.job()?.status === 'completed' && !this.job()?.saved && !!this.tickets[this.job()!.id]))) ||
       this.modelBusy() ||
       this.dataBusy() ||
-      this.sync().busy ||
-      this.workspaceSwitching() ||
-      this.identityBlocked()
+      this.sync().busy
   );
+  readonly inFlight = computed(() => this.taskBusy() || this.workspaceChecking() || this.identityBlocked());
   readonly settingsBusy = computed(() => this.operationBusy() || this.identityBlocked());
   /** 账号还没核对完时也能导出旧副本：打开着的可能就是那一份，导出只读它。 */
   readonly copyBusy = computed(() => this.operationBusy() || this.adoptingWorkspace());
@@ -963,7 +967,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.workspaceSession?.close();
     this.product?.close();
-    this.studio?.close();
     this.workspaceSubscriptions.unsubscribe();
     this.subscriptions.unsubscribe();
     void this.registryStore?.close();
@@ -971,7 +974,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.remoteImages.close();
     this.revokeResult();
     this.releaseMediaPreviews();
-    void this.store?.close();
+    void this.closeStore();
     this.mediaStore.set(null);
   }
   /** 从登录页退回来，浏览器原样恢复了页面：输入都在，暂存的那份用不上了。 */
@@ -3203,8 +3206,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         selected: state => this.acceptRegistry(state),
         transition: active => {
           this.transitionCount += active ? 1 : -1;
-          this.workspaceSwitching.set(this.transitionCount > 0);
+          this.workspaceChecking.set(this.transitionCount > 0);
+          if (!this.transitionCount) this.workspaceSwitching.set(false);
         },
+        leave: () => this.leaveWorkspace(),
         canActivate: profile => this.canActivate(profile)
       });
       {
@@ -3216,8 +3221,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             this.refreshProfiles();
           },
           ready: () => this.attachment,
-          checkpoint: () => this.checkpoint(),
-          busy: () => this.sending() || this.dataBusy() || this.modelBusy() || this.workspaceSwitching(),
+          checkpoint: () => {
+            // 同步时输入框停用了，停用那一刻输入法可能还没选完字
+            this.promptInput()?.commitFields();
+            return this.checkpoint();
+          },
+          busy: () => this.sending() || this.dataBusy() || this.modelBusy() || this.workspaceChecking(),
           counts: async () => {
             await this.checkpoint();
             const snapshot = await collectProductSnapshot(this.requireStore(), []);
@@ -3435,6 +3444,21 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.attachment;
     if (this.sending() || this.dataBusy() || this.modelBusy()) throw new Error('当前操作尚未完成，请稍后切换。');
     await this.studio?.checkpoint();
+  }
+  /** 要换成另一份副本：收起页面，把刚写的存回现在这份。存不进去就抛错，留在现在这份。 */
+  private async leaveWorkspace(): Promise<void> {
+    this.promptInput()?.finishTyping();
+    this.workspaceSwitching.set(true);
+    // 立刻画出来，等到下一帧的话这中间还能打字
+    this.application.tick();
+    await this.studio?.checkpoint();
+  }
+  /** 自动保存要等一会儿才写，关库前先把最后的输入写完。 */
+  private async closeStore(): Promise<void> {
+    const { studio, store } = this;
+    await studio?.flush();
+    studio?.close();
+    await store?.close();
   }
   private async assertRoot(): Promise<void> {
     const selected = localStorage.getItem('aiao-local-profile-v1');

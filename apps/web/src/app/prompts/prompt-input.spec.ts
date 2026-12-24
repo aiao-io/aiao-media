@@ -293,6 +293,65 @@ describe('prompt editor behavior', () => {
     expect(document.activeElement).toBe(r.editor.view.dom);
   });
 
+  it('参数框停用又恢复后，焦点回到原来的参数框，不跳到正文', async () => {
+    const r = await rig(fields);
+    document.body.append(r.element);
+    const runFrames = captureFrames();
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.focus();
+    r.fixture.componentRef.setInput('disabled', true);
+    r.fixture.detectChanges();
+    // 浏览器会让停用的输入框失去焦点，测试环境不会：借另一个控件把焦点放回页面
+    const other = document.createElement('button');
+    document.body.append(other);
+    other.focus();
+    other.remove();
+    expect(document.activeElement).toBe(document.body);
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    runFrames();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('输入法还没选完字就要存的时候，把参数框里已有的字先交出来', async () => {
+    const r = await rig(fields);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.dispatchEvent(new Event('compositionstart'));
+    input.value = '燕麦拿铁';
+    input.dispatchEvent(new Event('input'));
+    r.component.commitFields();
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
+    expect(input.value).toBe('燕麦拿铁');
+    input.dispatchEvent(new Event('compositionend'));
+    expect(r.changed).toHaveBeenCalledOnce();
+  });
+
+  it('输入法选字途中别处更新了草稿，不把没选完的字交出去', async () => {
+    const r = await rig(fields);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.dispatchEvent(new Event('compositionstart'));
+    input.value = 'yanmai';
+    r.fixture.componentRef.setInput('state', structuredClone(fields));
+    r.fixture.detectChanges();
+    expect(r.changed).not.toHaveBeenCalled();
+    expect(input.value).toBe('yanmai');
+  });
+
+  it('输入法选字时被停用，恢复后参数框里显示的就是要保存的', async () => {
+    const r = await rig(fields);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.dispatchEvent(new Event('compositionstart'));
+    input.value = '燕麦拿铁';
+    r.fixture.componentRef.setInput('disabled', true);
+    r.fixture.detectChanges();
+    input.dispatchEvent(new Event('compositionend'));
+    expect(r.changed).not.toHaveBeenCalled();
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    expect(input.value).toBe('燕麦拿铁');
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
+  });
+
   it('does not restore disabled-editor focus over another control selected by the user', async () => {
     const r = await rig();
     document.body.append(r.element);
