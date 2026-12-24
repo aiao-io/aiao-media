@@ -23,7 +23,10 @@
 
 先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 36。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
-1. **准备文件**。重跑 `aiao-media:prepare-self-hosted`。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。`compose.yaml` 或 `Caddyfile` 改过的旧部署不要整份覆盖，只合入 `workbench`、`workbench-install` 两个服务、`workbench` 网络、Caddy 的 `MEDIA_WORKBENCH_ADDRESS`，以及 Caddyfile 里 `/admin/*` 和 `/collaboration-api/*` 两段。
+1. **准备文件**。重跑 `aiao-media:prepare-self-hosted`。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
+
+   目录里已有的 `compose.yaml` 和 `Caddyfile` 与新版不同时不会被覆盖，新版写成旁边的 `compose.yaml.new` 和 `Caddyfile.new`，命令的输出里会说明。没有在服务器上改过这两个文件的，直接用 `.new` 换掉；改过的，把 `.new` 里的 `workbench`、`workbench-install` 两个服务、`workbench` 网络、Caddy 的 `MEDIA_WORKBENCH_ADDRESS`，以及 Caddyfile 里 `/admin/*` 和 `/collaboration-api/*` 两段合进去。合并完再往下走，下次准备文件时 `.new` 会更新或清掉。
+
 2. **安装工作台**。最后一行必须是「安装完成，核对全部通过」；不是就停下，按列出的问题处理，不要往下走。
 
    ```bash
@@ -75,7 +78,7 @@ docker compose run --rm workbench-install import-templates
 初始化只做一次。以后每次发版把那一步换成**登记数据模式**：
 
 1. 备份数据库，`docker compose stop workbench`，再执行这一版的编号升级包。
-2. 重跑 `aiao-media:prepare-self-hosted`，换成新的安装包和命令服务。
+2. 重跑 `aiao-media:prepare-self-hosted`，换成新的安装包、命令服务和 API。出现 `compose.yaml.new` 或 `Caddyfile.new` 时，按第一次启用的第 1 步合并。
 3. 重新安装。编号升级会重放平台 SQL，把工作台改过的授权换回默认，所以每次升级之后都要跑。
 
    ```bash
