@@ -90,7 +90,7 @@ export async function assertLedgerReady(database: Database) {
     ]
   );
   if (ready !== true)
-    throw new Error('Media SSO database is older than this service: upgrade it to schema 36 and re-run media-sso.sql');
+    throw new Error('Media SSO database is older than this service: upgrade it to schema 37 and re-run media-sso.sql');
 }
 
 /** SSO 专用数据库连接持有媒体角色，不读取中央项目密钥或旧安装数据库。 */

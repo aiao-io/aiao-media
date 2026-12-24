@@ -101,6 +101,8 @@ DECLARE
   v media_private.workbench;
 BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media-platform-configuration', 0));
+  -- 能力部分先停用：备份写回去要在工作台那一行还在的时候做
+  PERFORM media_private.workbench_disable_capabilities();
   DELETE FROM media_private.workbench RETURNING * INTO v;
   PERFORM media_private.workbench_resume_write();
   -- 工作台公开过又撤下的模板，草稿要删掉：旧页面会把它们当成启用的草稿带出来，整批提交时又公开了。
@@ -135,6 +137,8 @@ BEGIN
   END IF;
   PERFORM 1 FROM rx_team.teams t WHERE t.team_id = v.team_id FOR UPDATE;
   PERFORM media_private.workbench_deactivate();
+  -- 密钥按连接的记录标识存，连接没有了就再也对不上
+  DELETE FROM media_private.provider_credentials;
   -- 协作包删工作区时只清理平台的表和附表，指向工作区的这些要先删，子表在前
   FOREACH v_table IN ARRAY ARRAY['admin_private.comments', 'admin_private.threads', 'admin_private.notifications',
     'admin_private.operations', 'admin_private.member_usage', 'admin_private.task_comparisons', 'admin_private.tasks',

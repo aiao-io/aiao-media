@@ -22,7 +22,11 @@ export interface Fixture {
   rows(db: PGlite, sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
   value(db: PGlite, sql: string, params?: unknown[]): Promise<unknown>;
   catalogue(db: PGlite): Promise<Record<string, Record<string, unknown>>>;
-  merge(db: PGlite, author: string, changes: Record<string, object | null>): Promise<string>;
+  merge(
+    db: PGlite,
+    author: string,
+    changes: Record<string, object | null> | readonly { entity: string; id: string; fields: object | null }[]
+  ): Promise<string>;
   initialize(db: PGlite, admin: string, options?: { teamId?: string; environment?: string }): Promise<boolean>;
   template(key: string, fields?: Record<string, unknown>): Record<string, string | number | null>;
   resetCallerGrants(db: PGlite): Promise<void>;

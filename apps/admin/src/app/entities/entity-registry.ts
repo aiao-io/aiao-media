@@ -8,6 +8,9 @@ import { appConfig } from '../app-config';
  * 命名空间不在 {@link WORKBENCH_NAMESPACES} 内的实体即使注册了也不给出导航入口。
  */
 
+/** 只在上级记录里编辑的实体：画幅组合在图片模型的详情里，音色在音视频能力的详情里。 */
+const EMBEDDED: readonly string[] = ['media/ImageModelOption', 'media/CapabilityVoice'];
+
 /** 工作台可见的实体命名空间。 */
 export const WORKBENCH_NAMESPACES = appConfig.visibleNamespaces;
 
@@ -18,16 +21,19 @@ export interface WorkbenchEntityEntry {
   displayName: string;
 }
 
-/** 从实体注册表派生可见实体导航条目（按命名空间、名称排序）。 */
+/**
+ * 从实体注册表派生可见实体的导航条目，按登记的先后：被引用的登记在前，正好是填写的先后。
+ *
+ * @remarks 只在上级里编辑的实体不列出来。它们的地址照样打得开（{@link findWorkbenchEntity}），变更记录和搜索会链接过去。
+ */
 export function visibleEntityEntries(
   entities: readonly EntityType[],
   namespaces: readonly string[] = WORKBENCH_NAMESPACES
 ): WorkbenchEntityEntry[] {
   return entities
     .map(cls => getEntityMetadata(cls))
-    .filter(meta => namespaces.includes(meta.namespace))
-    .map(meta => ({ namespace: meta.namespace, name: meta.name, displayName: meta.displayName ?? meta.name }))
-    .sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name));
+    .filter(meta => namespaces.includes(meta.namespace) && !EMBEDDED.includes(`${meta.namespace}/${meta.name}`))
+    .map(meta => ({ namespace: meta.namespace, name: meta.name, displayName: meta.displayName ?? meta.name }));
 }
 
 /** 在工作台可见实体里按命名空间与名称查找；不可见或不存在返回 `null`。 */

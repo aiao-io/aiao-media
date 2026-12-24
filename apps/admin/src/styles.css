@@ -33,3 +33,22 @@ body,
 app-root {
   height: 100%;
 }
+
+/* 实体表单：字段说明用的 .label 不换行，说明一长就盖住旁边一列、撑出横向滚动；fieldset 默认又不肯比内容窄 */
+rx-entity-detail fieldset[data-field] {
+  min-width: 0;
+}
+
+rx-entity-detail fieldset[data-field] > p.label {
+  white-space: normal;
+}
+
+/* 没选中的页签默认是半透明的字，对比度不够 */
+rx-entity-detail [role='tab']:not([aria-selected='true']) {
+  color: color-mix(in oklab, var(--color-base-content) 75%, transparent);
+}
+
+/* 列表里删除失败的原因：浅底红字对比度不够，底色已经说明是错误 */
+rx-entity-list [data-testid='delete-error'] {
+  color: var(--color-base-content);
+}

@@ -1,4 +1,4 @@
-import { AiaoRx, getEntityMetadata, SyncType } from '@aiao/rx';
+import { getEntityMetadata, type AiaoRx } from '@aiao/rx';
 import { provideI18n } from '@aiao/rx-i18n-angular';
 import { EntityDetailComponent, openEntityCreateDialog, type EntityDetailDialogData } from '@aiao/rx-model-angular';
 import { buildFormFields } from '@aiao/rx-model/headless';
@@ -6,30 +6,29 @@ import { Dialog } from '@angular/cdk/dialog';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENTITIES } from '../entities/workbench-entities';
 import { createWorkbenchI18n } from '../i18n/workbench-i18n';
+import { memoryDatabase } from './memory-database.testing';
 import { SpaceDatabase } from './space-database';
 
 /** 真实的模型表单：经工作台出口的对话框服务打开，和实体列表点「新建」走同一条路。 */
-describe('提示词模板的表单', () => {
+describe('提示词模板的表单', { timeout: 60_000 }, () => {
   let database: AiaoRx;
   const i18n = createWorkbenchI18n();
+  beforeAll(async () => {
+    database = await memoryDatabase('entity-form-spec');
+  }, 60_000);
+  afterAll(async () => {
+    await database.destroy();
+    vi.unstubAllGlobals();
+  });
   beforeEach(() => {
-    database = new AiaoRx({
-      dbName: 'template-form-spec',
-      entities: [...ENTITIES],
-      sync: { local: { adapter: 'sqlite-wasm' }, type: SyncType.None }
-    });
-    database.init();
     TestBed.configureTestingModule({
       providers: [provideZonelessChangeDetection(), provideRouter([]), provideI18n(i18n)]
     });
   });
-  afterEach(async () => {
-    TestBed.resetTestingModule();
-    await database.destroy();
-  });
+  afterEach(() => TestBed.resetTestingModule());
 
   it('封面是下拉选择，字段有中文说明，填错时提示在字段旁边', async () => {
     const outlet = TestBed.createComponent(SpaceDatabase);

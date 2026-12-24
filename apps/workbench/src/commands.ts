@@ -1,4 +1,5 @@
 import { asAdministrator } from './acting-admin.ts';
+import { disableCapabilities, enableCapabilities } from './capabilities.ts';
 import { importTemplates } from './import-templates.ts';
 import { install, rollback, setServicePassword, verify } from './install.ts';
 import { activeWorkbench, asOwner } from './owner.ts';
@@ -12,9 +13,11 @@ export interface CommandContext {
 }
 interface Command {
   readonly summary: string;
-  /** 能跟的一个参数，都不是机密。 */
+  /** 能跟的参数，都不是机密。每个至多写一次。 */
   readonly options?: readonly string[];
-  run(context: CommandContext, option: string | undefined): Promise<void>;
+  /** 几个参数能一起写，没有时只能写一个 */
+  readonly combined?: true;
+  run(context: CommandContext, options: readonly string[]): Promise<void>;
 }
 
 /** 部署时用的命令。都用数据库属主的连接 `ADMIN_OWNER_DATABASE_URL`，做完就退出。 */
@@ -53,11 +56,11 @@ export const commands: Readonly<Record<string, Command>> = {
   'register-schema': {
     summary: '登记数据模式，加 --dry-run 只演练。需要 ADMIN_RELEASE_ID',
     options: ['--dry-run'],
-    run: async ({ env, log }, option) => {
+    run: async ({ env, log }, options) => {
       const input = {
         schema: await readSchema(env['ADMIN_SCHEMA_FILE']),
         releaseId: required(env, 'ADMIN_RELEASE_ID'),
-        dryRun: option === '--dry-run'
+        dryRun: options.includes('--dry-run')
       };
       await asOwner(env, db => registerSchema(db, input, log));
     }
@@ -69,13 +72,26 @@ export const commands: Readonly<Record<string, Command>> = {
   'set-policy': {
     summary: '改主干保护：none 无需审核，review 需要审核',
     options: ['none', 'review'],
-    run: async ({ env, log }, option) => {
+    run: async ({ env, log }, [option]) => {
       if (option !== 'none' && option !== 'review') throw new Refusal('要写明 none 或 review');
       await asOwner(env, async db =>
         asAdministrator(env, db, await activeWorkbench(db), client => client.setPolicy(option))
       );
       log(`主干保护已改成「${option === 'none' ? '无需审核' : '需要审核'}」`);
     }
+  },
+  'enable-capabilities': {
+    summary: '模型和音视频能力改由合并发布，加 --dry-run 只演练，加 --allow-empty 允许清空线上的',
+    options: ['--dry-run', '--allow-empty'],
+    combined: true,
+    run: ({ env, log }, options) => {
+      const input = { dryRun: options.includes('--dry-run'), allowEmpty: options.includes('--allow-empty') };
+      return asOwner(env, db => enableCapabilities(db, input, log));
+    }
+  },
+  'disable-capabilities': {
+    summary: '停用上一条，恢复启用前的模型和能力配置，提示词模板不受影响',
+    run: ({ env, log }) => asOwner(env, db => disableCapabilities(db, log))
   },
   'reappoint-admin': {
     summary: '重新指定一名管理员 ADMIN_MEMBER_USER_ID，管理员都进不来时用',
@@ -99,18 +115,23 @@ export const commands: Readonly<Record<string, Command>> = {
 
 export const usage = [
   '用法：workbench <命令>',
-  ...Object.entries(commands).map(([name, { summary }]) => `  ${name.padEnd(18)}${summary}`),
+  ...Object.entries(commands).map(([name, { summary }]) => `  ${name.padEnd(22)}${summary}`),
   '口令和连接串来自环境变量，或者 <变量名>_FILE 指向的只读文件，不写在命令行里。'
 ].join('\n');
 
 /** 执行一条命令。参数不对时不把它写进报错：可能有人把口令写在了命令行里。 */
 export async function runCommand(args: readonly string[], context: CommandContext): Promise<void> {
-  const [name = '', option, ...rest] = args;
+  const [name = '', ...options] = args;
   if (!Object.hasOwn(commands, name)) throw new Refusal(usage);
   const command = commands[name]!;
-  if (rest.length > 0 || (option !== undefined && !command.options?.includes(option)))
+  const known = command.options ?? [];
+  if (
+    options.length > (command.combined ? known.length : 1) ||
+    new Set(options).size < options.length ||
+    !options.every(option => known.includes(option))
+  )
     throw new Refusal(
       `${name} ${command.options ? `只能跟 ${command.options.join(' 或 ')}` : '不带参数'}。口令和连接串请放在环境变量里`
     );
-  await command.run(context, option);
+  await command.run(context, options);
 }

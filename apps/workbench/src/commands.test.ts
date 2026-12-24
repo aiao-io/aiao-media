@@ -96,7 +96,7 @@ test('权限被改过时核对逐条指出来；重跑安装能修好换掉的�
 
 test('产品的迁移没做完时不安装', () =>
   withBench(fixture.mediaProject, async bench => {
-    await bench.exclusive(db => db.exec('DROP TABLE media_private.workbench'));
+    await bench.exclusive(db => db.exec('DROP TABLE media_private.provider_credentials'));
     assert.match(await bench.refuse('install'), /先执行编号迁移/);
     assert.equal(await bench.exclusive(db => fixture.value(db, "SELECT to_regnamespace('rx_team')")), null);
   }));

@@ -13,6 +13,9 @@ import {
  *
  * @remarks 工作台不支持数组，标签用多行文本，一行一个。内部草稿允许没填完，所以只有标题、标识和可见范围必填，
  * 公开前要填的由记录检查（`record-checks.ts`）把关。发布函数按实体名匹配，改名时要同改。
+ *
+ * 标识不能重复，但不在这里声明 `unique`：浏览器的本机库逐条重放提交，互换两条的标识时，中间会有一刻两条相同，
+ * 唯一索引会让别的浏览器再也拉不下来。重复由发布函数在合并时拒绝，表单上先提醒；图片模型和供应商连接也一样。
  */
 @Entity({
   name: 'PromptTemplate',
@@ -21,7 +24,7 @@ import {
   displayName: '提示词模板',
   properties: [
     { name: 'name', type: PropertyType.string, required: true, searchable: true, displayName: labels.name },
-    { name: 'key', type: PropertyType.string, unique: true, required: true, searchable: true, displayName: labels.key },
+    { name: 'key', type: PropertyType.string, required: true, searchable: true, displayName: labels.key },
     {
       name: 'prompt',
       type: PropertyType.string,

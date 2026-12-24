@@ -2,8 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ProductRequestError, type ProductClient } from '../product-client';
 import { AdminPlatformConfigComponent } from './admin-platform-config';
-import { ProductRequestError, type ProductClient } from './product-client';
 
 afterEach(() => TestBed.resetTestingModule());
 
@@ -63,7 +63,7 @@ it('按模型和媒体能力核对整份替换，取消保留输入，确认才�
 it('图片目录为空时可以只粘贴 MiniMax 配置并预览', async () => {
   const platformConfiguration = vi.fn(async () => ({ revision: 0, models: [], capabilities: [] }));
   const { root, fixture, button, enter } = await render({ platformConfiguration });
-  const config = readFileSync(resolve(import.meta.dirname, '../../../api/examples/minimax-tts.json'), 'utf8');
+  const config = readFileSync(resolve(import.meta.dirname, '../../../../api/examples/minimax-tts.json'), 'utf8');
   enter('capabilitiesJson', config);
   button('预览变更').click();
   await fixture.whenStable();
@@ -79,7 +79,7 @@ it('只编辑媒体目录时预览保留图片模型，保存时只提交媒体�
     platformConfiguration: async () => catalog,
     savePlatformCatalog
   });
-  const config = readFileSync(resolve(import.meta.dirname, '../../../api/examples/minimax-tts.json'), 'utf8');
+  const config = readFileSync(resolve(import.meta.dirname, '../../../../api/examples/minimax-tts.json'), 'utf8');
   enter('capabilitiesJson', config);
   button('预览变更').click();
   await fixture.whenStable();

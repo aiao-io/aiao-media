@@ -1,6 +1,7 @@
 import type { Type } from '@angular/core';
 import type { ConsoleRole } from '../ops/console-access';
 import { OPS_PAGES } from '../ops/ops-pages';
+import { PLATFORMS_PAGE } from '../platforms/platforms-entry';
 
 /** 添加成员页的地址段。协作包的成员页和主干保护页还没有这个去处，由 `pages/space-page.ts` 补一个入口。 */
 export const ADD_MEMBER_SEGMENT = 'add-member';
@@ -15,6 +16,8 @@ export interface ConsolePage {
   readonly role: ConsoleRole;
   /** 只在工作台启用之后才有用的页面 */
   readonly workbench?: true;
+  /** 图片模型和音视频能力改由工作台发布之后，这一页就没有了，地址转到这里 */
+  readonly replacedBy?: string;
   readonly load: () => Promise<{ readonly default: Type<unknown> }>;
 }
 
@@ -24,11 +27,13 @@ export interface ConsolePage {
  * @remarks 不登记成工作台页面（`space-pages.ts`），那样要等工作台在本机载入成功才能打开。
  */
 export const CONSOLE_PAGES: readonly ConsolePage[] = [
+  PLATFORMS_PAGE,
   {
-    segment: 'platforms',
-    menu: { key: 'platforms', label: '媒体平台', group: '能力' },
+    segment: 'credentials',
+    menu: { key: 'credentials', label: '供应商密钥', group: '能力' },
     role: 'admin',
-    load: () => import('../pages/platforms-page')
+    workbench: true,
+    load: () => import('../credentials/credentials-page')
   },
   ...OPS_PAGES,
   {
@@ -47,3 +52,8 @@ export const CONSOLE_PAGES: readonly ConsolePage[] = [
 ];
 
 export const CONSOLE_SEGMENTS: readonly string[] = CONSOLE_PAGES.map(page => page.segment);
+
+/** 改由工作台发布之后没有了的页面。 */
+export const REPLACED_SEGMENTS: readonly string[] = CONSOLE_PAGES.filter(page => page.replacedBy).map(
+  page => page.segment
+);

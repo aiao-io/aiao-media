@@ -20,6 +20,8 @@ export interface AdminAccountIdentity {
   role?: ConsoleRole | null;
   /** 工作台是否启用。 */
   workbench?: boolean;
+  /** 图片模型和音视频能力有没有改由工作台发布；数据库还没升级到这一版时没有这一项。 */
+  capabilities?: boolean;
 }
 
 const CONSOLE_ROLES: readonly unknown[] = ['admin', 'merger', 'editor', 'reviewer', 'viewer', 'custom'];
@@ -70,7 +72,8 @@ export function parseAccountIdentity(value: unknown, userId: string): AdminAccou
     !validDate(row['createdAt']) ||
     !(row['lastSignInAt'] === null || validDate(row['lastSignInAt'])) ||
     !(row['role'] === undefined || row['role'] === null || CONSOLE_ROLES.includes(row['role'])) ||
-    !(row['workbench'] === undefined || typeof row['workbench'] === 'boolean')
+    !(row['workbench'] === undefined || typeof row['workbench'] === 'boolean') ||
+    !(row['capabilities'] === undefined || typeof row['capabilities'] === 'boolean')
   )
     throw new Error('账号身份回执无效。');
   return {
@@ -79,7 +82,8 @@ export function parseAccountIdentity(value: unknown, userId: string): AdminAccou
     createdAt: row['createdAt'] as string,
     lastSignInAt: row['lastSignInAt'] as string | null,
     role: row['role'] as ConsoleRole | null | undefined,
-    workbench: row['workbench']
+    workbench: row['workbench'],
+    capabilities: row['capabilities']
   };
 }
 

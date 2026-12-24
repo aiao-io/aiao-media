@@ -259,11 +259,15 @@ BEGIN
   ) THEN
     RETURN NULL;
   END IF;
+  PERFORM media_private.sync_credentials(v_workbench.team_id, v_workbench.app_id, p_commit_id);
   FOREACH v_kind IN ARRAY v_workbench.kinds LOOP
     CASE v_kind
       WHEN 'template' THEN
         v_result := v_result || pg_catalog.jsonb_build_object(v_kind,
           media_private.publish_templates(v_workbench.team_id, v_workbench.app_id, p_commit_id));
+      WHEN 'platform-configuration' THEN
+        v_result := v_result || pg_catalog.jsonb_build_object(v_kind,
+          media_private.publish_capabilities(v_workbench.team_id, v_workbench.app_id));
       ELSE
         RAISE EXCEPTION '还不会发布这类内容：%', v_kind USING ERRCODE = '0A000';
     END CASE;

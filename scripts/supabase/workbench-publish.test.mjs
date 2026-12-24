@@ -344,6 +344,7 @@ test('只碰提示词模板：供应商策略和模型配置不动', () =>
 
 test('登记了还不会发布的种类：合并失败，不悄悄略过', () =>
   withWorkbench(async (db, admin) => {
-    await db.exec(`UPDATE media_private.workbench SET kinds = '{template,platform-configuration}'`);
+    await db.exec(`ALTER TABLE media_private.workbench DROP CONSTRAINT workbench_kinds_check;
+      UPDATE media_private.workbench SET kinds = '{template,something-new}'`);
     await assert.rejects(merge(db, admin, { one: template('cup') }), { code: '0A000' });
   }));

@@ -4,9 +4,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { parseEnv } from 'node:util';
-import { account, initialize, install, installedProject, rollback, team } from '../supabase/workbench-fixture.mjs';
+import {
+  account,
+  initialize,
+  install,
+  installedProject,
+  merge,
+  rollback,
+  team,
+  value
+} from '../supabase/workbench-fixture.mjs';
 import { devPorts } from './check-ports.mjs';
-import { addDevelopmentMembers, findWorkbench, serviceSettings, writeServiceSettings } from './prepare-workbench.mjs';
+import {
+  addDevelopmentMembers,
+  capabilityStep,
+  findWorkbench,
+  serviceSettings,
+  writeServiceSettings
+} from './prepare-workbench.mjs';
 import proxy from './proxy.conf.mjs';
 
 const local = {
@@ -90,6 +105,33 @@ test('review protection is still pending when an earlier start stopped before se
     await rollback(db);
     await install(db);
     assert.deepEqual(await findWorkbench(db), { teamId: team, active: false, policyUntouched: false });
+  } finally {
+    await db.close();
+  }
+});
+
+test('capabilities are enabled by themselves on a fresh database only; models set up on the old page are left alone', async () => {
+  const db = await installedProject();
+  try {
+    const admin = await account(db, 'admin');
+    await initialize(db, admin);
+    assert.equal(await capabilityStep(db), 'enable');
+
+    // 旧页面已经配过：启用会把它们撤下，只提示命令
+    await db.exec(
+      `INSERT INTO public.media_platform_configuration (id, revision, models) VALUES ('default', 1, '[{"id":"old"}]')`
+    );
+    assert.equal(await capabilityStep(db), 'ask');
+    await db.exec('DELETE FROM public.media_platform_configuration');
+
+    // 主干上有发布不了的：自动启用会失败，本机就启动不了
+    const model = { name: '甲', key: 'a', connectionId: 'missing', visibility: 'public' };
+    await merge(db, admin, [{ entity: 'ImageModel', id: 'a', fields: model }]);
+    assert.equal(await capabilityStep(db), 'ask');
+    await merge(db, admin, [{ entity: 'ImageModel', id: 'a', fields: null }]);
+
+    await value(db, 'SELECT media_private.workbench_enable_capabilities()');
+    assert.equal(await capabilityStep(db), 'done');
   } finally {
     await db.close();
   }

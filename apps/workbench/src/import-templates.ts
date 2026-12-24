@@ -89,7 +89,7 @@ export async function importTemplates(
   for (const notice of plan.notices) log(notice);
   await asAdministrator(env, db, workbench, async client => {
     // 只新增，不用先读主干的内容：从空内容算差，得到的就是全部新增
-    const branch = client.branch('导入模板', { commitId: trunk.head, records: new Map() });
+    const branch = client.branch('导入模板', { commitId: trunk.head, records: new Map(), entities: new Map() });
     await client.push(branch, records, '导入模板');
     await client.mergeBranch(branch, '导入模板');
   });

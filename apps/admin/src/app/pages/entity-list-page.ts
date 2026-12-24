@@ -1,7 +1,7 @@
 import { useAiaoRx } from '@aiao/rx-angular';
 import { useI18n } from '@aiao/rx-i18n-angular';
 import { EntityListComponent } from '@aiao/rx-model-angular';
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import {
@@ -15,6 +15,7 @@ import {
   spaceFeatureState
 } from '@rx-admin-template/collaboration/auth';
 import { findWorkbenchEntity } from '../entities/entity-registry';
+import { CapabilityNoticeComponent, explainConnectionInUse, isCatalogueEntity } from './capability-notice';
 import { SpaceEmptyStateComponent } from './space-empty-state';
 
 /**
@@ -30,7 +31,7 @@ import { SpaceEmptyStateComponent } from './space-empty-state';
 @Component({
   selector: 'app-entity-list-page',
   host: { style: 'display: contents' },
-  imports: [EntityListComponent, SpaceEmptyStateComponent],
+  imports: [CapabilityNoticeComponent, EntityListComponent, SpaceEmptyStateComponent],
   template: ` @if (found()) {
       <div class="page-host" [attr.data-unsaved-input]="dirty() ? 'true' : null">
         @switch (records().kind) {
@@ -61,6 +62,9 @@ import { SpaceEmptyStateComponent } from './space-empty-state';
             </p>
           }
         }
+        @if (catalogue()) {
+          <app-capability-notice />
+        }
         @for (entity of [entityKey()]; track entity) {
           @if (space(); as here) {
             @if (readonly()) {
@@ -70,6 +74,7 @@ import { SpaceEmptyStateComponent } from './space-empty-state';
         }
         @for (entity of [key()]; track entity) {
           <rx-entity-list
+            #list
             [fixedQuery]="fixedQuery()"
             [initialFilter]="initialFilter()"
             [name]="name()"
@@ -94,12 +99,14 @@ export default class EntityListPage {
   private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
   private readonly router = inject(Router);
   private readonly here = signal(shellLocation.value);
+  private readonly list = viewChild<EntityListComponent>('list');
   readonly namespace = computed(() => this.params().get('namespace') ?? '');
   readonly name = computed(() => this.params().get('name') ?? '');
   /** 换实体或换初始筛选（「查看本次更新」停在同一页时只改 `filter` 参数）时重建列表。 */
   readonly key = computed(() => `${this.namespace()}/${this.name()}?${this.initialFilter() ?? ''}`);
   /** 换实体时重建空态组件（计数随实体建立）；不含初始筛选，改筛选不重建、不多跑一次计数。 */
   readonly entityKey = computed(() => `${this.namespace()}/${this.name()}`);
+  readonly catalogue = computed(() => isCatalogueEntity(this.entityKey()));
   readonly found = computed(() => findWorkbenchEntity(this.db.config.entities, this.namespace(), this.name()));
   readonly dirty = signal(false);
   /** 地址的 `filter` 参数：列表的初始筛选。 */
@@ -138,6 +145,7 @@ export default class EntityListPage {
       );
   });
   constructor() {
+    explainConnectionInUse(this.list, this.entityKey);
     const destroy = inject(DestroyRef);
     destroy.onDestroy(shellLocation.subscribe(() => this.here.set(shellLocation.value)));
     // 离开这个页面：未保存的输入随页面一起作废
