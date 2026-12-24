@@ -118,10 +118,7 @@ export class WorkspaceRegistry {
       if (current.binding && !sameAccount(current.account, target)) current.binding.state = 'paused';
       if (!target) return state;
       const own = state.profiles.filter(profile => sameAccount(profile.account, target));
-      const known =
-        own.filter(profile => boundTo(profile, target)).at(-1) ??
-        own.filter(profile => profile.binding).at(-1) ??
-        own.at(-1);
+      const known = own.filter(profile => boundTo(profile, target)).at(-1) ?? own.at(-1);
       if (known) state.selectedId = known.id;
       else if (current.account) {
         const profile: WorkspaceProfile = { id: this.createId(), account: target, binding: null };

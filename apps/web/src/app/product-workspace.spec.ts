@@ -256,6 +256,39 @@ describe('sync confirmation and failure boundaries', () => {
     r.controller.close();
   });
 
+  it.each([
+    ['写了草稿', '断网以后写的', true],
+    ['草稿还是空的', '  ', false]
+  ])('加入别处建的工作区失败以后%s，重试时先拉取再核对本机内容', async (_name, text, captured) => {
+    const r = await rig(false);
+    r.api.ownWorkspace.mockResolvedValue({ id: id(4), owner_id: account.userId, request_id: id(99) });
+    r.replica.synchronize.mockRejectedValueOnce(new Error('offline'));
+    await r.controller.requestEnable();
+    await r.controller.confirmEnable();
+    const { selectedId } = await r.registry.read();
+    const state = {
+      document: { type: 'doc' as const, content: [{ type: 'paragraph' as const, content: [{ type: 'text', text }] }] },
+      fields: [],
+      values: {}
+    };
+    const draft = { kind: 'draft' as const, sourceId: 'main', payload: { version: 1 as const, state } };
+    r.port.snapshot.mockResolvedValue({ entries: [draft as never], versions: { draft: 1, providers: null } });
+    r.replica.synchronize.mockClear();
+    await r.controller.requestEnable();
+    await r.controller.confirmEnable();
+    expect((await r.registry.read()).selectedId).toBe(selectedId);
+    expect(r.controller.state.status).toBe('synced');
+    // 第一次只拉取，不写进本机；采集时和远端不同的草稿才会记成冲突，不会被直接盖掉
+    expect(r.replica.synchronize.mock.calls.map(([apply]) => typeof apply)).toEqual(
+      captured ? ['undefined', 'function'] : ['function']
+    );
+    expect(r.replica.capture.mock.calls).toEqual(captured ? [[[draft]]] : []);
+    if (!captured) return;
+    const [pulled, applied] = r.replica.synchronize.mock.invocationCallOrder;
+    const [collected] = r.replica.capture.mock.invocationCallOrder;
+    expect([pulled < collected, collected < applied]).toEqual([true, true]);
+  });
+
   it('does not enable synchronization while an input or file operation is active', async () => {
     const r = await rig(false);
     await r.controller.requestEnable();
@@ -555,6 +588,21 @@ describe('远端工作区是别处建的', () => {
     r.controller.pause();
     await r.controller.resume();
     expect(r.factory.mock.calls.map(call => (call as unknown[])[0])).toEqual([replica, replica]);
+  });
+
+  it('同步库只记第一个工作区：默认的库里始终是它的行', async () => {
+    const { r } = await halfway('create');
+    const remembered = async () =>
+      (await r.registry.read()).profiles.find(item => item.id === id(3))?.replicaWorkspaceId;
+    expect(await remembered()).toBe(id(4));
+    const { requestId } = await r.registry.prepareBinding(next);
+    await r.registry.recordRemote(next, requestId, id(5));
+    await r.registry.adoptLocalCopy(id(3), next, account);
+    expect(await remembered()).toBe(id(4));
+    const back = await r.registry.prepareBinding(account);
+    await r.registry.recordRemote(account, back.requestId, id(4));
+    await r.registry.prepareBinding(account, true);
+    expect(await remembered()).toBe(id(4));
   });
 
   it('原来的工作区搬过来了：接着用同一份和同一个同步库', async () => {

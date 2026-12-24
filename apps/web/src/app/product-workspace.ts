@@ -1,9 +1,10 @@
-import type { TaskReport } from '@aiao-media/api-contracts';
+import { validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
 import { BehaviorSubject } from 'rxjs';
 import type { ProductSnapshot } from '../local-data/product-projection';
 import type {
   ApplyProductSync,
   ProductConflict,
+  ProductEntry,
   ProductRecord,
   ProductSyncOptions,
   ProductSyncResult,
@@ -17,6 +18,7 @@ import {
   type WorkspaceRegistryState
 } from '../local-data/workspace-registry';
 import type { ProductClient } from './product-client';
+import { serializePrompt } from './prompts/prompt-state';
 import type { ProductAuthorization } from './supabase-auth';
 import type { WorkspaceSession } from './workspace-session';
 
@@ -39,6 +41,9 @@ type ReplicaFactory = (
   signal: AbortSignal
 ) => Promise<ProductReplica>;
 const removalPending = '图库移除意图已保存，本机原图保留；远端尚未确认，请联网后同步。';
+/** 新开的副本里草稿是空的，不算用户写的。 */
+const written = (entry: ProductEntry): boolean =>
+  entry.kind !== 'draft' || !!serializePrompt(validateSyncPayload('draft', entry.payload).state).text.trim();
 type Counts = { drafts: number; providers: number; works: number };
 type ProductApi = Pick<ProductClient, 'authorization' | 'ownWorkspace' | 'ensureWorkspace'>;
 export interface ProductWorkspacePort {
@@ -361,6 +366,10 @@ export class ProductWorkspaceController {
     this.frame.complete();
   }
 
+  /**
+   * 加入别处建的工作区时，新开的副本是空的，直接把远端的写进来。上次没做完、后来又写过东西的，先只拉取再采集：
+   * 和远端不同的草稿记成冲突，两份都留着。直接写进来会盖掉本机写的。
+   */
   private async round(
     replica: ProductReplica,
     generation: number,
@@ -372,7 +381,10 @@ export class ProductWorkspaceController {
     if (!this.current(generation)) return;
     const snapshot = await this.port.snapshot(await replica.records());
     if (!this.current(generation)) return;
-    if (!initialJoin) await replica.capture(snapshot.entries);
+    const entries = initialJoin ? snapshot.entries.filter(written) : snapshot.entries;
+    if (initialJoin && entries.length) await replica.synchronize();
+    if (!this.current(generation)) return;
+    if (!initialJoin || entries.length) await replica.capture(entries);
     const result = await replica.synchronize(this.apply(snapshot, generation), options);
     if (this.current(generation)) this.accept(result);
   }
