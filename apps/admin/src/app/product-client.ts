@@ -10,6 +10,8 @@ import type { CapabilityCommand } from './platforms/admin-capability-editor';
 import {
   InvalidReceipt,
   parseAccountState,
+  parseConnection,
+  parseCredentials,
   parseCreditEntry,
   parseCredits,
   parseOperations,
@@ -17,6 +19,9 @@ import {
   parseUsage,
   parseUsers,
   type ConsoleAccountChange,
+  type ConsoleConnection,
+  type ConsoleCredentialChange,
+  type ConsoleCredentials,
   type ConsoleCreditChange,
   type ConsoleCredits,
   type ConsoleOperationQuery,
@@ -43,14 +48,17 @@ export class ProductRequestError extends Error {
   readonly status: number;
   /** 数据库或 PostgREST 的错误码，只供代码区分原因，不显示给用户。 */
   readonly code: string | null;
-  constructor(status: number, message: string, code: string | null = null) {
+  /** 数据库函数在错误的 DETAIL 里给出的原因代码，同样只供代码区分。 */
+  readonly reason: string | null;
+  constructor(status: number, message: string, code: string | null = null, reason: string | null = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
-/** 整份替换的平台配置。留空（null）的那一份保持不变。 */
+/** 「媒体平台」页整份替换的平台配置。留空（null）的那一份保持不变。 */
 export interface PlatformCatalogs {
   readonly models: readonly unknown[] | null;
   readonly capabilities: readonly unknown[] | null;
@@ -168,6 +176,36 @@ export class ProductClient {
     return this.console('usage', { ...taskParams(query), p_timezone: timezone }, parseUsage, signal);
   }
 
+  consoleCredentials(signal?: AbortSignal): Promise<ConsoleCredentials> {
+    return this.console('credentials', {}, parseCredentials, signal);
+  }
+
+  /** 设置或更换一个连接的地址和密钥，两样一起给。失败的说明里不出现它们。 */
+  consoleSetCredential(actor: string, connection: string, change: ConsoleCredentialChange): Promise<ConsoleConnection> {
+    return this.console(
+      'set_credential',
+      {
+        p_connection: connection,
+        p_base_url: change.baseUrl,
+        p_api_key: change.apiKey,
+        p_request_id: change.requestId
+      },
+      parseConnection,
+      undefined,
+      actor
+    ).catch(explainCredential);
+  }
+
+  consoleClearCredential(actor: string, connection: string, requestId: string): Promise<ConsoleConnection> {
+    return this.console(
+      'clear_credential',
+      { p_connection: connection, p_request_id: requestId },
+      parseConnection,
+      undefined,
+      actor
+    ).catch(explainCredential);
+  }
+
   /** 测试账本只走本机同源入口，避免转发到桌面配置的远端 API。 */
   async billing(identity: string, path: 'admin' | 'admin/price' | 'admin/refund', payload?: unknown): Promise<unknown> {
     const access = await this.authorize();
@@ -178,6 +216,8 @@ export class ProductClient {
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
     });
   }
+
+  // 下面三个只给「媒体平台」页用，和 platforms/ 一起删掉
 
   async platformConfiguration(): Promise<unknown> {
     return this.rpc(await this.authorize(), 'media_admin_platform_configuration_self_read', {});
@@ -215,7 +255,7 @@ export class ProductClient {
   ): Promise<T> {
     const access = await this.authorize();
     if (actor !== undefined && access.userId !== actor) throw new Error('当前账号已切换，请重新确认。');
-    if (isJoint(access) && (action === 'tasks' || action === 'usage'))
+    if (isJoint(access) && STANDALONE_ONLY.has(action))
       throw new ProductRequestError(501, '联合部署暂不提供。', JOINT_DEPLOYMENT);
     const value = await this.rpc(access, `${consoleFunctions(access)}_${action}`, params, signal);
     try {
@@ -251,11 +291,11 @@ export class ProductClient {
     }).catch(unreachable);
     if (!result.ok) {
       // PostgREST 把 40001 等冲突映射成 5xx；按数据库错误码归为版本冲突，与 Worker 的 product-http 同一口径。
-      const code = await errorCode(result);
+      const { code, reason } = await errorBody(result);
       if (code === MISSING_FUNCTION)
         throw new ProductRequestError(result.status, '数据库版本低于当前后台，请先升级数据库。');
       const status = CONFLICT_CODES.has(code) ? 409 : result.status;
-      throw new ProductRequestError(status, this.errorMessage(status), code);
+      throw new ProductRequestError(status, this.errorMessage(status), code, reason);
     }
     const body = await result.text().catch(unreachable);
     return body ? (JSON.parse(body) as unknown) : null;
@@ -274,8 +314,30 @@ export class ProductClient {
   }
 }
 
-/** 联合部署没有任务与用量的数据，页面据此显示说明而不是报错。 */
+/** 联合部署没有任务与用量的数据，也没有工作台；页面据此显示说明而不是报错。 */
 export const JOINT_DEPLOYMENT = 'JOINT_DEPLOYMENT';
+const STANDALONE_ONLY: ReadonlySet<string> = new Set([
+  'tasks',
+  'usage',
+  'credentials',
+  'set_credential',
+  'clear_credential'
+]);
+
+/** 设置供应商密钥被拒绝的原因；填写时页面自己先查一遍，用同样的说法。 */
+export const CREDENTIAL_REASONS = {
+  base_url_invalid: '地址要以 https:// 开头，不能带账号、空格、问号和井号。',
+  api_key_invalid: '密钥只能是看得见的英文字符，不能带空格和换行。',
+  api_key_required: '换地址时要同时填新的密钥。',
+  workbench_inactive: '协作工作台还没有启用，现在不能设置密钥。'
+} as const;
+function explainCredential(error: unknown): never {
+  if (!(error instanceof ProductRequestError)) throw error;
+  const message =
+    (CREDENTIAL_REASONS as Readonly<Record<string, string>>)[error.reason ?? ''] ??
+    (error.status === 404 && error.code === 'PT404' ? '主干上没有这个连接了，可能刚被删掉。' : error.message);
+  throw new ProductRequestError(error.status, message, error.code, error.reason);
+}
 
 const isJoint = (access: ProductAuthorization) => access.config.mode === 'platform-sso';
 /** 联合部署与其他应用共用账号库，用只限本组织的另一组函数。 */
@@ -307,14 +369,23 @@ const MISSING_FUNCTION = 'PGRST202';
 /** 数据库返回的版本冲突类错误码：序列化冲突、唯一约束、检查约束与自定义 409。 */
 const CONFLICT_CODES: ReadonlySet<string | null> = new Set(['40001', '23505', '23514', 'PT409']);
 
-/** 读取 PostgREST 错误体里的 SQLSTATE；非 JSON 或缺字段时没有错误码。 */
-async function errorCode(response: Response): Promise<string | null> {
+/**
+ * 读取 PostgREST 错误体里的 SQLSTATE 和 DETAIL；非 JSON 或缺字段时都没有。
+ *
+ * @remarks DETAIL 只认约定的原因代码。数据库自己的报错会在这里带出整行内容，那种一律丢掉。
+ */
+async function errorBody(response: Response): Promise<{ code: string | null; reason: string | null }> {
   const text = await response.text().catch(unreachable);
   try {
     const body = JSON.parse(text) as unknown;
-    return isRecordValue(body) && typeof body['code'] === 'string' ? body['code'] : null;
+    if (!isRecordValue(body)) return { code: null, reason: null };
+    const { code, details } = body;
+    return {
+      code: typeof code === 'string' ? code : null,
+      reason: typeof details === 'string' && /^[a-z_]{1,40}$/.test(details) ? details : null
+    };
   } catch {
-    return null;
+    return { code: null, reason: null };
   }
 }
 
