@@ -302,6 +302,19 @@ test('是不是管理员只看有没有「管理」：自定义的一组带着�
     }
   }));
 
+test('账号已经删掉、令牌还没过期：身份和角色都拒绝，不返回空值', () =>
+  withWorkbench(async db => {
+    const user = await account(db, 'gone');
+    await db.query('DELETE FROM public.media_workspaces WHERE owner_id = $1', [user]);
+    await db.query('DELETE FROM auth.users WHERE id = $1', [user]);
+    for (const name of ['media_console_identity', 'media_console_account'])
+      await assert.rejects(
+        as(db, user, () => value(db, `SELECT public.${name}()`)),
+        denied,
+        name
+      );
+  }));
+
 test('应急指定管理员：只有数据库属主能执行，两边都留下操作记录', () =>
   withWorkbench(async (db, admin) => {
     const viewer = await account(db, 'viewer');

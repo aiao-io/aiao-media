@@ -7,7 +7,8 @@ BEGIN;
 -- 在 media-sso.sql 给出按令牌和组织判断的版本之前一律不放行。
 CREATE OR REPLACE FUNCTION media_private.console_access()
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT pg_catalog.to_regclass('media_private.sso_binding') IS NULL AND media_private.account_enabled();
+  SELECT pg_catalog.to_regclass('media_private.sso_binding') IS NULL AND media_private.account_enabled()
+    AND EXISTS (SELECT 1 FROM auth.users u WHERE u.id = auth.uid());
 $$;
 REVOKE ALL ON FUNCTION media_private.console_access() FROM PUBLIC, anon, authenticated, service_role;
 
