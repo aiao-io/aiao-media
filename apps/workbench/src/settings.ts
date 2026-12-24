@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { errorCode, Refusal } from './refusal.ts';
 
 /** 设置都来自环境变量，名字以协作包的为准；协作包没有的才由媒体另起。 */
@@ -30,15 +30,20 @@ export async function secret(env: Environment, name: string): Promise<string> {
     return env[name];
   }
   if (env[name]) throw new Refusal(`${name} 和 ${name}_FILE 只能给一个`);
+  // 只打开一次：查权限和读内容的是同一个文件，中间不会被换掉
+  let file;
   try {
-    const info = await stat(path);
+    file = await open(path);
+    const info = await file.stat();
     if (!info.isFile() || (info.mode & 0o077) !== 0)
       throw new Refusal(`${name}_FILE 要指向一个文件，而且只有属主能读（权限 0400 或 0600）`);
-    const value = (await readFile(path, 'utf8')).trim();
+    const value = (await file.readFile('utf8')).trim();
     if (!value) throw new Refusal(`${name}_FILE 指向的文件是空的`);
     return value;
   } catch (error) {
     if (error instanceof Refusal) throw error;
     throw new Refusal(`读不了 ${name}_FILE 指向的文件（${errorCode(error) ?? '未知原因'}）`);
+  } finally {
+    await file?.close();
   }
 }

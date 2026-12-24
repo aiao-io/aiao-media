@@ -1,12 +1,18 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import pg from 'pg';
 
+/** 只打开一次：查权限和读内容的是同一个文件，中间不会被换掉。 */
 async function privateFile(path: string) {
-  const info = await stat(path);
-  if (!info.isFile() || (info.mode & 0o077) !== 0) throw new Error('SSO secret file permissions must be 0600');
-  return (await readFile(path, 'utf8')).trim();
+  const file = await open(path);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || (info.mode & 0o077) !== 0) throw new Error('SSO secret file permissions must be 0600');
+    return (await file.readFile('utf8')).trim();
+  } finally {
+    await file.close();
+  }
 }
 
 /** 由 DBA 一次性创建仅继承 Media 专用无登录角色的账号，凭据只写独立 0600 文件。 */
