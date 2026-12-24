@@ -93,6 +93,7 @@ Epic：
 - [epic-003 账户、作品库与业务管理](epics/MEDIA-EPIC-003.md)
 - [epic-004 本地优先与跨设备同步](epics/MEDIA-EPIC-004.md)
 - [epic-005 管理端共享工作台](epics/MEDIA-EPIC-005.md)
+- [epic-006 项目与成片](epics/MEDIA-EPIC-006.md)
 
 视图：
 

@@ -22,6 +22,14 @@ owner: TBD
 - [ ] PGMQ 生成任务队列 PoC（不改变当前 Durable Object 生产链路，[MEDIA-US-110](../stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)）
 - [ ] 移动设备验收（隔离验收，真机另验，[MEDIA-US-107](../stories/generation/MEDIA-US-107-mobile-verification.md)）
 - [ ] TTS、ASR、音乐与视频生成（[MEDIA-US-111](../stories/generation/MEDIA-US-111-multimodal-generation.md)）
+- [ ] 图文成片：图片、文案、配音和音乐在本机合成并导出（[MEDIA-US-116](../stories/generation/MEDIA-US-116-image-text-video.md)）
+
+以下四项按 [D-27](../decisions.md#d-27从单个素材到成片分四个阶段) 排在后续阶段：
+
+- [ ] 真实视频供应商的异步任务（[MEDIA-US-112](../stories/generation/MEDIA-US-112-async-video-providers.md)）
+- [ ] 图生视频与多素材参考（[MEDIA-US-113](../stories/generation/MEDIA-US-113-reference-media.md)）
+- [ ] 真实音乐与音效供应商（[MEDIA-US-114](../stories/generation/MEDIA-US-114-music-and-sound-effects.md)）
+- [ ] 生成内容的 AI 标识（[MEDIA-US-115](../stories/generation/MEDIA-US-115-ai-content-label.md)）
 
 ## 故事
 
@@ -34,11 +42,16 @@ owner: TBD
 - [MEDIA-US-110 PGMQ 生成任务队列 PoC](../stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md) (Medium)
 - [MEDIA-US-107 移动设备能力验收](../stories/generation/MEDIA-US-107-mobile-verification.md) (Low)
 - [MEDIA-US-111 TTS、ASR 与音乐/视频生成](../stories/generation/MEDIA-US-111-multimodal-generation.md) (High)
+- [MEDIA-US-112 真实视频供应商的异步任务](../stories/generation/MEDIA-US-112-async-video-providers.md) (High)
+- [MEDIA-US-113 图生视频与多素材参考](../stories/generation/MEDIA-US-113-reference-media.md) (High)
+- [MEDIA-US-114 真实音乐与音效供应商](../stories/generation/MEDIA-US-114-music-and-sound-effects.md) (Medium)
+- [MEDIA-US-115 生成内容的 AI 标识](../stories/generation/MEDIA-US-115-ai-content-label.md) (High)
+- [MEDIA-US-116 图文成片](../stories/generation/MEDIA-US-116-image-text-video.md) (Medium)
 
 ## 非目标
 
 - 用户自配供应商、浏览器直连与用户自有 Key（[D-19](../decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 已移除；模型由平台统一托管）。
-- 图生图/参考图（本轮仍暂停）。
+- 图生图/参考图（本轮仍暂停；图生视频与多素材参考按 D-27 由 MEDIA-US-113 交付）。
 
 ## 进展
 

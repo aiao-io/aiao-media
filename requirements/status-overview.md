@@ -9,9 +9,9 @@
 | ✅ Done        |     16 | 已合并且范围内验收通过                                             |
 | 🚧 In Progress |     11 | 桌面、移动、队列、支付、平台同步、统一登录自托管和管理端共享工作台 |
 | 👀 In Review   |      2 | 多模态正式验收；灵感库已全部通过，等合并                           |
-| ⬜ Backlog     |      0 | 无                                                                 |
+| ⬜ Backlog     |     10 | 媒体生产路线（D-24、D-25、D-27）和图文成片（D-26），尚未开工       |
 | 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                                   |
-| **合计**       | **30** | 不含模板和上游故事                                                 |
+| **合计**       | **40** | 不含模板和上游故事                                                 |
 
 ## 按 Epic 索引
 
@@ -33,6 +33,11 @@
 - 🚧 [MEDIA-US-110 PGMQ 生成任务队列 PoC](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)
 - 🚧 [MEDIA-US-107 移动设备能力验收](stories/generation/MEDIA-US-107-mobile-verification.md)
 - 👀 [MEDIA-US-111 TTS、ASR 与音乐/视频生成](stories/generation/MEDIA-US-111-multimodal-generation.md)
+- ⬜ [MEDIA-US-112 真实视频供应商的异步任务](stories/generation/MEDIA-US-112-async-video-providers.md)
+- ⬜ [MEDIA-US-113 图生视频与多素材参考](stories/generation/MEDIA-US-113-reference-media.md)
+- ⬜ [MEDIA-US-114 真实音乐与音效供应商](stories/generation/MEDIA-US-114-music-and-sound-effects.md)
+- ⬜ [MEDIA-US-115 生成内容的 AI 标识](stories/generation/MEDIA-US-115-ai-content-label.md)
+- ⬜ [MEDIA-US-116 图文成片](stories/generation/MEDIA-US-116-image-text-video.md)
 
 ### [账户、作品库与业务管理](epics/MEDIA-EPIC-003.md)
 
@@ -44,6 +49,7 @@
 - ✅ [MEDIA-US-207 后台管理员账户资料与身份菜单](stories/account/MEDIA-US-207-admin-account-profile.md)
 - ✅ [MEDIA-US-208 Supabase 后台直连与特权操作边界](stories/account/MEDIA-US-208-supabase-admin-boundary.md)
 - 🚧 [MEDIA-US-205 平台支付、退款与生产运维](stories/account/MEDIA-US-205-platform-billing.md)
+- ⬜ [MEDIA-US-211 按规格计积分与平台成本上限](stories/account/MEDIA-US-211-usage-based-credits.md)
 
 ### [本地优先与跨设备同步](epics/MEDIA-EPIC-004.md)
 
@@ -60,9 +66,16 @@
 - 🚧 [MEDIA-US-309 提示词模板走分支和合并](stories/local-first/MEDIA-US-309-template-workbench.md)
 - 🚧 [MEDIA-US-310 能力目录、供应商密钥和任务台账](stories/local-first/MEDIA-US-310-capability-workbench.md)
 
+### [项目与成片](epics/MEDIA-EPIC-006.md)
+
+- ⬜ [MEDIA-US-401 项目、镜头与角色资产](stories/projects/MEDIA-US-401-project-and-assets.md)
+- ⬜ [MEDIA-US-402 创作画布与批量生成](stories/projects/MEDIA-US-402-canvas-and-batch.md)
+- ⬜ [MEDIA-US-403 时间线剪辑、字幕与成片导出](stories/projects/MEDIA-US-403-timeline-and-export.md)
+- ⬜ [MEDIA-US-404 创作助手](stories/projects/MEDIA-US-404-creation-agent.md)
+
 ## 未完成验收与关闭条件
 
-30 条故事共 300 条 AC，257 条已通过（✅）、33 条部分通过（⚠️）、10 条待验（⬜）。下表是仍有未通过 AC 的十三条。
+40 条故事共 416 条 AC，257 条已通过（✅）、33 条部分通过（⚠️）、126 条待验（⬜）。其中 116 条待验 AC 属于 10 条尚未开工的 Backlog 故事，不列入下表。下表是其余故事里仍有未通过 AC 的十三条。
 
 | 故事                                                                             | 未通过的 AC  | 关闭所需证据                                                                                                                                                   |
 | -------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -70,7 +83,7 @@
 | [008 统一登录自托管](stories/platform/MEDIA-US-008-self-sso-hosted.md)           | 3、4         | 目标环境经实际入口和网关复验；正式数据副本、真实浏览器双设备续接和写入后回迁。                                                                                 |
 | [107 移动](stories/generation/MEDIA-US-107-mobile-verification.md)               | 1–3          | 真实中文输入法、焦点、粘贴与生成参数，实际离线、系统文件下载及存储受限后的恢复。                                                                               |
 | [110 PGMQ](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)               | 5、9、10     | 目标运行时长任务、双区域故障演练及幂等、成本和切换评审。继续使用 Durable Object。                                                                              |
-| [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)           | 3–6          | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。                                                                                             |
+| [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)           | 3–6          | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。音乐和视频还要先补供应商协议，见 112、114。                                                  |
 | [205 支付退款](stories/account/MEDIA-US-205-platform-billing.md)                 | 6            | 正式商户、生产账本及真实购买、消费、退款、对账。需要另外授权。                                                                                                 |
 | [303 平台同步](stories/local-first/MEDIA-US-303-sync-targets.md)                 | 5、6         | 同一账号两台物理设备、正式 Web 与 macOS Tauri、平台授权、配额及恢复。                                                                                          |
 | [305 原图同步](stories/local-first/MEDIA-US-305-supabase-image-sync.md)          | 5、6、14     | 托管会话自然过期、正式平台只读或配额限制、双物理设备原图联验。正式库升级暂停，见[交接记录](plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)。 |

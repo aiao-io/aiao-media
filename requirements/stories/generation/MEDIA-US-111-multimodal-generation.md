@@ -6,7 +6,7 @@ status: In Review
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-20
-updated: 2026-12-20
+updated: 2026-12-24
 dependsOn: [MEDIA-US-108, MEDIA-US-109, MEDIA-US-202, MEDIA-US-301]
 tags: [tts, asr, music, video, generation, local-first, credits]
 ---
@@ -69,6 +69,7 @@ tags: [tts, asr, music, video, generation, local-first, credits]
 - ⚠️ AC3～AC6 仍需要正式平台 provider 验收。当前 fixture 只证明应用链路和结果契约，不替代正式域名、正式账号、正式发布版本和真实 provider 结果。
 - 2026-12-01 复验 AC3：正式验收脚本在本地使用模拟供应商，从 `/tts` 生成 WAV，校验下载摘要、单笔积分流水，并在 `/library` 重新加载音频，浏览器回归 4/4 通过。同日正式站 `GET /api/media/capabilities` 返回 HTTP 404，本次未发起正式生成。
 - 2026-12-06，`pnpm nx run aiao-media-e2e:multimodal-e2e` 的 7 项浏览器用例通过。TTS、ASR、音乐、视频分别从产品入口提交一次，逐项核对单笔积分（2、1、4、8）、下载字节和作品库重开。WAV 与 MP4 在浏览器解码并播放，视频尺寸与 manifest 一致；ASR 导出等于原文加一个换行符，作品库可读回原文。四项均使用本地模拟供应商。
+- ⚠️ AC5、AC6 目前不能用直连 MiniMax 或 Seedance 的方式验收。视频接口只返回任务号，音乐接口的字段和返回编码也与现有实现不符，见[调研](../../plans/media-production-research-20261224.md#与现有实现的差距)。以上由代码与官方文档对照得出，没有发起真实调用。补齐方案见 [MEDIA-US-112](MEDIA-US-112-async-video-providers.md) 和 [MEDIA-US-114](MEDIA-US-114-music-and-sound-effects.md)。
 - ⬜ T065 所需的评审账号、正式 release UUID 和审核过的离线资源摘要尚未提供，因此不把本故事标记为 Done。
 
 ## 交付阶段

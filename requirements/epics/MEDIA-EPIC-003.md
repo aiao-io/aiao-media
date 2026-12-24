@@ -23,6 +23,7 @@ owner: jimmy
 - [x] 后台积分管理：增加/减少用户积分与流水（[MEDIA-US-206](../stories/account/MEDIA-US-206-credit-admin.md)）
 - [x] Supabase 后台直连与特权操作边界（[MEDIA-US-208](../stories/account/MEDIA-US-208-supabase-admin-boundary.md)）
 - [ ] 平台支付、退款与生产运维（D-21 隔离验收，[MEDIA-US-205](../stories/account/MEDIA-US-205-platform-billing.md)）
+- [ ] 按规格计积分与平台成本上限（D-24，[MEDIA-US-211](../stories/account/MEDIA-US-211-usage-based-credits.md)）
 
 ## 故事
 
@@ -37,6 +38,7 @@ owner: jimmy
 - [MEDIA-US-206 后台积分管理](../stories/account/MEDIA-US-206-credit-admin.md) (High)
 - [MEDIA-US-208 Supabase 后台直连与特权操作边界](../stories/account/MEDIA-US-208-supabase-admin-boundary.md) (High)
 - [MEDIA-US-205 平台支付、退款与生产运维](../stories/account/MEDIA-US-205-platform-billing.md) (High，D-21 隔离验收)
+- [MEDIA-US-211 按规格计积分与平台成本上限](../stories/account/MEDIA-US-211-usage-based-credits.md) (High)
 
 ## 非目标
 
