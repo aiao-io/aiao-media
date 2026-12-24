@@ -1,10 +1,11 @@
 import { AiaoRx, getEntityStatus } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData, EntityListComponent } from '@aiao/rx-model-angular';
-import type {
-  EntityFormController,
-  EntityFormData,
-  FormFieldConfig,
-  FormFieldValidationError
+import {
+  entityToFormData,
+  type EntityFormController,
+  type EntityFormData,
+  type FormFieldConfig,
+  type FormFieldValidationError
 } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
 import { afterRenderEffect, computed, effect, getDebugNode, signal, untracked, type Injector } from '@angular/core';
@@ -70,7 +71,7 @@ interface OpenForm {
 
 /** 表单的控制器只对子类开放，这里绕过去：公开的写法（`formData`、`onFormDataChanged`）会整份换掉数据。 */
 const controllerOf = (detail: EntityDetailComponent) =>
-  (detail as unknown as { detailForm(): Pick<EntityFormController, 'setField'> }).detailForm();
+  (detail as unknown as { detailForm(): Pick<EntityFormController, 'snapshot' | 'setData' | 'setField'> }).detailForm();
 
 /**
  * 让表单跟着填的内容变：该显示哪些字段、说明怎么写、有什么问题。
@@ -202,12 +203,33 @@ function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => 
     const nextFields = visibility.apply(data.formFields, draft, { usedTabs: used, view, nested: data.delegateSave });
     const nextTabs = hiddenTabsOf(open, draft, used);
     // 换字段会让表单重新给出数据，内容一样时不再换，免得来回触发
-    if (JSON.stringify(nextFields) !== fields) setInput('formFields', nextFields);
+    if (JSON.stringify(nextFields) !== fields) {
+      if (data.formMode === 'edit') untracked(() => keepTyped(detail, nextFields));
+      setInput('formFields', nextFields);
+    }
     if (form.unusedTabs && nextTabs.join() !== hiddenTabs)
       setInput('creationChain', [...(data.creationChain ?? []), ...nextTabs]);
     fields = JSON.stringify(nextFields);
     hiddenTabs = nextTabs.join();
   };
+}
+
+/**
+ * 换字段之前，让正在填的内容留得住。
+ *
+ * @remarks 换字段时表单会按记录重新算一遍数据，和它开始时的不一样就整份换掉：保存没成功、或者别处改了这条记录之后，
+ * 填过的会全部变回记录里的样子。所以先把开始时的数据换成记录现在的，再把填过的放回去，表单就不会再换。
+ */
+function keepTyped(detail: EntityDetailComponent, fields: readonly FormFieldConfig[]): void {
+  const record = detail.parentEntityForRelation() as unknown as Record<string, unknown> | null;
+  const controller = controllerOf(detail);
+  const { data, errors } = controller.snapshot;
+  // 记录还没读进表单，没有填过的内容
+  if (!record || data['id'] !== record['id']) return;
+  controller.setData(entityToFormData(record, [...fields]));
+  const current = controller.snapshot.data;
+  for (const [field, value] of Object.entries(data)) if (current[field] !== value) controller.setField(field, value);
+  for (const { field, reason } of errors) if (reason?.kind === 'parse') controller.setField(field, reason.value);
 }
 
 /** 表单自己多出来的字段，记录里读不到，载入之后按真正的字段填上。 */

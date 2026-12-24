@@ -66,12 +66,13 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     form.onFieldChanged({ field: name, type: 'enum', value, previousValue });
     await outlet.whenStable();
   };
+  const submit = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('rx-entity-detail button')]
+      .find(button => button.textContent?.trim() === '保存')!
+      .click();
   const save = async () => {
-    const label = [...document.querySelectorAll<HTMLButtonElement>('rx-entity-detail button')].find(
-      button => button.textContent?.trim() === '保存'
-    )!;
     const closed = firstValueFrom(ref.closed);
-    label.click();
+    submit();
     await closed;
     await outlet.whenStable();
   };
@@ -121,6 +122,43 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
       supportsImageEditing: false
     });
     expect(getEntityStatus(record)).toMatchObject({ modified: false, patch: {} });
+  });
+
+  it('保存没成功之后接着改，再换协议：后来填的都还在，存得进去', async () => {
+    const model = new ImageModel({ name: '旧名称', key: 'refused', protocol: 'openai' });
+    await model.save();
+    await open('edit', model.id);
+    await type('name', '第一次');
+    const refused = vi.spyOn(model, 'save').mockRejectedValue(new Error('disk full'));
+    submit();
+    await vi.waitFor(() => expect(ref.componentInstance!.saveError()).toBeTruthy(), arriving);
+    refused.mockRestore();
+    await type('name', '第二次');
+    await type('note', '后来填的');
+    await choose('imageEditing', 'yes');
+    await choose('protocol', 'gemini');
+    expect(field('name')!.querySelector('input')!.value).toBe('第二次');
+    expect(ref.componentInstance!.draftFormData()).toMatchObject({ note: '后来填的', imageEditing: 'yes' });
+    await save();
+    expect(await stored('refused')).toMatchObject({
+      name: '第二次',
+      note: '后来填的',
+      protocol: 'gemini',
+      supportsImageEditing: true
+    });
+  });
+
+  it('填的时候别处改了这条记录，再换协议：填过的都还在', async () => {
+    const model = new ImageModel({ name: '旧名称', key: 'elsewhere', protocol: 'openai' });
+    await model.save();
+    await open('edit', model.id);
+    await type('name', '正在填');
+    (getEntityStatus(model) as unknown as { replace(data: object): void }).replace({ note: '别处写的' });
+    await outlet.whenStable();
+    await choose('protocol', 'gemini');
+    expect(field('name')!.querySelector('input')!.value).toBe('正在填');
+    expect(ref.componentInstance!.draftFormData()['protocol']).toBe('gemini');
+    ref.close();
   });
 
   // 实体上不声明唯一：互换两条的标识时，中间会有一刻两条相同
