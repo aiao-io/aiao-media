@@ -66,10 +66,17 @@ export interface ProductWorkspaceState {
   status: 'local' | 'pending' | 'syncing' | 'synced' | 'paused' | 'conflict' | 'failed';
   busy: boolean;
   message: string;
-  confirmation: { existing: boolean; counts: Counts } | null;
+  /** `newCopy` 是会另开一份本机副本，现在这份里的内容不动。 */
+  confirmation: { existing: boolean; newCopy: boolean; counts: Counts } | null;
   conflicts: ProductConflict[];
   draftDeleted: boolean;
   pending: number;
+}
+
+interface EnablePlan {
+  account: WorkspaceAccount;
+  workspaceId: string | null;
+  requestId?: string;
 }
 
 /** 首次确认、复制生命周期和私有工作区投影的应用接线。 */
@@ -82,7 +89,7 @@ export class ProductWorkspaceController {
   private openedProfileId: string | null = null;
   private connection?: AbortController;
   private captureTimer?: ReturnType<typeof setTimeout>;
-  private plan: { account: WorkspaceAccount; workspaceId: string | null; requestId?: string } | null = null;
+  private plan: EnablePlan | null = null;
   private readonly frame = new BehaviorSubject<ProductWorkspaceState>({
     status: 'local',
     busy: false,
@@ -149,7 +156,8 @@ export class ProductWorkspaceController {
         workspaceId: workspace?.id ?? null,
         requestId: workspace?.request_id
       };
-      this.publish({ confirmation: { existing: workspace !== null, counts }, message: '' });
+      const newCopy = this.opensNewCopy(this.plan);
+      this.publish({ confirmation: { existing: workspace !== null, newCopy, counts }, message: '' });
     } catch {
       if (this.current(generation)) this.fail();
     }
@@ -173,13 +181,7 @@ export class ProductWorkspaceController {
         this.publish({ confirmation: { ...confirmation, counts }, message: '本机数据范围已变化，请再次确认。' });
         return;
       }
-      const previous = this.port.profile()?.binding;
-      const newCopy =
-        !!plan.workspaceId &&
-        !previous?.initialized &&
-        previous?.remoteWorkspaceId !== plan.workspaceId &&
-        previous?.requestId !== plan.requestId;
-      const binding = await this.session.bind(plan.account, newCopy);
+      const binding = await this.session.bind(plan.account, this.opensNewCopy(plan));
       if (!binding || this.generation !== generation + 1) return;
       generation++;
       this.publish({ busy: true, status: 'syncing', confirmation: null, message: '正在确认同步工作区…' });
@@ -364,6 +366,17 @@ export class ProductWorkspaceController {
     this.closed = true;
     this.pause();
     this.frame.complete();
+  }
+
+  /** 远端工作区是别处建的才另开一份；这份副本自己建的、上次没加入完的，接着用它。 */
+  private opensNewCopy(plan: EnablePlan): boolean {
+    const previous = this.port.profile()?.binding;
+    return (
+      !!plan.workspaceId &&
+      !previous?.initialized &&
+      previous?.remoteWorkspaceId !== plan.workspaceId &&
+      previous?.requestId !== plan.requestId
+    );
   }
 
   /**

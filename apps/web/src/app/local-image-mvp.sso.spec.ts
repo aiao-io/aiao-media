@@ -1009,6 +1009,188 @@ describe('联合部署：旧平台的本机副本', () => {
     }
   );
 
+  /** 下一次写入归属停在开头，`proceed` 以后才写，或者照 `error` 失败。 */
+  function holdAdoption() {
+    let proceed!: (error?: Error) => void;
+    const held = new Promise<void>((resolve, reject) => {
+      proceed = error => (error ? reject(error) : resolve());
+    });
+    const { adoptAccount } = WorkspaceRegistry.prototype;
+    const adopting = vi.spyOn(WorkspaceRegistry.prototype, 'adoptAccount').mockImplementationOnce(async function (
+      this: WorkspaceRegistry,
+      ...options
+    ) {
+      await held;
+      return adoptAccount.apply(this, options);
+    });
+    return { adopting, proceed };
+  }
+
+  it('核对远端的途中令牌续期：只问一次，接入以后没取完的任务接着取', async () => {
+    confirm.mockReturnValue(true);
+    const asked = deferred<{ id: string; owner_id: string }>();
+    const again = deferred<{ id: string; owner_id: string }>();
+    remote.mockReturnValueOnce(asked.promise).mockReturnValueOnce(again.promise);
+    const r = await open({ config, profiles: old(), prepare: memory => waitingTask(memory, accountA) });
+    await r.publish(signedIn(accountA));
+    await r.publish(signedIn(accountA));
+    asked.resolve({ id: remoteId, owner_id: accountA });
+    await settle();
+    again.resolve({ id: remoteId, owner_id: accountA });
+    await settle();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect([r.component.currentProfileId(), r.component.syncPaused(), r.component.storageMessage()]).toEqual([
+      local,
+      true,
+      ''
+    ]);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('接入没写成，途中又续期过两次：再问一次，答应了就接入，不会打开一份空的', async () => {
+    confirm.mockReturnValue(true);
+    const r = await open({ config, profiles: [unsynced(accountA, previousOrigin, local)] });
+    const { adoptLocalCopy } = WorkspaceRegistry.prototype;
+    const failing = deferred<void>();
+    const adopting = vi.spyOn(WorkspaceRegistry.prototype, 'adoptLocalCopy').mockImplementationOnce(async function (
+      this: WorkspaceRegistry,
+      ...options
+    ) {
+      await failing.promise;
+      return adoptLocalCopy.apply(this, options);
+    });
+    await r.publish(signedIn(accountA));
+    await r.publish(signedIn(accountA));
+    await r.publish(signedIn(accountA));
+    failing.reject(new Error('空间不足'));
+    await settle();
+    expect([confirm.mock.calls.length, adopting.mock.calls.length]).toEqual([2, 2]);
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+    expect(r.registry().profiles).toHaveLength(1);
+  });
+
+  it.each(['接入写到一半', '接入还没开始写'])('%s时退出，又登录同一个账号：接入一次，不报错', async moment => {
+    confirm.mockReturnValue(true);
+    const r = await open({ config, profiles: old() });
+    const { adopting, proceed } = holdAdoption();
+    const checkpoint = deferred<void>();
+    const { adopt } = WorkspaceSession.prototype;
+    if (moment === '接入还没开始写')
+      vi.spyOn(WorkspaceSession.prototype, 'adopt').mockImplementationOnce(async function (
+        this: WorkspaceSession<unknown>,
+        ...options
+      ) {
+        const port = (this as unknown as { port: { checkpoint: () => Promise<void> } }).port;
+        vi.spyOn(port, 'checkpoint').mockReturnValueOnce(checkpoint.promise);
+        return adopt.apply(this, options);
+      });
+    await r.publish(signedIn(accountA));
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountA));
+    checkpoint.resolve();
+    proceed();
+    await settle();
+    await settle();
+    expect(adopting).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledTimes(moment === '接入写到一半' ? 1 : 2);
+    expect([r.component.currentProfileId(), r.component.syncPaused(), r.component.storageMessage()]).toEqual([
+      local,
+      true,
+      ''
+    ]);
+    expect(r.registry().profiles).toHaveLength(1);
+  });
+
+  it.each(['写入归属', '核对远端'])(
+    '自己接入旧副本，%s的途中令牌续期：说的是已经接入，旧说明不再留着',
+    async moment => {
+      const r = await open({ config, profiles: old() });
+      const resume = vi.spyOn(ProductWorkspaceController.prototype, 'resume').mockResolvedValue();
+      await r.publish(signedIn(accountA));
+      expect(r.component.storageMessage()).toContain('没有接入');
+      confirm.mockReturnValue(true);
+      const asked = deferred<{ id: string; owner_id: string }>();
+      const { proceed } = holdAdoption();
+      if (moment === '核对远端') remote.mockReturnValueOnce(asked.promise);
+      const adopting = r.component.adoptPreviousWorkspace(local);
+      await settle();
+      await r.publish(signedIn(accountA));
+      asked.resolve({ id: remoteId, owner_id: accountA });
+      proceed();
+      await adopting;
+      await settle();
+      expect(r.component.authMessage()).toBe('已接入旧副本，同步保持暂停，可以手动恢复。');
+      expect([r.component.currentProfileId(), r.component.syncPaused(), r.component.storageMessage()]).toEqual([
+        local,
+        true,
+        ''
+      ]);
+      expect(resume).not.toHaveBeenCalled();
+    }
+  );
+
+  it('换副本时会话失效了：还有效的说明留着', async () => {
+    remote.mockResolvedValue({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    const { follow } = WorkspaceSession.prototype;
+    const held = deferred<void>();
+    vi.spyOn(WorkspaceSession.prototype, 'follow').mockImplementationOnce(async function (
+      this: WorkspaceSession<unknown>
+    ) {
+      await held.promise;
+      return follow.call(this);
+    });
+    await r.publish(signedIn(accountA));
+    await r.publish({ status: 'unverified', user: null, message: '' });
+    held.resolve();
+    await settle();
+    expect([r.component.storageMessage(), r.component.relayAccount()]).toEqual([
+      expect.stringContaining('没有接入'),
+      null
+    ]);
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+  });
+
+  it('还有另一份旧副本时，接入的途中令牌续期：接入的那份不再说没有接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: [...old(), unsynced(accountA, previousOrigin, second)] });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    confirm.mockReturnValue(true);
+    const { proceed } = holdAdoption();
+    await r.publish(signedIn(accountA));
+    await r.publish(signedIn(accountA));
+    proceed();
+    await settle();
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('询问时另一个窗口已经接入、恢复了同步：不停掉它，直接打开那一份', async () => {
+    const r = await open({ config, profiles: old() });
+    const { adoptAccount } = WorkspaceRegistry.prototype;
+    const { registry } = r.component as unknown as { registry: WorkspaceRegistry };
+    const accepted = deferred<boolean>();
+    vi.spyOn(LocalImageMvp.prototype as unknown as { ask: () => Promise<boolean> }, 'ask').mockReturnValueOnce(
+      accepted.promise
+    );
+    await r.publish(signedIn(accountA));
+    await adoptAccount.call(
+      registry,
+      local,
+      { userId: accountA, projectOrigin: previousOrigin },
+      { userId: accountA, projectOrigin: origin },
+      remoteId
+    );
+    accepted.resolve(true);
+    await settle();
+    expect(Object.keys(localStorage).filter(key => key.startsWith('aiao-media-sync-paused'))).toEqual([]);
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+  });
+
   it.each(['换副本没换成', '核对时退出了'])('%s：对不上的说明不算说过，下次登录再说', async moment => {
     const mismatch = { id: second, owner_id: accountA };
     remote.mockResolvedValue(mismatch);

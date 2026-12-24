@@ -264,6 +264,7 @@ describe('sync confirmation and failure boundaries', () => {
     r.api.ownWorkspace.mockResolvedValue({ id: id(4), owner_id: account.userId, request_id: id(99) });
     r.replica.synchronize.mockRejectedValueOnce(new Error('offline'));
     await r.controller.requestEnable();
+    expect(r.controller.state.confirmation).toMatchObject({ existing: true, newCopy: true });
     await r.controller.confirmEnable();
     const { selectedId } = await r.registry.read();
     const state = {
@@ -275,6 +276,8 @@ describe('sync confirmation and failure boundaries', () => {
     r.port.snapshot.mockResolvedValue({ entries: [draft as never], versions: { draft: 1, providers: null } });
     r.replica.synchronize.mockClear();
     await r.controller.requestEnable();
+    // 接着用同一份，这一轮就会上传里面的内容，不能还说会另开一份
+    expect(r.controller.state.confirmation).toMatchObject({ existing: true, newCopy: false });
     await r.controller.confirmEnable();
     expect((await r.registry.read()).selectedId).toBe(selectedId);
     expect(r.controller.state.status).toBe('synced');
