@@ -1,5 +1,5 @@
 import { AiaoRx, getEntityStatus } from '@aiao/rx';
-import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
+import type { EntityDetailComponent, EntityDetailDialogData, EntityListComponent } from '@aiao/rx-model-angular';
 import type {
   EntityFormController,
   EntityFormData,
@@ -7,7 +7,7 @@ import type {
   FormFieldValidationError
 } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
-import { computed, effect, signal, untracked, type Injector } from '@angular/core';
+import { afterRenderEffect, computed, effect, getDebugNode, signal, untracked, type Injector } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { isFilled, type EntityForm, type EntityFormContext } from '../entities/entity-form';
 import { entityFormOf } from '../entities/entity-forms';
@@ -26,7 +26,7 @@ export function withEntityForm<D, R>(config?: DialogConfig<D, R>): DialogConfig<
   const form = formOf(config?.data);
   if (!config || !form) return config;
   const data = config.data as EntityDetailDialogData;
-  const context = { usedTabs: [], view: data.formMode === 'view' };
+  const context = { usedTabs: [], view: data.formMode === 'view', nested: data.delegateSave };
   const formFields = new FieldVisibility(form).apply(data.formFields, data.formData ?? {}, context);
   return { ...config, data: { ...data, formFields } as D };
 }
@@ -63,8 +63,14 @@ interface OpenForm {
   readonly form: EntityForm;
   readonly detail: EntityDetailComponent;
   readonly data: EntityDetailDialogData;
+  /** 对话框里画出来的内容 */
+  readonly element: HTMLElement;
   readonly setInput: (name: 'formFields' | 'creationChain', value: unknown) => void;
 }
+
+/** 表单的控制器只对子类开放，这里绕过去：公开的写法（`formData`、`onFormDataChanged`）会整份换掉数据。 */
+const controllerOf = (detail: EntityDetailComponent) =>
+  (detail as unknown as { detailForm(): Pick<EntityFormController, 'setField'> }).detailForm();
 
 /**
  * 让表单跟着填的内容变：该显示哪些字段、说明怎么写、有什么问题。
@@ -79,15 +85,25 @@ export function attachEntityForm<R, C>(ref: DialogRef<R, C>, data: unknown): voi
     form,
     detail: ref.componentInstance as unknown as EntityDetailComponent,
     data: data as EntityDetailDialogData,
+    element: component.location.nativeElement as HTMLElement,
     setInput: (name, value) => component.setInput(name, value)
   };
   const { injector } = component;
-  const usedTabs = signal<readonly string[]>([]);
+  const savedTabs = signal<readonly string[]>([]);
+  const draftTabs = signal<readonly string[]>([]);
   const duplicate = signal<FormFieldValidationError | null>(null);
-  effect(onCleanup => watchTabs(open, usedTabs.set, onCleanup), { injector });
+  effect(onCleanup => watchTabs(open, savedTabs.set, onCleanup), { injector });
+  afterRenderEffect({ read: () => draftTabs.set(watchDraft(open)) }, { injector });
   effect(duplicateEffect(open, injector, duplicate.set), { injector });
-  effect(fieldsEffect(open, usedTabs), { injector });
+  effect(
+    fieldsEffect(open, () => [...savedTabs(), ...draftTabs()]),
+    { injector }
+  );
   effect(checksEffect(open, duplicate), { injector });
+  open.detail.fieldChanged.subscribe(({ field, value }) => {
+    for (const [name, next] of Object.entries(form.stored?.(field, value) ?? {}))
+      controllerOf(open.detail).setField(name, next);
+  });
 }
 
 /**
@@ -146,16 +162,31 @@ function watchTabs(
 /**
  * 新建的记录里，已经加了子记录的页签。这些子记录要等整份保存才进数据库，{@link watchTabs} 查不到，只记在草稿的关系里。
  *
- * @remarks 关系里的变化没有通知，所以读一下当前页签：加完子记录切回来时重新算一遍。
+ * @remarks 在页签的列表里删掉还没存的子记录时，列表只改它自己，关系里还留着，保存时会一起存进数据库，
+ * 所以在这里按列表去掉。对话框不给列表的引用，从画出来的元素上找。
  */
-function draftTabs({ form, detail, data }: OpenForm): readonly string[] {
-  detail.activeTabKey();
-  const draft = detail.draftEntitySignal();
-  if (!form.unusedTabs || !draft) return [];
-  const status = getEntityStatus(draft);
-  return [...(data.metadata?.relationMap?.values() ?? [])]
-    .filter(relation => status.getRelationCache(relation).size > 0)
-    .map(relation => `${relation.mappedNamespace}:${relation.mappedEntity}`);
+function watchDraft({ detail, data, element }: OpenForm): readonly string[] {
+  // 页签变了，列表也跟着增减
+  detail.tabs();
+  const draft = detail.draftEntitySignal() as Record<string, unknown> | null;
+  if (!draft) return [];
+  const used: string[] = [];
+  for (const node of element.querySelectorAll('rx-entity-list')) {
+    const list = getDebugNode(node)!.componentInstance as EntityListComponent;
+    const relation = data.metadata.relationMap.get(list.parentRelationName()!)!;
+    const listed = list.m2mAlreadyLinkedIds();
+    const children = draft[`${relation.name}$`] as { remove(child: object): void };
+    for (const child of [...getEntityStatus(draft).getRelationCache(relation)])
+      if (!listed.has((child as { id: string }).id)) children.remove(child);
+    if (listed.size) used.push(`${relation.mappedNamespace}:${relation.mappedEntity}`);
+  }
+  return used;
+}
+
+/** 现在要收起来的页签：用不到、也没有子记录的。在还没保存的记录里新建时全收：这条记录还没有存，子记录没处可放。 */
+function hiddenTabsOf({ form, data }: OpenForm, draft: EntityFormData, used: readonly string[]): readonly string[] {
+  if (data.delegateSave) return form.unusedTabs?.({}) ?? [];
+  return (form.unusedTabs?.(draft) ?? []).filter(tab => !used.includes(tab));
 }
 
 function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => void {
@@ -166,10 +197,10 @@ function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => 
   let hiddenTabs = '';
   return () => {
     const draft = detail.draftFormData();
-    const used = [...usedTabs(), ...draftTabs(open)];
+    const used = usedTabs();
     if (!view) untracked(() => fillDerived(form, detail, draft));
-    const nextFields = visibility.apply(data.formFields, draft, { usedTabs: used, view });
-    const nextTabs = (form.unusedTabs?.(draft) ?? []).filter(tab => !used.includes(tab));
+    const nextFields = visibility.apply(data.formFields, draft, { usedTabs: used, view, nested: data.delegateSave });
+    const nextTabs = hiddenTabsOf(open, draft, used);
     // 换字段会让表单重新给出数据，内容一样时不再换，免得来回触发
     if (JSON.stringify(nextFields) !== fields) setInput('formFields', nextFields);
     if (form.unusedTabs && nextTabs.join() !== hiddenTabs)
@@ -179,16 +210,10 @@ function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => 
   };
 }
 
-/**
- * 表单自己多出来的字段，记录里读不到，载入之后按真正的字段填上。
- *
- * @remarks 表单的控制器只对子类开放，这里绕过去：公开的写法（`formData`、`onFormDataChanged`）会整份换掉数据，
- * 之后再换字段时，已经改过的内容会被还原。
- */
+/** 表单自己多出来的字段，记录里读不到，载入之后按真正的字段填上。 */
 function fillDerived(form: EntityForm, detail: EntityDetailComponent, draft: EntityFormData): void {
-  const { detailForm } = detail as unknown as { detailForm: () => Pick<EntityFormController, 'setField'> };
   for (const [field, value] of Object.entries(form.derived?.(draft) ?? {}))
-    if (draft[field] === null || draft[field] === undefined) detailForm().setField(field, value);
+    if (draft[field] === null || draft[field] === undefined) controllerOf(detail).setField(field, value);
 }
 
 /**

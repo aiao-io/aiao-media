@@ -16,7 +16,7 @@ import {
 import { ImageModel } from '@aiao-media/domain/workbench/entities';
 import type { EntityFormData, FormFieldConfig } from '@aiao/rx-model/headless';
 import { CONNECTION_HELP } from './connection-form';
-import { formErrors, orderFields, type EntityForm } from './entity-form';
+import { formErrors, orderFields, type EntityForm, type EntityFormContext } from './entity-form';
 
 const OPTIONS_TAB = 'media:ImageModelOption';
 
@@ -34,17 +34,13 @@ const editingFlag = (choice: unknown): boolean | null => {
 };
 
 /**
- * 表单里的三选一叫 `imageEditing`，保存时表单把它写到实体上，由这里换成真正的字段。
+ * 表单里的三选一叫 `imageEditing`：下拉选择只存文本，而文本 `'false'` 写进 SQLite 的布尔列会变成「是」。
+ * 选的时候由 {@link imageModelForm} 的 `stored` 换成真正的字段。
  *
- * @remarks 表单的下拉选择只存文本，而文本 `'false'` 写进 SQLite 的布尔列会变成「是」。
- * 只有写没有读：读得到的话，实体会把这个没声明的名字也记成改动，保存之后一直显示有未保存的内容。
+ * @remarks 保存时表单把两个都写到实体上，这一个不要：不拦下来，实体会把这个没声明的名字也记成改动，
+ * 保存之后一直显示有未保存的内容。
  */
-Object.defineProperty(ImageModel.prototype, 'imageEditing', {
-  configurable: true,
-  set(this: ImageModel, choice: unknown) {
-    this.supportsImageEditing = editingFlag(choice);
-  }
-});
+Object.defineProperty(ImageModel.prototype, 'imageEditing', { configurable: true, set: () => undefined });
 
 /** 只有部分协议用得到的字段。与记录检查的规则一致，`capability-forms.spec.ts` 逐个协议核对。 */
 const PROTOCOL_FIELDS: Readonly<Record<string, readonly ImageResponseProtocol[]>> = {
@@ -64,7 +60,7 @@ function unusedFields(data: EntityFormData): string[] {
   return protocol === 'minimax' ? [...lists, 'imageEditing'] : lists;
 }
 
-function protocolHelp(data: EntityFormData, hasOptions: boolean): string {
+function protocolHelp(data: EntityFormData, hasOptions: boolean, nested: boolean): string {
   const protocol = protocolOf(data);
   if (!protocol) return '先选协议，才会显示它用得到的尺寸、质量等字段。没选好可以先存着，送审前必须选。';
   const base = '按供应商接口的格式选。';
@@ -72,9 +68,10 @@ function protocolHelp(data: EntityFormData, hasOptions: boolean): string {
     return hasOptions ?
         `${base}这个模型还有画幅组合，${PROTOCOL_NAMES[protocol]}用不到，公开前要到「画幅组合」里删掉。`
       : base;
+  const later = nested ? '保存连接之后，再打开这个模型来加。' : '';
   return isOfficial(data) ?
-      `${base}「画幅组合」空着就用官方预设的，加了就以加的为准。`
-    : `${base}公开前要在「画幅组合」里至少加一个组合。`;
+      `${base}「画幅组合」空着就用官方预设的，加了就以加的为准。${later}`
+    : `${base}公开前要在「画幅组合」里至少加一个组合。${later}`;
 }
 
 /** 列表怎么填，和空着时用什么。 */
@@ -89,7 +86,10 @@ function listHelp(data: EntityFormData): Record<string, string> {
   };
 }
 
-function modelHelp(data: EntityFormData, hasOptions: boolean): Record<ImageModelRecordField, string> {
+function modelHelp(
+  data: EntityFormData,
+  { usedTabs, nested = false }: EntityFormContext
+): Record<ImageModelRecordField, string> {
   return {
     name: '用户选模型时看到的名字，最长 80 个字符。',
     key: '用户的作品和设置靠它认出这个模型，只用字母、数字、点、下划线和连字符。公开以后不要改，改了等于换一个模型。',
@@ -99,7 +99,7 @@ function modelHelp(data: EntityFormData, hasOptions: boolean): Record<ImageModel
         `发给供应商的型号名。官方预设里有：${PRESET_MODELS}。`
       : '发给供应商的型号名，照供应商的文档填。',
     preset: '选了官方预设，尺寸、质量这些空着时就用预设的值；不选就按下面填的来。',
-    protocol: protocolHelp(data, hasOptions),
+    protocol: protocolHelp(data, usedTabs.includes(OPTIONS_TAB), nested),
     credits: `每生成一张图扣多少积分，填 1 到 ${IMAGE_CREDITS_MAX} 的整数。`,
     ...(listHelp(data) as Pick<
       Record<ImageModelRecordField, string>,
@@ -137,15 +137,15 @@ function editingField(raw: FormFieldConfig, data: EntityFormData): FormFieldConf
 
 /** 图片模型的表单。 */
 export const imageModelForm: EntityForm = {
-  fields(fields, data, { usedTabs, view }) {
-    const help = modelHelp(data, usedTabs.includes(OPTIONS_TAB));
+  fields(fields, data, context) {
+    const help = modelHelp(data, context);
     const protocol = protocolOf(data);
     const unused = unusedFields(data);
     return orderFields(fields, IMAGE_MODEL_FIELD_LABELS).flatMap(field => {
       const name = field.field as ImageModelRecordField;
-      if (name === 'supportsImageEditing' && !view)
-        // 真正的字段留着但不显示：有冲突时要靠它认出是哪一项；排在前面，新建时由后面的选择说了算
-        return [{ ...field, hidden: true, readonly: true }, editingField(field, data)];
+      if (name === 'supportsImageEditing' && !context.view)
+        // 真正的字段留着但不显示：存进记录的是它，有冲突时也靠它认出是哪一项
+        return [{ ...field, hidden: true }, editingField(field, data)];
       const helpText =
         protocol && unused.includes(name) ?
           unusedHelp(protocol, !isBlank(data[name] as string | null))
@@ -165,7 +165,8 @@ export const imageModelForm: EntityForm = {
   unused: unusedFields,
   blank: { imageEditing: 'preset' },
   unusedTabs: data => (protocolOf(data) === 'gemini' ? [] : [OPTIONS_TAB]),
-  derived: data => ({ imageEditing: imageEditingChoice(data['supportsImageEditing']) })
+  derived: data => ({ imageEditing: imageEditingChoice(data['supportsImageEditing']) }),
+  stored: (field, value) => (field === 'imageEditing' ? { supportsImageEditing: editingFlag(value) } : {})
 };
 
 const OPTION_HELP: Record<ImageOptionRecordField, string> = {

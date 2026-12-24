@@ -26,7 +26,7 @@ import {
 } from '@aiao-media/domain/workbench';
 import type { EntityFormData } from '@aiao/rx-model/headless';
 import { CONNECTION_HELP } from './connection-form';
-import { formErrors, orderFields, type EntityForm } from './entity-form';
+import { formErrors, orderFields, type EntityForm, type EntityFormContext } from './entity-form';
 
 const VOICES_TAB = 'media:CapabilityVoice';
 
@@ -53,11 +53,12 @@ const unusedFields = (data: EntityFormData): string[] => {
   return Object.keys(OPERATION_FIELDS).filter(field => !operation || !OPERATION_FIELDS[field].includes(operation));
 };
 
-function operationHelp(data: EntityFormData, hasVoices: boolean): string {
+function operationHelp(data: EntityFormData, { usedTabs, nested }: EntityFormContext): string {
   const operation = operationOf(data);
   if (!operation) return '先选能力类型，才会显示它用得到的字段。';
-  if (operation === 'text-to-speech') return '公开前要在「音色」里至少加一个音色。';
-  return hasVoices ?
+  if (operation === 'text-to-speech')
+    return `公开前要在「音色」里至少加一个音色。${nested ? '保存连接之后，再打开这项能力来加。' : ''}`;
+  return usedTabs.includes(VOICES_TAB) ?
       `这项能力还有音色，「${OPERATION_LABELS[operation]}」用不到，不会发布，留着也不影响公开。`
     : '用户在用户端按这个类型找到它。';
 }
@@ -75,12 +76,12 @@ function limitHelp(data: EntityFormData): Record<'maxBytes' | 'maxDurationMs', s
   };
 }
 
-function capabilityHelp(data: EntityFormData, hasVoices: boolean): Record<CapabilityRecordField, string> {
+function capabilityHelp(data: EntityFormData, context: EntityFormContext): Record<CapabilityRecordField, string> {
   return {
     name: '用户看到的名字，最长 80 个字符。',
     modelKey:
       '用户的作品和设置靠它认出这项能力，只用字母、数字、点、下划线、冒号和连字符。公开以后不要改，改了等于换一项能力。',
-    operation: operationHelp(data, hasVoices),
+    operation: operationHelp(data, context),
     connectionId: CONNECTION_HELP,
     protocol: '按供应商接口的格式选，公开前要选好。',
     upstreamModel: '发给供应商的型号名，照供应商的文档填。',
@@ -108,8 +109,8 @@ const unusedHelp = (operation: MediaCapabilityOperation, filled: boolean) =>
 
 /** 音视频能力的表单。 */
 export const mediaCapabilityForm: EntityForm = {
-  fields(fields, data, { usedTabs }) {
-    const help = capabilityHelp(data, usedTabs.includes(VOICES_TAB));
+  fields(fields, data, context) {
+    const help = capabilityHelp(data, context);
     const operation = operationOf(data);
     const unused = unusedFields(data);
     return orderFields(fields, CAPABILITY_FIELD_LABELS).map(field => {
