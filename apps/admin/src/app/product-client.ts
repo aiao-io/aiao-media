@@ -1,5 +1,4 @@
 import type { CreditEntry } from '@aiao-media/api-contracts';
-import type { CapabilityCommand } from './admin-capability-editor';
 import {
   normalizeDisplayName,
   parseAccountIdentity,
@@ -7,6 +6,7 @@ import {
   type AdminAccountIdentity,
   type AdminProfile
 } from './admin-profile';
+import type { CapabilityCommand } from './platforms/admin-capability-editor';
 import {
   InvalidReceipt,
   parseAccountState,

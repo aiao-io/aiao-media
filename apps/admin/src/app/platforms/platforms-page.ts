@@ -1,6 +1,6 @@
 import { Component, inject } from '@angular/core';
-import { AdminPlatformConfigComponent } from '../admin-platform-config';
 import { CONSOLE_ACCESS } from '../ops/console-access';
+import { AdminPlatformConfigComponent } from './admin-platform-config';
 
 /** 媒体平台与能力。 */
 @Component({
