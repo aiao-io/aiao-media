@@ -62,20 +62,21 @@ tags: [admin, models, capabilities, credentials, tasks, cleanup]
 | 16  | 刚完成一次生成                               | 打开任务页                                                    | 看到该任务和扣费；按天、模型、类型汇总正确；服务端分页；没有通道筛选和应用上报的请求计数；用户端同步用例全过 | ✅   |
 | 17  | 非管理员账号                                 | 直接调任务和用量函数                                          | 被拒                                                                                                         | ✅   |
 | 18  | 任务数据源已更换                             | 运行需求门禁                                                  | 同一 PR 更新 MEDIA-US-205 第 5 条验收和 MEDIA-US-203 受影响的验收文字与证据；门禁通过                        | ✅   |
-| 19  | 联合部署已上线工作台                         | 打开密钥页和任务页，完成一次模型改动合并                      | 新函数经入口可访问，授权符合角色，改动在用户端生效                                                           | ⬜   |
+| 19  | 联合部署已上线工作台                         | 打开密钥页和任务页，完成一次模型改动合并                      | 新函数经入口可访问，授权符合角色，改动在用户端生效                                                           | ⚠️   |
 | 20  | 独立部署和联合部署都已用新管理端，备份可恢复 | 执行删除迁移，分别升级旧库和新装                              | 计划列出的旧表、旧函数和 `media_sso_admin_*` 不存在，两种库结构一致；计划要求保留的表和数据还在              | ⬜   |
 | 21  | 删除旧代码后                                 | 运行 API 打包、各测试目标和全部 CI                            | 全部通过；用户端同步用例全过；用户端路由、存储键、数据库和 OPFS 标识不变                                     | ⬜   |
 
-验收证据：第 3 条只用假的供应商验过（真实的数据库、API 和积分，供应商是测试里的一个 HTTP 服务），真实调用要付费，等负责人确认；第 19 条要在真实的联合部署上做；第 20、21 条属于清理阶段，还没开始。其余各条由下面的自动用例覆盖。
+验收证据：第 3 条只用假的供应商验过（真实的数据库、API 和积分，供应商是测试里的一个 HTTP 服务），真实调用要付费，等负责人确认；第 19 条用平台替身验过，经真实入口访问和用户端生效要在联合部署上验；第 20、21 条属于清理阶段，还没开始。其余各条由下面的自动用例覆盖。
 
-| 验收标准              | 用例                                                                                                                                                      | 复验命令                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| AC 1–15               | `apps/workbench/test/stack/capabilities.test.mjs`：一次性环境里的真实数据库、PostgREST、命令服务和 API 代码                                               | `pnpm nx run aiao-media-workbench:stack-test`                     |
-| AC 2、7、8、10–12、14 | `apps/web-e2e/src/workbench-capabilities.spec.mts`：在管理端里新建、合并、填密钥，在用户端看选不选得到；第 11 条还查浏览器存储和收到的接口返回            | `pnpm nx run aiao-media-e2e:workbench-e2e`                        |
-| AC 2–12、14、15       | `scripts/supabase/workbench-capabilities.test.mjs`、`workbench-capability-checks.test.mjs`：发布函数、密钥函数、启用和停用，结论与 `packages/domain` 一致 | `pnpm nx run aiao-media-workbench:test`                           |
-| AC 16                 | `apps/web-e2e/src/product-local.spec.mts`「任务列表与用量按能力和模型对得上」；用户端同步用例                                                             | `product-e2e`、`sync-management-supabase-e2e`（`aiao-media-e2e`） |
-| AC 16、17             | `scripts/supabase/build-production-supabase-bundle.test.mjs`：分页、筛选、按天汇总和非管理员被拒                                                          | `pnpm nx run aiao-media:production-bundle-test`                   |
-| AC 18                 | [MEDIA-US-205](../account/MEDIA-US-205-platform-billing.md) 第 5 条、[MEDIA-US-203](../account/MEDIA-US-203-business-admin.md) 的验收文字；需求门禁       | `pnpm nx run aiao-media:requirements-check`                       |
+| 验收标准              | 用例                                                                                                                                                                               | 复验命令                                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| AC 1–15               | `apps/workbench/test/stack/capabilities.test.mjs`：一次性环境里的真实数据库、PostgREST、命令服务和 API 代码                                                                        | `pnpm nx run aiao-media-workbench:stack-test`                                       |
+| AC 2、7、8、10–12、14 | `apps/web-e2e/src/workbench-capabilities.spec.mts`：在管理端里新建、合并、填密钥，在用户端看选不选得到；第 11 条还查浏览器存储和收到的接口返回                                     | `pnpm nx run aiao-media-e2e:workbench-e2e`                                          |
+| AC 2–12、14、15       | `scripts/supabase/workbench-capabilities.test.mjs`、`workbench-capability-checks.test.mjs`：发布函数、密钥函数、启用和停用，结论与 `packages/domain` 一致                          | `pnpm nx run aiao-media-workbench:test`                                             |
+| AC 16                 | `apps/web-e2e/src/product-local.spec.mts`「任务列表与用量按能力和模型对得上」；用户端同步用例                                                                                      | `product-e2e`、`sync-management-supabase-e2e`（`aiao-media-e2e`）                   |
+| AC 16、17             | `scripts/supabase/build-production-supabase-bundle.test.mjs`：分页、筛选、按天汇总和非管理员被拒                                                                                   | `pnpm nx run aiao-media:production-bundle-test`                                     |
+| AC 18                 | [MEDIA-US-205](../account/MEDIA-US-205-platform-billing.md) 第 5 条、[MEDIA-US-203](../account/MEDIA-US-203-business-admin.md) 的验收文字；需求门禁                                | `pnpm nx run aiao-media:requirements-check`                                         |
+| AC 19                 | `apps/workbench/test/stack/joint.test.mjs`：设密钥、合并一个模型，API 用自己的数据库角色读得到；`deploy/self-sso-hosted/identity-paths.test.mjs`：入口放行的函数和代码里调用的一致 | `pnpm nx run aiao-media-workbench:stack-test`、`pnpm nx run aiao-media:script-test` |
 
 ## 交付阶段
 

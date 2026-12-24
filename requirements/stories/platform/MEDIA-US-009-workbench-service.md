@@ -66,25 +66,28 @@ capabilities:
 | 16  | 独立部署已上线                                 | 两次进后台；请求一个不存在的带哈希脚本                                     | 带哈希的脚本长期缓存，第二次不重新下载；不存在的脚本返回 404，不返回首页 HTML                                                                           | ⚠️   |
 | 17  | 空环境                                         | 按更新后的安装文档全新部署                                                 | 文档含工作台安装、初始化和命令服务三步，照做能进后台；[MEDIA-US-007](MEDIA-US-007-installation.md) 在同一 PR 里更新                                     | ✅   |
 | 18  | 命令服务和管理端已构建                         | 对两份产物做密钥扫描                                                       | 都不含服务端密钥、数据库连接串和角色口令                                                                                                                | ✅   |
-| 19  | 联合部署打包产物                               | 执行升级 SQL；再注入一个中途失败                                           | 升级和 `media-sso.sql` 在一个文件、一个事务里，`media-sso.sql` 排在最后；中途失败整体回滚                                                               | ⬜   |
+| 19  | 联合部署打包产物                               | 执行升级 SQL；再注入一个中途失败                                           | 升级和 `media-sso.sql` 在一个文件、一个事务里，`media-sso.sql` 排在最后；中途失败整体回滚                                                               | ✅   |
 | 20  | 联合部署安装前                                 | 和平台侧确认中央数据库里 `rx_team` 和 `rx_caller_grants()` 的使用情况      | 有确认记录；有别的应用在用或确认不了时不在中央库安装，改给协作数据单独建库并重做发布方式                                                                | ⬜   |
-| 21  | 联合部署已确认可安装                           | 执行升级、安装和断言，指定首名管理员初始化，启动服务，导入，换静态文件     | 入口能访问命令服务和工作台所需的视图、函数；从统一登录进后台可用；灵感页的模板数与上线前一致；用户端同步用例通过；数据库连接串用只读文件                | ⬜   |
-| 22  | 联合部署数据库的副本                           | 停命令服务，执行回退 SQL，静态文件换回上一版                               | 管理员判断回到只看平台权限，不用重跑 `media-sso.sql`；协作表保留                                                                                        | ⬜   |
+| 21  | 联合部署已确认可安装                           | 执行升级、安装和断言，指定首名管理员初始化，启动服务，导入，换静态文件     | 入口能访问命令服务和工作台所需的视图、函数；从统一登录进后台可用；灵感页的模板数与上线前一致；用户端同步用例通过；数据库连接串用只读文件                | ⚠️   |
+| 22  | 联合部署数据库的副本                           | 停命令服务，执行回退 SQL，静态文件换回上一版                               | 管理员判断回到只看平台权限，不用重跑 `media-sso.sql`；协作表保留                                                                                        | ⚠️   |
 
-验收证据：第 12～16 条的前提是独立部署，目前只在一次性环境里按同样的配置验过，还没有真实部署的记录；第 20、21 条要平台侧确认和真实的联合部署。其余各条由下面的自动用例和演练覆盖。
+验收证据：第 12～16 条的前提是独立部署，目前只在一次性环境里按同样的配置验过，还没有真实部署的记录；第 20 条要平台侧确认；第 21、22 条在一次性环境里验过，平台是替身，登录、入口、网关和中央库的副本要在真实的联合部署上验。其余各条由下面的自动用例和演练覆盖。
 
-| 验收标准            | 用例                                                                                                                                        | 复验命令                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| AC 1                | `scripts/ci/rx-version.spec.mjs`：锁文件里只有一份 `@aiao/rx`，版本一致；lint、typecheck、test、build 在 CI 的 `main` 和 `desktop-native`   | `pnpm nx run @aiao-media/product:test`                                                           |
-| AC 2、7、13、14、16 | `apps/web-e2e/src/workbench-shell.spec.mts`：正式构建、真实 Supabase 和命令服务，内容安全策略取自 `deploy/self-hosted/Caddyfile`            | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                       |
-| AC 3–10、12         | `apps/workbench/test/stack/install.mjs`、`lifecycle.mjs`：安装、核对、回退、登记、清空，第 12 条只含数据库部分                              | `pnpm nx run aiao-media-workbench:stack-test`                                                    |
-| AC 6                | 用户端同步用例，库里先装好工作台                                                                                                            | `pnpm nx run aiao-media-e2e:sync-management-supabase-e2e`                                        |
-| AC 7、9、11、15     | `apps/workbench/src/service.test.ts`、`commands.test.ts`：错误码、请求体上限、新实体登记前后                                                | `pnpm nx run aiao-media-workbench:test`                                                          |
-| AC 8、15、16        | `scripts/release/self-hosted-caddy.test.mjs`：用真的 Caddy 跑部署用的配置                                                                   | `pnpm nx run aiao-media:self-hosted-caddy-test`                                                  |
-| AC 8、15            | `scripts/release/self-hosted-config.test.mjs`：命令服务的网络、端口、内存限额和它拿得到的密钥                                               | `pnpm nx run aiao-media:script-test`                                                             |
-| AC 2、11            | 从空环境执行 `pnpm nx dev aiao-media`：三个账号的角色、主干保护、命令服务、11 条模板和 8088 端口都核对过；2026-12-24 在本机做的，不在 CI 里 | `pnpm nx dev aiao-media`                                                                         |
-| AC 12–17            | `scripts/release/self-hosted-install.test.mjs`：在空的 Linux 机器上照安装文档从头装到能进后台，再升级、启用和停用能力发布、回退、重新启用   | CI 的 `self-hosted`；本机用 `pnpm nx run aiao-media:self-hosted-install-test`，只能在 Linux 上跑 |
-| AC 18               | `scripts/release/bundle-secrets.mjs`                                                                                                        | `pnpm nx run-many -t bundle-security -p aiao-media-workbench aiao-media-admin`                   |
+| 验收标准            | 用例                                                                                                                                                                                                 | 复验命令                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| AC 1                | `scripts/ci/rx-version.spec.mjs`：锁文件里只有一份 `@aiao/rx`，版本一致；lint、typecheck、test、build 在 CI 的 `main` 和 `desktop-native`                                                            | `pnpm nx run @aiao-media/product:test`                                                           |
+| AC 2、7、13、14、16 | `apps/web-e2e/src/workbench-shell.spec.mts`：正式构建、真实 Supabase 和命令服务，内容安全策略取自 `deploy/self-hosted/Caddyfile`                                                                     | `pnpm nx run aiao-media-e2e:workbench-e2e`                                                       |
+| AC 3–10、12         | `apps/workbench/test/stack/install.mjs`、`lifecycle.mjs`：安装、核对、回退、登记、清空，第 12 条只含数据库部分                                                                                       | `pnpm nx run aiao-media-workbench:stack-test`                                                    |
+| AC 6                | 用户端同步用例，库里先装好工作台                                                                                                                                                                     | `pnpm nx run aiao-media-e2e:sync-management-supabase-e2e`                                        |
+| AC 7、9、11、15     | `apps/workbench/src/service.test.ts`、`commands.test.ts`：错误码、请求体上限、新实体登记前后                                                                                                         | `pnpm nx run aiao-media-workbench:test`                                                          |
+| AC 8、15、16        | `scripts/release/self-hosted-caddy.test.mjs`：用真的 Caddy 跑部署用的配置                                                                                                                            | `pnpm nx run aiao-media:self-hosted-caddy-test`                                                  |
+| AC 8、15            | `scripts/release/self-hosted-config.test.mjs`：命令服务的网络、端口、内存限额和它拿得到的密钥                                                                                                        | `pnpm nx run aiao-media:script-test`                                                             |
+| AC 2、11            | 从空环境执行 `pnpm nx dev aiao-media`：三个账号的角色、主干保护、命令服务、11 条模板和 8088 端口都核对过；2026-12-24 在本机做的，不在 CI 里                                                          | `pnpm nx dev aiao-media`                                                                         |
+| AC 12–17            | `scripts/release/self-hosted-install.test.mjs`：在空的 Linux 机器上照安装文档从头装到能进后台，再升级、启用和停用能力发布、回退、重新启用                                                            | CI 的 `self-hosted`；本机用 `pnpm nx run aiao-media:self-hosted-install-test`，只能在 Linux 上跑 |
+| AC 18               | `scripts/release/bundle-secrets.mjs`                                                                                                                                                                 | `pnpm nx run-many -t bundle-security -p aiao-media-workbench aiao-media-admin`                   |
+| AC 19               | `scripts/supabase/build-production-supabase-bundle.test.mjs`：停在 30、32、33、36、37 的库都一次升完，重跑结果相同；中途或最后失败时整个退回。发布包里的那一份另由 `joint.test.mjs` 用真的 psql 执行 | `pnpm nx run aiao-media:production-bundle-test`、`pnpm nx run aiao-media-workbench:stack-test`   |
+| AC 20               | `scripts/supabase/workbench-name-guard.test.mjs`：数据库里看得到的占用会逐条列出并停下；看不到别的应用的浏览器代码，所以还要平台侧确认                                                               | `pnpm nx run aiao-media-workbench:test`                                                          |
+| AC 21、22           | `apps/workbench/test/stack/joint.test.mjs`、`scripts/supabase/workbench-joint.test.mjs`：升级、安装、初始化、启动服务和回退；`deploy/self-sso-hosted/caddy.test.mjs`：入口放行和拒绝的路径           | `pnpm nx run aiao-media-workbench:stack-test`、`pnpm nx run aiao-media:self-hosted-caddy-test`   |
 
 命令服务自己的上限是 4 MiB，超过时推送回 413，其余命令回 409。
 
@@ -109,29 +112,35 @@ capabilities:
 - 请求体有两道上限：命令服务自己是 4 MiB，写死在协作包里，入口是 5 MiB。中间这一段由命令服务拒绝。
 - 已登记的实体不能加字段，可空的也不行：打开过旧版的浏览器不会给本机的表补新列，之后写不进也拉不下来。
 - 协作包需要上游放开的接口和绕法见[实施计划](../../plans/admin-workbench-20261222.md)附录 A；升级步骤见[附录 B](../../plans/admin-workbench-20261222.md#附录-b-升级到新版包的步骤)。
-- 联合部署的完整数据库验收不在 CI 里，每次改 `media-sso.sql` 或工作台 SQL 都要手动跑一次并记录结果。
+- 接真平台的数据库验收 `deploy/self-sso-hosted/verify-database.mjs` 不在 CI 里，每次改 `media-sso.sql` 或工作台 SQL 都要手动跑一次并记录结果。
 - `stack-test`、`self-hosted-caddy-test` 和 `workbench-e2e` 都在 CI 的 `isolated-stacks` 里跑，全新安装单独一个 job `self-hosted`。
 
 ## 实现文件
 
-阶段 1、2、4 的位置如下；阶段 6 的见[实施计划](../../plans/admin-workbench-20261222.md#6-阶段)。
+各阶段的位置如下。
 
-| 阶段 | 位置                                                                        | 内容                                     |
-| ---- | --------------------------------------------------------------------------- | ---------------------------------------- |
-| 1    | 根 `package.json`、`vendor/`                                                | `@aiao/*` 统一版本和协作包文件           |
-| 1    | `apps/admin`                                                                | 协作模板的外壳                           |
-| 2    | `apps/workbench`                                                            | 命令服务和运维命令                       |
-| 2    | `infra/supabase/workbench/`                                                 | 工作台的数据库对象、断言、启用和回退     |
-| 2    | `infra/supabase/migrations/034-workbench-foundation.sql`                    | 后台资格判断，装不装工作台都有           |
-| 2    | `scripts/supabase/supabase-local.mjs`                                       | 本地迁移，最后安装工作台                 |
-| 2    | `schema/`、`scripts/schema-manifest.mjs`                                    | 数据模式清单和生成检查                   |
-| 2    | `scripts/dev/prepare-workbench.mjs`                                         | 本地启动时安装、初始化和预置账号         |
-| 2    | `apps/workbench/test/stack/`                                                | 一次性环境里的验收                       |
-| 4    | `deploy/self-hosted/compose.yaml`、`Caddyfile`                              | 命令服务、资源限额、入口转发和静态缓存   |
-| 4    | `scripts/release/self-hosted-caddy.test.mjs`、`self-hosted-config.test.mjs` | 入口规则和服务配置的验收                 |
-| 4    | `scripts/release/self-hosted-install.test.mjs`                              | 在空机器上按安装文档走一遍，再升级和回退 |
-| 4    | `scripts/release/bundle-secrets.mjs`                                        | 产物密钥扫描                             |
-| 4    | `deploy/installation.md`、`deploy/supabase/workbench.md`                    | 安装、升级和回退文档                     |
+| 阶段 | 位置                                                                                | 内容                                         |
+| ---- | ----------------------------------------------------------------------------------- | -------------------------------------------- |
+| 1    | 根 `package.json`、`vendor/`                                                        | `@aiao/*` 统一版本和协作包文件               |
+| 1    | `apps/admin`                                                                        | 协作模板的外壳                               |
+| 2    | `apps/workbench`                                                                    | 命令服务和运维命令                           |
+| 2    | `infra/supabase/workbench/`                                                         | 工作台的数据库对象、断言、启用和回退         |
+| 2    | `infra/supabase/migrations/034-workbench-foundation.sql`                            | 后台资格判断，装不装工作台都有               |
+| 2    | `scripts/supabase/supabase-local.mjs`                                               | 本地迁移，最后安装工作台                     |
+| 2    | `schema/`、`scripts/schema-manifest.mjs`                                            | 数据模式清单和生成检查                       |
+| 2    | `scripts/dev/prepare-workbench.mjs`                                                 | 本地启动时安装、初始化和预置账号             |
+| 2    | `apps/workbench/test/stack/`                                                        | 一次性环境里的验收                           |
+| 4    | `deploy/self-hosted/compose.yaml`、`Caddyfile`                                      | 命令服务、资源限额、入口转发和静态缓存       |
+| 4    | `scripts/release/self-hosted-caddy.test.mjs`、`self-hosted-config.test.mjs`         | 入口规则和服务配置的验收                     |
+| 4    | `scripts/release/self-hosted-install.test.mjs`                                      | 在空机器上按安装文档走一遍，再升级和回退     |
+| 4    | `scripts/release/bundle-secrets.mjs`                                                | 产物密钥扫描                                 |
+| 4    | `deploy/installation.md`、`deploy/supabase/workbench.md`                            | 安装、升级和回退文档                         |
+| 6    | `deploy/self-sso-hosted/media-sso.sql`                                              | 联合部署的后台资格和账号范围                 |
+| 6    | `scripts/supabase/build-production-supabase-bundle.mjs`                             | 把升级合成一个文件、一个事务                 |
+| 6    | `infra/supabase/workbench/name-guard.sql`                                           | 安装和升级前查别的应用有没有占用工作台的名字 |
+| 6    | `deploy/self-sso-hosted/package.mjs`、`compose.business.yaml`、`identity-paths.mjs` | 发布包、命令服务和入口放行的路径             |
+| 6    | `apps/workbench/test/stack/joint.test.mjs`、`scripts/supabase/platform-standin.mjs` | 用替身平台验收                               |
+| 6    | `deploy/self-sso-hosted/cohosted-release.md`、`rollback.md`                         | 安装、升级和回退文档                         |
 
 ## References
 

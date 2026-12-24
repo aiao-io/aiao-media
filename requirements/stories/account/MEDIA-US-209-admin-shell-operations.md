@@ -59,11 +59,11 @@ tags: [admin, operations, credits, offline, workbench]
 | 12  | 变更请求里有别人写的脚本片段           | 打开该变更请求                                                                 | 内容按文本显示，脚本不执行                                                                                                                                                     | ✅   |
 | 13  | Cloudflare 部署发版                    | 执行发版脚本，打开用户端、API 和 `/admin/`                                     | `/admin/` 是一页说明，写明暂时不能新装；用户端和 API 照常；升级 SQL 仍能下载；独立部署、联合部署和安装测试用的产物不变                                                         | ⚠️   |
 | 14  | 换壳和 Cloudflare 说明页的改动         | 提交 PR 并运行需求门禁                                                         | 同一 PR 更新 MEDIA-US-203、206、207、007 中受影响的验收文字和证据，206、007 写明 Cloudflare 管理端部分由[路线图](../../roadmap.md)的哪条待办接收；门禁通过                     | ✅   |
-| 15  | 联合部署，中央账号库里还有别的应用账号 | 媒体管理员列账号，并尝试停用、调整一个本组织之外的账号                         | 只列出本组织账号；对组织外账号的操作被拒                                                                                                                                       | ⬜   |
-| 16  | 联合部署已统一调用新函数               | 回退静态文件到上一版                                                           | 旧页面经 `media_sso_admin_*` 照常工作                                                                                                                                          | ⬜   |
+| 15  | 联合部署，中央账号库里还有别的应用账号 | 媒体管理员列账号，并尝试停用、调整一个本组织之外的账号                         | 只列出本组织账号；对组织外账号的操作被拒                                                                                                                                       | ⚠️   |
+| 16  | 联合部署已统一调用新函数               | 回退静态文件到上一版                                                           | 旧页面经 `media_sso_admin_*` 照常工作                                                                                                                                          | ⚠️   |
 | 17  | 离线外壳已打开                         | 管理端和用户端各自断网冷启动                                                   | 两端都能打开，互不影响；管理端的 Service Worker 只覆盖 `/admin/`；工作台能看和改已取回本机的内容，运营页说明要联网并给重试；换版时不混用两版文件，退回或撤下管理端后不留旧页面 | ✅   |
 
-验收证据：第 13 条的真实发版还没做；第 15、16 条要联合部署。其余各条由下面的自动用例覆盖。
+验收证据：第 13 条的真实发版还没做；第 15、16 条用平台替身验过数据库部分，真实组织的账号和上一版静态文件要在联合部署上验。其余各条由下面的自动用例覆盖。
 
 | 验收标准      | 用例                                                                                                                                                                                                | 复验命令                                                                              |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -78,6 +78,8 @@ tags: [admin, operations, credits, offline, workbench]
 | AC 14         | [MEDIA-US-203](MEDIA-US-203-business-admin.md)、[206](MEDIA-US-206-credit-admin.md)、[207](MEDIA-US-207-admin-account-profile.md)、[007](../platform/MEDIA-US-007-installation.md) 的文字；需求门禁 | `pnpm nx run aiao-media:requirements-check`                                           |
 | AC 17         | `apps/web-e2e/src/admin-offline.spec.ts`：范围、登录和退出后断网打开、开着旧页面换版、退回上一版、换成说明页                                                                                        | `pnpm nx run aiao-media-e2e:admin-offline-e2e`                                        |
 | AC 17         | `apps/admin/scripts/*.test.mjs`、`scripts/release/package-admin.test.mjs`、`self-hosted-caddy.test.mjs`：离线脚本的生成、清理和响应头                                                               | `pnpm nx run aiao-media:script-test`、`pnpm nx run aiao-media:self-hosted-caddy-test` |
+| AC 16         | 同一文件：上一版页面用的 `media_sso_admin_*` 参数和返回不变，升级后同名函数只有一份                                                                                                                 | `pnpm nx run aiao-media:production-bundle-test`                                       |
+| AC 17         | `apps/web-e2e/src/sso-preview.spec.ts`：联合部署恢复登录后断网打开，和独立部署一样只说明要联网                                                                                                      | `pnpm nx run aiao-media-e2e:self-sso-hosted-e2e`                                      |
 
 断网时沿用最近一次联网确认过的登录，最长到访问令牌到期（默认一小时）。
 
@@ -93,7 +95,7 @@ tags: [admin, operations, credits, offline, workbench]
 
 ## 技术笔记
 
-- 运营页用 [MEDIA-US-208](MEDIA-US-208-supabase-admin-boundary.md) 的 `media_console_*`，阶段 3 给它们加余额、筛选和分页，新参数都带默认值，旧页面照样能调。它们读账号库里的全部账号，所以联合部署现在不开放；阶段 6 把账号范围抽成可替换的函数后再开放。
+- 运营页用 [MEDIA-US-208](MEDIA-US-208-supabase-admin-boundary.md) 的 `media_console_*`，阶段 3 给它们加余额、筛选和分页，新参数都带默认值，旧页面照样能调。账号范围由 `console_accounts()` 决定：独立部署是全部账号，联合部署在 `media-sso.sql` 里换成本组织有媒体权限的账号；漏跑这个文件时列表是空的，不会放宽。
 - 运营页共用 `apps/admin/src/app/ops/remote-list.ts` 加 `rx-query-table`，服务端分页；没有用 `@aiao/rx-model` 的列表控制器，因为它翻页时先清掉已有的行。它们的路由排在工作台路由和兜底路由之前，菜单和权限按账户函数返回的角色判断；退出和换账号时由应用自己关这几页的页签。
 - 子路径由协作包的 `setBasePath('/admin/')` 提供；外壳里没带前缀的链接由 `shell/base-path-links.ts` 补上。首页没有内联脚本，构建保留 `inlineCritical: false`。
 - 工作台的浏览器验收自己起一个入口 `apps/web-e2e/scripts/workbench-origin.mjs`：托管正式构建，按 `deploy/self-hosted/Caddyfile` 返回响应头，并转发 `/collaboration-api/*` 和 Supabase。
@@ -102,18 +104,19 @@ tags: [admin, operations, credits, offline, workbench]
 
 ## 实现文件
 
-阶段 3、7 的位置如下；阶段 6 的见[实施计划](../../plans/admin-workbench-20261222.md#6-阶段)。
+各阶段的位置如下。
 
-| 阶段 | 位置                                                                          | 内容                                     |
-| ---- | ----------------------------------------------------------------------------- | ---------------------------------------- |
-| 3    | `apps/admin/src/app/shell/`                                                   | 外壳、菜单、权限守卫和子路径             |
-| 3    | `apps/admin/src/app/console/`                                                 | 登录会话和账户函数                       |
-| 3    | `apps/admin/src/app/ops/`                                                     | 用户与积分、操作记录、任务与用量         |
-| 3    | `apps/admin/src/app/pages/`                                                   | 登录、首次安装、媒体平台、账户和成员页面 |
-| 3    | `infra/supabase/migrations/035-console-operations.sql`、`036-task-ledger.sql` | 余额、筛选、分页和任务列表               |
-| 3    | `scripts/release/cloudflare-assets.mjs`、`deploy-local-first.mjs`             | Cloudflare 发版前把管理端换成说明页      |
-| 7    | `apps/admin/scripts/offline-worker.js`、`build-offline-worker.mjs`            | 管理端自己的离线脚本                     |
-| 7    | `scripts/release/package-admin.mjs`                                           | 打包时按文件内容生成离线清单             |
+| 阶段 | 位置                                                                                           | 内容                                     |
+| ---- | ---------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| 3    | `apps/admin/src/app/shell/`                                                                    | 外壳、菜单、权限守卫和子路径             |
+| 3    | `apps/admin/src/app/console/`                                                                  | 登录会话和账户函数                       |
+| 3    | `apps/admin/src/app/ops/`                                                                      | 用户与积分、操作记录、任务与用量         |
+| 3    | `apps/admin/src/app/pages/`                                                                    | 登录、首次安装、媒体平台、账户和成员页面 |
+| 3    | `infra/supabase/migrations/035-console-operations.sql`、`036-task-ledger.sql`                  | 余额、筛选、分页和任务列表               |
+| 3    | `scripts/release/cloudflare-assets.mjs`、`deploy-local-first.mjs`                              | Cloudflare 发版前把管理端换成说明页      |
+| 6    | `infra/supabase/migrations/035-console-operations.sql`、`deploy/self-sso-hosted/media-sso.sql` | 账号范围的默认版本和联合部署版本         |
+| 7    | `apps/admin/scripts/offline-worker.js`、`build-offline-worker.mjs`                             | 管理端自己的离线脚本                     |
+| 7    | `scripts/release/package-admin.mjs`                                                            | 打包时按文件内容生成离线清单             |
 
 ## References
 
