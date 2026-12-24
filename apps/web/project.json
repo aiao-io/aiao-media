@@ -26,7 +26,7 @@
     "package-self-sso-hosted": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["release-check", "aiao-media-api:build-node"],
+      "dependsOn": ["release-check", "aiao-media-api:build-node", "aiao-media-workbench:build"],
       "options": {
         "cwd": ".",
         "command": "node deploy/self-sso-hosted/package.mjs"
