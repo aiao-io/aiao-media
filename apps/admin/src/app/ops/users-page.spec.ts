@@ -320,8 +320,15 @@ describe('用户与积分', () => {
     await page.view(1);
     await page.click('停用媒体访问');
     expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    for (const blank of ['', '   ']) {
+      await page.fill('原因', blank);
+      expect(page.button('核对并停用').getAttribute('aria-disabled')).toBe('true');
+      await page.click('核对并停用');
+      expect(page.dialog()).toBeNull();
+    }
     await page.fill('原因', '违规内容');
     await page.click('核对并停用');
+    expect(page.dialog()).not.toBeNull();
     await page.click('取消');
     expect(state).not.toHaveBeenCalled();
     users.mockImplementation(async () => ({ rows: [user({ disabled: true, revision: 4 })], total: 1 }));

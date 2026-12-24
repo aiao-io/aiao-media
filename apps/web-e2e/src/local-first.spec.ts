@@ -539,6 +539,25 @@ test('移动端首页、供应商页和创作页不产生横向溢出', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('手机宽度的首页只有图片卡片，点开能看到整张图，Esc 关闭回到卡片', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('.feed-card')).toHaveCount(12);
+  await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '✧ 生成图片' })).toHaveCount(0);
+  const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
+  await card.click();
+  const dialog = page.getByRole('dialog', { name: '把一杯咖啡，拍成一张好海报' });
+  const image = dialog.locator('.media-stage img');
+  await expect(image).toBeInViewport({ ratio: 1 });
+  expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth > 0)).toBe(true);
+  expect(await image.evaluate(element => getComputedStyle(element).objectFit)).toBe('contain');
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toBeFocused();
+});
+
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
 
 test('超宽屏首页：瀑布流按列数上限铺满主区，更宽的窗口里内容居中，页面不横向溢出', async ({ page }) => {

@@ -45,13 +45,14 @@ async function composeConfig(directory) {
   return JSON.parse(stdout);
 }
 
-async function configuration() {
+/** 仓库里的 Compose 配置，设置用上面那一份，`extra` 是部署的人在 `.env` 里多写的几行。 */
+async function configuration(extra = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-self-hosted-config-'));
   try {
     await copyFile(source, join(directory, 'compose.yaml'));
     await writeFile(
       join(directory, '.env'),
-      Object.entries(fixtures)
+      Object.entries({ ...fixtures, ...extra })
         .map(([key, value]) => `${key}=${value}`)
         .join('\n')
     );
@@ -94,9 +95,12 @@ test('国内部署不注入本地平台配置，模型由后台目录决定', as
 });
 
 test('平台配置不能覆盖账号服务凭据、数据目录和公开来源', async () => {
-  const config = await configuration(
-    'MEDIA_SUPABASE_SERVICE_ROLE_KEY=unexpected\nMEDIA_SUPABASE_URL=https://unexpected.example.test\nMEDIA_DATA_DIRECTORY=/unexpected\nMEDIA_PUBLIC_ORIGIN=https://unexpected.example.test\n'
-  );
+  const config = await configuration({
+    MEDIA_SUPABASE_SERVICE_ROLE_KEY: 'unexpected',
+    MEDIA_SUPABASE_URL: 'https://unexpected.example.test',
+    MEDIA_DATA_DIRECTORY: '/unexpected',
+    MEDIA_PUBLIC_ORIGIN: 'https://unexpected.example.test'
+  });
   const api = config.services.api.environment;
   assert.equal(api.MEDIA_SUPABASE_SERVICE_ROLE_KEY, fixtures.SERVICE_ROLE_KEY);
   assert.equal(api.MEDIA_SUPABASE_URL, 'http://127.0.0.1:8000');

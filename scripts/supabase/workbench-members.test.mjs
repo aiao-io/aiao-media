@@ -183,6 +183,64 @@ test('不是管理员的成员和外人不能添加、改权限、邀请，也�
     assert.deepEqual((await memberOf(db, editor)).permissions, roles.editor);
   }));
 
+test('团队的写函数逐个试：不是管理员的成员和外人都调不动，手上有还有效的邀请也一样；只有退出自己可以', () =>
+  withWorkbench(async (db, admin) => {
+    const editor = await account(db, 'editor');
+    const visitor = await account(db, 'visitor');
+    await addMember(db, editor, roles.editor);
+    const token = 'invitation-token';
+    // 页面上建不了邀请，由属主直接放进去：有这么一条，接受和拒绝才走得到最后一步
+    const invitation = (name, permissions) =>
+      value(
+        db,
+        `INSERT INTO rx_team.invitations
+           (team_id, id, email, permissions, inviter_id, token_hash, version, expires_at, state)
+         VALUES ($1, $2, $3, $4, $5, encode(sha256(convert_to($6, 'UTF8')), 'hex'), 1, $7, 'pending')
+         RETURNING id`,
+        [team, randomUUID(), `${name}@example.test`, permissions, admin, token, Date.now() + 86_400_000]
+      );
+    const callers = [
+      [editor, await invitation('editor', roles.admin)],
+      [visitor, await invitation('visitor', roles.editor)]
+    ];
+    /** 每个写函数怎么调。上游多出一个而这里没有，下面的名单就对不上。 */
+    const calls = {
+      rx_team_invitation_accept: (_caller, id) => [team, id, token],
+      rx_team_invitation_decline: (_caller, id) => [team, id, token],
+      rx_team_invitation_revoke: (_caller, id) => [team, id, 1],
+      rx_team_invite: () => [team, randomUUID(), 'new@example.test', ['read'], Date.now() + 86_400_000],
+      rx_team_set_permissions: caller => [team, caller, roles.admin, caller === editor ? 1 : 0]
+    };
+    const writers = await rows(
+      db,
+      `SELECT proname AS name FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND starts_with(proname, 'rx_team_')
+         AND provolatile = 'v' AND has_function_privilege('authenticated', oid, 'EXECUTE') ORDER BY 1`
+    );
+    assert.deepEqual(
+      writers.map(({ name }) => name),
+      [...Object.keys(calls), 'rx_team_leave'].sort()
+    );
+    const state = async () => [
+      await rows(db, 'SELECT * FROM rx_team.members ORDER BY user_id'),
+      await rows(db, 'SELECT * FROM rx_team.invitations ORDER BY id')
+    ];
+    const before = await state();
+    const call = (name, args) =>
+      db.query(`SELECT public.${name}(${args.map((_, index) => `$${index + 1}`).join(', ')})`, args);
+    for (const [caller, id] of callers)
+      await as(db, caller, async () => {
+        for (const [name, args] of Object.entries(calls))
+          await assert.rejects(call(name, args(caller, id)), denied, name);
+      });
+    assert.deepEqual(await state(), before);
+
+    // 退出只会少权限，成员自己就能做；不是成员的没有可退的
+    await as(db, visitor, () => assert.rejects(call('rx_team_leave', [team]), denied));
+    await as(db, editor, () => call('rx_team_leave', [team]));
+    assert.equal((await memberOf(db, editor)).active, false);
+    await as(db, editor, async () => assert.deepEqual(await rows(db, 'SELECT * FROM public.admin_workspaces'), []));
+  }));
+
 test('其他管理员都登录不了时，不能撤掉、降级最后一名，他自己也不能退出', () =>
   withWorkbench(async (db, admin) => {
     const second = await account(db, 'second');

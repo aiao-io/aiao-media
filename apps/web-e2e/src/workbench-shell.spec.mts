@@ -79,6 +79,30 @@ test('009 AC2：第一次打开后台要下载的内容不超过 3 MB', async ({
   expect(bytes).toBeLessThanOrEqual(3 * 1024 * 1024);
 });
 
+test('009 AC16：第二次打开后台，名字带哈希的脚本和样式都不再下载', async ({ device, visit }) => {
+  // 登录状态带到一个空的浏览器里，缓存还是空的。这里只看响应头管的缓存，离线脚本不参加
+  const storageState = await (await visit('admin')).context().storageState();
+  const page = await (await device({ storageState, serviceWorkers: 'block' })).newPage();
+  /** 打开一次工作台，返回每个带哈希的文件从网络上取了多少字节。 */
+  const open = async () => {
+    await page.goto('/admin/my-changes');
+    await workbenchReady(page);
+    return page.evaluate(() =>
+      (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        .map(({ name, transferSize }) => ({ name: new URL(name).pathname, transferSize }))
+        .filter(({ name }) => /^\/admin\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$/.test(name))
+    );
+  };
+  const first = await open();
+  expect(first.length).toBeGreaterThan(5);
+  expect(first.filter(({ transferSize }) => transferSize === 0)).toEqual([]);
+  // 先离开再回来：在原地打开同一个地址算刷新
+  await page.goto('about:blank');
+  const second = await open();
+  expect(second.length).toBeGreaterThan(5);
+  expect(second.filter(({ transferSize }) => transferSize > 0)).toEqual([]);
+});
+
 test('009 AC2、AC13：部署好以后后台能打开和登录，主干保护是「无需审核」，没有资源被内容安全策略拦下', async ({
   visit
 }) => {
@@ -109,6 +133,25 @@ test('209 AC1：每个后台地址刷新后还是同一页', async ({ visit }) =
       await expect(heading(admin, name)).toBeVisible(landing);
       expect(new URL(admin.url()).pathname).toBe(`/admin/${path}`);
     });
+});
+
+test('209 AC1：登录页和无权限页也在 /admin/ 下，登录页刷新后还是它；无权限页说明之前已经退出，刷新后要重新登录', async ({
+  device
+}) => {
+  const page = await (await device()).newPage();
+  const at = (path: string) => expect.poll(() => new URL(page.url()).pathname).toBe(`/admin/${path}`);
+  await page.goto('/admin/login');
+  await expect(heading(page, '管理员登录')).toBeVisible();
+  await page.reload();
+  await expect(heading(page, '管理员登录')).toBeVisible();
+  await at('login');
+
+  await signIn(page, site.accounts.visitor);
+  await expect(heading(page, '没有后台权限')).toBeVisible();
+  await at('no-access');
+  await page.reload();
+  await expect(heading(page, '管理员登录')).toBeVisible();
+  await at('login');
 });
 
 test('209 AC1：审计、变更请求和我的修改里的链接，新标签页打开和复制出来的都在 /admin/ 下', async ({ visit }) => {
@@ -163,7 +206,9 @@ test('209 AC1：审计、变更请求和我的修改里的链接，新标签页�
   );
 });
 
-test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没有订单、邀请和合并入口；主题有七套', async ({ visit }) => {
+test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没有订单和邀请；主题有七套，选了立即生效，刷新后还在', async ({
+  visit
+}) => {
   const admin = await visit('admin', '/admin/my-changes');
   await workbenchReady(admin);
   const menu = sidebar(admin);
@@ -175,7 +220,6 @@ test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没�
   ] as const)
     await expect(menu.getByRole('group').filter({ hasText: group }).getByRole('link')).toHaveText([...items]);
   await expect(menu.getByText('开发', { exact: true })).toHaveCount(0);
-  await expect(admin.getByRole('main').getByRole('button', { name: /合并/ })).toHaveCount(0);
   await menu.getByRole('button', { name: '设置' }).click();
   await expect(menu.getByRole('list').getByRole('link')).toHaveText([
     '成员与权限',
@@ -185,16 +229,15 @@ test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没�
     '账户资料'
   ]);
   await admin.getByRole('button', { name: '偏好设置' }).click();
-  await expect(admin.getByRole('group', { name: '主题', exact: true }).getByRole('button')).toHaveText([
-    '跟随系统',
-    '浅色',
-    '深色',
-    'Corporate',
-    'Business',
-    'Dracula',
-    'Nord',
-    'Emerald'
-  ]);
+  const themes = admin.getByRole('group', { name: '主题', exact: true }).getByRole('button');
+  await expect(themes).toHaveText(['跟随系统', '浅色', '深色', 'Corporate', 'Business', 'Dracula', 'Nord', 'Emerald']);
+  const html = admin.locator('html');
+  await expect(html).not.toHaveAttribute('data-theme', 'dracula');
+  await themes.filter({ hasText: 'Dracula' }).click();
+  await expect(html).toHaveAttribute('data-theme', 'dracula');
+  await admin.reload();
+  await workbenchReady(admin);
+  await expect(html).toHaveAttribute('data-theme', 'dracula');
 });
 
 test('209 AC3：用户和操作记录在服务端分页、筛选，时间按本地时区，写明邮箱和名称，标识能复制', async ({ visit }) => {
@@ -463,7 +506,7 @@ test('009 AC14：再装一次新版本，工作台里改过的模板还在，不
     const author = await desk('admin');
     await author.client.mergeBranch(await author.edit('升级之前', { vr: { name: '升级之前改的' } }), '升级之前');
     const versions = (await author.trunk()).length;
-    await control('workbench/enable');
+    await control('workbench/upgrade');
     expect((await author.trunk()).length).toBe(versions);
     expect((await catalog())['vr'].title).toBe('升级之前改的');
     const admin = await visit('admin', '/admin/entities/media/PromptTemplate');

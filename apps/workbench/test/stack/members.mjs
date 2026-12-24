@@ -19,6 +19,7 @@ import {
   rows,
   rpc,
   run,
+  send,
   serviceDatabase,
   serviceRole,
   setDisabled,
@@ -99,12 +100,25 @@ check('210 AC6：撤权之后，读工作台、订阅团队频道、发命令、
   assert.equal(await canSubscribe(helper), true);
   assert.equal((await request(workbenchPath, helper.token)).status, 200);
   await adjustCredits(helper);
+  // 两半命令接口各发一条，撤权之前都成功
+  const desk = editor(helper);
+  const branch = await desk.edit('撤权之前推送的', { 'left-behind': template('left-behind') });
+  const rename = expectedRevision =>
+    send(helper, 'rename_task', { taskId: branch.id, name: '撤权之前改名的', expectedRevision });
+  assert.equal((await rename(0)).status, 200);
 
   await setPermissions(admin, helper, []);
   // 令牌还是原来那一个，没有重新登录
   assert.equal(await visible(), 0);
   assert.equal(await canSubscribe(helper), false);
   assert.equal((await request(workbenchPath, helper.token)).status, 403);
+  await assert.rejects(desk.client.submit(branch, '撤权之后送审'), {
+    name: 'CommandRefused',
+    status: 403,
+    code: 'forbidden'
+  });
+  const renamed = await rename(1);
+  assert.deepEqual([renamed.status, renamed.error], [403, 'forbidden']);
   await assert.rejects(setPermissions(helper, helper, roles.admin), denied);
   await assert.rejects(addMember(helper, helper, roles.admin), denied);
   await assert.rejects(adjustCredits(helper), denied);
@@ -187,7 +201,7 @@ check('210 AC9（独立部署）：只有数据库属主能重新指定管理员
   await setPermissions(people.admin, rescue, []);
 });
 
-check('210 AC13：合并者能改、审、合；审核者能审不能改和合；只读只能看', async () => {
+check('210 AC13：合并者能改、审、合；审核者能审和评论，不能改和合；只读只能看，不能评论', async () => {
   const { admin, merger, reviewer, viewer } = people;
   await editor(admin).client.setPolicy('review');
   const refused = work => assert.rejects(work, { name: 'CommandRefused', code: 'forbidden' });
@@ -202,6 +216,22 @@ check('210 AC13：合并者能改、审、合；审核者能审不能改和合�
   assert.ok((await editor(viewer).trunk()).length > 1);
   assert.equal((await editor(viewer).client.pull(first.pullId)).state, 'open');
   await refused(editor(viewer).client.approve(first.pullId));
+  const comment = (person, body) =>
+    send(person, 'thread', {
+      id: randomUUID(),
+      prId: first.pullId,
+      candidateId: null,
+      recordId: null,
+      field: null,
+      body,
+      required: false,
+      mentions: []
+    });
+  assert.equal((await comment(reviewer, '标题再短一点')).status, 200);
+  const silent = await comment(viewer, '只读的也想说一句');
+  assert.deepEqual([silent.status, silent.error], [403, 'forbidden']);
+  const { data: comments } = await viewer.client.from('admin_comments').select('author_id, body');
+  assert.deepEqual(comments, [{ author_id: reviewer.id, body: '标题再短一点' }]);
 
   await editor(reviewer).client.approve(first.pullId);
   await refused(editor(reviewer).client.merge(first.pullId));

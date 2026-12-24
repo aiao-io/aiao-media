@@ -75,10 +75,10 @@
     "sync-management-supabase-e2e": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["aiao-media:package-admin"],
+      "dependsOn": ["aiao-media:package-admin", "aiao-media-workbench:build"],
       "options": {
         "cwd": "apps/web-e2e",
-        "command": "node scripts/capability-supabase.mjs --sync-management"
+        "command": "node scripts/capability-supabase.mjs --sync-management --workbench"
       }
     },
     "workbench-e2e": {

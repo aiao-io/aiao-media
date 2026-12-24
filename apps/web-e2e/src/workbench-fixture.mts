@@ -42,9 +42,9 @@ type Control =
   | `service/${'start' | 'stop'}`
   | `postgrest/${'cut' | 'restore'}`
   | 'catalog/drift'
-  | 'workbench/enable'
+  | `workbench/${'enable' | 'upgrade'}`
   | `capabilities/${'enable' | 'disable'}`;
-/** 停掉或启动命令服务、断开它的 PostgREST、把公开目录改得和主干不一致、重新安装工作台。 */
+/** 停掉或启动命令服务、断开它的 PostgREST、把公开目录改得和主干不一致、重新安装工作台、装一个新版本、启用或停用能力发布。 */
 export async function control(action: Control): Promise<void> {
   const response = await fetch(`${site.controls}/${action}`, { method: 'POST' });
   if (!response.ok) throw new Error(`${action}：${await response.text()}`);

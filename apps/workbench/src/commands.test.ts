@@ -7,8 +7,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fixture, serveDatabase, type TestDatabase } from '../test/database.ts';
 import { openInstalled } from '../test/stack.ts';
+import { asAdministrator } from './acting-admin.ts';
 import { runCommand } from './commands.ts';
+import type { EditorClient } from './editor-client.ts';
 import { installFiles } from './install-files.ts';
+import { activeWorkbench, asOwner } from './owner.ts';
 import { describe } from './refusal.ts';
 import type { Environment } from './settings.ts';
 
@@ -17,6 +20,8 @@ interface Bench extends TestDatabase {
   run(command: string, env?: Environment): Promise<string>;
   /** 执行一条应该被拒绝的命令，返回拒绝的说明。 */
   refuse(command: string, env?: Environment): Promise<string>;
+  /** 由管理员改主干，走和页面相同的命令接口。 */
+  edit<T>(work: (client: EditorClient) => Promise<T>): Promise<T>;
 }
 
 async function withBench(open: () => Promise<PGlite>, work: (bench: Bench) => Promise<void>): Promise<void> {
@@ -40,7 +45,8 @@ async function withBench(open: () => Promise<PGlite>, work: (bench: Bench) => Pr
         run(command, env).then(
           output => assert.fail(`没有被拒绝：${output}`),
           (error: unknown) => describe(error)
-        )
+        ),
+      edit: work => asOwner(base, async db => asAdministrator(base, db, await activeWorkbench(db), work))
     });
   } finally {
     await database.close();
@@ -375,6 +381,43 @@ test('换一份数据模式：先演练不改数据，再登记；主干上有�
       assert.match(await bench.run('register-schema', wider), /已登记/);
       assert.deepEqual(await versions(), [current + 1, current + 1]);
       assert.match(await bench.run('register-schema', wider), /已经是/);
+    })
+  ));
+
+test('新增的实体：登记之前和演练之后都不能编辑，登记以后可以', () =>
+  withBench(openInstalled, bench =>
+    withNextSchema(async write => {
+      const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
+      await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
+      const next = await write('entity.json', addEntity);
+      const add = (id: string) =>
+        bench.edit(async client => {
+          const head = await bench.exclusive(db =>
+            fixture.value(db, "SELECT head FROM rx_team.refs WHERE ref = 'shared'")
+          );
+          const branch = client.branch(id, { commitId: String(head), records: new Map(), entities: new Map() });
+          await client.push(branch, new Map([[id, fixture.template(id)]]), id, new Map([[id, 'TemplateNote']]));
+          await client.mergeBranch(branch, id);
+        });
+      const notes = () =>
+        bench.exclusive(async db =>
+          (await fixture.rows(db, "SELECT entity_id AS id FROM rx_team.records WHERE entity = 'TemplateNote'")).map(
+            row => row['id']
+          )
+        );
+      const refused = { name: 'CommandRefused', code: 'invalid', message: '实体不受支持' };
+
+      await assert.rejects(add('before'), refused);
+      await bench.run('register-schema --dry-run', next);
+      await assert.rejects(add('dry-run'), refused);
+      assert.deepEqual(await notes(), []);
+
+      const before = await titles(bench);
+      await bench.run('register-schema', next);
+      await add('registered');
+      assert.deepEqual(await notes(), ['registered']);
+      // 新实体不是模板，灵感页不受影响
+      assert.deepEqual(await titles(bench), before);
     })
   ));
 
