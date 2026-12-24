@@ -14,6 +14,9 @@ const migrations = [
   '004-admin-foundation',
   '012-credits',
   '013-relay-credit-abandonment',
+  '017-admin-direct-boundary',
+  '022-admin-account-profile',
+  '035-console-operations',
   '036-task-ledger'
 ];
 const grants = `GRANT EXECUTE ON FUNCTION public.media_settle_credits(uuid,boolean),
