@@ -1221,8 +1221,12 @@ async function submitAdminLogin(page: Page, user: { email: string; password: str
 }
 
 /** 顶栏和侧栏各有一个账号菜单，用看得见的那个。 */
+function accountMenu(page: Page) {
+  return page.getByTestId('account-menu').filter({ visible: true }).first();
+}
+
 async function signOutAdmin(page: Page) {
-  await page.getByTestId('account-menu').filter({ visible: true }).first().locator('summary').click();
+  await accountMenu(page).locator('summary').click();
   await page.getByRole('button', { name: '退出账号', exact: true }).filter({ visible: true }).click();
   await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
 }
@@ -1741,8 +1745,10 @@ test('后台账户：名称保存后刷新和重新登录保持一致，用户�
     .analyze();
   expect(accessibility.violations).toEqual([]);
   await testInfo.attach('账户详情', { body: await page.screenshot(), contentType: 'image/png' });
+  await expect(accountMenu(page).locator('summary')).toContainText('新管理员 👩‍💻');
   await page.reload();
   await expect(name).toHaveValue('新管理员 👩‍💻');
+  await expect(accountMenu(page).locator('summary')).toContainText('新管理员 👩‍💻');
 
   await page.goto('/admin/users');
   await findAccount(page, user.email);
@@ -1761,6 +1767,43 @@ test('后台账户：名称保存后刷新和重新登录保持一致，用户�
   await submitAdminLogin(page, user);
   await page.goto('/admin/account');
   await expect(name).toHaveValue('新管理员 👩‍💻');
+  await expect(accountMenu(page).locator('summary')).toContainText('新管理员 👩‍💻');
+});
+
+test('后台账户：账号菜单没有名称时显示邮箱，有名称时两样都有，用键盘打开、收起并进入账户详情', async ({ page }) => {
+  const user = await signInAdmin(page, 'users');
+  const menu = accountMenu(page);
+  const trigger = menu.locator('summary');
+  await expect(trigger).toContainText(user.email);
+  const saved = await admin
+    .from('media_profiles')
+    .upsert({ user_id: user.id, display_name: '小明', revision: 1, updated_at: new Date().toISOString() });
+  expect(saved.error).toBeNull();
+  await page.reload();
+  await expect(trigger).toContainText('小明');
+
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const link = menu.getByRole('link', { name: '账户详情', exact: true });
+  await expect(link).toBeVisible();
+  await expect(menu.getByText(user.email, { exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: '退出账号', exact: true })).toBeVisible();
+  const accessibility = await new AxeBuilder({ page })
+    .include('[data-testid="account-menu"][open]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/admin/account');
+  await expect(page.getByRole('heading', { name: '账户详情' })).toBeVisible();
+  await expect(link).toBeHidden();
 });
 
 test('后台账户：多页面修改产生 CAS 冲突，重新读取后才能再次保存', async ({ page }) => {
