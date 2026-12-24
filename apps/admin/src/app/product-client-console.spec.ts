@@ -113,6 +113,16 @@ describe('后台运营函数的调用', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('只有找可以当成员的账号时才说明，用户页照旧列出全部', async () => {
+    const client = new ProductClient(async () => access);
+    respond({ users: [user], page: 1, perPage: 10, total: 1 });
+    await client.consoleUsers({ search: 'member', status: '', candidates: true }, { page: 1, limit: 10 });
+    expect(sent().body).toEqual({ p_query: 'member', p_page: 1, p_limit: 10, p_status: null, p_candidates: true });
+    respond({ users: [user], page: 1, perPage: 10, total: 1 });
+    await client.consoleUsers({ search: 'member', status: '' }, { page: 1, limit: 10 });
+    expect(sent().body).not.toHaveProperty('p_candidates');
+  });
+
   it('任务和用量传同一组筛选', async () => {
     const client = new ProductClient(async () => access);
     const query = {

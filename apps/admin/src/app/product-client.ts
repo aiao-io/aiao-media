@@ -102,7 +102,12 @@ export class ProductClient {
   consoleUsers(query: ConsoleUserQuery, page: ConsolePageRequest): Promise<ConsolePage<ConsoleUser>> {
     return this.console(
       'media_console_users',
-      { p_query: query.search.trim(), ...pageParams(page), p_status: query.status || null },
+      {
+        p_query: query.search.trim(),
+        ...pageParams(page),
+        p_status: query.status || null,
+        ...(query.candidates && { p_candidates: true })
+      },
       parseUsers,
       page.signal
     );

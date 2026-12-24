@@ -19,6 +19,8 @@ export interface ConsoleUserQuery {
   /** 邮箱或账号标识的一部分 */
   readonly search: string;
   readonly status: '' | 'active' | 'disabled';
+  /** 只要可以加为成员的账号；联合部署里是在平台上有媒体管理权限的 */
+  readonly candidates?: true;
 }
 export interface ConsoleUser extends CreditAccount {
   readonly id: string;
