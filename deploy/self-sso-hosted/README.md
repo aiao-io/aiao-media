@@ -48,7 +48,7 @@ pnpm nx run aiao-media:prepare-self-sso-hosted
 - 数据库准备好以后，由只可访问该副本的 DBA 会话设置 `MEDIA_SSO_ADMIN_DATABASE_FILE` 并运行 `node api/dist-node/sso-role.mjs`。脚本生成独立后台登录角色与 `MEDIA_SSO_DATABASE_FILE` 0600 连接文件，重复运行前核对已有状态；泄露时先撤销该角色再重建。DBA 凭据只给一次性准备命令，不能挂载或注入业务容器；业务容器只读挂载专用登录连接文件。连接文件由 `MEDIA_API_UID` 对应的运行用户持有，保持 `0600`；该用户也必须能读 `sso.json` 并写入独立任务目录。
 - 提供 `MEDIA_SSO_GATEWAY_URL`（平台本机私有网关的规范 `http://127.0.0.1:<port>`）及 `MEDIA_SSO_DATABASE_FILE`（只含 Media 专用 PostgreSQL 登录连接地址，文件私有）及 `MEDIA_TASK_DIRECTORY`（独立持久任务目录），再启动 `docker compose -f compose.business.yaml up -d --wait`。服务启动验证绑定、OAuth 客户端和连接角色，不读取中央私钥或旧安装状态。
 - 以 `MEDIA_SSO_BUSINESS=1` 和 `IDENTITY_GATEWAY_PORT` 生成 `media-identity.caddy`，平台按 `MEDIA_IDENTITY_ROUTES` 导入该文件；只暴露明确的 Media 资源，ACL 不绕开 RLS。中央网关仍须支持 publishable key、用户 JWT、精确 CORS、私有 Storage/TUS 与 Realtime。
-- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；普通管理员只管理部署组织里的 Media 成员。
+- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；页面等登录核对完再续接，换了账号不会去动上一个账号的任务。平台拒绝登录时（没有权限、没选组织），用户端写出原因，可以重新验证或退出；普通管理员只管理部署组织里的 Media 成员。
 
 - 内容工作台（多人编辑、审核提示词模板、图片模型和音视频能力）随发布包一起提供，默认不启用：数据库部分由 `workbench-install/` 里的命令安装，命令服务是 `compose.business.yaml` 里的 `workbench`，要加 `--profile workbench` 才启动。前置代理只转发它的 `/collaboration-api/config`、`teams`、`workspaces` 三类路径。它不持有签名密钥和服务角色密钥，数据库连接串从只读文件读。安装之前要有平台侧的书面确认，步骤见[同机交付手册](cohosted-release.md#7-内容工作台)。
 

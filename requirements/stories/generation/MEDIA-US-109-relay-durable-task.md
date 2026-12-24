@@ -32,6 +32,7 @@ tags: [relay, durable-object, r2, generation]
 - 服务端状态区分已发出、已收到结果、明确拒绝、待核对，与本机任务状态、本机保存状态分别维护。明确拒绝沿用 400/401/403/404/413/422/429；5xx、超时、断连、实例重置和超限结果记为待核对，不自动重发。
 - 刷新或重开页面后，按本机记录和令牌继续查询（长轮询）。完成后用普通 GET 一次取回密文，在本机解密、校验并保存；任务结清后删除服务端结果，任务行不含内容地保留到期满，重放的接单请求仍被拒绝。接单回执不明且 Key 已不在内存时，用令牌声明放弃：尚未接单则封存该标识并记为未发送、解除锁定，之后迟到的接单请求被拒绝；已接单则继续等待原任务。
 - 任务令牌只存本机专用记录，不进任务记录、备份或同步，任务结清并删除服务端结果后移除；删除失败时保留，下次读取任务记录时重试。查询、取回、删除和放弃都必须带令牌；令牌错误与任务不存在返回相同结果。
+- 联合部署的每次请求还要带提交者的平台会话。登录核对完、切到自己的副本以后才续接；连不上网按原来的节奏重试，平台明确拒绝才提示重新登录。只有提交任务的账号能继续、取回或删除它，换了账号只提示用原账号登录，任务状态不变。提交者只记在这台设备上，不进任务记录、备份或同步；这项改动之前留下的任务没有记录，按原来的方式续接。
 - 有效期与删除：任务结清后立即删除结果；无人取回的任务与结果由 alarm 在 24 小时后删除；R2 生命周期规则按 1 天兜底。界面与 README 说明结果暂存位置、加密方式和删除规则。
 - 一次一张：服务端任务未结清时沿用本机生成锁，不能发起新生成；续接排在同一把锁后面，多个标签页只由持锁的一个续接和保存。
 - 按请求 Key 的无状态 `/api/relay` 随 D-19 移除，旧版页面的生成入口随改版下线，不提供兼容通道。任务绑定缺失时接单接口在调用上游前返回 503，页面明确报错，不改走其他通道。
@@ -79,6 +80,7 @@ tags: [relay, durable-object, r2, generation]
 
 - 实现（读源码与测试）：`/api/relay/tasks/:id` 由 [relay-task-api.ts](../../../apps/api/src/relay-task-api.ts) 校验后交给 [RelayTask](../../../apps/api/src/relay-task.ts)；接单前的校验与上游调用共用 [relay-input.ts](../../../apps/api/src/relay-input.ts)；无状态 `/api/relay` 随 D-19 移除，上游 Key 按 D-19 改由平台凭据。浏览器端的接单、重发、放弃、长轮询、取回和解密在 [relay-task-client.ts](../../../apps/web/src/app/relay-task-client.ts)；创作页在 `generate()` 中把任务记录与令牌写在同一事务里，`readTasks()` 遇到带令牌的未结清代理任务时在生成锁后续接，不再标记待核对。
 - 本地证据（2026-11-03，Node 26.12.0）：`aiao-media:relay-test` 29/29、`aiao-media:script-test` 62/62（含 Worker 与 DO 替身上的任务状态机、重置后看门狗、24 小时删除、令牌与来源校验），`aiao-media:test` 43 个文件、786 项通过（含任务客户端与创作页续接），`aiao-media-e2e:local-first-e2e` 39/39（含生成中刷新续接、回执不明刷新后放弃），`aiao-media-e2e:provider-acceptance-fixture` 12 个组合通过（代理组合走任务接口，MiniMax 代理为 base64），`aiao-media:deploy-check` 的 Wrangler dry-run 列出 `RELAY_TASKS` 与 `RELAY_RESULTS` 绑定。浏览器套件拦截的是任务接口，DO 行为来自 Node 替身，都不能证明真实 Cloudflare 上客户端断开后仍能收到上游结果；AC1、2、6、9、10、11 因此保留 ⚠️，分别等阶段 A 实测、R2 生命周期配置和真实双标签页、桌面安装版验证。
+- 联合部署的续接（2026-12-24）：登录核对、提交者比对和断网重试由 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts)、[relay-task-client.spec.ts](../../../apps/web/src/app/relay-task-client.spec.ts) 和 [media-generation.spec.ts](../../../apps/web/src/app/media-generation/media-generation.spec.ts) 用替身账号服务验证，没有在真实平台账号上验过。
 - 平台依据（读 Cloudflare 官方文档 2026-10 版，未在真实账号实测）：客户端断开后 Worker 的 `waitUntil` 最多再延长 30 秒；Durable Object 中交给 `waitUntil` 的 Promise 或进行中的出站 `fetch` 可阻止驱逐，最长 15 分钟；DO 默认最多推迟 300 秒切换新代码，长于 180 秒上游超时；运行时升级时进行中的 DO 请求只保证 30 秒；SQLite 单行上限 2 MB；R2 需开通订阅，默认 AES-256 静态加密，生命周期规则按天设置、到期后通常 24 小时内删除；新增 DO 类后不能回滚到加类之前的 Worker 版本。选型对比与容量估算见[实施计划](../../plans/relay-durable-tasks.md)。
 - 推断：免费计划下 DO 单次调用的 CPU 上限文档未写明（Workers 免费计划为 10 ms），所以服务端只做有界读取和 AES-GCM 加密，不解码 base64；阶段 A 实测后再决定结果上限或是否升级 Workers Paid。
 - [未来需求](../../future-requirements.md#安全代理请求)要求异步代理另行定义授权、加密、有效期和删除：本故事分别用任务令牌、令牌派生密钥、24 小时任务期限，以及“结清即删 + alarm + R2 生命周期”满足。
