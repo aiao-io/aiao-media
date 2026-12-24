@@ -1988,6 +1988,14 @@
       @if (authMessage()) {
         <p class="notice" role="status">{{ authMessage() }}</p>
       }
+      @if (authStatus() === 'unverified') {
+        <div class="account-actions">
+          <button class="secondary sm" [disabled]="authBusy()" (click)="restoreAuth()" type="button">
+            重新验证会话
+          </button>
+          <button class="text-link" [disabled]="authBusy()" (click)="signOut()" type="button">退出此设备会话</button>
+        </div>
+      }
       <button class="primary" [disabled]="authBusy()" (click)="beginPlatformLogin()" type="button">
         {{ authBusy() ? '正在处理…' : '前往统一登录' }}
       </button>

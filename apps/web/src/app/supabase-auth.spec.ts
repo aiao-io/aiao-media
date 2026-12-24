@@ -539,4 +539,44 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     expect(await failure(client)).toBeInstanceOf(MediaAccessRefused);
     expect(fetch).toHaveBeenCalledTimes(before);
   });
+
+  it.each<[string, (r: Joint) => unknown, string]>([
+    ['没有权限', ({ access }) => (access.allowed = false), '没有此应用权限，请联系平台管理员。'],
+    [
+      '没有有效组织',
+      () => vi.mocked(fetch).mockImplementation(async () => Response.json({ tenant_id: null })),
+      '请先在平台选择有效组织。'
+    ],
+    ['会话已被撤销', ({ port }) => port.getUser.mockResolvedValue(failed(400)), '账号会话已失效，请重新登录。'],
+    ['平台连不上', ({ access }) => (access.online = false), '账号会话尚未验证，请联网后重试。本机创作仍可继续。'],
+    [
+      '账号服务报 500',
+      ({ port }) => port.getUser.mockResolvedValue(failed(500)),
+      '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
+    ]
+  ])('核对没通过时说明原因：%s', async (_name, change, message) => {
+    const r = joint();
+    change(r);
+    await r.client.restore();
+    expect(r.client.state).toEqual({ status: 'unverified', user: null, message });
+  });
+
+  it.each([
+    ['app_unavailable', '没有此应用权限，或应用已停用，请联系平台管理员。'],
+    ['network_unavailable', '现在连不上平台，请稍后重新登录。'],
+    ['code_expired', '登录回调已失效，请重新登录。']
+  ])('统一登录换会话没成时说明原因：%s', async (error, message) => {
+    const { client, port } = joint();
+    Object.assign(port, { platform: { completeLogin: vi.fn(async () => ({ ok: false, error })) } });
+    await expect(client.completePlatformLogin(new URL('https://media.example.test/auth/callback'))).rejects.toThrow(
+      message
+    );
+  });
+});
+
+it('独立部署的会话被拒绝时提示不变', async () => {
+  const { client, port } = fixture();
+  port.getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthError', status: 401 } } as never);
+  await client.restore();
+  expect(client.state.message).toBe('账号会话尚未验证，请联网后重试。本机创作仍可继续。');
 });

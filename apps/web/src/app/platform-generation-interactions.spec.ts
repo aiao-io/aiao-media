@@ -34,10 +34,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const originalInert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
-beforeAll(() =>
-  Object.defineProperty(HTMLElement.prototype, 'inert', { value: false, writable: true, configurable: true })
-);
+const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'inert', { value: false, writable: true, configurable: true });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { value: vi.fn(), configurable: true });
+});
 afterAll(() => {
+  if (originalShowModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShowModal);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   if (originalInert) Object.defineProperty(HTMLElement.prototype, 'inert', originalInert);
   else Reflect.deleteProperty(HTMLElement.prototype, 'inert');
 });
@@ -377,5 +381,32 @@ describe('平台生图交互', () => {
     expect(r.render()).not.toContain('private-provider-key');
     expect(r.preferences.get('provider-keys-v1')?.payload).toBe('legacy-private-key');
     expect(r.preferences.get('providers-v1')?.revision).toBe(4);
+  });
+});
+
+describe('联合部署的登录窗口', () => {
+  const buttons = (r: ReturnType<typeof rig>) =>
+    [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')].map(button => button.textContent.trim());
+
+  it('核对没通过时说明原因，可以重新验证，也可以退出换账号', async () => {
+    const r = rig(false);
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authStatus.set('unverified');
+    r.component.authMessage.set('没有此应用权限，请联系平台管理员。');
+    r.component.authOpen.set(true);
+    expect(r.render()).toContain('没有此应用权限，请联系平台管理员。');
+    expect(buttons(r)).toEqual(expect.arrayContaining(['重新验证会话', '退出此设备会话', '前往统一登录']));
+    const restore = vi.spyOn(r.component, 'restoreAuth').mockResolvedValue();
+    const signOut = vi.spyOn(r.component, 'signOut').mockResolvedValue();
+    for (const name of ['重新验证会话', '退出此设备会话'])
+      [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')]
+        .find(button => button.textContent.trim() === name)!
+        .click();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(signOut).toHaveBeenCalledOnce();
+    r.component.authStatus.set('signed-out');
+    r.render();
+    expect(buttons(r)).not.toContain('重新验证会话');
   });
 });

@@ -2,6 +2,7 @@ import {
   checkMediaPlatformAccess,
   MediaAccessRefused,
   mediaSsoCallbacks,
+  mediaSsoExchangeFailure,
   mediaSsoRedirect,
   type InstallationAuth
 } from '@aiao-media/api-contracts';
@@ -159,7 +160,9 @@ export class SupabaseAuthClient {
       throw new Error('平台登录回调无效。');
     await this.restoring;
     const platform = (await this.port()).platform;
-    if (!platform || !(await platform.completeLogin(callback)).ok) throw new Error('登录回调已失效，请重新登录。');
+    if (!platform) throw new Error('平台统一登录未配置。');
+    const result = await platform.completeLogin(callback);
+    if (!result.ok) throw new Error(mediaSsoExchangeFailure(result.error));
     await this.restore();
   }
   /**
@@ -295,13 +298,14 @@ export class SupabaseAuthClient {
     } catch (error) {
       if (!this.stale(generation)) {
         this.clearExpiry();
+        const refusal = this.config.mode === 'platform-sso' && error instanceof MediaAccessRefused ? error : null;
         this.publish(
           {
             status: 'unverified',
             user: null,
-            message: '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
+            message: refusal?.message ?? '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
           },
-          error instanceof MediaAccessRefused && this.config.mode === 'platform-sso' ? error : null
+          refusal
         );
       }
       // Keep SDK refresh credentials on transient failures; never show them as a verified login.
