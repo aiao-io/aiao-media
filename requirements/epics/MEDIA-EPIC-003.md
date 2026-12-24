@@ -17,7 +17,7 @@ owner: jimmy
 - [x] 完成 Supabase Auth、工作区绑定及远程资源授权（[MEDIA-US-201](../stories/account/MEDIA-US-201-sessions.md)）
 - [x] 本地图片作品及任务历史持久化（[MEDIA-US-202](../stories/account/MEDIA-US-202-library.md)）
 - [x] 跨用户管理用户、模板、任务与用量（[MEDIA-US-203](../stories/account/MEDIA-US-203-business-admin.md)）
-- [ ] 后台管理员账户资料、身份菜单与安全退出（[MEDIA-US-207](../stories/account/MEDIA-US-207-admin-account-profile.md)）
+- [x] 后台管理员账户资料、身份菜单与安全退出（[MEDIA-US-207](../stories/account/MEDIA-US-207-admin-account-profile.md)）
 - [x] 本地作品检索、稳定分页与真实视口按需预览（[MEDIA-US-204](../stories/account/MEDIA-US-204-library-search.md)）
 
 - [x] 后台积分管理：增加/减少用户积分与流水（[MEDIA-US-206](../stories/account/MEDIA-US-206-credit-admin.md)）

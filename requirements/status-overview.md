@@ -4,14 +4,14 @@
 
 2026-12-20 复核。平台按 [D-19](decisions.md#d-19登录用户经平台积分生图移除用户自配供应商) 托管模型，用户登录后使用后台发放的积分生成图片。未登录时仍可浏览灵感、编辑草稿和管理本机作品。移动和支付按 [D-21](decisions.md#d-21移动与支付的隔离验收) 恢复隔离验收。管理端按 [D-22](decisions.md#d-22管理端改用共享工作台) 改用共享工作台，对应故事均未开工。未变更正式服务。
 
-| 状态           |   数量 | 说明                                                       |
-| -------------- | -----: | ---------------------------------------------------------- |
-| ✅ Done        |     15 | 已合并且范围内验收通过                                     |
-| 🚧 In Progress |      7 | 桌面、移动、队列、支付、平台同步、统一登录自托管和账号菜单 |
-| 👀 In Review   |      2 | 多模态正式验收、灵感库的替换确认                           |
-| ⬜ Backlog     |      5 | 管理端改用共享工作台（D-22）                               |
-| 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                           |
-| **合计**       | **30** | 不含模板和上游故事                                         |
+| 状态           |   数量 | 说明                                             |
+| -------------- | -----: | ------------------------------------------------ |
+| ✅ Done        |     16 | 已合并且范围内验收通过                           |
+| 🚧 In Progress |      6 | 桌面、移动、队列、支付、平台同步和统一登录自托管 |
+| 👀 In Review   |      2 | 多模态正式验收、灵感库的替换确认                 |
+| ⬜ Backlog     |      5 | 管理端改用共享工作台（D-22）                     |
+| 🚫 Blocked     |      1 | 原图同步等待托管服务与双物理设备                 |
+| **合计**       | **30** | 不含模板和上游故事                               |
 
 ## 按 Epic 索引
 
@@ -41,7 +41,7 @@
 - ✅ [MEDIA-US-203 跨用户业务后台管理](stories/account/MEDIA-US-203-business-admin.md)
 - ✅ [MEDIA-US-204 本地作品检索与按需预览](stories/account/MEDIA-US-204-library-search.md)
 - ✅ [MEDIA-US-206 后台积分管理](stories/account/MEDIA-US-206-credit-admin.md)
-- 🚧 [MEDIA-US-207 后台管理员账户资料与身份菜单](stories/account/MEDIA-US-207-admin-account-profile.md)
+- ✅ [MEDIA-US-207 后台管理员账户资料与身份菜单](stories/account/MEDIA-US-207-admin-account-profile.md)
 - ✅ [MEDIA-US-208 Supabase 后台直连与特权操作边界](stories/account/MEDIA-US-208-supabase-admin-boundary.md)
 - 🚧 [MEDIA-US-205 平台支付、退款与生产运维](stories/account/MEDIA-US-205-platform-billing.md)
 
@@ -62,7 +62,7 @@
 
 ## 未完成验收与关闭条件
 
-30 条故事共 300 条 AC，168 条已通过（✅）、21 条部分通过（⚠️）、111 条待验（⬜）。下表是已开工且仍有未通过 AC 的十条；[管理端共享工作台](epics/MEDIA-EPIC-005.md)的 5 条故事尚未开工，AC 全部待验，关闭条件见各故事。
+30 条故事共 300 条 AC，169 条已通过（✅）、20 条部分通过（⚠️）、111 条待验（⬜）。下表是已开工且仍有未通过 AC 的九条；[管理端共享工作台](epics/MEDIA-EPIC-005.md)的 5 条故事尚未开工，AC 全部待验，关闭条件见各故事。
 
 | 故事                                                                    | 未通过的 AC | 关闭所需证据                                                                                                                                                   |
 | ----------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,7 +73,6 @@
 | [110 PGMQ](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)      | 5、9、10    | 目标运行时长任务、双区域故障演练及幂等、成本和切换评审。继续使用 Durable Object。                                                                              |
 | [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)  | 3–6         | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。                                                                                             |
 | [205 支付退款](stories/account/MEDIA-US-205-platform-billing.md)        | 6           | 正式商户、生产账本及真实购买、消费、退款、对账。需要另外授权。                                                                                                 |
-| [207 后台账户](stories/account/MEDIA-US-207-admin-account-profile.md)   | 3           | 协作包的账号菜单在焦点移出时收起。                                                                                                                             |
 | [303 平台同步](stories/local-first/MEDIA-US-303-sync-targets.md)        | 5、6        | 同一账号两台物理设备、正式 Web 与 macOS Tauri、平台授权、配额及恢复。                                                                                          |
 | [305 原图同步](stories/local-first/MEDIA-US-305-supabase-image-sync.md) | 5、6、14    | 托管会话自然过期、正式平台只读或配额限制、双物理设备原图联验。正式库升级暂停，见[交接记录](plans/desktop-sync-production-follow-up-20261204.md#305-验收对账)。 |
 

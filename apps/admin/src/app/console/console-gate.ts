@@ -20,7 +20,7 @@ import { WorkbenchOff } from './workbench-gate';
       <div class="page-host items-center justify-center gap-3 p-8">
         @if (account.failure()) {
           @if (account.unreachable() && page(); as page) {
-            <h1 class="text-lg font-semibold">「{{ page.menu.label }}」要联网才能打开</h1>
+            <h2 class="text-lg font-semibold">「{{ page.menu.label }}」要联网才能打开</h2>
           }
           <p role="alert">{{ account.failure() }}</p>
           <button class="btn btn-sm" (click)="account.check()" type="button">重试</button>
@@ -36,7 +36,7 @@ import { WorkbenchOff } from './workbench-gate';
         data-testid="console-refused"
         role="alert"
       >
-        <h1 class="text-lg font-semibold">没有权限打开「{{ page.menu.label }}」</h1>
+        <h2 class="text-lg font-semibold">没有权限打开「{{ page.menu.label }}」</h2>
         <p class="text-base-content/70 text-sm">需要{{ label(page.role) }}角色。要用这个页面，请联系工作台的管理员。</p>
       </div>
     } @else if (page()?.workbench && account.workbench() === false) {
