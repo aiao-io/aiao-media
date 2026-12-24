@@ -404,9 +404,24 @@ describe('外壳布局：工作台', () => {
       await mountApp();
       const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
       mocks.follow.signedOut();
-      expect(navigate).toHaveBeenCalledWith('/login?redirect=%2Ftasks%3Fstatus%3Dfailed');
+      expect(navigate).toHaveBeenCalledWith('/login?redirect=%2Ftasks%3Fstatus%3Dfailed', { state: { leftBy: 'u1' } });
       mocks.follow.switched();
       expect(reload).toHaveBeenCalledOnce();
+      vi.restoreAllMocks();
+    });
+
+    it('进来之后才确认的账号也记得住，会话清空之后还知道刚才是谁', async () => {
+      mocks.session.user = null;
+      await mountApp();
+      const changeTo = (user: { id: string } | null) => {
+        mocks.session.user = user;
+        for (const [type, listener] of mocks.session.addEventListener.mock.calls) if (type === 'identity') listener();
+      };
+      changeTo({ id: 'u2' });
+      changeTo(null);
+      const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+      mocks.follow.signedOut();
+      expect(navigate).toHaveBeenCalledWith(expect.any(String), { state: { leftBy: 'u2' } });
       vi.restoreAllMocks();
     });
 

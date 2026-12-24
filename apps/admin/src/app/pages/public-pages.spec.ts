@@ -96,6 +96,17 @@ describe('登录页', () => {
     expect(open).toHaveBeenCalledExactlyOnceWith('/');
   });
 
+  it.each([
+    ['alice', '/operations'],
+    ['bob', '/']
+  ])('alice 退出之后 %s 登录，打开 %s：上一个账号停在哪一页不带给下一个账号', async (next, target) => {
+    const { session, settle, open } = await setup();
+    await TestBed.inject(Router).navigateByUrl('/login?redirect=%2Foperations', { state: { leftBy: 'alice' } });
+    await settle();
+    session.become(next);
+    expect(open).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
   it('登录失败显示原因，可以再试', async () => {
     const signIn = vi.fn(async () => Promise.reject(new Error('邮箱或密码不正确。')));
     const { visit, fill, submit, element, open, button } = await setup(STANDALONE, { signIn });

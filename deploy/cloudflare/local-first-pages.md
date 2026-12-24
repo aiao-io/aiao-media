@@ -8,7 +8,7 @@ Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明：命令服�
 - 不能在页面上发积分、停用账号、改模板和模型；急用时由维护者直接操作数据库。
 - 升级 SQL、新项目 SQL 和模板种子仍从 `/admin/*.sql` 下载。
 
-发版脚本在上传前把产物复制到 `apps/web/.wrangler/local-first/browser`，只在这一份里换掉 `admin/`。`apps/web/dist/browser` 不变，独立部署、联合部署和安装测试照旧使用。所以 `release.json` 里 `browser/admin/` 的清单对应的是构建产物，不是线上的说明页。
+发版脚本在上传前把产物复制到 `apps/web/tmp/local-first/browser`，只在这一份里换掉 `admin/`。`apps/web/dist/browser` 不变，独立部署、联合部署和安装测试照旧使用。所以 `release.json` 里 `browser/admin/` 的清单对应的是构建产物，不是线上的说明页。
 
 已初始化的站点沿用原来的管理员和账号服务配置，下文的构建变量也照旧兼容。
 
