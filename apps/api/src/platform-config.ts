@@ -86,6 +86,11 @@ export function platformConfigurationEnvironment(env: WorkerEnv, document: Platf
 
 /** 读取服务端媒体配置。没有 Supabase 时只保留测试夹具的兼容环境输入。 */
 export async function readPlatformConfiguration(env: WorkerEnv): Promise<PlatformConfigurationDocument> {
+  if (env.MEDIA_PLATFORM_SSO) {
+    if (!env.MEDIA_SSO_SERVICE) throw new Error('平台配置服务未配置。');
+    const row = await env.MEDIA_SSO_SERVICE.configuration();
+    return row === null ? { revision: 0, models: [], capabilities: [] } : storedRow(row);
+  }
   if (env.MEDIA_SUPABASE_URL) {
     if (!env.MEDIA_SUPABASE_SERVICE_ROLE_KEY) throw new Error('平台配置服务未配置。');
     const rows = await backend(env).call<PlatformConfigurationRow[]>(

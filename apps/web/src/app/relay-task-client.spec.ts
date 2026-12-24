@@ -1,8 +1,21 @@
-import { createRelayTaskToken, relayResultKey, sealRelayResult } from '@aiao-media/api-contracts';
+import { createRelayTaskToken, MediaAccessRefused, relayResultKey, sealRelayResult } from '@aiao-media/api-contracts';
 import { Blob as NodeBlob } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteRelayTask, relayTickets, runRelayTask, type RelayRun, type RelayTicket } from './relay-task-client';
+import {
+  deleteRelayTask,
+  foreignTaskMessage,
+  relayAccess,
+  relayAuthorization,
+  RelayContinuationFailure,
+  relayOwnerChange,
+  relayOwners,
+  relayTickets,
+  runMediaRelayTask,
+  runRelayTask,
+  type RelayRun,
+  type RelayTicket
+} from './relay-task-client';
 
 const id = '10000000-0000-4000-8000-000000000021';
 function png(width = 1024, height = 1024) {
@@ -248,6 +261,82 @@ describe('刷新续接与图片错误', () => {
   });
 });
 
+describe('联合部署每次请求先取账号授权', () => {
+  const resumed = (authorize: () => Promise<string>, signal = new AbortController().signal) =>
+    rig({
+      authorize,
+      signal,
+      dispatch: null,
+      ticket: { token: createRelayTaskToken(), accepted: true, protocol: 'openai' }
+    });
+
+  it.each([
+    ['断网', new TypeError('Failed to fetch')],
+    ['续期后的令牌还在核对', new Error('当前账号尚未通过服务端验证。')]
+  ])('%s时按原来的间隔重试，恢复后接着取到结果', async (_name, failure) => {
+    vi.useFakeTimers();
+    const authorize = vi
+      .fn(async () => 'account-token')
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure);
+    const pending = runRelayTask(resumed(authorize).run);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).type).toBe('image/png');
+    expect(calls().at(-1)).toBe(`POST /api/relay/tasks/${id}/confirm`);
+    for (const [, init] of vi.mocked(fetch).mock.calls)
+      expect(init?.headers).toMatchObject({ authorization: 'Bearer account-token' });
+  });
+  it('明确被拒绝时停下等重新登录，任务仍可续接，也不发请求', async () => {
+    const authorize = vi.fn(async () => Promise.reject(new MediaAccessRefused('没有此应用权限，请联系平台管理员。')));
+    const image = await runRelayTask(resumed(authorize).run).catch(error => error);
+    expect(image).toBeInstanceOf(RelayContinuationFailure);
+    expect(image.message).toBe('请重新登录并恢复媒体权限后继续原任务。');
+    const media = await runMediaRelayTask({
+      id,
+      authorize,
+      ticket: { token: createRelayTaskToken(), accepted: false, kind: 'media' },
+      request: null,
+      signal: new AbortController().signal,
+      accepted: async () => undefined
+    }).catch(error => error);
+    expect(media).toBeInstanceOf(RelayContinuationFailure);
+    expect(media.message).toBe('请重新登录并恢复媒体权限后继续原任务。');
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['授权一直没有回应', () => new Promise<string>(() => undefined)],
+    ['断网后正等着重试', () => Promise.reject(new TypeError('Failed to fetch'))]
+  ])('%s时关闭页面，立即停止等待', async (_name, authorize) => {
+    const controller = new AbortController();
+    const pending = runRelayTask(resumed(authorize, controller.signal).run);
+    const stopped = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await new Promise(resolve => setTimeout(resolve));
+    controller.abort();
+    await stopped;
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('清理服务端任务时被拒绝就留着令牌，断网则等到超时为止', async () => {
+    vi.useFakeTimers();
+    const { ticket } = rig();
+    await expect(
+      deleteRelayTask(id, ticket, new AbortController().signal, async () => Promise.reject(new MediaAccessRefused('x')))
+    ).rejects.toBeInstanceOf(RelayContinuationFailure);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 30000);
+    const offline = vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')));
+    const pending = expect(deleteRelayTask(id, ticket, controller.signal, offline)).rejects.toMatchObject({
+      name: 'AbortError'
+    });
+    await vi.advanceTimersByTimeAsync(30000);
+    await pending;
+    expect(offline.mock.calls.length).toBeGreaterThan(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('设备私有任务令牌', () => {
   const ticket = { token: createRelayTaskToken(), accepted: false, protocol: 'openai' };
   it('同时读取新协议与旧本机地址记录，不改写原数据', () => {
@@ -278,5 +367,52 @@ describe('设备私有任务令牌', () => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 409 }));
     await expect(deleteRelayTask(id, t.ticket, new AbortController().signal)).rejects.toThrow('409');
+  });
+});
+
+describe('任务由哪个账号提交', () => {
+  const ticket: RelayTicket = { token: createRelayTaskToken(), accepted: false, protocol: 'openai' };
+  const next = '00000000-0000-4000-8000-000000000032';
+
+  it('和设备令牌分开记，只留下还有令牌的任务', () => {
+    expect(relayOwners(null)).toEqual({});
+    const first = relayOwnerChange(null, {}, id, 'account-a');
+    expect(first).toEqual({ key: 'relay-owners-v1', payload: JSON.stringify({ [id]: 'account-a' }), revision: null });
+    const saved = { payload: first.payload, revision: 1 };
+    expect(relayOwners(relayOwnerChange(saved, { [id]: ticket }, next, 'account-b').payload)).toEqual({
+      [id]: 'account-a',
+      [next]: 'account-b'
+    });
+    expect(relayOwnerChange(saved, {}, next, 'account-b')).toMatchObject({
+      payload: JSON.stringify({ [next]: 'account-b' }),
+      revision: 1
+    });
+  });
+  it.each([[[]], ['text'], [{ bad: 'account-a' }], [{ [id]: '' }], [{ [id]: 1 }]])('拒绝损坏的记录 %j', value => {
+    expect(() => relayOwners(JSON.stringify(value))).toThrow('任务记录');
+  });
+  it.each([
+    [undefined, false, null, 'ready'],
+    [undefined, false, 'account-a', 'ready'],
+    [undefined, true, null, 'waiting'],
+    [undefined, true, 'account-a', 'ready'],
+    ['account-a', true, 'account-a', 'ready'],
+    ['account-a', true, null, 'waiting'],
+    ['account-a', true, 'account-b', 'foreign'],
+    ['account-a', false, null, 'waiting']
+  ] as const)('提交账号 %s、需要登录 %s、当前账号 %s：%s', (owner, required, account, expected) => {
+    expect(relayAccess(owner, required, account)).toBe(expected);
+  });
+  it('每次请求都核对账号，运行中换了账号就停下，不带着新账号的令牌发请求', async () => {
+    const client = {
+      authorization: vi.fn(async () => ({ userId: 'account-b', session: { access_token: 'token-b' } }))
+    } as unknown as Parameters<typeof relayAuthorization>[0];
+    await expect(relayAuthorization(client, 'account-b')()).resolves.toBe('token-b');
+    await expect(relayAuthorization(client)()).resolves.toBe('token-b');
+    const t = rig({ authorize: relayAuthorization(client, 'account-a'), dispatch: null });
+    const failure = await runRelayTask(t.run).catch(error => error);
+    expect(failure).toBeInstanceOf(RelayContinuationFailure);
+    expect(failure.message).toBe(foreignTaskMessage);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

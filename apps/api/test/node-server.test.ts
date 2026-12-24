@@ -1,12 +1,13 @@
 import { createRelayTaskToken, relayTaskTokenHash } from '@aiao-media/api-contracts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { startNodeServer } from '../src/node-server.ts';
+import { startSsoPreview } from '../src/sso-preview.ts';
 
 test('HTTP 桥接保留任务响应，优雅退出等待长轮询后才关闭数据库', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-node-http-'));
@@ -124,6 +125,56 @@ test('自托管首次安装持久化配置，服务重启后只能登录且公�
     assert.equal((await stat(join(directory, 'installation.sqlite'))).mode & 0o777, 0o600);
   } finally {
     await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('SSO 预发只公开动态身份配置，不初始化旧账号服务或处理旧业务请求', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-platform-preview-'));
+  const origin = 'https://media.example.test';
+  const configPath = join(directory, 'sso.json');
+  const sso = {
+    mode: 'platform-sso',
+    appId: 'aiao-media',
+    url: 'https://identity.example.test',
+    anonKey: 'sb_publishable_fixture',
+    loginUrl: 'https://login.example.test/',
+    exchangeUrl: 'https://api.example.test/v1/apps/aiao-media/exchange',
+    oauthClientId: '00000000-0000-4000-8000-000000000001',
+    redirectUris: [`${origin}/auth/callback`, `${origin}/admin/auth/callback`]
+  };
+  await writeFile(configPath, JSON.stringify(sso));
+  const env = { MEDIA_SSO_PREVIEW_CONFIG: configPath, MEDIA_PUBLIC_ORIGIN: origin, PORT: '0' };
+  try {
+    await assert.rejects(
+      startSsoPreview({ ...env, MEDIA_SUPABASE_SERVICE_ROLE_KEY: 'old-privileged-key' }),
+      /privileged/
+    );
+    await assert.rejects(startSsoPreview({ ...env, MEDIA_PUBLIC_ORIGIN: 'https://other.example.test' }), /origin/);
+    await assert.rejects(startSsoPreview({ ...env, MEDIA_API_UID: '0' }), /non-root/);
+    const server = await startSsoPreview(env);
+    try {
+      if (!server.listening) await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const local = `http://127.0.0.1:${address.port}`;
+      const response = await fetch(`${local}/api/installation`);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await response.json(), {
+        initialized: true,
+        managed: true,
+        bootstrapRequired: false,
+        auth: sso
+      });
+      assert.equal((await fetch(`${local}/api/installation`, { method: 'POST' })).status, 405);
+      assert.equal((await fetch(`${local}/api/admin/login`, { method: 'POST' })).status, 404);
+      assert.equal((await fetch(`${local}/api/relay/tasks`, { method: 'POST' })).status, 404);
+      assert.equal((await fetch(`${local}/api/health`)).status, 200);
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -2,10 +2,20 @@
   "compilerOptions": {
     "outDir": "./out-tsc/vitest",
     "types": ["vitest/globals", "vitest/importMeta", "vite/client", "node", "vitest"],
-    "rootDir": "."
+    "rootDir": ".",
+    "paths": {
+      "@aiao-media/api-contracts": ["../api-contracts/src/index.ts"],
+      "@rx-admin-template/collaboration/server": [
+        "../../apps/workbench/node_modules/@rx-admin-template/collaboration/dist/server/index.d.ts"
+      ]
+    }
   },
   "exclude": [],
   "extends": "./tsconfig.json",
   "include": ["src/**/*.ts", "src/**/*.mts", "src/**/*.mjs", "src/**/*.d.ts"],
-  "references": [{ "path": "./tsconfig.lib.json" }]
+  "references": [
+    {
+      "path": "./tsconfig.lib.json"
+    }
+  ]
 }

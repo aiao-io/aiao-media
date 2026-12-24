@@ -38,6 +38,9 @@ function storage(entry, live, scheduled) {
   };
 }
 
+/** An exception that leaves the object reaches the caller as a plain Error: only the message survives. */
+const remoteError = error => new Error(error instanceof Error ? error.message : String(error));
+
 /**
  * A Durable Object namespace whose objects run in this process. With `autoAlarms` the alarm fires on a real timer
  * (development); otherwise tests fire it with `alarm(name)` after moving the clock.
@@ -77,7 +80,15 @@ export function durableObjectNamespace(create, { autoAlarms = true } = {}) {
   }
   return {
     idFromName: name => ({ name, toString: () => name }),
-    get: id => ({ fetch: (input, init) => activate(id.name).instance.fetch(new Request(input, init)) }),
+    get: id => ({
+      fetch: async (input, init) => {
+        try {
+          return await activate(id.name).instance.fetch(new Request(input, init));
+        } catch (error) {
+          throw remoteError(error);
+        }
+      }
+    }),
     alarm: fire,
     /** Drops the in-memory instance. Its later storage writes fail, as after a Cloudflare reset. */
     reset(name) {
@@ -91,6 +102,7 @@ export function durableObjectNamespace(create, { autoAlarms = true } = {}) {
     },
     alarmAt: name => objects.get(name)?.alarm ?? null,
     rows: (name, query) => objects.get(name)?.db.prepare(query).all() ?? [],
+    exec: (name, query) => objects.get(name).db.exec(query),
     get size() {
       return objects.size;
     }

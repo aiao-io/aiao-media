@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import worker from '../src/local-first-worker.ts';
 import { fixtureMediaEnvironment } from '../src/media-fixtures.ts';
+// 协作包只装在后台应用里
+const collaboration = createRequire(new URL('../../admin/package.json', import.meta.url)).resolve(
+  '@rx-admin-template/collaboration/auth'
+);
+const { deliveredSpaceRoutes, retiredSpaceRoutes } = await import(collaboration);
 const origin = 'https://app.example.test';
 const env = {
   ALLOWED_PROVIDER_BASE_URLS: '["https://provider.example.test/v1"]',
@@ -56,15 +62,33 @@ test('后台路径加载独立管理产物并禁止缓存', async () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
-test('后台深链接和刷新仍加载后台入口，脚本与 SQL 保持原路径', async () => {
+test('后台深链接和刷新仍加载后台入口，脚本、SQL 与 wasm 保持原路径', async () => {
   const assets = { fetch: request => new Response(new URL(request.url).pathname) };
-  for (const route of ['users', 'templates', 'policies', 'tasks', 'audit', 'account']) {
-    const response = await worker.fetch(new Request(`${origin}/admin/${route}`), { ...env, ASSETS: assets });
+  // 协作包新增页面时这里会跟着多一条，不用改 Worker
+  const workbench = [...deliveredSpaceRoutes, ...retiredSpaceRoutes].map(route =>
+    route.path.replace(':namespace', 'media').replace(':name', 'MediaPromptTemplate').replace(':id', '42')
+  );
+  assert.ok(workbench.includes('entities/media/MediaPromptTemplate') && workbench.includes('pull/42'));
+  const routes = [
+    ...['users', 'tasks', 'operations', 'dev-ledger', 'platforms', 'account', 'login', 'auth/callback', 'preview'],
+    ...['templates', 'policies', 'directory', 'users/'],
+    ...workbench
+  ];
+  for (const route of routes) {
+    const response = await worker.fetch(new Request(`${origin}/admin/${route}?billing=test`), {
+      ...env,
+      ASSETS: assets
+    });
     assert.equal(await response.text(), '/admin/index.html', route);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   }
-  for (const path of ['/admin/main.js', '/admin/styles.css', '/admin/new-project.sql']) {
+  for (const path of [
+    '/admin/main.js',
+    '/admin/styles.css',
+    '/admin/new-project.sql',
+    '/admin/sqlite-wasm/wa-sqlite.wasm'
+  ]) {
     const response = await worker.fetch(new Request(`${origin}${path}`), { ...env, ASSETS: assets });
     assert.equal(await response.text(), path);
   }

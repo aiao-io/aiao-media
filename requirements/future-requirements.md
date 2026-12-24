@@ -21,14 +21,14 @@
 
 以下现状依据现有需求与验收记录整理，属于文档基线，不是本次新增的运行验收。
 
-| 现有基础                                                | 后续需要补齐                                                                                 | 依据                                                                                                                     |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Web 已有本机创作、作品库、离线、备份与检索              | 持续优化；桌面 IME 已验，移动隔离验收后再验真机                                              | [路线图](roadmap.md)、[验收记录](verification-report.md)                                                                 |
-| Cloudflare 已有静态发布与平台生成任务接口               | 完善平台生成任务与积分；充值计费按 D-21 仅验本机测试账本                                     | [MEDIA-US-004](stories/platform/MEDIA-US-004-cloudflare-edge-deployment.md)                                              |
-| 用户、模板、任务与用量后台已通过真实本地验收            | 现有业务后台生产验收；积分管理见 MEDIA-US-206                                                | [MEDIA-US-203](stories/account/MEDIA-US-203-business-admin.md)                                                           |
-| Supabase 账号、工作区绑定与元数据同步已通过真实本地验收 | 统一平台入口、私有原图与生产同步服务                                                         | [MEDIA-US-201](stories/account/MEDIA-US-201-sessions.md)、[MEDIA-US-302](stories/local-first/MEDIA-US-302-draft-sync.md) |
-| 当前没有应用级 Tauri 安装发行交付                       | 桌面接线、各目标系统安装包及真实环境验收                                                     | [能力矩阵](capability-matrix.md)                                                                                         |
-| 当前没有 TTS、ASR、音乐或视频生成交付                   | 按 [MEDIA-US-111](stories/generation/MEDIA-US-111-multimodal-generation.md) 分阶段实现与验收 | [MEDIA-US-111](stories/generation/MEDIA-US-111-multimodal-generation.md)                                                 |
+| 现有基础                                                                 | 后续需要补齐                                                                                 | 依据                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web 已有本机创作、作品库、离线、备份与检索                               | 持续优化；桌面 IME 已验，移动隔离验收后再验真机                                              | [路线图](roadmap.md)、[验收记录](verification-report.md)                                                                                                                                             |
+| Cloudflare 已有静态发布与平台生成任务接口                                | 完善平台生成任务与积分；充值计费按 D-21 仅验本机测试账本                                     | [MEDIA-US-004](stories/platform/MEDIA-US-004-cloudflare-edge-deployment.md)                                                                                                                          |
+| 用户、积分、任务台账与用量后台已通过真实本地验收；模板在共享工作台里管理 | 现有业务后台生产验收                                                                         | [MEDIA-US-203](stories/account/MEDIA-US-203-business-admin.md)、[MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)、[MEDIA-US-309](stories/local-first/MEDIA-US-309-template-workbench.md) |
+| Supabase 账号、工作区绑定与元数据同步已通过真实本地验收                  | 统一平台入口、私有原图与生产同步服务                                                         | [MEDIA-US-201](stories/account/MEDIA-US-201-sessions.md)、[MEDIA-US-302](stories/local-first/MEDIA-US-302-draft-sync.md)                                                                             |
+| 当前没有应用级 Tauri 安装发行交付                                        | 桌面接线、各目标系统安装包及真实环境验收                                                     | [能力矩阵](capability-matrix.md)                                                                                                                                                                     |
+| 当前没有 TTS、ASR、音乐或视频生成交付                                    | 按 [MEDIA-US-111](stories/generation/MEDIA-US-111-multimodal-generation.md) 分阶段实现与验收 | [MEDIA-US-111](stories/generation/MEDIA-US-111-multimodal-generation.md)                                                                                                                             |
 
 当前正式产物已按 [D-16](decisions.md#d-16统一使用平台-supabase) 启用平台账号配置，公众注册邮件未验。后续生产服务另行实现和验收，既有故事的 Done 不代表本规划已经交付。
 
@@ -89,10 +89,10 @@
 
 #### 后端管理页面
 
-- 当前继续完善用户与角色、模板、平台积分、显式上报任务与用量（积分管理见 [MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)）。模型价格、支付、退款和权威流水运维随 [MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 按 D-21 开展本机隔离验证。正式定价和商业运营仍属未来范围。
+- 用户、平台积分、任务台账与用量见 [MEDIA-US-203](stories/account/MEDIA-US-203-business-admin.md) 和 [MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)；成员与角色、模板、模型和音视频能力在共享工作台里管理，见 [MEDIA-EPIC-005](epics/MEDIA-EPIC-005.md)。模型价格、支付、退款和权威流水运维随 [MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 按 D-21 开展本机隔离验证。正式定价和商业运营仍属未来范围。
 - 每个管理操作在服务端独立授权；覆盖普通用户拒绝访问、管理员撤权、账号禁用和越权请求等场景。
 - 管理员可查看拥堵与失败原因，暂停接单或调整并发；对未知结果先核对，人工重试仍须经过任务和扣费幂等控制。
-- 额度、价格、退款、权限及服务策略变更保留操作者和审计记录；平台权威流水与客户端显式上报统计分开呈现。
+- 额度、价格、退款、权限及服务策略变更保留操作者和审计记录；任务和用量以平台的积分流水为准。
 - 默认不展示平台凭据，不任意读取用户私有提示词、原图或同步数据；必要的用户授权支持流程另行定义。
 
 #### 多模态生成（MEDIA-US-111）

@@ -13,7 +13,7 @@ export const fixtureModel = {
 
 /** 为任务测试提供可观察账本和受限账号服务，真实 SQL 并发由数据库套件验证。 */
 export function platformFixture() {
-  const holds = new Map<string, { state: string; cost: number }>();
+  const holds = new Map<string, { state: string; cost: number; usage: (string | null)[] }>();
   const ledger = { balance: 10, reserved: 0, charges: 0, disabled: false };
   const env: WorkerEnv = {
     MEDIA_SUPABASE_URL: 'https://account.example.test',
@@ -59,18 +59,20 @@ export function platformFixture() {
         }
       ]);
     }
-    if (path === '/rest/v1/media_public_content') return Response.json([]);
     if (path === '/rest/v1/media_accounts') return Response.json([{ disabled: ledger.disabled }]);
     if (!path.startsWith('/rest/v1/rpc/media_')) throw new Error('Unexpected fixture backend endpoint');
-    const value = (await request.json()) as { p_task: string; p_cost: number };
+    const value = (await request.json()) as Record<'p_operation' | 'p_model_id' | 'p_model_label', string | null> & {
+      p_task: string;
+      p_cost: number;
+    };
     const hold = holds.get(value.p_task);
-    if (path.endsWith('/media_reserve_credits')) {
-      if (hold) return Response.json(hold);
+    const usage = [value.p_operation, value.p_model_id, value.p_model_label];
+    if (path.endsWith('/media_reserve_task')) {
+      if (hold) return Response.json({ state: hold.state });
       if (ledger.balance - ledger.reserved < value.p_cost) return Response.json({ code: 'PT402' }, { status: 402 });
       ledger.reserved += value.p_cost;
-      const next = { state: 'reserved', cost: value.p_cost };
-      holds.set(value.p_task, next);
-      return Response.json(next);
+      holds.set(value.p_task, { state: 'reserved', cost: value.p_cost, usage });
+      return Response.json({ state: 'reserved' });
     }
     if (path.endsWith('/media_settle_credits')) {
       if (!hold || hold.state === 'released') return Response.json({ code: 'PT409' }, { status: 409 });
@@ -80,13 +82,13 @@ export function platformFixture() {
         ledger.charges++;
         hold.state = 'charged';
       }
-      return Response.json(hold);
+      return Response.json({ state: hold.state });
     }
-    if (path.endsWith('/media_abort_credits')) {
+    if (path.endsWith('/media_abort_task')) {
       if (hold?.state === 'reserved') ledger.reserved -= hold.cost;
-      const next = hold?.state === 'charged' ? hold : { state: 'released', cost: value.p_cost };
+      const next = hold?.state === 'charged' ? hold : { state: 'released', cost: value.p_cost, usage };
       holds.set(value.p_task, next);
-      return Response.json(next);
+      return Response.json({ state: next.state });
     }
     throw new Error('Unexpected fixture ledger operation');
   };

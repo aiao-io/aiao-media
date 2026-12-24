@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 
 export const developmentAccounts = [
   { email: 'developer@aiao.test', password: 'AiaoDev123!', role: 'user' },
-  { email: 'admin@aiao.test', password: 'AiaoAdmin123!', role: 'admin' }
+  { email: 'admin@aiao.test', password: 'AiaoAdmin123!', role: 'admin' },
+  // 工作台的成员由 prepare-workbench.mjs 加，那时工作台才装好
+  { email: 'editor@aiao.test', password: 'AiaoEditor123!', role: 'editor' },
+  { email: 'reviewer@aiao.test', password: 'AiaoReviewer123!', role: 'reviewer' }
 ];
 
 function unwrap({ data, error }) {
@@ -51,12 +54,13 @@ async function ensureAdministrator(client, userId) {
     await client.from('media_admin_memberships').select('enabled,revision').eq('user_id', userId).maybeSingle()
   );
   if (current?.enabled) return;
-  unwrap(
-    await client.rpc('media_trusted_membership', {
-      p_target: userId,
-      p_enabled: true,
-      p_revision: current?.revision ?? 0,
-      p_request_id: randomUUID()
-    })
-  );
+  const result = await client.rpc('media_trusted_membership', {
+    p_target: userId,
+    p_enabled: true,
+    p_revision: current?.revision ?? 0,
+    p_request_id: randomUUID()
+  });
+  // 工作台启用以后管理员由成员表决定，这个入口已经收回。他的角色是在界面上改掉的，保留
+  if (result.error?.code === '42501') return;
+  unwrap(result);
 }

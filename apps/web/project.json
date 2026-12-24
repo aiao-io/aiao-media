@@ -7,10 +7,51 @@
   "sourceRoot": "apps/web/src",
   "tags": ["product:media", "type:app"],
   "targets": {
+    "self-sso-hosted-config-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node --test deploy/self-sso-hosted/config.test.mjs deploy/self-sso-hosted/identity-paths.test.mjs deploy/self-sso-hosted/fixture-gateway.test.mjs"
+      }
+    },
+    "self-sso-hosted-caddy-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node --test deploy/self-sso-hosted/caddy.test.mjs"
+      }
+    },
+    "self-sso-hosted-auth-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/web",
+        "command": "vitest run --config vite.config.mts --project=aiao-media-ui --project=aiao-media-data platform-sso.spec.ts supabase-auth.spec.ts workspace-registry.spec.ts relay-task-client.spec.ts"
+      }
+    },
+    "package-self-sso-hosted": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-api:build-node", "aiao-media-workbench:build"],
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/package.mjs"
+      }
+    },
+    "prepare-self-sso-hosted": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/prepare.mjs"
+      }
+    },
     "prepare-self-hosted": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["aiao-media-api:build-node"],
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"],
       "options": {
         "cwd": "apps/web",
         "command": "node ../../scripts/release/prepare-self-hosted.mjs"
@@ -27,6 +68,11 @@
         },
         {
           "projects": ["aiao-media-admin"],
+          "target": "dev",
+          "waitFor": "ready"
+        },
+        {
+          "projects": ["aiao-media-workbench"],
           "target": "dev",
           "waitFor": "ready"
         },
@@ -305,7 +351,7 @@
       "cache": false,
       "dependsOn": ["package-admin"],
       "options": {
-        "command": "node ../../scripts/release/check-local-first-release.mjs",
+        "command": "node ../../scripts/release/check-local-first-release.mjs && node scripts/check-template-bundle.mjs",
         "cwd": "apps/web"
       }
     },
@@ -324,7 +370,7 @@
       "dependsOn": ["package-admin"],
       "options": {
         "cwd": ".",
-        "command": "eslint scripts/release/installation-browser.test.mjs scripts/release/package-admin.mjs scripts/release/check-local-first-release.mjs --max-warnings=0 && node --test scripts/release/installation-browser.test.mjs"
+        "command": "eslint apps/admin/scripts scripts/release/installation-browser.test.mjs scripts/release/package-admin.mjs scripts/release/package-admin.test.mjs scripts/release/check-local-first-release.mjs --max-warnings=0 && node --test scripts/release/installation-browser.test.mjs"
       }
     },
     "auth-config": {
@@ -411,9 +457,9 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/web",
-        "command": "node --test scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs"
+        "command": "node --test scripts/*.test.mjs ../admin/scripts/*.test.mjs ../../scripts/supabase/build-production-supabase-bundle.test.mjs ../../scripts/supabase/build-template-seed.test.mjs ../../scripts/product/*.test.mjs ../../scripts/supabase/migration.test.mjs ../../scripts/supabase/supabase-local.test.mjs ../../scripts/supabase/workbench-install.test.mjs ../../scripts/supabase/workbench-members.test.mjs ../../scripts/supabase/workbench-publish.test.mjs ../../scripts/release/self-hosted-config.test.mjs ../../scripts/release/release-account.test.mjs ../../scripts/release/check-local-first-release.test.mjs ../../scripts/release/cloudflare-assets.test.mjs ../../scripts/release/package-admin.test.mjs ../../deploy/self-sso-hosted/package.test.mjs"
       },
-      "dependsOn": ["aiao-media-api:script-test", "dev-test"]
+      "dependsOn": ["aiao-media-api:script-test", "aiao-media-api:build-node", "aiao-media-workbench:build", "dev-test"]
     },
     "production-bundle": {
       "executor": "nx:run-commands",
@@ -422,6 +468,15 @@
       "options": {
         "cwd": "apps/web",
         "command": "node ../../scripts/supabase/build-production-supabase-bundle.mjs"
+      }
+    },
+    "template-seed": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/tmp/template-seed.sql"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/supabase/build-template-seed.mjs"
       }
     },
     "production-bundle-test": {
@@ -495,7 +550,7 @@
         "command": "node ../../scripts/supabase/supabase-local.mjs migrate",
         "cwd": "apps/web"
       },
-      "dependsOn": ["supabase-up"]
+      "dependsOn": ["supabase-up", "aiao-media-workbench:build"]
     },
     "supabase-serve": {
       "executor": "nx:run-commands",
@@ -655,13 +710,40 @@
         "command": "node scripts/product/test-credits-local.mjs"
       }
     },
-    "self-hosted-config-test": {
+    "self-hosted-install-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-api:build-node", "aiao-media-workbench:build"],
+      "options": {
+        "cwd": "apps/web",
+        "command": "node --test ../../scripts/release/self-hosted-install.test.mjs"
+      }
+    },
+    "self-hosted-caddy-test": {
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
         "cwd": "apps/web",
+        "command": "node --test ../../scripts/release/self-hosted-caddy.test.mjs"
+      }
+    },
+    "self-hosted-config-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"],
+      "options": {
+        "cwd": "apps/web",
         "command": "node --test ../../scripts/release/self-hosted-config.test.mjs"
       }
+    },
+    "self-sso-hosted-database-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node deploy/self-sso-hosted/verify-database.mjs"
+      },
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"]
     }
   }
 }

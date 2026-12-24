@@ -20,6 +20,7 @@ owner: jimmy
 - [ ] Tauri 本地安装版（[MEDIA-US-005](../stories/platform/MEDIA-US-005-tauri-desktop.md)）
 - [x] 国内自建服务与 IP HTTPS 部署（[MEDIA-US-006](../stories/platform/MEDIA-US-006-self-hosted-deployment.md)）
 - [x] 首次访问后台初始化（[MEDIA-US-007](../stories/platform/MEDIA-US-007-installation.md)）
+- [ ] 平台统一登录的自托管子应用（[MEDIA-US-008](../stories/platform/MEDIA-US-008-self-sso-hosted.md)）
 
 ## 故事
 
@@ -31,6 +32,7 @@ owner: jimmy
 - [MEDIA-US-005 Tauri 本地安装版](../stories/platform/MEDIA-US-005-tauri-desktop.md) (High)
 - [MEDIA-US-006 国内自建服务与 IP HTTPS 部署](../stories/platform/MEDIA-US-006-self-hosted-deployment.md) (High)
 - [MEDIA-US-007 首次访问后台初始化](../stories/platform/MEDIA-US-007-installation.md) (High)
+- [MEDIA-US-008 平台统一登录的自托管子应用](../stories/platform/MEDIA-US-008-self-sso-hosted.md) (High)
 
 ## 非目标
 

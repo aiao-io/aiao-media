@@ -1,0 +1,35 @@
+<app-ops-page
+  description="查看账号和积分，调整积分，停用或恢复媒体访问。每次写入都要填原因，并记入操作记录。"
+  heading="用户与积分"
+>
+  <form class="flex flex-wrap items-end gap-3" (ngSubmit)="search()" role="search">
+    <label class="flex flex-col gap-1 text-sm">
+      邮箱或账号标识
+      <input class="input input-sm w-72" [(ngModel)]="text" maxlength="254" name="search" type="search" />
+    </label>
+    <label class="flex flex-col gap-1 text-sm">
+      媒体访问
+      <select class="select select-sm" [(ngModel)]="status" name="status">
+        <option value="">全部</option>
+        <option value="active">正常</option>
+        <option value="disabled">已停用</option>
+      </select>
+    </label>
+    <button class="btn btn-primary btn-sm" type="submit">查找</button>
+    <button class="btn btn-sm" (click)="store.users.reload()" type="button">刷新</button>
+    <span class="text-base-content/70 text-xs">时间按 {{ timezone }} 显示</span>
+  </form>
+  <div class="grid items-start gap-4" [class]="store.user() ? 'xl:grid-cols-[minmax(0,1fr)_26rem]' : ''">
+    <app-ops-table
+      [columns]="columns"
+      [list]="store.users"
+      [rows]="rows()"
+      [total]="store.users.view()?.data?.total ?? 0"
+      (opened)="store.open($event)"
+      label="用户列表"
+    />
+    @if (store.user()) {
+      <app-ops-account-detail (closed)="table().restoreFocus()" aria-label="账号详情" role="region" />
+    }
+  </div>
+</app-ops-page>

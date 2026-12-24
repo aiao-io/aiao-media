@@ -8,38 +8,42 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { Installation } from './installation.ts';
 import worker from './local-first-worker.ts';
 import { NodeRelayRuntime } from './node-runtime.ts';
+import { startSsoRuntime } from './sso-runtime.ts';
 import type { WorkerEnv, WorkerSql } from './worker-env.ts';
 
 /** 国内 HTTP 入口固定公开 origin，任务的上游请求独立于浏览器连接。 */
 export async function startNodeServer(environment: NodeJS.ProcessEnv = process.env) {
   const origin = new URL(environment['MEDIA_PUBLIC_ORIGIN']!).origin;
-  mkdirSync(environment['MEDIA_DATA_DIRECTORY']!, { recursive: true, mode: 0o700 });
-  const databasePath = join(environment['MEDIA_DATA_DIRECTORY']!, 'installation.sqlite');
-  const database = new DatabaseSync(databasePath);
-  chmodSync(databasePath, 0o600);
-  const sql: WorkerSql = {
-    exec: <Row extends Record<string, SqlStorageValue>>(query: string, ...values: SqlStorageValue[]) =>
-      database
-        .prepare(query)
-        .all(...values.map(value => (value instanceof ArrayBuffer ? new Uint8Array(value) : value))) as unknown as Row[]
-  };
+  const directory = environment['MEDIA_DATA_DIRECTORY'];
+  if (!directory) throw new Error('Media data directory is missing');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const sso = environment['MEDIA_SSO_CONFIG'] === undefined ? undefined : await startSsoRuntime(environment, origin);
   const env: WorkerEnv = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => name.startsWith('MEDIA_'))),
-    MEDIA_SUPABASE_URL: environment['MEDIA_SUPABASE_URL'],
-    MEDIA_SUPABASE_ANON_KEY: environment['MEDIA_SUPABASE_ANON_KEY'],
+    MEDIA_SUPABASE_URL: sso?.upstream ?? environment['MEDIA_SUPABASE_URL'],
+    MEDIA_SUPABASE_ANON_KEY: sso?.config.anonKey ?? environment['MEDIA_SUPABASE_ANON_KEY'],
     MEDIA_SUPABASE_SERVICE_ROLE_KEY: environment['MEDIA_SUPABASE_SERVICE_ROLE_KEY'],
     MEDIA_INSTALLATION_BOOTSTRAP_SECRET: environment['MEDIA_INSTALLATION_BOOTSTRAP_SECRET'],
     MEDIA_PUBLIC_SUPABASE_URL: origin,
-    MEDIA_ALLOW_DESKTOP_ORIGIN: 'true'
+    MEDIA_ALLOW_DESKTOP_ORIGIN: sso ? 'false' : 'true',
+    MEDIA_BILLING_MODE:
+      sso ? undefined
+      : environment['MEDIA_BILLING_MODE'] === 'test' ? 'test'
+      : undefined,
+    MEDIA_PLATFORM_SSO: sso?.config,
+    MEDIA_SSO_SERVICE: sso?.service
   };
-  const setup = new Installation({ storage: { sql } }, env);
-  env.MEDIA_INSTALLATION = {
-    idFromName: name => name,
-    get: () => ({ fetch: (input, init) => setup.fetch(new Request(input, init)) })
-  };
-  const runtime = new NodeRelayRuntime({ directory: environment['MEDIA_DATA_DIRECTORY']!, env, maxConcurrent: 2 });
+  const database = sso ? undefined : legacyInstallation(directory, env);
+  const runtime = new NodeRelayRuntime({ directory, env, maxConcurrent: 2 });
   Object.assign(env, runtime.bindings());
-  await runtime.start();
+  try {
+    await runtime.start();
+  } catch (error) {
+    await runtime.close();
+    await sso?.close();
+    database?.close();
+    throw error;
+  }
   const handle = async (incoming: IncomingMessage, outgoing: ServerResponse) => {
     const abort = new AbortController();
     outgoing.on('close', () => abort.abort());
@@ -50,7 +54,10 @@ export async function startNodeServer(environment: NodeJS.ProcessEnv = process.e
       return;
     }
     if (url.pathname === '/api/health') {
-      outgoing.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+      const ready = !sso || (await sso.ready());
+      outgoing
+        .writeHead(ready ? 200 : 503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(JSON.stringify({ ok: ready }));
       return;
     }
     const headers = new Headers();
@@ -78,12 +85,31 @@ export async function startNodeServer(environment: NodeJS.ProcessEnv = process.e
   });
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
-  server.listen(Number(environment['PORT'] ?? 8787), environment['LISTEN_HOST'] ?? '127.0.0.1');
+  server.listen(Number(environment['PORT'] ?? 8787), sso ? '127.0.0.1' : (environment['LISTEN_HOST'] ?? '127.0.0.1'));
   const close = async () => {
     const closed = new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
     await closed;
     await runtime.close();
-    database.close();
+    database?.close();
+    await sso?.close();
   };
   return { server, runtime, close };
+}
+
+function legacyInstallation(directory: string, env: WorkerEnv) {
+  const databasePath = join(directory, 'installation.sqlite');
+  const database = new DatabaseSync(databasePath);
+  chmodSync(databasePath, 0o600);
+  const sql: WorkerSql = {
+    exec: <Row extends Record<string, SqlStorageValue>>(query: string, ...values: SqlStorageValue[]) =>
+      database
+        .prepare(query)
+        .all(...values.map(value => (value instanceof ArrayBuffer ? new Uint8Array(value) : value))) as unknown as Row[]
+  };
+  const setup = new Installation({ storage: { sql } }, env);
+  env.MEDIA_INSTALLATION = {
+    idFromName: name => name,
+    get: () => ({ fetch: (input, init) => setup.fetch(new Request(input, init)) })
+  };
+  return database;
 }

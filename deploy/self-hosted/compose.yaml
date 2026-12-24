@@ -237,17 +237,86 @@ services:
       timeout: 5s
       retries: 20
 
+  # 管理端的协作命令。数据库和网关走内部网络；Caddy 用的是主机网络，经 workbench 网络上的固定地址找到它，不发布端口。
+  # 只有公开 key 和受限角色的连接串，没有签名密钥和服务角色密钥。装好工作台之前它会反复重启，日志里写着缺什么。
+  workbench:
+    <<: *service
+    image: node:26.12.0-alpine
+    user: '${MEDIA_API_UID}:${MEDIA_API_GID}'
+    working_dir: /app
+    command: ['node', 'server.mjs']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    networks:
+      default:
+      workbench:
+        ipv4_address: ${MEDIA_WORKBENCH_ADDRESS:-172.31.251.2}
+    environment:
+      SUPABASE_URL: http://kong:8000
+      ADMIN_PUBLIC_SUPABASE_URL: https://${MEDIA_PUBLIC_HOST}
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      ADMIN_DATABASE_URL: postgresql://admin_collaboration:${MEDIA_WORKBENCH_DB_PASSWORD:?}@db:5432/postgres
+      ADMIN_ALLOWED_ORIGINS: https://${MEDIA_PUBLIC_HOST}
+      ADMIN_API_HOST: 0.0.0.0
+      ADMIN_API_PORT: 8790
+    volumes: ['./workbench:/app:ro']
+    depends_on:
+      db: {condition: service_healthy}
+      kong: {condition: service_healthy}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8790/collaboration-api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # 部署时用的命令，做完就退出：docker compose run --rm workbench-install <命令>。平时不会启动。
+  workbench-install:
+    image: node:26.12.0-alpine
+    profiles: [tools]
+    restart: 'no'
+    user: '${MEDIA_API_UID}:${MEDIA_API_GID}'
+    working_dir: /app
+    entrypoint: ['node', 'workbench.mjs']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      ADMIN_OWNER_DATABASE_URL: postgresql://supabase_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      ADMIN_DATABASE_URL: postgresql://admin_collaboration:${MEDIA_WORKBENCH_DB_PASSWORD}@db:5432/postgres
+      ADMIN_SERVICE_PASSWORD: ${MEDIA_WORKBENCH_DB_PASSWORD}
+    volumes: ['./workbench-install:/app:ro']
+    depends_on:
+      db: {condition: service_healthy}
+
   caddy:
     <<: *service
     image: caddy:2.11.9
     network_mode: host
     environment:
       MEDIA_PUBLIC_HOST: ${MEDIA_PUBLIC_HOST}
+      MEDIA_PUBLIC_HOSTS: ${MEDIA_PUBLIC_HOSTS:?}
+      MEDIA_WORKBENCH_ADDRESS: ${MEDIA_WORKBENCH_ADDRESS:-172.31.251.2}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./web:/srv/web:ro
       - caddy-data:/data
       - caddy-config:/config
+
+networks:
+  # 只连着命令服务，出不了主机。和主机已有的网段冲突时，在 .env 里换掉这个网段和上面的地址
+  workbench:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MEDIA_WORKBENCH_SUBNET:-172.31.251.0/29}
 
 volumes:
   database:

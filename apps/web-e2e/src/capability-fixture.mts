@@ -11,6 +11,11 @@ export function isolatedDatabase(key: 'AIAO_FIXTURE_SERVICE' | 'AIAO_FIXTURE_ANO
   });
 }
 
+/** 平台配置只有一行。每条用例都从自己写的内容开始，不看别的用例跑没跑过、留下了什么。 */
+export async function clearPlatformConfiguration(db: SupabaseClient) {
+  await db.from('media_platform_configuration').delete().eq('id', 'default').throwOnError();
+}
+
 export async function fixtureAccount(db: SupabaseClient) {
   const credentials = { email: `ability-${randomUUID()}@example.test`, password: randomBytes(24).toString('hex') };
   const user = await db.auth.admin.createUser({ ...credentials, email_confirm: true });
@@ -25,8 +30,8 @@ export async function login(page: Page, credentials: { email: string; password: 
   await page.getByLabel('密码', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: admin ? '登录后台' : '登录', exact: true }).click();
   if (admin) {
-    await page.waitForURL('**/admin/users');
-    await page.goto('/admin/platforms');
+    // 登录后整页回到原来打开的地址
+    await page.waitForURL(url => url.pathname === '/admin/platforms');
   } else {
     await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '关闭账号窗口' }).click();

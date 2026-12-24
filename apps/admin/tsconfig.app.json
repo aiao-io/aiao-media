@@ -4,9 +4,9 @@
     "types": [],
     "rewriteRelativeImportExtensions": true
   },
-  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/app/nx-welcome.ts"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.testing.ts", "src/test-setup.ts", "src/**/*.test.ts"],
   "extends": "./tsconfig.json",
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "app.config.json"],
   "references": [
     {
       "path": "../../packages/domain/tsconfig.lib.json"

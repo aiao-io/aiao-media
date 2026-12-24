@@ -1,11 +1,12 @@
-export interface SupabaseAuthConfig {
-  url: string;
-  anonKey: string;
-  storageUrl?: string;
-}
+import { readMediaPlatformSso, type InstallationAuth, type MediaPlatformSso } from '@aiao-media/api-contracts';
+
+export type SupabaseAuthConfig =
+  (InstallationAuth & { mode?: undefined }) | (MediaPlatformSso & { storageUrl?: undefined });
 
 export function validateSupabaseAuthConfig(value: unknown): SupabaseAuthConfig {
   if (!value || typeof value !== 'object') throw new Error('账号配置无效。');
+  const platform = readMediaPlatformSso(value);
+  if (platform) return platform;
   const data = value as Record<string, unknown>;
   if (typeof data['url'] !== 'string' || typeof data['anonKey'] !== 'string')
     throw new Error('请同时配置 Supabase URL 和公开 Key。');

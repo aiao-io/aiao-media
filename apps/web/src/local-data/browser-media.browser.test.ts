@@ -7,7 +7,7 @@ import type {
   VideoJobRequest
 } from '@aiao-media/api-contracts';
 import { filter, firstValueFrom, take } from 'rxjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultFreeProvider } from '../app/default-provider';
 import { createLocalBackup, readLocalBackup } from '../app/local-backup';
 import { plainPrompt } from '../app/prompts/prompt-state';
@@ -370,6 +370,63 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
     await store.deleteAsset('audio', job.id);
     await store.deleteAsset('audio', job.id);
     expect(await store.listAssets()).toEqual([]);
+  });
+  it('导出视频只核对字节：浏览器这时解不了码也能导出，不会记成损坏', async () => {
+    // 只有外层结构的 MP4，能不能解码由替身决定
+    const bytes = new Uint8Array(152);
+    for (const [offset, size, name] of [
+      [0, 32, 'ftyp'],
+      [32, 16, 'moov'],
+      [48, 104, 'mdat']
+    ] as const) {
+      new DataView(bytes.buffer).setUint32(offset, size);
+      bytes.set(new TextEncoder().encode(name), offset + 4);
+    }
+    const blob = new Blob([bytes], { type: 'video/mp4' });
+    const job: VideoGenerationJobSummary = {
+      ...imageJob(),
+      request: {
+        kind: 'video',
+        operation: 'text-to-video',
+        providerInstanceId: providerId,
+        providerRevision: 1,
+        modelId: 'video',
+        profileId: 'fixture',
+        prompt: '旧副本里的视频'
+      },
+      result: {
+        mediaType: 'video/mp4',
+        format: 'mp4',
+        codec: 'h264',
+        width: 32,
+        height: 18,
+        durationMs: 5000,
+        bytes: 152
+      }
+    };
+    let decodes = true;
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
+      if (name !== 'video') return create(name);
+      const video = {
+        videoWidth: 32,
+        videoHeight: 18,
+        duration: 5,
+        onloadeddata: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+        load: () => queueMicrotask(() => (decodes ? video.onloadeddata?.() : video.onerror?.())),
+        removeAttribute: () => undefined
+      };
+      return video;
+    }) as never);
+    try {
+      await store.saveMediaResult(job, blob);
+      decodes = false;
+      expect(new Uint8Array(await (await store.assetBlob('video', job.id)).arrayBuffer())).toEqual(bytes);
+      expect((await store.listAssets('video'))[0]).toMatchObject({ jobId: job.id, status: 'saved' });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 

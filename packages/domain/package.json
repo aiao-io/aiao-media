@@ -11,9 +11,25 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./workbench": {
+      "types": "./src/workbench/index.ts",
+      "import": "./src/workbench/index.ts",
+      "default": "./src/workbench/index.ts"
+    },
+    "./workbench/entities": {
+      "types": "./src/workbench/workbench-entities.ts",
+      "import": "./src/workbench/workbench-entities.ts",
+      "default": "./src/workbench/workbench-entities.ts"
+    },
+    "./workbench/samples": {
+      "types": "./src/workbench/samples.ts",
+      "import": "./src/workbench/samples.ts",
+      "default": "./src/workbench/samples.ts"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@aiao/rx": "0.0.30"
+    "@aiao-media/api-contracts": "workspace:*",
+    "@aiao/rx": "0.0.31"
   }
 }

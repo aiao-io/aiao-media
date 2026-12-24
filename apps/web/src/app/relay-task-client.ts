@@ -2,12 +2,14 @@ import type { ImageAspectRatio, ImageResponseProtocol, RelayTaskView } from '@ai
 import {
   isMiniMaxImageProvider,
   isRelayTaskToken,
+  MediaAccessRefused,
   openRelayResult,
   relayResultKey,
   relayTaskTokenHeader
 } from '@aiao-media/api-contracts';
 import { apiEndpoint } from '../platform/local-backend';
 import { bounded, ProviderFailure, responseImage } from './local-provider';
+import type { ProductClient } from './product-client';
 
 /** 设备私有令牌不进入任务、备份或同步；旧地址记录只用于恢复已有任务。 */
 export type MediaRelayTicket = { token: string; accepted: boolean; kind: 'media' };
@@ -17,7 +19,9 @@ export type RelayTicket = { token: string; accepted: boolean } & (
   | MediaRelayTicket
 );
 /** 接单只在当前页面持有平台会话，刷新续接只使用设备令牌。 */
+export type RelayAuthorization = () => Promise<string>;
 export interface RelayRun {
+  authorize?: RelayAuthorization;
   id: string;
   ticket: RelayTicket;
   ratio: ImageAspectRatio;
@@ -42,6 +46,8 @@ export class RelayContinuationFailure extends ProviderFailure {
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const backoff = [1000, 2000, 4000, 8000, 15000];
+/** 连不上时第几次重试前要等多久。 */
+export const retryDelay = (attempt: number): number => backoff[Math.min(attempt, backoff.length - 1)];
 const sealedLimit = 24 * 1024 * 1024 + 28;
 
 /** 严格读取两种设备记录，不凭空修复损坏数据或重新发起生成。 */
@@ -73,6 +79,48 @@ export function relayTickets(payload: string | null): Record<string, RelayTicket
   }
   return data as Record<string, RelayTicket>;
 }
+export const relayOwnersKey = 'relay-owners-v1';
+/** 任务是哪个账号提交的。单独存一份：令牌和任务的格式不能加字段，旧版本不读这份记录，备份、同步和用量上报也不含它。 */
+export function relayOwners(payload: string | null): Record<string, string> {
+  const data: unknown = payload === null ? {} : JSON.parse(payload);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('本机平台任务记录无效。');
+  if (Object.entries(data).some(([id, owner]) => !uuid.test(id) || !owner || typeof owner !== 'string'))
+    throw new Error('本机平台任务记录无效。');
+  return data as Record<string, string>;
+}
+/** 记下新任务的账号，和任务、令牌在同一次写入里保存；已经没有令牌的任务顺便去掉。 */
+export function relayOwnerChange(
+  saved: { payload: string; revision: number } | null,
+  tickets: Record<string, RelayTicket>,
+  id: string,
+  owner: string
+) {
+  const kept = Object.entries(relayOwners(saved?.payload ?? null)).filter(([known]) => known in tickets);
+  return {
+    key: relayOwnersKey,
+    payload: JSON.stringify({ ...Object.fromEntries(kept), [id]: owner }),
+    revision: saved?.revision ?? null
+  };
+}
+export const foreignTaskMessage = '这个任务由另一个账号提交，请用原账号登录后继续。';
+/** 现在能不能继续这个任务。`required` 是联合部署，请求都要带账号；`account` 是已经核对完的当前账号。 */
+export function relayAccess(
+  owner: string | undefined,
+  required: boolean,
+  account: string | null
+): 'ready' | 'waiting' | 'foreign' {
+  if (!owner && !required) return 'ready';
+  if (!account) return 'waiting';
+  return !owner || owner === account ? 'ready' : 'foreign';
+}
+/** 每次请求重新取授权；中途换了账号就停下，不拿新账号的令牌去碰别人的任务。 */
+export const relayAuthorization =
+  (client: Pick<ProductClient, 'authorization'>, owner?: string): RelayAuthorization =>
+  async () => {
+    const { userId, session } = await client.authorization();
+    if (owner && owner !== userId) throw new RelayContinuationFailure(foreignTaskMessage);
+    return session.access_token;
+  };
 function pause(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
@@ -91,21 +139,39 @@ async function settled(send: () => Promise<Response>, signal: AbortSignal): Prom
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     const response = await send().catch((error: unknown) => {
-      if (signal.aborted) throw error;
+      if (signal.aborted || error instanceof RelayContinuationFailure) throw error;
       return null;
     });
     if (response && (response.status < 500 || response.status === 503)) return response;
     await response?.body?.cancel();
-    await pause(backoff[Math.min(attempt, backoff.length - 1)], signal);
+    await pause(retryDelay(attempt), signal);
   }
 }
-function send(
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+  });
+}
+/** 只有明确被拒绝才停下等重新登录；断网、超时和还在核对会话的照常抛出，由 settled 按原来的间隔重试。 */
+async function bearer(authorize: RelayAuthorization, signal: AbortSignal): Promise<string> {
+  try {
+    return `Bearer ${await unlessAborted(authorize(), signal)}`;
+  } catch (error) {
+    throw error instanceof MediaAccessRefused ? reauthenticate() : error;
+  }
+}
+async function send(
   id: string,
   token: string,
   path: string,
   signal: AbortSignal,
-  init: { method?: string; headers?: Record<string, string>; body?: string } = {}
+  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  authorize?: RelayAuthorization
 ) {
+  const authorization: Record<string, string> = authorize ? { authorization: await bearer(authorize, signal) } : {};
   return fetch(apiEndpoint(`/api/relay/tasks/${id}${path}`), {
     cache: 'no-store',
     credentials: 'omit',
@@ -113,9 +179,11 @@ function send(
     referrerPolicy: 'no-referrer',
     signal,
     ...init,
-    headers: { [relayTaskTokenHeader]: token, ...init.headers }
+    headers: { [relayTaskTokenHeader]: token, ...init.headers, ...authorization }
   });
 }
+const accessRevoked = (status: number, authorize?: RelayAuthorization) => !!authorize && [401, 403].includes(status);
+const reauthenticate = () => new RelayContinuationFailure('请重新登录并恢复媒体权限后继续原任务。');
 const uncertain = (message: string) => new ProviderFailure(`${message}请核对平台任务，系统不会自动重发。`);
 const platformFailure = (status: number) =>
   new ProviderFailure(
@@ -184,7 +252,7 @@ async function accept(run: RelayRun, dispatch: NonNullable<RelayRun['dispatch']>
 }
 async function abandon(run: RelayRun): Promise<RelayTaskView | null> {
   const response = await settled(
-    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }),
+    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }, run.authorize),
     run.signal
   );
   if (response.ok) return taskView(response);
@@ -194,9 +262,13 @@ async function abandon(run: RelayRun): Promise<RelayTaskView | null> {
 }
 async function outcome(run: RelayRun): Promise<RelayTaskView> {
   for (;;) {
-    const response = await settled(() => send(run.id, run.ticket.token, '?wait=25', run.signal), run.signal);
+    const response = await settled(
+      () => send(run.id, run.ticket.token, '?wait=25', run.signal, {}, run.authorize),
+      run.signal
+    );
     if (!response.ok) {
       await response.body?.cancel();
+      if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
       if (response.status === 503) throw new RelayContinuationFailure('平台任务暂不可读，请刷新继续原任务。');
       throw uncertain(`平台任务已过期或不可读（HTTP ${response.status}）。`);
     }
@@ -205,9 +277,13 @@ async function outcome(run: RelayRun): Promise<RelayTaskView> {
   }
 }
 async function result(run: RelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(() => send(run.id, run.ticket.token, '/result', run.signal), run.signal);
+  const response = await settled(
+    () => send(run.id, run.ticket.token, '/result', run.signal, {}, run.authorize),
+    run.signal
+  );
   if (!response.ok) {
     await response.body?.cancel();
+    if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
     if (response.status === 503) throw new RelayContinuationFailure('图片暂不可读取，请刷新继续原任务。');
     throw uncertain(`暂存结果已过期或不可读（HTTP ${response.status}）。`);
   }
@@ -216,11 +292,12 @@ async function result(run: RelayRun): Promise<Uint8Array<ArrayBuffer>> {
 }
 async function settlement(run: RelayRun, action: 'confirm' | 'discard') {
   const response = await settled(
-    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }),
+    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }, run.authorize),
     run.signal
   );
   await response.body?.cancel();
   if (response.ok || (action === 'discard' && response.status === 404)) return;
+  if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
   if (response.status === 503)
     throw new RelayContinuationFailure('平台结算暂不可确认，原图与任务保留；请刷新续接，系统不会重复扣费。');
   throw uncertain(`平台结算尚未确认（HTTP ${response.status}）。`);
@@ -252,8 +329,13 @@ export async function runRelayTask(run: RelayRun): Promise<Blob> {
   return blob;
 }
 /** 服务端删除成功或已不存在后，才允许移除设备令牌。 */
-export async function deleteRelayTask(id: string, ticket: RelayTicket, signal: AbortSignal): Promise<void> {
-  const response = await settled(() => send(id, ticket.token, '', signal, { method: 'DELETE' }), signal);
+export async function deleteRelayTask(
+  id: string,
+  ticket: RelayTicket,
+  signal: AbortSignal,
+  authorize?: RelayAuthorization
+): Promise<void> {
+  const response = await settled(() => send(id, ticket.token, '', signal, { method: 'DELETE' }, authorize), signal);
   await response.body?.cancel();
   if (!response.ok && response.status !== 404)
     throw new Error(`Relay task removal failed with HTTP ${response.status}`);
@@ -274,6 +356,7 @@ import {
 
 export type MediaRelayRequest = AudioJobRequest | AsrJobRequest | MusicJobRequest | VideoJobRequest;
 export interface MediaRelayRun {
+  authorize?: RelayAuthorization;
   id: string;
   ticket: MediaRelayTicket;
   request: MediaRelayRequest | null;
@@ -319,7 +402,7 @@ async function acceptMedia(run: MediaRelayRun): Promise<RelayTaskView> {
 }
 async function abandonMedia(run: MediaRelayRun): Promise<RelayTaskView | null> {
   const response = await settled(
-    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }),
+    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }, run.authorize),
     run.signal
   );
   if (response.ok) return taskView(response);
@@ -329,9 +412,13 @@ async function abandonMedia(run: MediaRelayRun): Promise<RelayTaskView | null> {
 }
 async function mediaOutcome(run: MediaRelayRun): Promise<RelayTaskView> {
   for (;;) {
-    const response = await settled(() => send(run.id, run.ticket.token, '?wait=25', run.signal), run.signal);
+    const response = await settled(
+      () => send(run.id, run.ticket.token, '?wait=25', run.signal, {}, run.authorize),
+      run.signal
+    );
     if (!response.ok) {
       await response.body?.cancel();
+      if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
       if (response.status === 503) throw new RelayContinuationFailure('平台媒体任务暂不可读，请刷新继续原任务。');
       throw uncertain(`平台媒体任务已过期或不可读（HTTP ${response.status}）。`);
     }
@@ -340,9 +427,13 @@ async function mediaOutcome(run: MediaRelayRun): Promise<RelayTaskView> {
   }
 }
 async function mediaResult(run: MediaRelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(() => send(run.id, run.ticket.token, '/result', run.signal), run.signal);
+  const response = await settled(
+    () => send(run.id, run.ticket.token, '/result', run.signal, {}, run.authorize),
+    run.signal
+  );
   if (!response.ok) {
     await response.body?.cancel();
+    if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
     if (response.status === 503) throw new RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。');
     throw uncertain(`暂存媒体结果已过期或不可读（HTTP ${response.status}）。`);
   }
@@ -353,11 +444,12 @@ async function mediaResult(run: MediaRelayRun): Promise<Uint8Array<ArrayBuffer>>
 }
 async function mediaSettlement(run: MediaRelayRun, action: 'confirm' | 'discard') {
   const response = await settled(
-    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }),
+    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }, run.authorize),
     run.signal
   );
   await response.body?.cancel();
   if (response.ok || (action === 'discard' && response.status === 404)) return;
+  if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
   if (response.status === 503)
     throw new RelayContinuationFailure('平台媒体结算暂不可确认，结果与任务保留；请刷新续接，系统不会重复扣费。');
   throw uncertain(`平台媒体结算尚未确认（HTTP ${response.status}）。`);

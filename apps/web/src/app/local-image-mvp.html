@@ -184,6 +184,9 @@
 </header>
 @if (workspaceSwitching()) {
   <p class="notice" role="status">正在切换本机工作区…</p>
+} @else if (identityBlocked() && storageMessage()) {
+  <!-- 主区这时藏着，里面的说明看不到 -->
+  <p class="notice" role="status">{{ storageMessage() }}</p>
 }
 <main
   id="main"
@@ -193,33 +196,60 @@
 >
   @if (view() === 'discover') {
     <section class="feed-section" aria-labelledby="feed-title">
-      <h1 class="sr-only" id="feed-title">发现灵感</h1>
-      @if (catalogMessage()) {
-        <p class="notice" role="status">{{ catalogMessage() }}</p>
-      }
-      <div class="feed-toolbar">
-        <div class="categories" aria-label="灵感分类" role="group">
-          @for (c of categories; track c) {
-            <button [attr.aria-pressed]="category() === c" [class.active]="category() === c" (click)="category.set(c)">
-              {{ c }}
-            </button>
-          }
-        </div>
-        <label class="search">
-          <svg class="icon" aria-hidden="true" viewBox="0 0 20 20">
-            <circle cx="9" cy="9" r="5.5" />
-            <path d="m13.2 13.2 3.3 3.3" />
-          </svg>
-          <input
-            [ngModel]="search()"
-            (ngModelChange)="search.set($event)"
-            aria-label="搜索灵感"
-            placeholder="搜索风格、场景、关键词"
-            type="search"
-          />
-        </label>
+      <h1 class="sr-only" id="feed-title" tabindex="-1">发现灵感</h1>
+      <!-- 说明为空时也留在页面上：读屏只播报已有区域里的变化。 -->
+      <div
+        [class.no-results]="!templates().length"
+        [class.notice]="templates().length && catalogStatus()"
+        [class.sr-only]="!catalogStatus()"
+      >
+        <p role="status">{{ catalogStatus() }}</p>
+        @if (catalogFailed()) {
+          <button
+            class="secondary sm"
+            id="catalog-retry"
+            [attr.aria-disabled]="catalogBusy() || null"
+            (click)="loadCatalog()"
+          >
+            重试
+          </button>
+        } @else if (catalogState() === 'online' && !templates().length) {
+          <a class="secondary sm" (click)="navigate('studio', $event)" href="/images">去生成图片</a>
+        }
       </div>
-      <p class="feed-count sr-only" role="status">共 {{ filtered().length }} 个灵感</p>
+      @if (templates().length) {
+        <div class="feed-toolbar">
+          <div class="categories" aria-label="灵感分类" role="group">
+            @for (c of categories; track c) {
+              <button
+                [attr.aria-pressed]="category() === c"
+                [class.active]="category() === c"
+                (click)="category.set(c)"
+              >
+                {{ c }}
+              </button>
+            }
+          </div>
+          <label class="search">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 20 20">
+              <circle cx="9" cy="9" r="5.5" />
+              <path d="m13.2 13.2 3.3 3.3" />
+            </svg>
+            <input
+              [ngModel]="search()"
+              (ngModelChange)="search.set($event)"
+              aria-label="搜索灵感"
+              placeholder="搜索风格、场景、关键词"
+              type="search"
+            />
+          </label>
+        </div>
+      }
+      <p class="feed-count sr-only" role="status">
+        @if (templates().length) {
+          共 {{ filtered().length }} 个灵感
+        }
+      </p>
       @if (filtered().length) {
         <div class="feed" (widthChange)="feedWidthChange($event)" appElementWidth>
           @for (column of feedColumns(); track $index) {
@@ -261,13 +291,15 @@
             </div>
           }
         </div>
-      } @else {
+      } @else if (templates().length) {
         <div class="no-results">
           <p>没有找到相关灵感，试试其他关键词。</p>
           <button class="secondary sm" (click)="resetGallery()">查看全部灵感</button>
         </div>
       }
-      <p class="source-note">图片为社区参考示例或原创构图示意，均非本产品生成结果。作者与来源见详情。</p>
+      @if (templates().length) {
+        <p class="source-note">图片为社区参考示例或原创构图示意，均非本产品生成结果。作者与来源见详情。</p>
+      }
     </section>
   }
   @if (view() === 'studio') {
@@ -517,8 +549,8 @@
             </button>
           </div>
         </div>
-        @if (error() && !panelError()) {
-          <p class="inline-alert" role="alert">{{ error() }}</p>
+        @if (relayNotice() || (error() && !panelError())) {
+          <p class="inline-alert" role="alert">{{ relayNotice() || error() }}</p>
         }
         <button
           class="primary generate-button"
@@ -649,10 +681,15 @@
     </section>
     @defer (when mediaPageVisible()) {
       <app-media-generation
+        [(inputName)]="mediaAudio"
+        [(text)]="mediaText"
+        [accountNotice]="accountNotice()"
+        [appSessionRequired]="usesPlatformSso()"
         [authReady]="authStatus() === 'signed-in' && targetKind() === 'platform'"
         [client]="adminApi"
         [credits]="creditAccount()"
         [initialOperation]="mediaOperation()"
+        [relayAccount]="relayAccount()"
         [showOperationTabs]="false"
         [store]="mediaStore()"
         [workspaceKey]="currentProfileId()"
@@ -1534,7 +1571,9 @@
           <br />
           示例用于展示灵感，不是本产品生成结果。
         </small>
-        <button class="primary" [disabled]="inFlight()" (click)="applyTemplate(t)">用这个灵感创作</button>
+        <button class="primary" [disabled]="inFlight() || localStatus() === 'opening'" (click)="applyTemplate(t)">
+          {{ localStatus() === 'opening' ? '正在读取本机草稿…' : '用这个灵感创作' }}
+        </button>
       </div>
     </div>
   </dialog>
@@ -1850,6 +1889,11 @@
               草稿 {{ confirmation.counts.drafts }} 份 · 旧版配置 {{ confirmation.counts.providers }} 项 · 作品信息
               {{ confirmation.counts.works }} 项
             </p>
+            @if (syncBlocksAdoption()) {
+              <p>
+                启用同步以后就不能再接入旧平台账号的本机副本，只能导出。想接着用那份副本的话，请先取消，接入旧副本以后再同步。
+              </p>
+            }
             <div class="account-actions">
               <button class="primary" [disabled]="sync().busy || settingsBusy()" (click)="confirmSync()">
                 确认并启用同步
@@ -1942,6 +1986,38 @@
               }
             </select>
           }
+          @for (copy of previousCopies(); track copy.id; let index = $index) {
+            <article class="notice" [attr.aria-label]="'旧平台账号的本机副本 ' + (index + 1)">
+              <p>
+                这台设备上还有旧平台账号的本机副本{{ previousCopies().length > 1 ? ' ' + (index + 1) : '' }}，{{
+                  !copy.synced ? '没有同步过，内容只在这台设备上。可以接入现在的统一登录，也可以导出。'
+                  : copy.adoptable ?
+                    '没有接入现在的统一登录。接入前会核对远端工作区；启用同步以后就不能再接入，只能导出。'
+                  : '现在的账号已经启用同步，不能再接入。需要里面的内容，可以导出。'
+                }}
+              </p>
+              <div class="account-actions">
+                @if (copy.adoptable) {
+                  <button
+                    class="secondary sm"
+                    [disabled]="settingsBusy() || adoptingWorkspace()"
+                    (click)="adoptPreviousWorkspace(copy.id)"
+                    type="button"
+                  >
+                    {{ adoptingWorkspace() ? '正在核对…' : '接入旧副本' }}
+                  </button>
+                }
+                <button
+                  class="text-link"
+                  [disabled]="copyBusy()"
+                  (click)="exportPreviousWorkspace(copy.id)"
+                  type="button"
+                >
+                  导出旧副本
+                </button>
+              </div>
+            </article>
+          }
         </section>
         @if (authMessage()) {
           <p class="notice" role="status">{{ authMessage() }}</p>
@@ -1952,6 +2028,23 @@
           </button>
         </div>
       </div>
+    } @else if (usesPlatformSso()) {
+      <h2>平台统一登录</h2>
+      <p>登录后可使用积分和跨设备同步。本机创作无需登录。</p>
+      @if (authMessage()) {
+        <p class="notice" role="status">{{ authMessage() }}</p>
+      }
+      @if (authStatus() === 'unverified') {
+        <div class="account-actions">
+          <button class="secondary sm" [disabled]="authBusy()" (click)="restoreAuth()" type="button">
+            重新验证会话
+          </button>
+          <button class="text-link" [disabled]="authBusy()" (click)="signOut()" type="button">退出此设备会话</button>
+        </div>
+      }
+      <button class="primary" [disabled]="authBusy()" (click)="beginPlatformLogin()" type="button">
+        {{ authBusy() ? '正在处理…' : '前往统一登录' }}
+      </button>
     } @else {
       <form (ngSubmit)="submitAuth()">
         <span class="eyebrow">可选账号</span>

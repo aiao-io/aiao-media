@@ -59,31 +59,6 @@ export class MediaPromptTemplate extends MediaConfigEntity {
   enabled = true;
 }
 
-/** 供应商路由与能力策略。 */
-@Entity({
-  name: 'MediaProviderPolicy',
-  tableName: 'media_provider_policies',
-  namespace: 'public',
-  displayName: '媒体供应商策略',
-  properties: [
-    { name: 'workspaceId', type: PropertyType.uuid, displayName: '工作区' },
-    { name: 'revision', type: PropertyType.integer, displayName: '修订号' },
-    { name: 'branchId', type: PropertyType.string, nullable: true, displayName: '配置分支' },
-    { name: 'deletedAt', type: PropertyType.date, nullable: true, displayName: '删除时间' },
-    { name: 'key', type: PropertyType.string, displayName: '标识', searchable: true, required: true },
-    { name: 'version', type: PropertyType.integer, displayName: '策略版本' },
-    { name: 'providers', type: PropertyType.json, displayName: '供应商配置' },
-    { name: 'enabled', type: PropertyType.boolean, displayName: '启用' }
-  ],
-  indexes: [{ name: 'workspace_key', properties: ['workspaceId', 'key'], unique: true }]
-})
-export class MediaProviderPolicy extends MediaConfigEntity {
-  key!: string;
-  version = 1;
-  providers: unknown[] = [];
-  enabled = true;
-}
-
 /** 平台模型目录实体。 */
 @Entity({
   name: 'MediaPlatformModel',

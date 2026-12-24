@@ -1,12 +1,14 @@
 # 验收记录
 
-2026-12-20 核对存量合并记录和前置依赖，当前状态见[概览](status-overview.md#合并状态)。以下各日期记录保留当时的状态和环境。
+2026-12-20 核对存量合并记录和前置依赖，当前状态见[概览](status-overview.md#合并状态)。以下各日期记录保留当时的状态和环境。[管理端共享工作台](epics/MEDIA-EPIC-005.md)各故事的证据写在故事里，都来自隔离环境，还没有真实部署的记录。
+
+2026-12-22，MEDIA-US-208 的特权操作由 Edge Function 改为数据库函数，在一次性环境复验。PGlite 执行真实的安装包和升级包，核对越权、重放、并发修订、账号隔离与升级一致性。真实 Supabase 上，能力套件 9 项、产品套件 30 项、后台同步 2 项和同步管理 6 项浏览器用例通过，后台另通过 3 项集成测试；新旧入口的 51 条积分流水逐页一致，登录令牌过期后能用续期的令牌继续操作。联合部署的完整数据库验收通过，媒体管理员调不动会列出全部账号的那组函数。各部署的升级与切换另行验收。见[故事验收证据](stories/account/MEDIA-US-208-supabase-admin-boundary.md#当前实现证据)。
 
 本地复验覆盖独立资料的桌面重装、触控与存储失败、生成队列和多模态模拟服务。隔离 Supabase 的能力、后台 AiaoRX 和同步管理分别通过 8、2、6 项浏览器测试，后台另通过 3 项集成测试。真实本地 Storage 的 PNG/JPEG、丢回执、服务重启和同标签切换账号后精确续传通过。能力套件在 Chromium 上完整通过，覆盖配置页中途切换、草稿同步、图片备份和支付退款。支付使用两个独立浏览器会话、本机 Worker、SQLite 订单库与模拟商户，核对价格快照、重复通知、余额、撤权及生图账本隔离。详见[移动](stories/generation/MEDIA-US-107-mobile-verification.md)、[支付](stories/account/MEDIA-US-205-platform-billing.md)、[队列](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)与[同步交接](plans/desktop-sync-production-follow-up-20261204.md)。未连接正式服务或调用收费供应商。
 
 2026-12-06，303 的 6 项隔离浏览器用例全部通过，含扣住真实复制回包再换账号；110 的真实 PGMQ、私有 Storage 与积分账本通过中断恢复、并发、领取及过期清理；005 已验新资料启动、坏包回退、升级和移除后重装；111 的四类模拟供应商生成与作品回查通过。详见 [303](stories/local-first/MEDIA-US-303-sync-targets.md#2026-12-06-隔离验收)、[110](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md#2026-12-06-隔离队列验收)、[005](stories/platform/MEDIA-US-005-tauri-desktop.md#2026-12-06-本地安装与重装) 和 [111](stories/generation/MEDIA-US-111-multimodal-generation.md#当前验收证据)。
 
-2026-12-06，MEDIA-US-306 通过 8 条隔离功能验收，进入 In Review。Web 和后台在同一工作区交换草稿，写入前断进程和提交后丢回执均只产生一条远端日志。另验 Realtime 断线补拉、并发修订冲突、权限撤销与恢复、Edge 权限和远端身份更换。双区域正式验证待完成。见[后台同步隔离验收](stories/local-first/MEDIA-US-306-backend-rx-sync.md#2026-12-06-隔离验收)。
+2026-12-06，MEDIA-US-306 通过 8 条隔离功能验收，进入 In Review。Web 和后台在同一工作区交换草稿，写入前断进程和提交后丢回执均只产生一条远端日志。另验 Realtime 断线补拉、并发修订冲突、权限撤销与恢复、Edge 权限和远端身份更换。双区域正式验证待完成。见后台同步隔离验收。
 
 2026-12-06，MEDIA-US-102 补齐 AC1、7、8、9。隔离任务服务实际发送 GPT Image 生成、multipart 编辑和 Gemini Interactions 请求，6 张原图的任务与积分流水逐笔对应。浏览器另验总预算不足、第二张失败和首张关页重开。9/9 条 AC 通过，等待评审。见[图片生成隔离验收](stories/generation/MEDIA-US-102-image-generation.md#2026-12-06-隔离验收)。
 

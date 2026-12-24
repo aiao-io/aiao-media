@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "types": ["node"],
+    "skipLibCheck": true,
+    "composite": true,
+    "rootDir": "../../",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "outDir": "out-tsc",
+    "tsBuildInfoFile": "out-tsc/tsconfig.tsbuildinfo"
+  },
+  "extends": "../../tsconfig.base.json",
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "references": [
+    {
+      "path": "../api"
+    },
+    {
+      "path": "../../packages/domain"
+    },
+    {
+      "path": "../../packages/api-contracts"
+    }
+  ]
+}

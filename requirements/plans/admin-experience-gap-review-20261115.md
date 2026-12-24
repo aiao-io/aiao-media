@@ -20,15 +20,15 @@
 
 ## 用户故事与页面对照
 
-| 故事                                                                             | 评审时状态  | 要求                                                         | 评审时差距                                                                                                                         |
-| -------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [MEDIA-US-203](../stories/account/MEDIA-US-203-business-admin.md)                | Done        | 用户管理、模板发布撤回、任务筛选、来源明确的用量、可追溯审计 | 用户列表和封禁入口存在；模板发布路径缺失、时间筛选失效、用量范围错误、审计缺少详情。当前代码需要回归验收                           |
-| [MEDIA-US-206](../stories/account/MEDIA-US-206-credit-admin.md)                  | In Review   | 查用户、增减积分、完整流水、原因、原子幂等                   | 余额和调整入口存在，但入口隐蔽；新接口忽略更早流水游标，查询超过 50 条时不能获得完整历史                                           |
-| [MEDIA-US-207](../stories/account/MEDIA-US-207-admin-account-profile.md)         | Backlog     | 当前管理员名称、身份菜单、自己的账户详情与资料保存           | 顶栏只有邮箱和退出按钮；无 `/account` 路由、资料页及名称流程。这是尚未实现的故事                                                   |
-| [MEDIA-US-208](../stories/account/MEDIA-US-208-supabase-admin-boundary.md)       | In Progress | Supabase Auth、普通数据直连、Auth 管理走 Edge Function       | 登录和接口分流存在；直连迁移后的查询、游标和字段契约不完整，积分查询与调整仍走 Edge Function                                       |
-| [MEDIA-US-307](../stories/local-first/MEDIA-US-307-admin-rx-model.md)            | In Progress | 模型驱动配置列表、详情、表单、校验、离线编辑与状态恢复       | 接入了 Entity List，但已有记录对应的表格画布高度为 0；业务表单不完整、模型文案目录缺失、平台模型没有页面入口、离线恢复缺少真实证据 |
-| [MEDIA-US-308](../stories/local-first/MEDIA-US-308-config-branch-commit-sync.md) | In Progress | 修改、提交、投影、应用、发布、冲突与恢复                     | 有投影监听和部分应用/回滚代码，但当前页面没有创建提交、差异审阅、完整发布或撤回操作                                                |
-| [MEDIA-US-306](../stories/local-first/MEDIA-US-306-backend-rx-sync.md)           | In Progress | 后台 AiaoRX 双向同步和崩溃恢复                               | 是配置链路的依赖；不能凭页面存在分支状态文字，就宣称真实同步、恢复或发布已完成                                                     |
+| 故事                                                                       | 评审时状态  | 要求                                                         | 评审时差距                                                                                                                         |
+| -------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| [MEDIA-US-203](../stories/account/MEDIA-US-203-business-admin.md)          | Done        | 用户管理、模板发布撤回、任务筛选、来源明确的用量、可追溯审计 | 用户列表和封禁入口存在；模板发布路径缺失、时间筛选失效、用量范围错误、审计缺少详情。当前代码需要回归验收                           |
+| [MEDIA-US-206](../stories/account/MEDIA-US-206-credit-admin.md)            | In Review   | 查用户、增减积分、完整流水、原因、原子幂等                   | 余额和调整入口存在，但入口隐蔽；新接口忽略更早流水游标，查询超过 50 条时不能获得完整历史                                           |
+| [MEDIA-US-207](../stories/account/MEDIA-US-207-admin-account-profile.md)   | Backlog     | 当前管理员名称、身份菜单、自己的账户详情与资料保存           | 顶栏只有邮箱和退出按钮；无 `/account` 路由、资料页及名称流程。这是尚未实现的故事                                                   |
+| [MEDIA-US-208](../stories/account/MEDIA-US-208-supabase-admin-boundary.md) | In Progress | Supabase Auth、普通数据直连、Auth 管理走 Edge Function       | 登录和接口分流存在；直连迁移后的查询、游标和字段契约不完整，积分查询与调整仍走 Edge Function                                       |
+| MEDIA-US-307                                                               | In Progress | 模型驱动配置列表、详情、表单、校验、离线编辑与状态恢复       | 接入了 Entity List，但已有记录对应的表格画布高度为 0；业务表单不完整、模型文案目录缺失、平台模型没有页面入口、离线恢复缺少真实证据 |
+| MEDIA-US-308                                                               | In Progress | 修改、提交、投影、应用、发布、冲突与恢复                     | 有投影监听和部分应用/回滚代码，但当前页面没有创建提交、差异审阅、完整发布或撤回操作                                                |
+| MEDIA-US-306                                                               | In Progress | 后台 AiaoRX 双向同步和崩溃恢复                               | 是配置链路的依赖；不能凭页面存在分支状态文字，就宣称真实同步、恢复或发布已完成                                                     |
 
 [MEDIA-US-108](../stories/generation/MEDIA-US-108-platform-generation.md) 定义当前平台积分生成与扣费语义。[MEDIA-US-205](../stories/account/MEDIA-US-205-platform-billing.md) 仍是 Backlog，支付、充值与退款不纳入本方案。
 
@@ -53,9 +53,9 @@
 
 主要源码证据：
 
-- [后台路由](../../apps/admin/src/app/app.routes.ts)、[菜单](../../apps/admin/src/app/admin-shell.ts)、[页面组装](../../apps/admin/src/app/app.html)、[i18n provider](../../apps/admin/src/app/app.config.ts)。
-- [后台业务模板](../../apps/admin/src/app/admin-console.html)、[业务交互](../../apps/admin/src/app/admin-console.ts)、[直连接口](../../apps/admin/src/app/product-client.ts)、[Edge Function](../../infra/supabase/functions/admin-api/index.ts)。
-- [配置页面与水合](../../apps/admin/src/app/admin-config-model.ts)、[配置投影](../../apps/admin/src/app/admin-config-projection.ts)、[领域实体](../../packages/domain/src/media-config.ts)、[完整模板契约](../../packages/api-contracts/src/prompt-template.ts)、[应用 RPC](../../infra/supabase/migrations/020-admin-direct-config-apply.sql)。
+- [后台路由](../../apps/admin/src/app/app.routes.ts)、菜单、页面组装、i18n provider。
+- 后台业务模板、业务交互、[直连接口](../../apps/admin/src/app/product-client.ts)、[Edge Function](../../infra/supabase/functions/admin-api/index.ts)。
+- 配置页面与水合、配置投影、[领域实体](../../packages/domain/src/media-config.ts)、[完整模板契约](../../packages/api-contracts/src/prompt-template.ts)、[应用 RPC](../../infra/supabase/migrations/020-admin-direct-config-apply.sql)。
 - [模型 i18n 接线](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model-angular/src/i18n.ts)、[模型文案目录](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-model/src/messages.ts)、[外壳文案工厂](https://github.com/aiao-io/rxdb/blob/3e75ddd35af44a056dc4794555642fde17c15e35/packages/rxdb-admin/src/i18n/index.ts)。
 
 ## 先统一需求口径
@@ -158,7 +158,7 @@ flowchart LR
 | 两客户端编辑和投影缺失                       | 冲突/拒绝可恢复，不发布部分配置                                      | 307、308      |
 | 一次积分或模板操作的审计回查                 | 能识别谁、对谁、改了什么、前后版本、时间和结果                       | 203、206、308 |
 
-先写能够覆盖这些已知失败的测试，再实现并重构。当前 [配置组件测试](../../apps/admin/src/app/admin-config-model.spec.ts) 把真实模板和 imports 替换为空；[working-tree 契约测试](../../apps/admin/src/app/admin-working-tree.integration.spec.ts) 使用模拟事件源。它们有单元价值，但不能代替真实 AiaoRX、真实 Supabase 和当前 Admin 页面端到端验收。保持核心包 90%+、其他包 80%+ 的覆盖率门禁；公共组件若改变行为需验证 Angular/React/Vue 对称。
+先写能够覆盖这些已知失败的测试，再实现并重构。当前 配置组件测试 把真实模板和 imports 替换为空；working-tree 契约测试 使用模拟事件源。它们有单元价值，但不能代替真实 AiaoRX、真实 Supabase 和当前 Admin 页面端到端验收。保持核心包 90%+、其他包 80%+ 的覆盖率门禁；公共组件若改变行为需验证 Angular/React/Vue 对称。
 
 ## 第一阶段实施结果（2026-11-15）
 

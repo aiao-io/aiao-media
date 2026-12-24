@@ -24,6 +24,7 @@
     "test": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": ["^build", "schema-manifest-check"],
       "options": {
         "cwd": "packages/domain",
         "command": "vitest run --config vitest.config.mts"
@@ -34,6 +35,28 @@
       "options": {
         "cwd": "packages/domain",
         "command": "eslint src --max-warnings=0"
+      }
+    },
+    "schema-manifest": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/schema-manifest.mjs"
+      },
+      "metadata": {
+        "description": "按实体声明重新生成 schema/collaboration-schema.json，并在指纹表追加新编号；内容变了而编号没提高、删改已登记的字段都会拒绝"
+      }
+    },
+    "schema-manifest-check": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/schema-manifest.mjs --check"
+      },
+      "metadata": {
+        "description": "门禁（MEDIA-US-309 AC13）：清单与实体声明一致，指纹表已登记当前编号。随 test 运行"
       }
     }
   }

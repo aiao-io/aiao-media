@@ -30,7 +30,8 @@ const jsonPayload = (payload: unknown, status = 200) =>
 const adminContentSecurityPolicy =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https: wss:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 const navigationPaths = new Set(['/', '/create', '/images', '/providers']);
-const adminNavigation = /^\/admin\/(?:users|templates|policies|platforms|tasks|audit|account)\/?$/;
+// 后台页面的地址都没有扩展名，静态文件都有。按这个分，协作包和运营页面新增路由时不用改这里；不认识的地址由后台自己处理。
+const adminNavigation = /^\/admin\/[^.]*$/;
 function allowAuthConnections(policy: string, authUrl: string | undefined): string {
   if (!authUrl) return policy;
   const auth = new URL(authUrl);
@@ -41,7 +42,7 @@ function allowAuthConnections(policy: string, authUrl: string | undefined): stri
 async function adminPolicy(request: Request, env: WorkerEnv): Promise<string | null> {
   const setup = installation(env);
   const path = new URL(request.url).pathname;
-  if (!setup || request.method !== 'GET' || !(path === '/admin/' || adminNavigation.test(path)))
+  if (!setup || request.method !== 'GET' || !adminNavigation.test(path))
     return allowAuthConnections(adminContentSecurityPolicy, env.MEDIA_SUPABASE_URL);
   const result = await setup.fetch(new Request(new URL('/api/installation', request.url)));
   if (!result.ok) return null;
@@ -56,9 +57,7 @@ async function fetchAsset(request: Request, env: WorkerEnv) {
     const policy = await adminPolicy(request, env);
     if (!policy) return jsonPayload({ error: 'Installation unavailable' }, 503);
     const asset =
-      pathname === '/admin/' || adminNavigation.test(pathname) ?
-        new Request(new URL('/admin/index.html', request.url), request)
-      : request;
+      adminNavigation.test(pathname) ? new Request(new URL('/admin/index.html', request.url), request) : request;
     const result = await env.ASSETS!.fetch(asset);
     const headers = new Headers(result.headers);
     headers.set('cache-control', 'no-store');
@@ -128,6 +127,16 @@ app.options('/api/*', c => {
 });
 
 app.all('/api/installation', async c => {
+  if (c.env.MEDIA_PLATFORM_SSO) {
+    if (c.req.method !== 'GET') return jsonPayload({ error: '统一登录部署不能单独初始化。' }, 405);
+    return jsonPayload({
+      initialized: true,
+      managed: true,
+      bootstrapRequired: false,
+      business: true,
+      auth: c.env.MEDIA_PLATFORM_SSO
+    });
+  }
   const setup = installation(c.env);
   if (setup) return setup.fetch(c.req.raw);
   return jsonPayload({
@@ -174,7 +183,10 @@ app.all('/api/platform/*', c => {
   return withConfiguredEnvironment(c.env, env => handlePlatform(c.req.raw, env));
 });
 app.all('/api/credits', c => withConfiguredEnvironment(c.env, env => handleCredits(c.req.raw, env)));
-app.all('/api/admin/*', c => withConfiguredEnvironment(c.env, env => handleAdmin(c.req.raw, env)));
+app.all('/api/admin/*', c => {
+  if (c.env.MEDIA_PLATFORM_SSO && c.req.path !== '/api/admin/session') return json(404, 'Unknown API');
+  return withConfiguredEnvironment(c.env, env => handleAdmin(c.req.raw, env));
+});
 app.get('/api/templates', c => withConfiguredEnvironment(c.env, env => endpoint(() => publishedTemplates(env))));
 app.all('/api/relay/tasks/*', c => withConfiguredEnvironment(c.env, env => handleRelayTask(c.req.raw, env)));
 app.all('/api/*', () => json(404, 'Unknown API'));

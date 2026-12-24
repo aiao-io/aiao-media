@@ -1,0 +1,87 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "aiao-media-workbench",
+  "projectType": "application",
+  "sourceRoot": "apps/workbench/src",
+  "tags": ["scope:aiao-media", "type:app", "runtime:node"],
+  "targets": {
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "dependsOn": ["aiao-media:dev-ports", "dev-prepare"],
+      "readyWhen": {
+        "url": "http://127.0.0.1:8790/collaboration-api/health"
+      },
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node ../../scripts/dev/supervise.mjs node --env-file=tmp/local-dev.env dist/server.mjs"
+      }
+    },
+    "dev-prepare": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "aiao-media:dev-config"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/dev/prepare-workbench.mjs"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/infra/supabase/workbench/**/*",
+        "{workspaceRoot}/schema/**/*",
+        "{workspaceRoot}/vendor/**/*"
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node scripts/build.mjs"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "tsc --noEmit -p tsconfig.json"
+      },
+      "dependsOn": ["^build"]
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "eslint src scripts test --max-warnings=0"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node --test \"src/**/*.test.ts\" \"../../scripts/supabase/workbench-*.test.mjs\" ../../scripts/release/bundle-secrets.test.mjs"
+      }
+    },
+    "bundle-security": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": ".",
+        "command": "node scripts/release/bundle-secrets.mjs apps/workbench/dist"
+      }
+    },
+    "stack-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "aiao-media-api:build-node"],
+      "options": {
+        "cwd": "apps/workbench",
+        "command": "node --test --test-concurrency=1 test/stack/acceptance.test.mjs test/stack/capabilities.test.mjs test/stack/joint.test.mjs"
+      }
+    }
+  }
+}

@@ -30,6 +30,9 @@ export interface WorkspaceRegistryPort {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const sameAccount = (a: WorkspaceAccount | null, b: WorkspaceAccount | null): boolean =>
   a !== null && b !== null && a.userId === b.userId && a.projectOrigin === b.projectOrigin;
+/** 这份副本已经和这个账号的远端工作区连上；点过启用、还没连上远端的不算。 */
+export const boundTo = ({ account, binding }: WorkspaceProfile, identity: WorkspaceAccount): boolean =>
+  !!binding && (binding.initialized || binding.remoteWorkspaceId !== null) && sameAccount(account, identity);
 
 function account(value: WorkspaceAccount): WorkspaceAccount {
   const url = new URL(value.projectOrigin);
@@ -110,6 +113,58 @@ export class WorkspaceRegistry {
         state.profiles.push(profile);
         state.selectedId = profile.id;
       }
+      return state;
+    });
+  }
+
+  /** 只重绑通过远端核对的旧副本。原库、任务和工作区 UUID 不变，等待用户重新启用同步。 */
+  adoptAccount(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount, remoteWorkspaceId: string) {
+    const source = account(previous);
+    const target = account(identity);
+    return this.mutate(state => {
+      const profile = state.profiles.find(item => item.id === profileId);
+      if (
+        !profile?.binding?.initialized ||
+        profile.binding.remoteWorkspaceId !== remoteWorkspaceId ||
+        !sameAccount(profile.account, source) ||
+        source.userId !== target.userId ||
+        source.projectOrigin === target.projectOrigin ||
+        state.profiles.some(item => item.id !== profileId && boundTo(item, target))
+      )
+        throw new Error('旧工作区与当前远端身份不匹配；原配置保留。');
+      // 还没连上远端的首次启用作废，不然下次登录会打开那一份
+      for (const item of state.profiles) if (item !== profile && sameAccount(item.account, target)) item.binding = null;
+      profile.account = target;
+      profile.binding.state = 'paused';
+      state.selectedId = profileId;
+      return state;
+    });
+  }
+
+  /**
+   * 接入没同步过的旧副本：不用核对远端，只换归属，等用户重新启用同步。首次同步没做完的留着请求标识：远端工作区可能
+   * 就是它建的，再启用时接着用这一份，不会另开一份空的。
+   * 挪到最后，这个账号还没有同步中的副本时，下次登录打开的就是它。
+   */
+  adoptLocalCopy(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount) {
+    const source = account(previous);
+    const target = account(identity);
+    return this.mutate(state => {
+      const profile = state.profiles.find(item => item.id === profileId);
+      if (
+        !profile ||
+        profile.binding?.initialized ||
+        !sameAccount(profile.account, source) ||
+        source.userId !== target.userId ||
+        source.projectOrigin === target.projectOrigin
+      )
+        throw new Error('这份旧副本不能直接接入；原配置保留。');
+      const current = this.selected(state);
+      if (current.id !== profileId && current.binding) current.binding.state = 'paused';
+      profile.account = target;
+      if (profile.binding) profile.binding = { ...profile.binding, state: 'paused', remoteWorkspaceId: null };
+      state.profiles = [...state.profiles.filter(item => item !== profile), profile];
+      state.selectedId = profileId;
       return state;
     });
   }

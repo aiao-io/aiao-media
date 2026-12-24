@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { routeTemplates } from '../src/template-catalog.fixture.mts';
 
 const execute = promisify(execFile);
 /** macOS 自带「简体拼音」输入模式。 */
@@ -441,6 +442,8 @@ async function bodyUndo(context) {
 async function applyTemplate(page) {
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page.getByRole('button', { name: TEMPLATE, exact: true }).click();
+  // 前一项留下了改过的正文，套用前会先确认
+  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: '用这个灵感创作' }).click();
   await page.getByRole('textbox', { name: '模板参数：产品' }).waitFor();
   await openPreview(page);
@@ -572,6 +575,8 @@ export async function runDesktopImeAcceptance(origin, directory) {
       viewport: { width: 1280, height: 800 }
     });
     await browser.addInitScript(observeInput);
+    // 验收要用带参数的模板，线上目录里有没有它由后台决定，这里固定下来。
+    await routeTemplates(browser);
     evidence.browser = 'Google Chrome ' + (browser.browser()?.version() ?? 'unknown');
     const page = browser.pages()[0] ?? (await browser.newPage());
     await page.goto(origin + '/create');
