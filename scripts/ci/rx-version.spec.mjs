@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseAllDocuments } from 'yaml';
 import { currentRxRelease, rxTagProblems, rxVersionProblems, rxVersionSources, taggedCommit } from './rx-version.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -99,6 +100,31 @@ test('协作包按同一平台版本打包，各清单引用同一个 vendor/ �
   has(await change('apps/admin/package.json', file(nextVersion(version))), `不是按平台版本 ${version} 打的`);
   has(await change('apps/workbench/package.json', version), `不是按平台版本 ${version} 打的`);
   has(await change('apps/workbench/package.json', file(version)), '协作包必须是同一个文件');
+});
+
+test('锁文件里只有一份 @aiao/rx，传递依赖带进来的 @aiao/* 也都是这一版，只有身份 SDK 除外', async () => {
+  const { version } = await currentRxRelease(root);
+  // 锁文件里有两份文档，前一份只锁 pnpm 自己
+  const lock = parseAllDocuments(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'))
+    .at(-1)
+    .toJS();
+  // `packages` 按版本列；`snapshots` 按装出来的份数列：同一个版本配了两套对等依赖，就有两条
+  for (const section of ['packages', 'snapshots']) {
+    const locked = Object.keys(lock[section])
+      .map(key => /^(@aiao\/[^@]+)@([^(]+)/.exec(key))
+      .filter(Boolean)
+      .map(([, name, locked]) => ({ name, version: locked }));
+    assert.deepEqual(
+      locked.filter(({ name }) => name === '@aiao/rx'),
+      [{ name: '@aiao/rx', version }],
+      section
+    );
+    assert.deepEqual(
+      locked.filter(entry => entry.version !== version).map(({ name }) => name),
+      ['@aiao/platform-auth'],
+      section
+    );
+  }
 });
 
 test('Dependabot 只升了 npm 的 @aiao/* 时报出其余各处没跟上', t => scenarios.npmOnly(t, root));
