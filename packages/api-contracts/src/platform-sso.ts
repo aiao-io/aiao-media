@@ -110,7 +110,11 @@ async function platformRpc(
     referrerPolicy: 'no-referrer',
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify(parameters)
-  }).catch(unavailable);
+  }).catch((cause: unknown) => {
+    // 只换掉浏览器自己的英文错误；调用方的 send 已经说明过的，它还要按类型显示
+    if (cause instanceof TypeError || cause instanceof DOMException) return unavailable(cause);
+    throw cause;
+  });
   if (response.status === 401 || response.status === 403)
     throw new MediaAccessRefused('已失去此应用权限，请重新登录。');
   if (!response.ok) return unavailable(response.status);

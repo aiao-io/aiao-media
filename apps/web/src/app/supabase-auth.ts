@@ -280,7 +280,8 @@ export class SupabaseAuthClient {
       const { error } = await port.signOut({ scope: 'local' });
       if (error) throw authError(error);
     } finally {
-      // 等注销请求的时候，另一个标签页可能已经重新登录
+      // 等注销请求的时候，另一个标签页可能已经重新登录。
+      // 令牌过期或快过期时 SDK 先续期，再注销它那时读到的会话，那种情况下还是会退出新登录的（记在 roadmap）
       const stored = storedToken(this.config);
       try {
         if (!stored || stored === leaving) localStorage.removeItem(authStorageKey(this.config));
@@ -318,12 +319,17 @@ export class SupabaseAuthClient {
         this.subscription = port.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
           if (this.disposed) return;
           if (event === 'SIGNED_OUT') {
+            // 正在登录或退出时由那次操作给出结果：旧会话这时才续期失败，不能让刚登录的作废
+            if (this.mutating) return;
             ++this.generation;
             this.clearExpiry();
-            // 自己退出和没有账号时不用说；平台结束了会话、续期被拒绝，或者在别的标签页退出，都要说明
+            // 没有账号时不用说；平台结束了会话、续期被拒绝，或者在别的标签页退出，都要说明
             const { status, message } = this.current;
-            const expected = this.mutating || status === 'signed-out';
-            this.publish({ status: 'signed-out', user: null, message: expected ? message : sessionEnded });
+            this.publish({
+              status: 'signed-out',
+              user: null,
+              message: status === 'signed-out' ? message : sessionEnded
+            });
           } else if (!this.mutating && ['SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
             // Supabase invokes callbacks while coordinating its session; do async work after it releases that lock.
             queueMicrotask(() => {
@@ -339,9 +345,9 @@ export class SupabaseAuthClient {
       });
     return this.client;
   }
-  /** 会话可能换过。联合部署里正在核对的若是换掉之前的会话，那次的结论作废，马上核对新的。 */
+  /** 会话可能换过。正在核对的若是换掉之前的会话，那次的结论作废，马上核对新的。 */
   private restoreChanged(token: string | undefined): Promise<void> {
-    if (this.config.mode === 'platform-sso' && this.restoring && this.checkingToken && token !== this.checkingToken) {
+    if (this.restoring && this.checkingToken && token !== this.checkingToken) {
       ++this.generation;
       this.restoring = null;
     }

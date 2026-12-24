@@ -689,6 +689,40 @@ it('会话不是在这一页退出的：说明要重新登录；自己退出不�
   expect(client.state.message).toBe('');
 });
 
+it.each(['核对', '撤销后的退出'])(
+  '独立部署的%s还没回来，别的窗口退出又重新登录：马上核对新的，旧的回来也不影响',
+  async waiting => {
+    localStorage.clear();
+    const { client, port, emit } = fixture();
+    let release!: () => void;
+    const opened = new Promise<void>(resolve => (release = resolve));
+    const revoked = { data: { user: null }, error: { name: 'AuthError', code: 'session_not_found', status: 403 } };
+    const next = { ...session(), access_token: 'next-access' };
+    if (waiting === '核对') port.getUser.mockReturnValueOnce(opened.then(() => revoked) as never);
+    else {
+      port.getUser.mockResolvedValueOnce(revoked as never);
+      port.signOut.mockImplementationOnce(async () => {
+        emit('SIGNED_OUT');
+        await opened;
+        return { error: null };
+      });
+    }
+    const checking = client.restore();
+    await settled();
+    if (waiting === '核对') emit('SIGNED_OUT');
+    expect(client.state.status).toBe('signed-out');
+    port.getSession.mockResolvedValue({ data: { session: next }, error: null });
+    emit('SIGNED_IN', next);
+    await settled();
+    expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
+    release();
+    await checking;
+    await settled();
+    expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
+    expect(port.getUser).toHaveBeenLastCalledWith('next-access');
+  }
+);
+
 describe('联合部署用真的 SDK：平台撤销了会话', () => {
   const identity = 'https://identity.example.test';
   const media = 'https://media.example.test';
@@ -837,14 +871,22 @@ describe('独立部署用真的 SDK：旧会话的结果比重新登录还慢', 
   const ended = { status: 'signed-out', user: null, message: '账号会话已失效，请重新登录。' };
 
   /** 本机存着旧会话打开页面；用密码登录得到新会话。 */
-  function open(answers: { user?: (token: string) => Response | Promise<Response>; logout?: () => Promise<Response> }) {
+  function open(answers: {
+    user?: (token: string) => Response | Promise<Response>;
+    logout?: () => Promise<Response>;
+    token?: (grant: string | null) => Promise<Response>;
+  }) {
     localStorage.clear();
     store(old);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
-        if (url.pathname === '/auth/v1/token') return Response.json({ ...session(), access_token: next });
+        if (url.pathname === '/auth/v1/token')
+          return (
+            (await answers.token?.(url.searchParams.get('grant_type'))) ??
+            Response.json({ ...session(), access_token: next })
+          );
         if (url.pathname === '/auth/v1/logout')
           return (await answers.logout?.()) ?? new Response(null, { status: 204 });
         const bearer = new Headers(init?.headers).get('authorization') ?? '';
@@ -911,6 +953,31 @@ describe('独立部署用真的 SDK：旧会话的结果比重新登录还慢', 
     await client.signIn('creator@example.com', 'password');
     release();
     await late;
+    await settled();
+    expect(saved()).toBe(next);
+    expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id }, message: '' });
+  });
+
+  it('旧会话续期被拒绝，比这次登录先回来：登录照样算数', async () => {
+    const refresh = gate(),
+      login = gate();
+    const client = open({
+      token: async grant => {
+        await (grant === 'refresh_token' ? refresh : login).opened;
+        return grant === 'refresh_token' ?
+            Response.json({ code: 400, error_code: 'refresh_token_not_found', msg: 'private' }, { status: 400 })
+          : Response.json({ ...session(), access_token: next });
+      }
+    });
+    localStorage.setItem(key, JSON.stringify({ ...session(), access_token: old, expires_at: 1 }));
+    const checking = client.restore();
+    await settled();
+    const signing = client.signIn('creator@example.com', 'password');
+    await settled();
+    refresh.release();
+    await vi.waitFor(() => expect(saved()).toBeUndefined());
+    login.release();
+    await Promise.all([signing, checking]);
     await settled();
     expect(saved()).toBe(next);
     expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id }, message: '' });

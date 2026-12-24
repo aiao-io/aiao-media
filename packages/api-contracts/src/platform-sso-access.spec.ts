@@ -73,6 +73,13 @@ describe('Media 子应用授权', () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure).not.toBeInstanceOf(MediaAccessRefused);
   });
+  it('调用方自己已经说明过的错误原样抛出，它还要按类型显示', async () => {
+    const translated = new RangeError('连接不上服务，请检查网络后重试。');
+    const failure = await checkMediaPlatformAccess(config, 'user-session', 'use', async () => {
+      throw translated;
+    }).catch(error => error);
+    expect(failure).toBe(translated);
+  });
   it('换会话没成的原因有固定说法，没列出来的都是回调失效', () => {
     expect(mediaSsoExchangeFailure('app_unavailable')).toBe('没有此应用权限，或应用已停用，请联系平台管理员。');
     expect(mediaSsoExchangeFailure('app_retired')).toBe('这个应用已经下架。');
