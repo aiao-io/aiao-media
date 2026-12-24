@@ -18,6 +18,9 @@ import { WorkbenchOff } from './workbench-gate';
   template: `@if (account.role() === undefined) {
       <div class="page-host items-center justify-center gap-3 p-8">
         @if (account.failure()) {
+          @if (account.unreachable() && page(); as page) {
+            <h1 class="text-lg font-semibold">「{{ page.menu.label }}」要联网才能打开</h1>
+          }
           <p role="alert">{{ account.failure() }}</p>
           <button class="btn btn-sm" (click)="account.check()" type="button">重试</button>
         } @else {

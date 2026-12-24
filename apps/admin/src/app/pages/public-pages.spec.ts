@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleAccount } from '../console/console-account';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { EMPTY, fakeConsole, STANDALONE } from '../console/console.testing';
-import type { Installation } from '../console/installation';
+import { InstallationUnreachable, type Installation } from '../console/installation';
 import { ProductRequestError } from '../product-client';
 import { pageAddress } from '../shell/page-address';
 import AuthCallbackPage from './auth-callback-page';
@@ -158,6 +158,53 @@ describe('登录页', () => {
     await settle();
     expect(url()).toBe('/users');
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('断网时的登录页', () => {
+  const network = (onLine: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(onLine);
+
+  it.each([
+    ['独立部署', STANDALONE],
+    ['联合部署', JOINT]
+  ])('%s：说明要联网，不给填了也登录不了的表单；没恢复时重新检查还停在这里', async (_case, installation) => {
+    const { session, visit, element, button, settle } = await setup(installation);
+    session.online = false;
+    network(false);
+    await visit('/login');
+    expect(element.textContent).toContain('联网后才能登录');
+    expect(element.querySelector('form')).toBeNull();
+    expect(button('前往平台统一登录')).toBeNull();
+    button('重新检查')!.click();
+    await settle();
+    expect(session.reconnects).toBeGreaterThan(0);
+    expect(element.textContent).toContain('联网后才能登录');
+  });
+
+  it('联网以后重新检查：登录还有效就接着打开原来的页面，否则给出表单', async () => {
+    const { session, visit, element, button, settle, open } = await setup();
+    session.online = false;
+    network(false);
+    await visit('/login?redirect=%2Ftasks');
+    network(true);
+    button('重新检查')!.click();
+    await settle();
+    expect(element.querySelector('form')).not.toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    session.online = false;
+    session.renewed = 'alice';
+    await session.reconnect();
+    expect(open).toHaveBeenCalledExactlyOnceWith('/tasks');
+  });
+
+  it('网络恢复时自己再检查一次', async () => {
+    const { visit, element, install, settle } = await setup(new InstallationUnreachable());
+    await visit('/login');
+    expect(element.textContent).toContain('连接不上服务，请检查网络后重试。');
+    install(STANDALONE);
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    expect(element.querySelector('form')).not.toBeNull();
   });
 });
 

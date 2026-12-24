@@ -36,9 +36,21 @@ describe('后台角色', () => {
     session.become('alice');
     await account.ready();
     expect([account.role(), account.failure()]).toEqual([undefined, '服务暂不可用，请重试。']);
+    expect(account.unreachable()).toBe(false);
     answerWith({ role: 'admin', workbench: true });
     await account.check();
     expect([account.role(), account.failure()]).toEqual(['admin', '']);
+  });
+
+  it('请求没有得到回应时记下是连不上，和服务器报错分开', async () => {
+    const { account, session, answerWith } = fakeConsole();
+    answerWith(new ProductRequestError(0, '连接不上服务，请检查网络后重试。'));
+    session.become('alice');
+    await account.ready();
+    expect([account.role(), account.unreachable()]).toEqual([undefined, true]);
+    answerWith(new ProductRequestError(503, '产品服务暂不可用，原数据保留。'));
+    await account.check();
+    expect(account.unreachable()).toBe(false);
   });
 
   it('数据库还没有角色这一项时提示升级，不当成没有权限', async () => {
