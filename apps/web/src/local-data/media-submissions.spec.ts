@@ -3,7 +3,8 @@ import {
   createMediaSubmission,
   markMediaSubmissionHandled,
   markMediaSubmissionSent,
-  validateMediaSubmissionBook
+  validateMediaSubmissionBook,
+  type MediaSubmissionBook
 } from './media-submissions';
 
 const request = {
@@ -27,6 +28,23 @@ describe('媒体统一提交日志', () => {
     expect(() => createMediaSubmission(book, request)).toThrow('相同');
     const restored = validateMediaSubmissionBook(JSON.parse(JSON.stringify(book)));
     expect(restored.submissions.find(item => item.key === first.key)).toEqual(first);
+  });
+
+  it('记录满了先去掉最旧的、处理完的；都没处理完就不收新的', () => {
+    const book: MediaSubmissionBook = { version: 1, submissions: [] };
+    const submit = (text: string) => createMediaSubmission(book, { ...request, text });
+    const all = Array.from({ length: 32 }, (_, index) => submit(`第 ${index} 个`));
+    expect(() => submit('再来一个')).toThrow('没有处理完');
+    expect(book.submissions).toHaveLength(32);
+    for (const submission of all.slice(1)) submission.resultHandled = true;
+    const latest = submit('再来一个');
+    const keys = validateMediaSubmissionBook(JSON.parse(JSON.stringify(book))).submissions.map(item => item.key);
+    expect([keys.length, keys[0], keys.includes(all[0].key), keys.includes(all[1].key)]).toEqual([
+      32,
+      latest.key,
+      true,
+      false
+    ]);
   });
 
   it('发送和本机处理只更新日志，不覆盖请求快照', () => {

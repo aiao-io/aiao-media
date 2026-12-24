@@ -868,6 +868,118 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
   });
 
+  /** 换到另一份空的本机副本。 */
+  async function changeCopy(r: Awaited<ReturnType<typeof openPage>>) {
+    const next = storeStub();
+    Object.assign(next.store, { collection: vi.fn(async () => []), savePreference: next.savePreferences });
+    r.set('store', next.store);
+    r.set('workspaceKey', 'another-workspace');
+    await r.signIn(accountB);
+    return next;
+  }
+
+  it.each(['提交', '续接'])('%s后平台接单前换了本机副本：令牌不写进新的那份', async kind => {
+    const r = await openPage({ joint: false });
+    let accept!: () => Promise<void>;
+    const finished = new Promise<never>(() => undefined);
+    r.run.mockImplementationOnce(({ accepted }) => {
+      accept = accepted as () => Promise<void>;
+      return finished;
+    });
+    if (kind === '提交')
+      await r.store.savePreferences([
+        { key: 'tasks-v1', payload: '[]', revision: 1 },
+        { key: 'relay-tasks-v1', payload: '{}', revision: 1 }
+      ]);
+    await r.signIn(accountA);
+    if (kind === '提交') {
+      fill(r, taskId);
+      void r.page.submit();
+    }
+    await vi.waitFor(() => expect(r.run).toHaveBeenCalledOnce());
+    const { savePreferences } = await changeCopy(r);
+    await accept();
+    expect(savePreferences).not.toHaveBeenCalled();
+  });
+
+  it.each(['自动保存', '重试保存'])('%s等平台确认时换了本机副本：新的那份不受影响，也不报错', async kind => {
+    const r = await openPage({ joint: false });
+    if (kind === '重试保存') vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    let confirmed!: () => void;
+    vi.mocked(r.outcome.confirm).mockReturnValueOnce(new Promise(resolve => (confirmed = resolve)));
+    await r.signIn(accountA);
+    const retrying = kind === '重试保存' ? r.page.retrySave() : null;
+    await vi.waitFor(() => expect(r.outcome.confirm).toHaveBeenCalledOnce());
+    // 旧库换掉以后就锁上了
+    vi.mocked(r.store.markMediaSubmissionHandled).mockRejectedValue(new Error('本地数据已锁定。'));
+    const { savePreferences } = await changeCopy(r);
+    confirmed();
+    await retrying;
+    await settle();
+    expect(savePreferences).not.toHaveBeenCalled();
+    expect([r.page.task(), r.page.saved(), r.page.error(), r.page.busy()]).toEqual([null, false, '', false]);
+    expect(r.remove).not.toHaveBeenCalled();
+  });
+
+  it('正在存文件时换了本机副本：不在新的那份里记成已保存', async () => {
+    const r = await openPage({ joint: false });
+    let stored!: () => void;
+    vi.mocked(r.store.saveMediaResult).mockReturnValueOnce(new Promise<never>(resolve => (stored = resolve as never)));
+    await r.signIn(accountA);
+    await vi.waitFor(() => expect(r.store.saveMediaResult).toHaveBeenCalledOnce());
+    const { savePreferences } = await changeCopy(r);
+    stored();
+    await settle();
+    expect(savePreferences).not.toHaveBeenCalled();
+    expect([r.page.task(), r.page.saved(), r.page.error(), r.page.busy()]).toEqual([null, false, '', false]);
+  });
+
+  it.each([
+    ['待核对', false, '请先核对原来的任务'],
+    ['已记录核查', true, '改一下内容']
+  ])('上一个没保存成，又提交和%s任务相同的内容：不问，说明原因', async (_name, reviewed, reason) => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    r.run.mockRejectedValueOnce(new ProviderFailure('平台没有回应。', false));
+    await r.page.submit();
+    if (reviewed) await r.page.acknowledge();
+    confirm.mockClear();
+    await r.page.submit();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(r.page.error()).toContain(reason);
+    expect(taken(r)).toEqual([taskId, nextId]);
+  });
+
+  it('同样的内容已经存好：说明要改一下才再生成', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    fill(r, taskId);
+    r.page.text.set('测试文本');
+    await r.page.submit();
+    expect(r.page.error()).toContain('已经生成并保存到本机');
+    expect(taken(r)).toEqual([taskId]);
+  });
+
+  it('结果没存成又切走再切回来：提交同样的内容就接着取回那个结果', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    for (const operation of ['text-to-music', 'text-to-speech']) {
+      r.set('initialOperation', operation);
+      await r.signIn(accountA);
+    }
+    fill(r, taskId);
+    r.page.text.set('测试文本');
+    expect(r.page.result()).toBeNull();
+    await r.page.submit();
+    await settle();
+    expect(taken(r)).toEqual([taskId, taskId]);
+    expect([r.page.saved(), r.page.error()]).toEqual([true, '']);
+  });
+
   it('任务记录满了先去掉没有令牌的，没取完的生图任务不会被挤掉', async () => {
     const r = await openPage({ owner: accountA });
     await r.signIn(accountA);
