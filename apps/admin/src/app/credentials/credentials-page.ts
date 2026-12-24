@@ -79,6 +79,15 @@ export default class CredentialsPage {
         this.notice.set(null);
       });
     });
+    effect(() => {
+      const editing = this.editing();
+      const connections = this.data()?.connections;
+      if (!editing || !connections || connections.some(({ id }) => id === editing)) return;
+      untracked(() => {
+        this.forget();
+        this.notice.set({ success: false, message: '正在填写的连接已经不在主干上了，填过的地址和密钥已清空。' });
+      });
+    });
   }
 
   protected entryLabel = ({ kind, name }: ConsoleWaitingEntry): string => `${ENTRY_KINDS[kind]}「${name}」`;
@@ -87,6 +96,11 @@ export default class CredentialsPage {
   protected history({ updatedAt, updatedBy }: ConsoleConnection): string {
     const person = updatedBy ? personLabel(updatedBy.id, { [updatedBy.id]: updatedBy }) : '已删除的账号';
     return updatedAt ? `${person} 于 ${formatTime(updatedAt)} 设置` : '';
+  }
+
+  /** 核对刚才的写入时也在读，这时不能再读一次，会把核对打断。 */
+  protected refresh(): void {
+    if (!this.list.loading() && !this.busy()) void this.list.reload();
   }
 
   protected open(connection: ConsoleConnection): void {
@@ -129,7 +143,8 @@ export default class CredentialsPage {
       connection,
       send: requestId => this.client.consoleSetCredential(owner, connection.id, { baseUrl, apiKey, requestId }),
       done: `「${connection.name}」的地址和密钥已保存。`,
-      applied: now => now.configured && now.updatedAt !== connection.updatedAt
+      // 时间变了但不是自己改的，是别的管理员在这期间换过
+      applied: now => now.configured && now.updatedAt !== connection.updatedAt && now.updatedBy?.id === owner
     });
   }
 
@@ -168,17 +183,19 @@ export default class CredentialsPage {
       (error: unknown) => (current() ? this.session.fail(error) : null)
     );
     if (!current()) return;
+    const before = this.list.view();
     await this.list.reload();
     if (!current()) return;
     this.writing.set(null);
-    this.notice.set(this.outcome(write, failure));
+    this.notice.set(this.outcome(write, failure, this.list.view() !== before));
     this.focus(this.actionId(write.connection));
   }
 
-  private outcome({ connection, done, applied }: Write, failure: OpsFailure | null) {
+  /** @param checked - 写入之后重新读到了列表；没读到时显示的还是写入之前的，不能拿来下结论 */
+  private outcome({ connection, done, applied }: Write, failure: OpsFailure | null, checked: boolean) {
     if (!failure) return { success: true, message: done };
     if (!failure.unsettled) return { success: false, message: `${failure.message}没有改动。` };
-    if (this.list.failure())
+    if (!checked)
       return { success: false, message: `${failure.message}这次操作可能已经生效，请刷新核对之后再决定要不要重做。` };
     const now = this.data()?.connections.find(item => item.id === connection.id);
     return now && applied(now) ?

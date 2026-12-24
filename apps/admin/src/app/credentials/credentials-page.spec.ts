@@ -204,6 +204,20 @@ describe('供应商密钥', () => {
     expect(inputs().map(item => item.value)).toEqual(['', '']);
   });
 
+  it('正在填的连接从主干上删掉了：说明原因，填过的清空，连接再回来也不出现', async () => {
+    const page = await mount();
+    await fillIn(page);
+    const before = stored;
+    stored = { ...stored, connections: [minimax] };
+    await page.click('刷新');
+    expect(page.text('[data-testid="credentials-notice"]')).toContain('已经不在主干上');
+    stored = before;
+    await page.click('刷新');
+    expect(row(page, 'connection-1')).not.toBeNull();
+    expect(inputs()).toEqual([]);
+    expect(traces()).not.toContain(key);
+  });
+
   it('换了账号：表单关掉、填过的清空，重新读取', async () => {
     const page = await mount();
     await fillIn(page);
@@ -267,6 +281,42 @@ describe('供应商密钥', () => {
     await page.click('保存并生效');
     expect(page.text('[data-testid="credentials-notice"]')).toContain(message);
     expect(traces()).not.toContain(key);
+  });
+
+  it('没收到答复，期间别的管理员换了密钥：不当成自己那次生效', async () => {
+    set.mockImplementation(async (_actor, id) => {
+      change(id, { ...saved, updatedBy: { id: 'another', email: 'another@example.test', displayName: null } });
+      throw new ProductRequestError(0, '服务没有及时响应，请重试。');
+    });
+    const page = await mount();
+    await page.click('更换「MiniMax」的密钥');
+    await page.fill('供应商地址', address);
+    await page.fill('密钥', key);
+    await page.click('保存');
+    await page.click('保存并生效');
+    expect(page.text('[data-testid="credentials-notice"]')).toContain('还没有看到这次操作生效');
+  });
+
+  it('没收到答复，核对期间点刷新：不打断核对，照样看出已经生效', async () => {
+    const page = await mount();
+    set.mockImplementation(async (_actor, id) => {
+      change(id, saved);
+      throw new ProductRequestError(0, '服务没有及时响应，请重试。');
+    });
+    const checking = deferred<ConsoleCredentials>();
+    read.mockImplementationOnce(signal => {
+      signal?.addEventListener('abort', () => checking.reject(new DOMException('aborted', 'AbortError')));
+      return checking.promise;
+    });
+    await fillIn(page);
+    await page.click('保存');
+    await page.click('保存并生效');
+    expect(page.button('刷新').getAttribute('aria-disabled')).toBe('true');
+    await page.click('刷新');
+    checking.resolve(stored);
+    await page.stable();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(page.text('[data-testid="credentials-notice"]')).toContain('刚才那次已经生效');
   });
 
   it('没收到答复，重新读取也失败：不下结论', async () => {
