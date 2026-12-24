@@ -38,10 +38,13 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT media_private.account_enabled();
 $$;
 
+-- 工作台启用以后，还要是它的管理员：成员同步到旧管理员表。
 CREATE OR REPLACE FUNCTION public.media_admin_authorized(p_actor uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT p_actor IS NOT NULL AND p_actor = auth.uid() AND media_private.sso_permission('admin')
-    AND NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = p_actor AND a.disabled);
+    AND NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = p_actor AND a.disabled)
+    AND (NOT EXISTS (SELECT 1 FROM media_private.workbench)
+      OR EXISTS (SELECT 1 FROM public.media_admin_memberships m WHERE m.user_id = p_actor AND m.enabled));
 $$;
 
 CREATE OR REPLACE FUNCTION public.media_admin_authorized()
@@ -86,6 +89,35 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     b.app_id || ':workspace:' || p_action) FROM media_private.sso_binding b), false);
 $$;
 REVOKE ALL ON FUNCTION media_private.sso_media_user(uuid,text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 后台的范围：能进后台看当前令牌和平台权限，账号只限部署组织里有媒体权限的。下面四个覆盖迁移 034、035 的默认版本，
+-- 重放那两个文件以后要重跑本文件；没有重跑时默认版本一律关闭，不会放宽。
+CREATE OR REPLACE FUNCTION media_private.console_access()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT auth.uid() IS NOT NULL AND media_private.sso_permission('admin')
+    AND NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = auth.uid() AND a.disabled)
+    AND EXISTS (SELECT 1 FROM auth.users u WHERE u.id = auth.uid());
+$$;
+CREATE OR REPLACE FUNCTION media_private.console_accounts()
+RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+  SELECT m.user_id FROM media_private.sso_binding b
+    JOIN platform_registry.tenant_memberships m ON m.tenant_id = b.tenant_id
+  WHERE media_private.sso_media_user(m.user_id, 'use') OR media_private.sso_media_user(m.user_id, 'admin');
+$$;
+CREATE OR REPLACE FUNCTION media_private.console_admits(p_user uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT media_private.sso_media_user(p_user, 'admin');
+$$;
+-- 工作台启用之前管理员看平台权限，启用以后看成员同步过来的那张表。
+CREATE OR REPLACE FUNCTION media_private.console_administrator(p_user uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM media_private.workbench)
+    THEN EXISTS (SELECT 1 FROM public.media_admin_memberships m WHERE m.user_id = p_user AND m.enabled)
+    ELSE media_private.sso_media_user(p_user, 'admin') END;
+$$;
+REVOKE ALL ON FUNCTION media_private.console_access(), media_private.console_accounts(),
+  media_private.console_admits(uuid), media_private.console_administrator(uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION media_private.sso_require_admin(p_target uuid DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -140,7 +172,7 @@ BEGIN
 END;
 $$;
 
--- 联合部署没有工作台，能进后台的只有管理员。
+-- 这一组只有上一版后台页面在用，那时联合部署还没有工作台。
 CREATE OR REPLACE FUNCTION public.media_sso_admin_account()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT jsonb_build_object('userId', id, 'email', email, 'createdAt', created_at, 'lastSignInAt', last_sign_in_at,

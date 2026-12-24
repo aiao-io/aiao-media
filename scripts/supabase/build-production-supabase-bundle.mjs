@@ -289,40 +289,30 @@ export const productionUpgrades = [
   }
 ];
 
-/**
- * 生成带版本保护的独立事务，拒绝跳版本、未知库和旧包降级。
- *
- * 条目自带 `sources` 时按它取源（改名迁移要连同平台 SQL 一起重放），否则取版本区间内的产品迁移。
- * schema 30 之前的库还是改名前的 rxdb_* 平台对象名，而源码已改成新名：这些升级包生成时把新名换回旧名，
- * 按旧名库原样执行；升到 29 之后由 rx-rename 一次改成新名。
- */
-export async function buildProductionUpgrade(name) {
-  const upgrade = productionUpgrades.find(value => value.name === name);
-  if (!upgrade) throw new Error('Unknown production upgrade');
-  const loaded = await loadSources(
-    upgrade.sources ??
-      productionSources.filter(path => {
-        const version = Number(/\/(\d{3})-[^/]+\.sql$/.exec(path)?.[1] ?? 0);
-        return (
-          path.startsWith('infra/supabase/migrations/') && version > upgrade.fromVersion && version <= upgrade.toVersion
-        );
-      })
-  );
-  const legacyNames = upgrade.toVersion < renameSchemaVersion;
-  const sources = legacyNames ? loaded.map(source => ({ ...source, sql: toLegacySystemNames(source.sql) })) : loaded;
-  const required = [
-    'public.media_workspaces',
-    'public.media_sync_records',
-    'public.media_file_records',
-    ...upgrade.required
-  ];
-  const guard = `DO $aiao_media_upgrade_guard$
+/** 一个升级条目要执行的源文件，按顺序。 */
+const upgradePaths = upgrade =>
+  upgrade.sources ??
+  productionSources.filter(path => {
+    const version = Number(/\/(\d{3})-[^/]+\.sql$/.exec(path)?.[1] ?? 0);
+    return (
+      path.startsWith('infra/supabase/migrations/') && version > upgrade.fromVersion && version <= upgrade.toVersion
+    );
+  });
+const digestLines = sources => sources.map(source => `-- SOURCE ${source.relativePath} sha256=${source.digest}`);
+const sourceBlock = source =>
+  `-- BEGIN SOURCE ${source.relativePath}\n${source.sql}\n-- END SOURCE ${source.relativePath}`;
+
+/** 只收这几个版本的库，并确认要用的表都在。 */
+function upgradeGuard(versions, tables) {
+  const markers = versions.map(version => `'aiao-media schema ${version}'`).join(', ');
+  const required = ['public.media_workspaces', 'public.media_sync_records', 'public.media_file_records', ...tables];
+  return `DO $aiao_media_upgrade_guard$
 DECLARE current_marker text;
 BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('aiao-media-production-bootstrap', 0));
   SELECT pg_catalog.obj_description(n.oid, 'pg_namespace') INTO current_marker
     FROM pg_catalog.pg_namespace n WHERE n.nspname = 'media_private';
-  IF current_marker IS NULL OR current_marker <> ALL (ARRAY['aiao-media schema ${upgrade.fromVersion}', 'aiao-media schema ${upgrade.toVersion}']) THEN
+  IF current_marker IS NULL OR current_marker <> ALL (ARRAY[${markers}]) THEN
     RAISE EXCEPTION USING ERRCODE = '55006',
       MESSAGE = 'Refusing production upgrade: schema version does not match',
       DETAIL = COALESCE(current_marker, 'missing schema marker');
@@ -334,6 +324,21 @@ BEGIN
   END IF;
 END
 $aiao_media_upgrade_guard$;`;
+}
+
+/**
+ * 生成带版本保护的独立事务，拒绝跳版本、未知库和旧包降级。
+ *
+ * 条目自带 `sources` 时按它取源（改名迁移要连同平台 SQL 一起重放），否则取版本区间内的产品迁移。
+ * schema 30 之前的库还是改名前的 rxdb_* 平台对象名，而源码已改成新名：这些升级包生成时把新名换回旧名，
+ * 按旧名库原样执行；升到 29 之后由 rx-rename 一次改成新名。
+ */
+export async function buildProductionUpgrade(name) {
+  const upgrade = productionUpgrades.find(value => value.name === name);
+  if (!upgrade) throw new Error('Unknown production upgrade');
+  const loaded = await loadSources(upgradePaths(upgrade));
+  const legacyNames = upgrade.toVersion < renameSchemaVersion;
+  const sources = legacyNames ? loaded.map(source => ({ ...source, sql: toLegacySystemNames(source.sql) })) : loaded;
   return {
     ...upgrade,
     sources,
@@ -344,14 +349,58 @@ $aiao_media_upgrade_guard$;`;
           '-- Targets a database that still uses the legacy rxdb_* platform names (before 0.0.30); sources are emitted with them.'
         ]
       : []),
-      ...sources.map(source => `-- SOURCE ${source.relativePath} sha256=${source.digest}`),
+      ...digestLines(sources),
       'BEGIN;',
       "SET LOCAL lock_timeout = '5s';",
-      guard,
-      ...sources.map(
-        source => `-- BEGIN SOURCE ${source.relativePath}\n${source.sql}\n-- END SOURCE ${source.relativePath}`
-      ),
+      upgradeGuard([upgrade.fromVersion, upgrade.toVersion], upgrade.required),
+      ...sources.map(sourceBlock),
       `COMMENT ON SCHEMA media_private IS 'aiao-media schema ${upgrade.toVersion}';`,
+      'COMMIT;',
+      ''
+    ].join('\n')
+  };
+}
+
+/**
+ * 联合部署的升级：schema 30 到最新的全部迁移和 `media-sso.sql` 放在一个事务里，中途失败就什么都没变，可以重复执行。
+ *
+ * 迁移会把 `media-sso.sql` 换过的几个函数换回关闭的默认版本，所以它必须在同一个事务的最后。
+ * 执行时要用 `psql -v app_id=… -v tenant_id=…` 给出部署的应用和组织。
+ */
+export async function buildJointUpgrade() {
+  // 联合部署从 schema 30 起才有
+  const upgrades = productionUpgrades.filter(upgrade => upgrade.fromVersion >= renameSchemaVersion);
+  const sources = await loadSources([
+    'infra/supabase/workbench/name-guard.sql',
+    ...upgrades.flatMap(upgradePaths),
+    'deploy/self-sso-hosted/media-sso.sql'
+  ]);
+  return {
+    sources,
+    sql: [
+      `-- Aiao Media joint deployment upgrade: schema ${renameSchemaVersion} -> ${schemaVersion}, then media-sso.sql.`,
+      '-- Run with psql -v ON_ERROR_STOP=1 -v app_id=... -v tenant_id=...',
+      ...digestLines(sources),
+      'BEGIN;',
+      "SET LOCAL lock_timeout = '5s';",
+      upgradeGuard(
+        Array.from({ length: schemaVersion - renameSchemaVersion + 1 }, (_, index) => renameSchemaVersion + index),
+        [
+          'public.rx_change',
+          'public.rx_change_history',
+          'public.media_admin_memberships',
+          'public.media_admin_audit',
+          'public.media_credit_accounts',
+          'public.media_credit_reservations',
+          'public.media_credit_ledger',
+          'public.media_platform_configuration',
+          'platform_registry.apps',
+          'public.tenants'
+        ]
+      ),
+      ...sources.slice(0, -1).map(sourceBlock),
+      schemaMarker,
+      sourceBlock(sources.at(-1)),
       'COMMIT;',
       ''
     ].join('\n')
