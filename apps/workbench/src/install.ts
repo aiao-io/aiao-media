@@ -81,12 +81,18 @@ export async function rollback(db: pg.Pool, log: Log): Promise<void> {
   await demandInstalled(db);
   const { workbench } = await installFiles();
   const client = await db.connect();
+  let capabilities: boolean;
   try {
+    const { rows } = await client.query<{ enabled: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM media_private.workbench WHERE 'platform-configuration' = ANY (kinds)) AS enabled"
+    );
+    capabilities = rows[0]?.enabled ?? false;
     await runScript(client, workbench, 'rollback.sql');
   } finally {
     client.release();
   }
   log('已回退：旧页面恢复可写，协作数据和成员都保留。重新启用要再运行 install 和 init');
+  if (capabilities) log('模型和音视频能力也恢复成启用前的配置，重新启用工作台以后要再运行 enable-capabilities');
 }
 
 /** 允许命令服务的角色登录并设置口令。发给数据库的只有校验值，日志里看不到口令。 */
