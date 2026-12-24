@@ -7,6 +7,7 @@ import { ConsoleAccount } from '../console/console-account';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { EMPTY, fakeConsole, STANDALONE } from '../console/console.testing';
 import type { Installation } from '../console/installation';
+import { ProductRequestError } from '../product-client';
 import { pageAddress } from '../shell/page-address';
 import AuthCallbackPage from './auth-callback-page';
 import InstallPage from './install-page';
@@ -74,7 +75,10 @@ async function setup(installation: Installation | Error = STANDALONE, extra: Rec
   };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
 
 describe('登录页', () => {
   it('邮箱密码登录后整页打开原来要去的地址', async () => {
@@ -217,6 +221,45 @@ describe('没有后台权限', () => {
     expect(url()).toBe('/');
     expect(session.exits).toEqual([]);
   });
+
+  it('刷新或从收藏打开时先恢复会话再核对：有权限的人回后台，不说他已经退出', async () => {
+    const { visit, session, url } = await setup();
+    session.stored = 'alice';
+    await visit('/no-access');
+    expect(url()).toBe('/');
+    expect(session.exits).toEqual([]);
+    expect(session.user?.id).toBe('alice');
+  });
+
+  it('刷新或从收藏打开时，没有权限的账号真的退出之后才说已经退出', async () => {
+    const { visit, session, answerWith, element, settle, url } = await setup();
+    session.stored = 'alice';
+    answerWith(new ProductRequestError(403, '没有此应用权限，请联系平台管理员。'));
+    let leave!: () => void;
+    const logout = vi.spyOn(session, 'logout').mockReturnValue(new Promise<void>(resolve => (leave = resolve)));
+    await visit('/no-access');
+    expect(logout).toHaveBeenCalledOnce();
+    expect(element.textContent).toContain('正在核对权限');
+    expect(element.textContent).not.toContain('已经退出登录');
+    leave();
+    await settle();
+    expect(element.textContent).toContain('没有此应用权限，请联系平台管理员。');
+    expect(element.textContent).toContain('已经退出登录');
+    expect(url()).toBe('/no-access');
+  });
+
+  it.each([
+    ['没有登录', null, STANDALONE],
+    ['一时核对不出角色', 'alice', STANDALONE],
+    ['登录预发环境不查角色', 'alice', { ...JOINT, preview: true }]
+  ])('%s时不下结论，交给后台的登录守卫', async (_name, stored, installation) => {
+    const { visit, session, answerWith, url } = await setup(installation);
+    session.stored = stored;
+    answerWith(new Error('服务暂不可用，请重试。'));
+    await visit('/no-access');
+    expect(url()).toBe('/');
+    expect(session.exits).toEqual([]);
+  });
 });
 
 describe('平台登录的回调和预发预览', () => {
@@ -231,6 +274,85 @@ describe('平台登录的回调和预发预览', () => {
     await first.visit('/auth/callback?code=twice');
     expect(first.url()).toBe('/login');
     expect(first.element.textContent).toContain('登录回调已失效，请重新登录。');
+  });
+
+  describe('登录前要去的页面', () => {
+    /** 从登录页去平台再回来。跳转是整页的，页面里的状态都不在了，只剩这个标签页的存储。 */
+    async function roundTrip(login: string, state?: Record<string, unknown>) {
+      const completePlatformLogin = vi.fn(async () => session.become('alice'));
+      const parts = await setup(JOINT, {
+        startPlatformLogin: async () => 'https://login.example.test/start',
+        completePlatformLogin
+      });
+      const { session, visit, settle, button } = parts;
+      const depart = async (address: string) => {
+        await TestBed.inject(Router).navigateByUrl(address, { state });
+        await settle();
+        button('前往平台统一登录')!.click();
+        await settle();
+      };
+      await depart(login);
+      return { ...parts, completePlatformLogin, depart, comeBack: () => visit('/auth/callback?code=once') };
+    }
+
+    it('登录回来接着打开它，只用一次', async () => {
+      const { comeBack, url } = await roundTrip('/login?redirect=%2Foperations%3Fpage%3D2');
+      await comeBack();
+      expect(url()).toBe('/operations?page=2');
+      await comeBack();
+      expect(url()).toBe('/');
+    });
+
+    it('不是后台里的地址就回首页', async () => {
+      const { comeBack, url } = await roundTrip('/login?redirect=%2F%2Fevil.example');
+      await comeBack();
+      expect(url()).toBe('/');
+    });
+
+    it('没带地址再登录一次，不会用上一次留下的', async () => {
+      const { depart, comeBack, url } = await roundTrip('/login?redirect=%2Foperations');
+      await depart('/login');
+      await comeBack();
+      expect(url()).toBe('/');
+    });
+
+    it('登录没有完成时地址留在登录页上，再登录一次还能回去', async () => {
+      const { completePlatformLogin, comeBack, url, button, settle, element } = await roundTrip(
+        '/login?redirect=%2Foperations'
+      );
+      completePlatformLogin.mockRejectedValueOnce(new Error('登录回调已失效，请重新登录。'));
+      await comeBack();
+      expect(url()).toBe('/login?redirect=%2Foperations');
+      expect(element.textContent).toContain('登录回调已失效，请重新登录。');
+      button('前往平台统一登录')!.click();
+      await settle();
+      await comeBack();
+      expect(url()).toBe('/operations');
+    });
+
+    it.each([
+      ['alice', '/operations'],
+      ['bob', '/']
+    ])('%s 停在那一页时退出，alice 登录回来打开 %s：不把上一个人停留的页面带给下一个人', async (leftBy, target) => {
+      const { comeBack, url } = await roundTrip('/login?redirect=%2Foperations', { leftBy });
+      await comeBack();
+      expect(url()).toBe(target);
+    });
+  });
+
+  it.each([
+    [null, '/login', ''],
+    ['bob', '/preview', 'bob@example.test']
+  ])('预览页开着时会话在别处变成 %s，页面跟着变，不留着上一个人的邮箱', async (next, address, email) => {
+    const { visit, session, element, settle, url } = await setup({ ...JOINT, preview: true });
+    session.become('alice');
+    await visit('/preview');
+    expect(element.textContent).toContain('alice@example.test');
+    session.become(next);
+    await settle();
+    expect(url()).toBe(address);
+    expect(element.textContent).not.toContain('alice@example.test');
+    expect(element.textContent).toContain(email);
   });
 
   it('预发环境只显示已验证的身份，可以退出', async () => {
