@@ -48,6 +48,13 @@ pnpm nx run aiao-media:prepare-self-sso-hosted
 - 以 `MEDIA_SSO_BUSINESS=1` 和 `IDENTITY_GATEWAY_PORT` 生成 `media-identity.caddy`，平台按 `MEDIA_IDENTITY_ROUTES` 导入该文件；只暴露明确的 Media 资源，ACL 不绕开 RLS。中央网关仍须支持 publishable key、用户 JWT、精确 CORS、私有 Storage/TUS 与 Realtime。
 - 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；普通管理员只管理部署组织里的 Media 成员。
 
+**没有的部分**：联合部署还没有内容工作台，图片模型和音视频能力仍在旧的「媒体平台」页里改。schema 37 只带来两张空的私有表，后台账号的 `capabilities` 固定为 `false`；密钥页用的 `media_console_credentials`、`media_console_set_credential`、`media_console_clear_credential` 由工作台的安装命令建立，这里不存在，所以没有授权，也没有列进 `identity-paths.mjs`。要支持它，先要做这几件事：
+
+- 中央数据库上装协作包和工作台，`media_private.console_access()` 换成按平台会话和组织判断的版本。现在装了 SSO 以后它一律返回 `false`，工作台的函数全部拒绝。
+- 在 `identity-paths.mjs` 里放行工作台的表、函数和上面三个密钥函数，在前置代理里转发 `/collaboration-api/*`。
+
+业务进程的角色 `media_sso_runtime` 没有表权限，只能读平台配置，停写的名单不用为它改。
+
 ```bash
 AIAO_PLATFORM_CHECKOUT=/path/to/platform pnpm nx run aiao-media:self-sso-hosted-database-test
 ```
