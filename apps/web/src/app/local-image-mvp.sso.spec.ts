@@ -590,6 +590,26 @@ describe('联合部署：旧平台的本机副本', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
+  it('自动询问得到「不接入」以后留下说明：浏览器没弹出窗口时也会当成不接入', async () => {
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.currentProfileId()).not.toBe(local);
+    expect(r.component.storageMessage()).toContain('「接入旧副本」');
+    expect(r.component.toast()).toBe(r.component.storageMessage());
+    const again = await open({ config, profiles: r.registry().profiles, state: signedIn(accountA) });
+    expect(again.component.storageMessage()).toBe('');
+    confirm.mockReturnValue(true);
+    await r.component.adoptPreviousWorkspace();
+    expect(r.component.authMessage()).toContain('已接入旧副本');
+    expect(r.component.storageMessage()).toBe('');
+  });
+
+  it('询问时说清启用同步以后就不能再接入', async () => {
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(confirm.mock.calls[0][0]).toContain('启用同步以后就不能再接入');
+  });
+
   it('核对时断了一次网：说明在等什么，过一会儿自己再核对，然后接着取结果', async () => {
     confirm.mockReturnValue(true);
     remote.mockRejectedValueOnce(new Error('产品服务暂不可用，原数据保留。'));
@@ -699,6 +719,11 @@ describe('联合部署：旧平台的本机副本', () => {
     remote.mockRejectedValueOnce(new Error('offline'));
     await r.component.adoptPreviousWorkspace();
     expect(r.component.authMessage()).toBe('没有完成核对，请稍后重试。');
+
+    r.authorize.mockRejectedValueOnce(new MediaAccessRefused(noAccess));
+    await r.component.adoptPreviousWorkspace();
+    expect(r.component.authMessage()).toBe(noAccess);
+    expect(r.component.adoptingWorkspace()).toBe(false);
 
     confirm.mockReturnValue(true);
     await r.component.adoptPreviousWorkspace();

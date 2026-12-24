@@ -425,6 +425,22 @@ describe('联合部署的登录窗口', () => {
       .click();
     expect(adopt).toHaveBeenCalledOnce();
   });
+
+  it('旧副本还没接入时启用同步，确认前说明以后不能再接入', () => {
+    const r = rig();
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authOpen.set(true);
+    r.component.sync.update(state => ({
+      ...state,
+      confirmation: { existing: true, counts: { drafts: 0, providers: 0, works: 0 } }
+    }));
+    const warning = '启用同步以后就不能再接入旧平台账号的本机副本';
+    expect(r.render()).toContain('确认并启用同步');
+    expect(r.render()).not.toContain(warning);
+    r.component.previousWorkspace.set(true);
+    expect(r.render()).toContain(warning);
+  });
 });
 
 it('联合部署里还不能继续的任务，在创作页说明要做什么，不再留着旧的报错', () => {

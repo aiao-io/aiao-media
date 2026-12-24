@@ -284,6 +284,13 @@ const emptyLibrary = (): LibraryState => ({
 const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${work.jobId}`;
 /** 旧平台副本的处理结果：接入了、用户说不接入、和现在的远端工作区对不上。 */
 type Adoption = 'adopted' | 'declined' | 'unmatched';
+const adoptionMessages: Record<Adoption, string> = {
+  adopted: '已接入旧副本，同步保持暂停，可以手动恢复。',
+  declined: '没有接入，旧副本仍留在这台设备上。',
+  unmatched: '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。'
+};
+const declinedNotice =
+  '没有接入旧平台账号的本机副本，它仍留在这台设备上。启用同步以前，可以在账号窗口里点「接入旧副本」。';
 /** 核对旧副本时没连上平台：还没问过用户，也没改动本机，可以自己再试。 */
 class CopyCheckFailure extends Error {}
 
@@ -1078,14 +1085,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (this.settingsBusy() || this.adoptingWorkspace()) return;
     this.adoptingWorkspace.set(true);
     this.identitySelection = null;
-    const adoption = await this.reconcileIdentity(true);
+    let message = '没有完成核对，请稍后重试。';
+    try {
+      const adoption = await this.reconcileIdentity(true);
+      if (adoption) message = adoptionMessages[adoption];
+      if (adoption === 'adopted' && this.storageMessage() === declinedNotice) this.storageMessage.set('');
+    } catch (error) {
+      if (error instanceof MediaAccessRefused) message = error.message;
+    }
     this.adoptingWorkspace.set(false);
-    this.authMessage.set(
-      adoption === 'adopted' ? '已接入旧副本，同步保持暂停，可以手动恢复。'
-      : adoption === 'declined' ? '没有接入，旧副本仍留在这台设备上。'
-      : adoption === 'unmatched' ? '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。'
-      : '没有完成核对，请稍后重试。'
-    );
+    this.authMessage.set(message);
   }
   openAuth(event?: Event) {
     if (!this.auth) return;
@@ -3362,11 +3371,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (current === undefined) return null;
     if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
     const answer = await this.ask(
-      '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。不接入的话，旧副本仍留在这台设备上，以后可以在账号窗口里再接入。'
+      '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。不接入的话，旧副本仍留在这台设备上，以后可以在账号窗口里再接入；启用同步以后就不能再接入。'
     );
     if (answer === null) return null;
     if (!answer) {
       localStorage.setItem(declinedKey, '1');
+      // 浏览器没弹出确认框时得到的也是「否」，不能让旧作品悄悄不见
+      if (!askAgain) {
+        this.notify(declinedNotice);
+        this.storageMessage.set(declinedNotice);
+      }
       return 'declined';
     }
     if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
@@ -3375,7 +3389,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     return 'adopted';
   }
 
-  /** `askAgain` 是用户自己来接入旧副本，说过不接入也再问一次。返回旧副本的处理结果，没走完是 null。 */
+  /**
+   * `askAgain` 是用户自己来接入旧副本，说过不接入也再问一次，出错时抛出原因。返回旧副本的处理结果，没走完是 null。
+   */
   private async reconcileIdentity(askAgain = false): Promise<Adoption | null> {
     if (
       !this.workspaceSession ||
@@ -3424,6 +3440,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (this.usesPlatformSso()) this.identityFailure.set({ error: failure, version });
         this.retryAccount();
       }
+      if (askAgain) throw error;
       return null;
     }
   }
