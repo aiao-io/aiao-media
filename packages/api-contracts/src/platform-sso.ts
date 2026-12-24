@@ -77,6 +77,20 @@ export function mediaSsoRedirect(config: MediaPlatformSso, surface: MediaSsoSurf
 
 type MediaAccess = 'use' | 'admin';
 
+/** 明确不让用：没登录、会话失效、没有权限或组织。断网、超时和 5xx 不是这一类，过一会儿可能就好了。 */
+export class MediaAccessRefused extends Error {}
+
+const exchangeFailures: Record<string, string> = {
+  app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
+  app_retired: '这个应用已经下架。',
+  network_unavailable: '现在连不上平台，请稍后重新登录。',
+  session_error: '现在连不上平台，请稍后重新登录。'
+};
+
+/** 向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
+export const mediaSsoExchangeFailure = (code: string): string =>
+  exchangeFailures[code] ?? '登录回调已失效，请重新登录。';
+
 async function platformRpc(
   config: MediaPlatformSso,
   token: string,
@@ -94,12 +108,17 @@ async function platformRpc(
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify(parameters)
   });
-  if (response.status === 401 || response.status === 403) throw new Error('已失去此应用权限，请重新登录。');
+  if (response.status === 401 || response.status === 403)
+    throw new MediaAccessRefused('已失去此应用权限，请重新登录。');
   if (!response.ok) throw new Error('平台授权服务暂不可用。');
   return (await response.json()) as unknown;
 }
 
-/** 使用当前应用会话向平台复核角色；业务 API 和 RLS 仍须独立执行授权。 */
+/**
+ * 使用当前应用会话向平台复核角色；业务 API 和 RLS 仍须独立执行授权。
+ *
+ * @throws MediaAccessRefused 平台明确拒绝；其他错误是一时连不上
+ */
 export async function checkMediaPlatformAccess(
   config: MediaPlatformSso,
   token: string,
@@ -109,7 +128,7 @@ export async function checkMediaPlatformAccess(
   const context = await platformRpc(config, token, 'platform_get_tenant_context', {}, send);
   const tenant = context && typeof context === 'object' && 'tenant_id' in context ? context.tenant_id : null;
   if (typeof tenant !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tenant))
-    throw new Error('请先在平台选择有效组织。');
+    throw new MediaAccessRefused('请先在平台选择有效组织。');
   const allowed = await platformRpc(
     config,
     token,
@@ -121,5 +140,5 @@ export async function checkMediaPlatformAccess(
     },
     send
   );
-  if (allowed !== true) throw new Error('没有此应用权限，请联系平台管理员。');
+  if (allowed !== true) throw new MediaAccessRefused('没有此应用权限，请联系平台管理员。');
 }

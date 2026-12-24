@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkMediaPlatformAccess, type MediaPlatformSso } from './platform-sso.ts';
+import {
+  checkMediaPlatformAccess,
+  MediaAccessRefused,
+  mediaSsoExchangeFailure,
+  type MediaPlatformSso
+} from './platform-sso.ts';
 
 const config: MediaPlatformSso = {
   mode: 'platform-sso',
@@ -48,5 +53,31 @@ describe('Media 子应用授权', () => {
       .mockResolvedValueOnce(Response.json(false));
     await expect(checkMediaPlatformAccess(config, 'user-session', 'admin', send)).rejects.toThrow('此应用权限');
     expect(send).toHaveBeenCalledTimes(2);
+  });
+  it.each<[string, Response[], string]>([
+    ['会话失效', [new Response('{}', { status: 401 })], '已失去此应用权限，请重新登录。'],
+    ['接口拒绝', [new Response('{}', { status: 403 })], '已失去此应用权限，请重新登录。'],
+    ['没有组织', [Response.json({ tenant_id: null })], '请先在平台选择有效组织。'],
+    ['没有权限', [Response.json({ tenant_id: tenant }), Response.json(false)], '没有此应用权限，请联系平台管理员。']
+  ])('平台明确拒绝时给出专门的错误类型：%s', async (_name, replies, message) => {
+    const send = vi.fn<typeof fetch>(async () => replies.shift()!);
+    const failure = await checkMediaPlatformAccess(config, 'user-session', 'use', send).catch(error => error);
+    expect(failure).toBeInstanceOf(MediaAccessRefused);
+    expect(failure.message).toBe(message);
+  });
+  it.each<[string, typeof fetch]>([
+    ['断网', async () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['平台出错', async () => new Response('{}', { status: 503 })]
+  ])('只是一时连不上时不算拒绝：%s', async (_name, send) => {
+    const failure = await checkMediaPlatformAccess(config, 'user-session', 'use', send).catch(error => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(MediaAccessRefused);
+  });
+  it('换会话没成的原因有固定说法，没列出来的都是回调失效', () => {
+    expect(mediaSsoExchangeFailure('app_unavailable')).toBe('没有此应用权限，或应用已停用，请联系平台管理员。');
+    expect(mediaSsoExchangeFailure('app_retired')).toBe('这个应用已经下架。');
+    expect(mediaSsoExchangeFailure('network_unavailable')).toBe('现在连不上平台，请稍后重新登录。');
+    expect(mediaSsoExchangeFailure('session_error')).toBe('现在连不上平台，请稍后重新登录。');
+    expect(mediaSsoExchangeFailure('code_expired')).toBe('登录回调已失效，请重新登录。');
   });
 });
