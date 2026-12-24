@@ -88,6 +88,9 @@ BEGIN
   INSERT INTO media_private.platform_configuration_backup (revision, models, capabilities, updated_at, updated_by)
     SELECT coalesce(c.revision, 0), coalesce(c.models, '[]'), coalesce(c.capabilities, '[]'), c.updated_at, c.updated_by
     FROM (SELECT 1) one LEFT JOIN public.media_platform_configuration c ON c.id = 'default';
+  -- 内容没变也加修订号：旧页面正排在这把锁后面的保存已经过了权限检查，只有修订号对不上才写不进来
+  INSERT INTO public.media_platform_configuration AS c (id, revision, models, capabilities) VALUES ('default', 1, '[]', '[]')
+    ON CONFLICT (id) DO UPDATE SET revision = c.revision + 1, last_request_id = NULL, last_fingerprint = NULL;
   UPDATE media_private.workbench w SET kinds = w.kinds || ARRAY['platform-configuration'];
   PERFORM media_private.publish_capabilities(v_workbench.team_id, v_workbench.app_id);
   PERFORM media_private.workbench_stop_write();

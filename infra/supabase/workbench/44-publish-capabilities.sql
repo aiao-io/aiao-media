@@ -152,12 +152,13 @@ END;
 $$;
 
 -- 连接从主干上删掉时，它的地址和密钥一起删，不管能力发布有没有启用。操作记录里留一条，操作者是提交的人。
+-- 看的是所有工作台的主干：回退以后换一个团队标识初始化，原来那个工作台的密钥要留着，改回去还能用。
 CREATE OR REPLACE FUNCTION media_private.sync_credentials(p_team_id text, p_app_id text, p_commit_id text)
 RETURNS void LANGUAGE sql SET search_path = '' AS $$
   WITH dropped AS (
     DELETE FROM media_private.provider_credentials c WHERE NOT EXISTS (
-      SELECT 1 FROM rx_team.records r WHERE r.team_id = p_team_id AND r.app_id = p_app_id
-        AND r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id
+      SELECT 1 FROM rx_team.records r
+      WHERE r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id
     ) RETURNING c.connection_id
   )
   INSERT INTO public.media_admin_audit (actor_id, action, target_id, request_id, before_data, after_data)

@@ -348,8 +348,8 @@ BEGIN
       WHERE media_private.payload_digest(p.payload) IS DISTINCT FROM t.digest;
     RETURN QUERY
       SELECT '供应商连接 ' || c.connection_id || ' 已经不在主干上，密钥还留着' FROM media_private.provider_credentials c
-      WHERE NOT EXISTS (SELECT 1 FROM rx_team.records r WHERE r.team_id = v_workbench.team_id AND r.app_id = v_workbench.app_id
-        AND r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
+      WHERE NOT EXISTS (SELECT 1 FROM rx_team.records r
+        WHERE r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
   END IF;
 
   -- 十一、能力发布启用以后有备份能回去，平台配置就是主干上配好密钥的那些，先后也相同

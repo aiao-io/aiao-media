@@ -560,6 +560,20 @@ test('没启用时：合并不碰平台配置，旧页面照常写，密钥可�
     { enabled: false }
   ));
 
+test('什么都没公开时启用也加修订号：启用前就过了权限检查、还在排队的旧保存写不进来', () =>
+  withWorkbench(
+    async (db, admin) => {
+      await enable(db);
+      // 排队的那次调用不会再查一遍权限，这里把权限还回去来代替它
+      await db.exec(
+        'GRANT EXECUTE ON FUNCTION public.media_admin_platform_configuration_self_write(bigint, uuid, jsonb, jsonb) TO authenticated'
+      );
+      await assert.rejects(legacyWrite(db, admin, 0, [legacyModel]), { code: 'PT409' });
+      assert.deepEqual(await modelIds(db), []);
+    },
+    { enabled: false }
+  ));
+
 test('AC14 AC15：预览不改数据；启用后旧的写入全被拒、读取照常；停用后恢复成启用前的样子，模板照常发布', () =>
   withWorkbench(
     async (db, admin) => {
@@ -671,6 +685,26 @@ test('启用之前还没登记能力的实体，或主干上有发布不了的�
     },
     { enabled: false }
   ));
+
+test('回退以后换了团队标识初始化：原来那个工作台的密钥还在，清空新的也不动它，改回去接着用', () =>
+  withWorkbench(async (db, admin) => {
+    const configured = () => rows(db, 'SELECT connection_id FROM media_private.provider_credentials');
+    await merge(db, admin, [connection('main'), model('a')]);
+    await setKey(db, admin, 'main');
+    await rollback(db);
+
+    await install(db);
+    await initialize(db, admin, { teamId: 'mistyped' });
+    assert.deepEqual(await configured(), [{ connection_id: 'main' }]);
+    assert.deepEqual(await problems(db), []);
+    await value(db, 'SELECT media_private.workbench_wipe($1)', ['mistyped']);
+    assert.deepEqual(await configured(), [{ connection_id: 'main' }]);
+
+    await initialize(db, admin);
+    assert.equal((await keys(db, admin)).connections[0].configured, true);
+    await enable(db);
+    assert.deepEqual(await modelIds(db), ['a']);
+  }));
 
 test('回退整个工作台时能力部分一起停用，恢复备份；重新启用工作台以后要单独再启用能力', () =>
   withWorkbench(

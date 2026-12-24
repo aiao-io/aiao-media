@@ -137,8 +137,10 @@ BEGIN
   END IF;
   PERFORM 1 FROM rx_team.teams t WHERE t.team_id = v.team_id FOR UPDATE;
   PERFORM media_private.workbench_deactivate();
-  -- 密钥按连接的记录标识存，连接没有了就再也对不上
-  DELETE FROM media_private.provider_credentials;
+  -- 密钥按连接的记录标识存，连接没有了就再也对不上。只删这个工作台的，回退过的别的工作台还用得上自己的
+  DELETE FROM media_private.provider_credentials c USING rx_team.records r
+    WHERE r.team_id = v.team_id AND r.app_id = v.app_id AND r.namespace = 'media' AND r.entity = 'ProviderConnection'
+      AND r.entity_id = c.connection_id;
   -- 协作包删工作区时只清理平台的表和附表，指向工作区的这些要先删，子表在前
   FOREACH v_table IN ARRAY ARRAY['admin_private.comments', 'admin_private.threads', 'admin_private.notifications',
     'admin_private.operations', 'admin_private.member_usage', 'admin_private.task_comparisons', 'admin_private.tasks',
