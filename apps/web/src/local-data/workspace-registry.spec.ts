@@ -209,6 +209,29 @@ describe('接入没同步过的旧副本', () => {
     expect((await r.registry.selectAccount(target)).selectedId).toBe(id(3));
   });
 
+  it('加入到一半的没有换掉在同步的那份：重新登录打开的还是在同步的', async () => {
+    const r = rig();
+    const synced = await r.registry.prepareBinding(target);
+    await r.registry.activateBinding(target, synced.requestId, id(4));
+    const state = JSON.parse(r.persisted());
+    const { binding } = state.profiles[0];
+    const half = { ...binding, requestId: id(9), remoteWorkspaceId: null, initialized: false, state: 'pending' };
+    state.profiles.push({ id: id(8), account: a, binding: half });
+    r.replace(state);
+    await r.registry.adoptLocalCopy(id(8), a, target);
+    expect((await r.registry.selectAccount(target)).selectedId).toBe(id(3));
+  });
+
+  it('同步库记错工作区时不读，也不重写注册表', async () => {
+    const r = rig();
+    await r.registry.prepareBinding(a);
+    const state = JSON.parse(r.persisted());
+    r.replace({ ...state, profiles: [{ ...state.profiles[0], replicaWorkspaceId: '../other' }] });
+    const before = r.persisted();
+    await expect(r.registry.selectAccount(b)).rejects.toThrow('同步库');
+    expect(r.persisted()).toBe(before);
+  });
+
   it('同步过的副本不能这样接入，它要先核对远端', async () => {
     const r = rig();
     const intent = await r.registry.prepareBinding(a);

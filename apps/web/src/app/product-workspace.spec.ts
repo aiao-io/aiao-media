@@ -482,3 +482,106 @@ describe('local changes, deletion and conflict handling', () => {
     expect(r.replica.synchronize).not.toHaveBeenCalled();
   });
 });
+
+describe('远端工作区是别处建的', () => {
+  const next = { ...account, projectOrigin: 'https://identity.example.test' };
+  const other = { ...next, userId: id(2) };
+  /** 远端已经有 `workspace`，不是这台设备建的。 */
+  function elsewhere(r: Awaited<ReturnType<typeof rig>>, workspace = id(5), requestId = id(6)) {
+    const remote = { id: workspace, owner_id: next.userId, request_id: requestId, created: false };
+    r.api.authorization.mockResolvedValue({ ...access, config: { ...access.config, url: next.projectOrigin } });
+    r.api.ownWorkspace.mockResolvedValue(remote);
+    r.api.ensureWorkspace.mockResolvedValue(remote);
+  }
+  const enable = async (r: Awaited<ReturnType<typeof rig>>) => {
+    r.port.registry(await r.registry.read());
+    await r.controller.requestEnable();
+    await r.controller.confirmEnable();
+  };
+
+  it.each(['接入时首次同步只做到一半的旧副本', '登录时自动建的副本'])(
+    '%s：另开一份，原来那份仍归原账号',
+    async kind => {
+      const r = await rig(false);
+      let copy = id(3);
+      if (kind === '登录时自动建的副本') {
+        await r.registry.prepareBinding(other);
+        copy = (await r.registry.selectAccount(next)).selectedId;
+        await r.registry.prepareBinding(next);
+      } else {
+        await r.registry.prepareBinding(account);
+        await r.registry.adoptLocalCopy(copy, account, next);
+      }
+      elsewhere(r);
+      await enable(r);
+      const state = await r.registry.read();
+      expect(state.selectedId).not.toBe(copy);
+      expect(state.profiles.find(item => item.id === copy)).toMatchObject({ account: next, binding: null });
+      // 切回去看旧作品再退出，换个人登录打开的不是它
+      await r.registry.selectProfile(copy, state.generation);
+      const after = await r.registry.selectAccount({ ...other, userId: id(8) });
+      expect(after.selectedId).not.toBe(copy);
+    }
+  );
+
+  /** 旧平台上首次同步做到一半：已经记下远端工作区 id(4)，同步库里有它的行。 */
+  async function halfway(mode: 'create' | 'join') {
+    const r = await rig(false);
+    let copy = id(3);
+    if (mode === 'join') {
+      await r.registry.prepareBinding(account, true);
+      copy = (await r.registry.read()).selectedId;
+    }
+    const { requestId } =
+      (await r.registry.read()).profiles.find(item => item.id === copy)!.binding ??
+      (await r.registry.prepareBinding(account));
+    await r.registry.recordRemote(account, requestId, id(4));
+    await r.registry.adoptLocalCopy(copy, account, next);
+    return { r, copy };
+  }
+
+  it('新平台没有原来的工作区：换一个同步库，不读旧工作区的行；恢复同步时还是这一个', async () => {
+    const { r, copy } = await halfway('create');
+    r.api.authorization.mockResolvedValue({ ...access, config: { ...access.config, url: next.projectOrigin } });
+    r.api.ensureWorkspace.mockImplementation(async (_access, requestId) => ({
+      id: id(5),
+      owner_id: next.userId,
+      request_id: requestId,
+      created: true
+    }));
+    await enable(r);
+    const replica = `${copy}-${id(5).slice(0, 8)}`;
+    expect(r.factory.mock.calls.map(call => (call as unknown[]).slice(0, 2))).toEqual([[replica, id(5)]]);
+    r.controller.pause();
+    await r.controller.resume();
+    expect(r.factory.mock.calls.map(call => (call as unknown[])[0])).toEqual([replica, replica]);
+  });
+
+  it('原来的工作区搬过来了：接着用同一份和同一个同步库', async () => {
+    const { r, copy } = await halfway('create');
+    const { requestId } = (await r.registry.read()).profiles[0].binding!;
+    elsewhere(r, id(4), requestId);
+    await enable(r);
+    expect(r.factory.mock.calls.map(call => (call as unknown[]).slice(0, 2))).toEqual([[copy, id(4)]]);
+    expect((await r.registry.read()).selectedId).toBe(copy);
+  });
+
+  it.each([
+    ['还是那个工作区', id(4)],
+    ['换了一个工作区', id(5)]
+  ])('加入到一半的副本接入以后，%s：另开一份，远端草稿不会盖掉它，重试也不再开', async (_name, workspace) => {
+    const { r, copy } = await halfway('join');
+    elsewhere(r, workspace);
+    const projected: string[] = [];
+    r.port.project.mockImplementation(async () => void projected.push(r.port.profile().id));
+    r.replica.synchronize.mockRejectedValueOnce(new Error('offline'));
+    await enable(r);
+    const { selectedId, profiles } = await r.registry.read();
+    expect(selectedId).not.toBe(copy);
+    await enable(r);
+    expect(await r.registry.read()).toMatchObject({ selectedId, profiles: { length: profiles.length } });
+    expect(r.controller.state.status).toBe('synced');
+    expect(projected).toEqual([selectedId]);
+    expect(profiles.find(item => item.id === copy)).toMatchObject({ account: next, binding: null });
+  });
+});

@@ -10,6 +10,7 @@ import type {
   ProductSyncStore
 } from '../local-data/product-sync-store';
 import {
+  replicaId,
   WorkspaceRegistry,
   type WorkspaceAccount,
   type WorkspaceProfile,
@@ -32,7 +33,7 @@ export type ProductReplica = Pick<
   | 'close'
 >;
 type ReplicaFactory = (
-  profileId: string,
+  replicaId: string,
   workspaceId: string,
   access: ProductAuthorization,
   signal: AbortSignal
@@ -96,9 +97,9 @@ export class ProductWorkspaceController {
     private readonly session: Pick<WorkspaceSession<unknown>, 'bind'>,
     private readonly api: ProductApi,
     private readonly port: ProductWorkspacePort,
-    private readonly factory: ReplicaFactory = async (profileId, workspaceId, access, signal) => {
+    private readonly factory: ReplicaFactory = async (replica, workspaceId, access, signal) => {
       const { ProductSyncStore } = await import('../local-data/product-sync-store');
-      return ProductSyncStore.open(profileId, workspaceId, access, signal);
+      return ProductSyncStore.open(replica, workspaceId, access, signal);
     }
   ) {}
 
@@ -398,7 +399,7 @@ export class ProductWorkspaceController {
     if (!profile || !this.current(generation)) return;
     if (this.replica && this.openedProfileId === profile.id) return this.replica;
     this.connection = new AbortController();
-    const replica = await this.factory(profile.id, workspaceId, access, this.connection.signal);
+    const replica = await this.factory(replicaId(profile, workspaceId), workspaceId, access, this.connection.signal);
     if (!this.current(generation) || this.port.profile()?.id !== profile.id) {
       await replica.close();
       return;
