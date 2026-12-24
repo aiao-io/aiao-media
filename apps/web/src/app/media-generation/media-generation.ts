@@ -29,7 +29,16 @@ import {
   validateVideoGenerationJobSummary,
   validateVideoJobRequest
 } from '@aiao-media/api-contracts';
-import { ChangeDetectionStrategy, Component, computed, effect, input, OnDestroy, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  input,
+  OnDestroy,
+  signal,
+  WritableSignal
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { LocalMediaStore } from '../../local-data';
 import { transcriptDownload } from '../../local-data';
@@ -395,8 +404,12 @@ export class MediaGeneration implements OnDestroy {
         }
       }
       const refused = error instanceof ProviderFailure && error.rejected;
-      if (refused && (await this.adoptUpdatedCapability(capability)))
-        this.error.set('这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。');
+      const replaced = refused ? await this.adoptUpdatedCapability(capability) : null;
+      if (replaced?.length)
+        this.error.set(
+          `这项能力刚刚更新过，已经换成最新的。原来选的没有了，${replaced.join('、')}，请核对后再提交；本次未扣积分。`
+        );
+      else if (replaced) this.error.set('这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。');
       else this.error.set(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。');
     } finally {
       this.submissionInFlight = false;
@@ -734,11 +747,12 @@ export class MediaGeneration implements OnDestroy {
   }
 
   /**
-   * 提交被拒以后核对这项能力是不是换过：管理员改了它或者换了密钥，修订号就会变，页面还拿着旧的。换过就用上最新的，填好的内容不动。
+   * 提交被拒以后核对这项能力是不是换过：管理员改了它或者换了密钥，修订号就会变，页面还拿着旧的。换过就用上最新的，
+   * 填好的内容不动，选着的选项最新的里没有才换。
    *
-   * @returns 换过没有；目录读不到也算没有，照原来的原因提示
+   * @returns 换掉了哪几个选项；能力没换过是 `null`，目录读不到也算没换过，照原来的原因提示
    */
-  private async adoptUpdatedCapability(used: MediaCapability): Promise<boolean> {
+  private async adoptUpdatedCapability(used: MediaCapability): Promise<string[] | null> {
     const catalog = await this.readCapabilities().catch(() => null);
     const latest = catalog?.capabilities.find(
       item =>
@@ -746,9 +760,46 @@ export class MediaGeneration implements OnDestroy {
         item.modelId === used.modelId &&
         item.operation === used.operation
     );
-    if (!latest || latest.providerRevision === used.providerRevision) return false;
+    if (!latest || latest.providerRevision === used.providerRevision) return null;
     this.capabilities.set(catalog);
-    return true;
+    return this.replaceMissingChoices(latest);
+  }
+
+  /** 选着的、但这项能力已经没有的选项换成第一个可选的，转写的语言换回自动识别。返回每一处换成了什么。 */
+  private replaceMissingChoices(capability: MediaCapability): string[] {
+    const replaced: string[] = [];
+    const keep = <T>(name: string, choice: WritableSignal<T>, offered: readonly T[], label: (value: T) => string) => {
+      if (offered.includes(choice())) return;
+      choice.set(offered[0]);
+      replaced.push(`${name}改成了「${label(offered[0])}」`);
+    };
+    const seconds = (value: number) => `${value} 秒`;
+    if (capability.operation === 'speech-to-text')
+      keep('语言', this.language, ['', ...capability.parameters.languages], value => value || '自动识别');
+    if (capability.operation === 'text-to-speech') {
+      const { languages, voices, speeds } = capability.parameters;
+      const voiceLabel = (id: string) => voices.find(voice => voice.id === id)!.label;
+      keep('语言', this.language, languages, String);
+      keep(
+        '声音',
+        this.voiceId,
+        voices.map(({ id }) => id),
+        voiceLabel
+      );
+      keep('语速', this.speed, speeds, value => `${value}x`);
+    }
+    if (capability.operation === 'text-to-music') {
+      keep('时长', this.musicDuration, capability.parameters.durationsSeconds, seconds);
+      keep('人声', this.musicInstrumental, capability.parameters.instrumental, value =>
+        value ? '纯音乐' : '包含人声'
+      );
+    }
+    if (capability.operation === 'text-to-video') {
+      keep('画幅', this.videoRatio, capability.parameters.ratios, String);
+      keep('时长', this.videoDuration, capability.parameters.durationsSeconds, seconds);
+      keep('分辨率', this.videoResolution, capability.parameters.resolutions, String);
+    }
+    return replaced;
   }
 
   private resetOperationDefaults(capability: MediaCapability | null): void {

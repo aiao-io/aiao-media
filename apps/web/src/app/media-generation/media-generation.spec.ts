@@ -3,12 +3,18 @@ import type {
   AudioGenerationJobSummary,
   AudioInputReference,
   AudioResultManifest,
+  MediaCapability,
   MediaCapabilityCatalog,
   TranscriptResult,
   VideoGenerationJobSummary,
   VideoResultManifest
 } from '@aiao-media/api-contracts';
-import { validateGenerationJobSummary } from '@aiao-media/api-contracts';
+import {
+  AUDIO_DURATION_MAX_MS,
+  AUDIO_TEXT_MAX_LENGTH,
+  AUDIO_WAV_MAX_BYTES,
+  validateGenerationJobSummary
+} from '@aiao-media/api-contracts';
 import type { WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { File as NodeFile } from 'node:buffer';
@@ -304,28 +310,8 @@ describe('多模态媒体独立页面配置', () => {
     expect(fixture.componentInstance.canSubmit()).toBe(true);
   });
 
-  it.each([
-    ['换过', 2, '这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。'],
-    ['没换', 1, '平台拒绝本次接单（HTTP 400），请核对参数；本次未扣积分。']
-  ])('提交被拒时能力%s，提示和页面用的修订号对得上，填好的内容还在', async (_case, revision, message) => {
-    const catalog = (providerRevision: number) => ({
-      revision: providerRevision,
-      capabilities: [
-        {
-          providerInstanceId,
-          providerRevision,
-          kind: 'audio',
-          operation: 'text-to-music',
-          label: 'Fixture music',
-          modelId: 'fixture-music',
-          credits: 1,
-          input: { textMaxLength: 1000 },
-          parameters: { durationsSeconds: [5, 10], instrumental: [true] },
-          output: { mediaTypes: ['audio/wav'], maxBytes: 32 * 1024 * 1024, maxDurationMs: 300_000 }
-        }
-      ]
-    });
-    const catalogs = [catalog(1), catalog(revision)];
+  /** 打开页面，提交一律被拒；`catalogs` 是每次读目录依次得到的，读完就没有了。 */
+  async function openRefused(operation: MediaCapability['operation'], catalogs: MediaCapabilityCatalog[]) {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
       String(input).endsWith('/api/media/capabilities') ?
         Response.json(catalogs.shift())
@@ -344,10 +330,31 @@ describe('多模态媒体独立页面配置', () => {
     } as unknown as ProductClient);
     fixture.componentRef.setInput('store', Object.assign(store, submissions));
     fixture.componentRef.setInput('authReady', true);
-    fixture.componentRef.setInput('initialOperation', 'text-to-music');
+    fixture.componentRef.setInput('initialOperation', operation);
     fixture.detectChanges();
     const page = fixture.componentInstance;
     await vi.waitFor(() => expect(page.selectedCapability()?.providerRevision).toBe(1));
+    return page;
+  }
+  const capability = <T extends object>(providerRevision: number, value: T) => ({
+    revision: providerRevision,
+    capabilities: [{ providerInstanceId, providerRevision, label: 'Fixture', modelId: 'fixture', credits: 1, ...value }]
+  });
+
+  it.each([
+    ['换过', 2, '这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。'],
+    ['没换', 1, '平台拒绝本次接单（HTTP 400），请核对参数；本次未扣积分。']
+  ])('提交被拒时能力%s，提示和页面用的修订号对得上，填好的内容还在', async (_case, revision, message) => {
+    const catalog = (providerRevision: number) =>
+      capability(providerRevision, {
+        kind: 'audio',
+        operation: 'text-to-music',
+        input: { textMaxLength: 1000 },
+        parameters: { durationsSeconds: [5, 10], instrumental: [true] },
+        output: { mediaTypes: ['audio/wav'], maxBytes: 32 * 1024 * 1024, maxDurationMs: 300_000 }
+      } as const) as MediaCapabilityCatalog;
+    const catalogs = [catalog(1), catalog(revision)];
+    const page = await openRefused('text-to-music', catalogs);
     page.text.set('一段轻快的钢琴');
     page.musicDuration.set(10);
 
@@ -357,6 +364,58 @@ describe('多模态媒体独立页面配置', () => {
     expect([page.text(), page.musicDuration()]).toEqual(['一段轻快的钢琴', 10]);
     expect(page.canSubmit()).toBe(true);
     expect(catalogs).toEqual([]);
+  });
+
+  it('更新后的朗读少了选着的声音和语速：换成还有的并说明换了哪几项，语言和文字不动', async () => {
+    const catalog = (providerRevision: number, voices: { id: string; label: string }[], speeds: number[]) =>
+      capability(providerRevision, {
+        kind: 'audio',
+        operation: 'text-to-speech',
+        input: { textMaxLength: AUDIO_TEXT_MAX_LENGTH },
+        parameters: { languages: ['zh-CN', 'en-US'], voices, speeds },
+        output: { mediaTypes: ['audio/wav'], maxBytes: AUDIO_WAV_MAX_BYTES, maxDurationMs: AUDIO_DURATION_MAX_MS }
+      } as const) as MediaCapabilityCatalog;
+    const [female, male] = [
+      { id: 'female', label: '女声' },
+      { id: 'male', label: '男声' }
+    ];
+    const page = await openRefused('text-to-speech', [
+      catalog(1, [female, male], [1, 1.5]),
+      catalog(2, [female], [1, 2])
+    ]);
+    page.text.set('你好');
+    page.language.set('en-US');
+    page.voiceId.set('male');
+    page.speed.set(1.5);
+
+    await page.submit();
+    expect([page.text(), page.language(), page.voiceId(), page.speed()]).toEqual(['你好', 'en-US', 'female', 1]);
+    expect(page.error()).toBe(
+      '这项能力刚刚更新过，已经换成最新的。原来选的没有了，声音改成了「女声」、语速改成了「1x」，请核对后再提交；本次未扣积分。'
+    );
+  });
+
+  it('更新后的转写不再支持选着的语言：换回自动识别，上传的音频不动', async () => {
+    const catalog = (providerRevision: number, languages: string[]) => {
+      const [item] = asrCatalog.capabilities;
+      return { revision: 1, capabilities: [{ ...item, providerRevision, parameters: { languages } }] };
+    };
+    const page = await openRefused('speech-to-text', [catalog(1, ['zh-CN', 'en-US']), catalog(2, ['zh-CN'])]);
+    const { inputReference } = page as unknown as { inputReference: WritableSignal<AudioInputReference | null> };
+    const input = {
+      id: '10000000-0000-4000-8000-000000000011',
+      mediaType: 'audio/wav',
+      bytes: 76,
+      durationMs: 1_000,
+      sha256: 'a'.repeat(64),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString()
+    } as const;
+    inputReference.set(input);
+    page.language.set('en-US');
+
+    await page.submit();
+    expect([page.language(), inputReference()]).toEqual(['', input]);
+    expect(page.error()).toContain('语言改成了「自动识别」');
   });
 });
 
