@@ -75,12 +75,14 @@ export async function prepareCloudflareDeployment(webRoot = resolve(productRoot,
   const directory = resolve(webRoot, '.wrangler/local-first');
   const assets = await stageCloudflareAssets({
     source: resolve(webRoot, 'dist/browser'),
-    target: resolve(directory, 'browser')
+    // 放在 tmp 里：lint 不看这个目录，编译过的脚本不会被当成源码检查
+    target: resolve(webRoot, 'tmp/local-first/browser')
   });
   const config = JSON.parse(await readFile(resolve(productRoot, 'apps/api/wrangler.json'), 'utf8'));
   config.main = resolve(productRoot, 'apps/api/src/local-first-worker.ts');
   config.assets.directory = assets;
   const file = resolve(directory, 'wrangler.deploy.json');
+  await mkdir(directory, { recursive: true });
   await writeFile(file, JSON.stringify(config, null, 2), { mode: 0o600 });
   return { assets, file };
 }

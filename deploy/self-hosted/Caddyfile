@@ -33,9 +33,11 @@
 		}
 
 		# 构建时名字里带上哈希的文件，内容变了名字就变，可以一直缓存。只认构建放它们的两个目录：
-		# 原样复制的文件也可能碰巧叫 xx-promiser.mjs，那里面的内容会变
+		# 原样复制的文件也可能碰巧叫 xx-promiser.mjs，那里面的内容会变。升级 SQL 也在根目录，
+		# upgrade-supabase-first-admin-rx.sql 就碰上了，单独排除
 		@hashed {
 			path_regexp ^/(media/)?[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$
+			not path *.sql
 			file
 		}
 		handle @hashed {

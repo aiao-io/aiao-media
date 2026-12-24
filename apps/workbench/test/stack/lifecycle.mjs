@@ -6,12 +6,13 @@ import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { initSettings, people } from './install.mjs';
+import { people } from './install.mjs';
 import {
   check,
   current,
   editor,
   freePort,
+  initSettings,
   isAdministrator,
   publicTemplates,
   refusedRun,
