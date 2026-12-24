@@ -871,7 +871,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   /** 换到另一份空的本机副本。 */
   async function changeCopy(r: Awaited<ReturnType<typeof openPage>>) {
     const next = storeStub();
-    Object.assign(next.store, { collection: vi.fn(async () => []), savePreference: next.savePreferences });
+    Object.assign(next.store, { collection: vi.fn(async () => []), savePreference: vi.fn() });
     r.set('store', next.store);
     r.set('workspaceKey', 'another-workspace');
     await r.signIn(accountB);
@@ -963,21 +963,130 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect(taken(r)).toEqual([taskId]);
   });
 
-  it('结果没存成又切走再切回来：提交同样的内容就接着取回那个结果', async () => {
-    const r = await openPage({ owner: accountA });
-    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
-    await r.signIn(accountA);
-    for (const operation of ['text-to-music', 'text-to-speech']) {
+  async function visit(r: Awaited<ReturnType<typeof openPage>>, ...operations: string[]) {
+    for (const operation of operations) {
       r.set('initialOperation', operation);
       await r.signIn(accountA);
     }
-    fill(r, taskId);
-    r.page.text.set('测试文本');
-    expect(r.page.result()).toBeNull();
-    await r.page.submit();
-    await settle();
+  }
+  /** 照 `task` 再写一条记录；有 `ticket` 的还能取回。 */
+  async function addTask(r: Awaited<ReturnType<typeof openPage>>, task: object, ticket: boolean) {
+    const [first] = (await r.read('tasks-v1')) as object[];
+    const next = { ...first, ...task } as { id: string };
+    const submissions = [taskId, next.id].map(id => ({ key: `submission-${id}`, idempotencyKey: id }));
+    vi.mocked(r.store.mediaSubmissions).mockResolvedValue(submissions as never);
+    const tickets = ticket ? { [next.id]: { token: createRelayTaskToken(), accepted: true, kind: 'media' } } : {};
+    await r.store.savePreferences([
+      { key: 'tasks-v1', payload: JSON.stringify([next, first]), revision: 1 },
+      {
+        key: 'relay-tasks-v1',
+        payload: JSON.stringify({ ...(await r.read('relay-tasks-v1')), ...tickets }),
+        revision: 1
+      }
+    ]);
+  }
+
+  it('结果没存成又切走再切回来：接着取回那个结果', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    await visit(r, 'text-to-music');
+    expect([r.page.result(), taken(r)]).toEqual([null, [taskId]]);
+    await visit(r, 'text-to-speech');
     expect(taken(r)).toEqual([taskId, taskId]);
     expect([r.page.saved(), r.page.error()]).toEqual([true, '']);
+  });
+
+  it('等平台确认时切走再切回来：提交同样的内容，说明已经存好了', async () => {
+    const r = await openPage({ owner: accountA });
+    let confirmed!: () => void;
+    vi.mocked(r.outcome.confirm).mockReturnValueOnce(new Promise(resolve => (confirmed = resolve)));
+    await r.signIn(accountA);
+    await visit(r, 'text-to-music');
+    confirmed();
+    await settle();
+    expect(r.page.saved()).toBe(false);
+    await visit(r, 'text-to-speech');
+    fill(r, nextId);
+    r.page.text.set('测试文本');
+    await r.page.submit();
+    expect(r.page.error()).toContain('已经生成并保存到本机');
+    expect(taken(r)).toEqual([taskId]);
+  });
+
+  it('平台确认扣费以后才记成已保存，不然别处会先把平台上的任务删掉', async () => {
+    const r = await openPage({ owner: accountA });
+    const saved = async () => ((await r.read('tasks-v1')) as { saved?: boolean }[])[0].saved;
+    vi.mocked(r.outcome.confirm).mockRejectedValueOnce(new relayApi.RelayContinuationFailure('暂不可确认。'));
+    await r.signIn(accountA);
+    expect(r.store.saveMediaResult).toHaveBeenCalledOnce();
+    expect([await saved(), r.page.saved(), r.page.error()]).toEqual([undefined, false, '暂不可确认。']);
+    expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
+    await r.page.retrySave();
+    expect([await saved(), r.page.saved(), r.page.error()]).toEqual([true, true, '']);
+    expect(await r.read('relay-tasks-v1')).toEqual({});
+  });
+
+  it.each([
+    ['拒绝了', true, 'failed', []],
+    ['没有确定的结果', false, 'needs_review', [taskId]]
+  ])('接着取的任务，平台说%s：照着改状态，不再停在「正在生成」', async (_name, rejected, status, tickets) => {
+    const r = await openPage({ owner: accountA });
+    r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', rejected));
+    await r.signIn(accountA);
+    expect([r.page.task()?.status, r.page.error()]).toEqual([status, '平台的说明。']);
+    expect(((await r.read('tasks-v1')) as { status: string }[])[0].status).toBe(status);
+    expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual(tickets);
+    expect(vi.mocked(r.store.confirmMediaSubmission).mock.calls.map(([, job]) => job.status)).toEqual([status]);
+    expect(r.store.markMediaSubmissionHandled).toHaveBeenCalledTimes(rejected ? 1 : 0);
+  });
+
+  it.each([
+    ['待核对', {}],
+    ['已核对', { acknowledged: true }]
+  ])('%s的任务不挡住更早那个还能取回的', async (_name, reviewed) => {
+    const r = await openPage({ owner: accountA });
+    const delivery = { status: 'unavailable', expiresAt: null, acknowledgedAt: null };
+    const failure = { category: 'dispatch_uncertain', retryable: true };
+    await addTask(r, { id: nextId, status: 'needs_review', delivery, failure, ...reviewed }, false);
+    await r.signIn(accountA);
+    expect(taken(r)).toEqual([taskId]);
+    expect(r.page.saved()).toBe(true);
+  });
+
+  it.each(['空闲', '正忙'])('%s时换到另一个媒体页：那一页没取完的任务接着取', async state => {
+    const r = await openPage({ owner: accountA });
+    const { request } = mediaTask('text-to-video').task;
+    await addTask(r, { id: nextId, request }, true);
+    vi.spyOn(r.store, 'saveMediaResult').mockResolvedValue(undefined as never);
+    const { result, blob } = mediaTask('text-to-video');
+    let finish!: () => void;
+    if (state === '正忙') vi.mocked(r.outcome.confirm).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    await r.signIn(accountA);
+    expect(taken(r)).toEqual([taskId]);
+    r.run.mockResolvedValue({ ...r.outcome, kind: 'video', manifest: result, blob } as relayApi.MediaRelayResult);
+    await visit(r, 'text-to-video');
+    if (state === '正忙') {
+      expect(taken(r)).toEqual([taskId]);
+      finish();
+      await settle();
+      await settle();
+    }
+    expect(taken(r)).toEqual([taskId, nextId]);
+    expect([r.page.task()?.id, r.page.saved(), r.page.error()]).toEqual([nextId, true, '']);
+  });
+
+  it('换了本机副本就不再等原来那个任务，新的那份马上能生成', async () => {
+    const r = await openPage({ joint: false });
+    r.run.mockImplementationOnce(
+      ({ signal }) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('已停止。'))))
+    );
+    await r.signIn(accountA);
+    expect(r.page.busy()).toBe(true);
+    await changeCopy(r);
+    expect([r.page.busy(), r.page.error(), r.page.task()]).toEqual([false, '', null]);
+    expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
   });
 
   it('任务记录满了先去掉没有令牌的，没取完的生图任务不会被挤掉', async () => {
