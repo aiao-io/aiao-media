@@ -22,6 +22,7 @@ import {
   foreignTokens,
   grant,
   joinTenant,
+  mediaSso,
   platform,
   platformSchema,
   revoke,
@@ -2340,8 +2341,6 @@ const platformAdmin = {
   },
   revoke: (db, userId) => revoke(db, userId, 'admin')
 };
-const mediaSso = async () =>
-  bindVariables(await readFile(resolve(application, 'deploy/self-sso-hosted/media-sso.sql'), 'utf8'));
 
 /** 当前版本加上联合部署的 SQL，账号库由几个应用共用；返回给账号授权的办法。 */
 async function jointProject() {

@@ -159,6 +159,16 @@ const breakages = [
     /访客被当成了已验证的账号/
   ],
   ['授权函数换回平台默认', () => platformSource('04-rx-utils-functions.sql'), /rx_caller_grants\(\) 不是协作包的版本/],
+  [
+    '后台准入换成了联合部署的版本',
+    'CREATE OR REPLACE FUNCTION media_private.console_access() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$',
+    /console_access\(\) 不是这种部署的版本/
+  ],
+  [
+    '后台的账号范围被改掉',
+    'CREATE OR REPLACE FUNCTION media_private.console_accounts() RETURNS SETOF uuid LANGUAGE sql STABLE AS $$ SELECT gen_random_uuid() $$',
+    /console_accounts\(\) 不是这种部署的版本/
+  ],
   ['协作包的安装标记被改掉', "COMMENT ON SCHEMA admin_private IS 'something else'", /admin_private 的注释被改了/],
   [
     '重放平台的同步函数',
@@ -232,8 +242,8 @@ const breakages = [
   ],
   [
     '非成员能读工作台',
-    'CREATE OR REPLACE VIEW public.admin_leak AS SELECT 1 AS id; GRANT SELECT ON public.admin_leak TO authenticated',
-    /不是成员的账号能用 public.admin_leak/
+    'CREATE OR REPLACE FUNCTION admin_private.can_read(wanted_team text, wanted_app text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$',
+    /不是成员的账号能用 public.admin_schemas/
   ],
   [
     '旧函数又能写',

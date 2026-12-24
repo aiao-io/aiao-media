@@ -6,6 +6,7 @@
  *
  * 下面的 `db` 是 PGlite 或 pg 的连接，都有 `query(语句, 参数)`。
  */
+import { readFile } from 'node:fs/promises';
 
 /** 部署时登记的应用和组织。 */
 export const platform = {
@@ -63,6 +64,9 @@ export const useClaims = (db, token) =>
 /** 替 psql 填上 `-v app_id` 和 `-v tenant_id`。 */
 export const bindVariables = (sql, { app, tenant } = platform) =>
   sql.replaceAll(":'app_id'", `'${app}'`).replaceAll(":'tenant_id'", `'${tenant}'`);
+/** 联合部署的产品 SQL，变量已经填好。 */
+export const mediaSso = async () =>
+  bindVariables(await readFile(new URL('../../deploy/self-sso-hosted/media-sso.sql', import.meta.url), 'utf8'));
 
 const code = action => `${platform.app}:workspace:${action}`;
 /** 加入本组织。 */
