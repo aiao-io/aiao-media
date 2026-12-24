@@ -734,7 +734,7 @@
         "cwd": ".",
         "command": "node deploy/self-sso-hosted/verify-database.mjs"
       },
-      "dependsOn": ["aiao-media-api:build-node"]
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"]
     }
   }
 }
