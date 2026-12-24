@@ -1,5 +1,5 @@
 /**
- * 给测试和脚本用的编辑者：不开浏览器，走和管理端相同的命令接口改模板、推送、提变更请求、审核、合并和恢复。
+ * 给测试和脚本用的编辑者：不开浏览器，走和管理端相同的命令接口改内容、推送、提变更请求、审核、合并和恢复。
  *
  * 管理端的本机副本和冲突界面不在这里：每次从主干的完整内容出发，算出要改的部分直接推送。
  */
@@ -15,6 +15,8 @@ export type FieldValue = string | number | boolean | null;
 export type Fields = Readonly<Record<string, FieldValue>>;
 /** 记录标识到字段。 */
 export type Records = ReadonlyMap<string, Fields>;
+/** 记录标识到实体名。没写的都是提示词模板。 */
+export type Entities = ReadonlyMap<string, string>;
 
 /** 主干上的一个版本和它的完整内容。 */
 export interface TrunkVersion {
@@ -22,6 +24,8 @@ export interface TrunkVersion {
   readonly message: string;
   readonly authorId: string | null;
   readonly records: Records;
+  /** 到这个版本为止出现过的全部记录各是哪个实体，删掉的也在：恢复旧版本时要用 */
+  readonly entities: Entities;
 }
 
 /** 一条任务分支。推送之后 `head` 和 `records` 往前走。 */
@@ -31,6 +35,7 @@ export interface Branch {
   readonly base: string;
   head: string;
   records: Records;
+  entities: Entities;
   pushed: boolean;
 }
 
@@ -88,7 +93,8 @@ export interface TrunkOptions {
 
 const defaultApp = 'media';
 const trunkRef = 'shared';
-const entity = { namespace: 'media', entity: 'PromptTemplate' } as const;
+const namespace = 'media';
+const defaultEntity = 'PromptTemplate';
 
 /**
  * 读主干的全部版本，旧的在前。内容由提交逐个重放得到，和浏览器读的是同一个函数。
@@ -113,13 +119,19 @@ export async function readTrunk(options: TrunkOptions): Promise<TrunkVersion[]> 
     if (!response.ok) throw new Error(`读不到主干：${response.status} ${await response.text()}`);
     const page = (await response.json()) as CommitPage | null;
     if (!page) throw new Error(`读不到主干：这个账号不是工作台 ${teamId} 的成员`);
-    for (const commit of page.commits)
+    for (const commit of page.commits) {
+      const last = versions.at(-1);
       versions.push({
         commitId: commit.commitId,
         message: commit.message,
         authorId: commit.authorId,
-        records: replay(versions.at(-1)?.records ?? new Map(), commit.units)
+        records: replay(last?.records ?? new Map(), commit.units),
+        entities: new Map([
+          ...(last?.entities ?? []),
+          ...commit.units.map(unit => [unit.entityId, unit.entity] as const)
+        ])
       });
+    }
     more = page.more;
   }
   return versions;
@@ -129,6 +141,7 @@ interface CommitPage {
   commits: { commitId: string; message: string; authorId: string | null; units: PageUnit[] }[];
 }
 interface PageUnit {
+  entity: string;
   entityId: string;
   operation: 'insert' | 'update' | 'delete';
   patch: Fields | null;
@@ -166,10 +179,11 @@ export async function readPullRevision(options: TrunkOptions, pullId: string): P
 type Unit = CommitExchangeRecord['units'][number];
 
 /** 两份内容之间的差，写成提交里的变更：改动的只带改过的字段，旧值一起带上，服务端靠它核对和回退。 */
-function changesBetween(before: Records, after: Records, userId: string, now: string): Unit[] {
+function changesBetween(before: Records, after: Records, entities: Entities, userId: string, now: string): Unit[] {
   const unit = (entityId: string, operation: Unit['operation'], patch: Fields | null, inversePatch: Fields | null) =>
     ({
-      ...entity,
+      namespace,
+      entity: entities.get(entityId) ?? defaultEntity,
       unitId: randomUUID(),
       transactionId: null,
       entityId,
@@ -216,19 +230,24 @@ export class EditorClient {
   }
 
   /** 从主干的一个版本开一条分支。只在本机，第一次推送时才登记到服务端。 */
-  branch(name: string, from: Pick<TrunkVersion, 'commitId' | 'records'>): Branch {
-    return { id: randomUUID(), name, base: from.commitId, head: from.commitId, records: from.records, pushed: false };
+  branch(
+    name: string,
+    { commitId, records, entities }: Pick<TrunkVersion, 'commitId' | 'records' | 'entities'>
+  ): Branch {
+    return { id: randomUUID(), name, base: commitId, head: commitId, records, entities, pushed: false };
   }
 
   /**
    * 把分支的内容改成 `records` 并推送成一个版本。
    *
+   * @param added - 新记录里不是提示词模板的，各是哪个实体
    * @throws 内容没有变化；或者 {@link CommandRefused}，例如没有编辑权限、分支在别处已经往前走了
    */
-  async push(branch: Branch, records: Records, message: string): Promise<void> {
+  async push(branch: Branch, records: Records, message: string, added: Entities = new Map()): Promise<void> {
     const { userId } = this.#options;
     const createdAt = new Date();
-    const units = changesBetween(branch.records, records, userId, createdAt.toISOString());
+    const entities = new Map([...branch.entities, ...added]);
+    const units = changesBetween(branch.records, records, entities, userId, createdAt.toISOString());
     if (units.length === 0) throw new Error('内容没有变化，不用推送');
     const draft = {
       commitId: randomUUID(),
@@ -253,6 +272,7 @@ export class EditorClient {
     );
     branch.head = commit.commitId;
     branch.records = replay(branch.records, units as readonly PageUnit[]);
+    branch.entities = entities;
     branch.pushed = true;
   }
 
