@@ -1,95 +1,236 @@
-import { mediaSsoCallbacks, readMediaPlatformSso, type InstallationStatus } from '@aiao-media/api-contracts';
-import { AdminLayoutComponent, AdminPageDirective } from '@aiao/rx-admin-angular';
-import { DOCUMENT } from '@angular/common';
-import { Component, computed, DestroyRef, effect, inject, OnInit, signal, untracked } from '@angular/core';
+import { AdminLayoutComponent, AdminPageDirective, injectAdminStore } from '@aiao/rx-admin-angular';
+import { useI18n } from '@aiao/rx-i18n-angular';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { FormsModule } from '@angular/forms';
-import { NavigationCancel, NavigationEnd, NavigationError, NavigationStart, Router } from '@angular/router';
-import { LucideClapperboard as Clapperboard, LucideDynamicIcon } from '@lucide/angular';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router,
+  RouterOutlet
+} from '@angular/router';
+import {
+  LucideArrowLeft as ArrowLeft,
+  LucideClapperboard as Clapperboard,
+  LucideExternalLink as ExternalLink,
+  LucideDynamicIcon,
+  LucideSettings as Settings
+} from '@lucide/angular';
+import {
+  authSession,
+  closeSpaceTabs,
+  followSessionAccount,
+  locationGrants,
+  shellLocation
+} from '@rx-admin-template/collaboration/auth';
 import { filter, map } from 'rxjs';
-import { AdminAccount } from './admin-account';
-import { AdminAccountMenu } from './admin-account-menu';
-import { AdminAccountState } from './admin-account-state';
-import { AdminSupabaseAuth, type AdminSession } from './admin-auth';
-import { AdminConfigModelComponent } from './admin-config-model';
-import { AdminConsole } from './admin-console';
-import { AdminPlatformConfigComponent } from './admin-platform-config';
-import { AdminConfigDatabaseHost } from './admin-rx';
-import { ADMIN_MENU, bindAdminNavigator, tabFromUrl } from './admin-shell';
-import { ProductClient } from './product-client';
+import { ConsoleAccount } from './console/console-account';
+import { CONSOLE_SEGMENTS, REPLACED_SEGMENTS } from './console/console-pages';
+import { closeTabsAt } from './console/console-tabs';
+import { AccountMenu } from './shell/account-menu';
+import { isPublicPage, loginUrl } from './shell/auth-gate';
+import { BasePathLinks } from './shell/base-path-links';
+import { pageAddress } from './shell/page-address';
+import { PushableBadge } from './shell/pushable-badge';
+import { SyncSlot } from './shell/sync-slot';
+import { buildSpaceMenu, pushableBadgeOf, SETTINGS_MENU_ID } from './shell/workbench-menu';
+import {
+  bindWorkbenchNavigator,
+  isHeaderWidgetKey,
+  SHOW_ACCOUNT_KEY,
+  SHOW_MENU_TOGGLE_KEY,
+  SHOW_SETTINGS_KEY,
+  workbenchShell
+} from './shell/workbench-shell';
 
-export const ADMIN_SESSION_STORAGE_KEY = 'aiao-media-admin-session-v1';
-
-function isSession(value: unknown): value is AdminSession {
-  if (!value || typeof value !== 'object') return false;
-  const session = value as Partial<AdminSession>;
-  return (
-    typeof session.accessToken === 'string' &&
-    session.accessToken.length > 0 &&
-    typeof session.expiresAt === 'number' &&
-    Number.isFinite(session.expiresAt) &&
-    typeof session.user === 'object' &&
-    session.user !== null &&
-    typeof session.user.id === 'string' &&
-    session.user.id.length > 0 &&
-    (session.user.email === undefined || session.user.email === null || typeof session.user.email === 'string')
-  );
-}
-
-function readStoredSession(): AdminSession | null {
-  const raw = localStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!isSession(value) || value.expiresAt <= Date.now()) {
-      localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-      return null;
-    }
-    return value;
-  } catch {
-    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-    return null;
-  }
-}
-
+/**
+ * 根组件：外壳布局（菜单、当前地址、导航状态交给后台布局，路由出口作为内容区），登录、安装这些公开页面在外壳之外单独渲染。
+ *
+ * @remarks
+ * 本机工作台库已下线（ADMIN-US-267）：外壳根上不再创建、打开或注入本机库，侧栏只有工作台的菜单，命令面板的数据记录来源由工作台布局
+ * 登记（ADMIN-US-247），换号判定与本页持有的账号比对（`followSessionAccount()`），不再读本机库的身份。
+ */
 @Component({
+  selector: 'app-root',
   imports: [
-    AdminAccount,
-    AdminAccountMenu,
-    AdminConsole,
-    AdminConfigModelComponent,
-    AdminPlatformConfigComponent,
     AdminLayoutComponent,
     AdminPageDirective,
-    FormsModule,
-    LucideDynamicIcon
+    BasePathLinks,
+    RouterOutlet,
+    LucideDynamicIcon,
+    NgTemplateOutlet,
+    AccountMenu,
+    SyncSlot,
+    PushableBadge
   ],
-  selector: 'aiao-media-admin-root',
-  templateUrl: './app.html',
-  styleUrl: './app.css'
+  template: `@if (publicPage()) {
+      <router-outlet />
+    } @else {
+      <!-- 侧栏设置子菜单（ADMIN-US-237）：打开时侧栏只显示设置组子项，顶部是返回主菜单的按钮 -->
+      <ng-template #back>
+        <button
+          class="workbench-sidebar-action btn btn-ghost btn-sm"
+          [attr.aria-label]="t('shell.backToMenu')"
+          [attr.title]="t('shell.backToMenu')"
+          (click)="settingsOpen.set(false)"
+          data-testid="workbench-settings-back"
+          type="button"
+        >
+          <svg [lucideIcon]="ArrowLeft" [size]="16" aria-hidden="true"></svg>
+          <span class="admin-menu-label">{{ t('shell.backToMenu') }}</span>
+        </button>
+      </ng-template>
+      <ng-template #settingsAction>
+        @if (!settingsOpen() && showSettings() && hasSettings()) {
+          <button
+            class="workbench-sidebar-action btn btn-ghost btn-sm"
+            [attr.aria-label]="t('shell.settings')"
+            [attr.title]="t('shell.settings')"
+            (click)="settingsOpen.set(true)"
+            data-testid="workbench-settings"
+            type="button"
+          >
+            <svg [lucideIcon]="Settings" [size]="16" aria-hidden="true"></svg>
+            <span class="admin-menu-label">{{ t('shell.settings') }}</span>
+          </button>
+        }
+      </ng-template>
+      <ng-template #sidebarEnd>
+        <div class="workbench-sidebar-account">
+          @if (showAccount()) {
+            <app-account-menu [sidebar]="true" />
+          }
+          <ng-container [ngTemplateOutlet]="settingsAction" />
+        </div>
+      </ng-template>
+      <rx-admin-layout
+        [headerWidget]="headerWidget"
+        [menu]="menu()"
+        [menuExtra]="menuExtra"
+        [menuToggle]="showMenuToggle()"
+        [navigating]="navigating()"
+        [navigationMenu]="navigationMenu()"
+        [sidebarEnd]="sidebarEnd"
+        [sidebarStart]="settingsOpen() ? back : undefined"
+        [url]="layoutUrl()"
+        appBasePathLinks
+      >
+        <svg [lucideIcon]="Clapperboard" [size]="18" aria-hidden="true" brandIcon></svg>
+        <ng-template #menuExtra let-node>
+          <!-- 工作台菜单（ADMIN-US-231）：「我的修改」入口与实体组各实体上的未推送条数；「用量与配额」入口上的接近上限标记（ADMIN-US-248） -->
+          @if (pushableBadgeOf(node.id); as badge) {
+            <app-pushable-badge [entity]="badge.entity" [usage]="badge.usage" />
+          }
+        </ng-template>
+        <!--
+          顶栏的同步组、在线成员与通知铃铛（ADMIN-US-265）是外壳登记的部件：位置与顺序由偏好「顶栏部件」决定，都不可隐藏；
+          槽位按位置信号只在工作台的页面上挂
+        -->
+        <ng-template #headerWidget let-key>
+          @if (isHeaderWidgetKey(key)) {
+            <app-sync-slot [part]="key" />
+          }
+        </ng-template>
+        <!-- 布局没有侧栏时，顶栏承载设置导航与账号菜单 -->
+        <ng-container headerEnd>
+          <!-- 用户端是同一个站点下的另一个产品，链接不补后台的子路径 -->
+          <a class="btn btn-ghost btn-sm" aria-label="打开用户端" data-leaves-admin href="/">
+            <span class="max-sm:hidden">打开用户端</span>
+            <svg [lucideIcon]="ExternalLink" [size]="14" aria-hidden="true"></svg>
+          </a>
+          @if (!showSidebar()) {
+            @if (settingsOpen()) {
+              <ng-container [ngTemplateOutlet]="back" />
+            }
+            <ng-container [ngTemplateOutlet]="settingsAction" />
+            @if (showAccount()) {
+              <app-account-menu />
+            }
+          }
+        </ng-container>
+        <!-- 底部状态栏（ADMIN-US-249 候选阶段 D）：左侧分支芯片，右侧状态标识与上次检查时间 -->
+        <app-sync-slot part="branch" statusBarStart />
+        <app-sync-slot part="status" statusBarEnd />
+        <!-- 加载兜底：路由懒加载期间用加载占位代替路由出口 -->
+        @if (navigating()) {
+          <div
+            class="flex h-full items-center justify-center"
+            [attr.aria-label]="t('app.loading')"
+            data-testid="loading-fallback"
+          >
+            <span class="loading loading-spinner loading-lg"></span>
+          </div>
+        } @else {
+          <router-outlet *rxAdminPage />
+        }
+      </rx-admin-layout>
+    }`
 })
-export class App implements OnInit {
+export class App {
   private readonly router = inject(Router);
-  private authClient: AdminSupabaseAuth | null = null;
-  private readonly configHost = inject(AdminConfigDatabaseHost);
-  private readonly document = inject(DOCUMENT);
-  private readonly initialUrl = new URL(this.document.location.href);
-  readonly installation = signal<InstallationStatus | null>(null);
-  readonly usesPlatformSso = signal(false);
-  readonly ssoPreview = computed(() => this.usesPlatformSso() && this.installation()?.business !== true);
-  readonly busy = signal(false);
-  readonly message = signal('');
-  readonly session = signal<AdminSession | null>(null);
-  readonly menu = ADMIN_MENU;
+  private readonly i18n = useI18n();
+  private readonly account = inject(ConsoleAccount);
+  /** 顶栏按钮随偏好「显示账号菜单 / 设置按钮 / 切换导航」挂卸（2026-12-10 拍板：顶栏按钮都能在偏好里配置）。 */
+  private readonly prefs = injectAdminStore(workbenchShell.preferences);
+  /** 外壳的位置信号（ADMIN-US-227）：侧栏的工作台菜单按它里面的权限决定成员页等（ADMIN-US-237）。 */
+  private readonly here = signal(shellLocation.value);
+  private readonly layout = injectAdminStore(workbenchShell.layout);
   readonly Clapperboard = Clapperboard;
+  readonly ExternalLink = ExternalLink;
+  readonly ArrowLeft = ArrowLeft;
+  readonly Settings = Settings;
+  readonly t = this.i18n.t;
+  readonly pushableBadgeOf = pushableBadgeOf;
+  readonly isHeaderWidgetKey = isHeaderWidgetKey;
+  /** 侧栏设置子菜单是否展开（ADMIN-US-237）：打开时侧栏只显示设置组子项，顶部是返回按钮。 */
+  readonly settingsOpen = signal(false);
+  /** 侧栏是否显示：收起时返回按钮、设置按钮与账号菜单移到顶栏。 */
+  readonly showSidebar = computed(() => this.layout().showSidebar);
+  readonly showAccount = computed(() => this.prefs().extension[SHOW_ACCOUNT_KEY] !== false);
+  readonly showSettings = computed(() => this.prefs().extension[SHOW_SETTINGS_KEY] !== false);
+  readonly showMenuToggle = computed(() => this.prefs().extension[SHOW_MENU_TOGGLE_KEY] !== false);
+  /**
+   * 当前地址信号。`Router.url` 在初始导航完成前是 `/`，初值取守卫判断完要去的地址，没有时取浏览器地址：公开页面与外壳分支从第一次
+   * 渲染就选对。选错了页面会创建两次，无权限页的第二份看到人已经退出，就把原因换成了空的登录页。
+   */
   readonly url = toSignal(
     this.router.events.pipe(
       filter(event => event instanceof NavigationEnd),
       map(event => event.urlAfterRedirects)
     ),
-    { initialValue: this.router.url }
+    { initialValue: this.router.currentNavigation()?.finalUrl?.toString() ?? pageAddress.current() }
   );
-  readonly routeTab = computed(() => tabFromUrl(this.url()));
+  /** 侧栏（ADMIN-US-237）：工作台的菜单按位置信号里的授权快照查功能权限表（ADMIN-US-242），命令面板读同一份菜单。 */
+  readonly menu = computed(() =>
+    buildSpaceMenu(
+      locationGrants(this.here()),
+      {
+        role: this.account.role(),
+        workbench: this.account.workbench(),
+        capabilities: this.account.capabilities()
+      },
+      this.i18n.t
+    )
+  );
+  /** 设置组的子项；打开设置子菜单时侧栏只显示它们。 */
+  readonly settings = computed(() => this.menu().find(node => node.id === SETTINGS_MENU_ID)?.children ?? []);
+  /** 设置组还在过滤后的菜单里：没有成员管理权或授权还没取到时整组不出现，设置按钮跟着不渲染（点开只会是一个空面板）。 */
+  readonly hasSettings = computed(() => this.menu().some(node => node.id === SETTINGS_MENU_ID));
+  /** 可见导航树：设置子菜单打开时是设置组子项，否则过滤掉设置与搜索组；完整菜单仍用于页签标题与命令面板。 */
+  readonly navigationMenu = computed(() =>
+    this.settingsOpen() ?
+      this.settings()
+    : this.menu().filter(node => node.id !== SETTINGS_MENU_ID && node.id !== 'space-search')
+  );
+  /**
+   * 交给外壳页签栏的地址：不含片段。页签栏把地址存进本机存储，邀请链接的片段（`#join=…`）里是明文令牌，
+   * 不能留在那里（ADMIN-US-245）。
+   */
+  readonly layoutUrl = computed(() => this.url().split('#')[0]);
+  /** 登录、安装、回调这些页面在后台外壳之外单独渲染。 */
+  readonly publicPage = computed(() => isPublicPage(this.url()));
   readonly navigating = toSignal(
     this.router.events.pipe(
       filter(
@@ -103,155 +244,38 @@ export class App implements OnInit {
     ),
     { initialValue: false }
   );
-  readonly form = {
-    email: '',
-    password: '',
-    confirmation: '',
-    bootstrapSecret: '',
-    supabaseUrl: '',
-    anonKey: '',
-    serviceRoleKey: ''
-  };
-  readonly client = new ProductClient(async () => {
-    if (!this.authClient || !this.session()) {
-      this.logout();
-      throw new Error('登录已过期，请重新登录。');
-    }
-    return this.authClient.authorization();
-  });
-  readonly account = new AdminAccountState(this.client);
-  readonly accountPage = computed(() => this.url().split(/[?#]/, 1)[0].replace(/\/$/, '') === '/account');
-
   constructor() {
+    bindWorkbenchNavigator(url => void this.router.navigateByUrl(url));
+    // 退出账号或会话失效：带着当前地址回到登录页。会话换成了另一个账号（别的页面登录了别人）：本页的工作台副本还是原账号的，
+    // 重新载入，换到那个账号自己的副本（ADMIN-US-222 AC#4）。公开页面自己处理登录之后去哪里，这里不插手
+    const onPublicPage = () => isPublicPage(this.router.url);
+    const session = authSession();
+    // 会话清空之后就不知道刚才是谁了，所以一直记着
+    let leftBy = session.user?.id;
+    const remember = () => {
+      leftBy = session.user?.id ?? leftBy;
+    };
+    session.addEventListener('identity', remember);
+    inject(DestroyRef).onDestroy(() => session.removeEventListener('identity', remember));
+    const stopFollow = followSessionAccount(session, {
+      closeTabs: () => {
+        closeSpaceTabs(workbenchShell.tabs);
+        // 协作包只关工作台的页签；运营、账户这些页面的页签也不能留给下一个账号
+        closeTabsAt(workbenchShell.tabs, CONSOLE_SEGMENTS);
+      },
+      signedOut: () => {
+        // 登录页据此判断回来的是不是同一个人，不是就从首页开始
+        if (!onPublicPage()) void this.router.navigateByUrl(loginUrl(pageAddress.current()), { state: { leftBy } });
+      },
+      switched: () => {
+        if (!onPublicPage()) pageAddress.reload();
+      }
+    });
+    inject(DestroyRef).onDestroy(stopFollow);
     effect(() => {
-      const userId = this.ssoPreview() ? null : (this.session()?.user.id ?? null);
-      untracked(() => void this.account.connect(userId));
+      if (this.account.capabilities()) untracked(() => closeTabsAt(workbenchShell.tabs, REPLACED_SEGMENTS));
     });
-    inject(DestroyRef).onDestroy(() => void this.account.connect(null));
-  }
-
-  ngOnInit(): void {
-    bindAdminNavigator(url => void this.router.navigateByUrl(url));
-    void this.load();
-  }
-  async load(): Promise<void> {
-    await this.run(async () => {
-      const installation = await this.request<InstallationStatus>('/api/installation');
-      const sso = readMediaPlatformSso(installation.auth);
-      if (sso && (!installation.initialized || installation.bootstrapRequired))
-        throw new Error('统一登录部署不允许单独初始化。');
-      this.installation.set(installation);
-      this.usesPlatformSso.set(sso !== null);
-      if (!installation.initialized || !installation.auth) {
-        this.logout();
-        return;
-      }
-      this.authClient = new AdminSupabaseAuth(installation.auth);
-      if (sso && this.initialUrl.pathname === mediaSsoCallbacks[1]) {
-        this.document.defaultView?.history.replaceState(null, '', '/admin/');
-        const session = await this.authClient.completePlatformLogin(this.initialUrl);
-        if (!session) throw new Error('平台会话无法验证，请重新登录。');
-        await this.enterAdmin(session, false);
-        return;
-      }
-      this.session.set(await this.authClient.restore(sso ? null : readStoredSession()));
-    });
-  }
-  async initialize(): Promise<void> {
-    if (this.form.password !== this.form.confirmation) {
-      this.message.set('两次输入的密码不一致。');
-      return;
-    }
-    await this.run(async () => {
-      const { email, password, bootstrapSecret, supabaseUrl, anonKey, serviceRoleKey } = this.form;
-      await this.request('/api/installation', {
-        email,
-        password,
-        bootstrapSecret,
-        ...(this.installation()?.managed ? {} : { supabaseUrl, anonKey, serviceRoleKey })
-      });
-      this.form.password = this.form.confirmation = this.form.bootstrapSecret = this.form.serviceRoleKey = '';
-      this.installation.set(await this.request('/api/installation'));
-      this.message.set('初始化完成，请使用管理员账号登录。');
-    });
-  }
-  async beginPlatformLogin(): Promise<void> {
-    await this.run(async () => {
-      if (!this.authClient) throw new Error('账号服务尚未准备好。');
-      this.document.location.assign(await this.authClient.startPlatformLogin());
-    });
-  }
-  async login(): Promise<void> {
-    await this.run(async () => {
-      if (!this.authClient) throw new Error('账号服务尚未准备好，请重新检查安装状态。');
-      await this.enterAdmin(await this.authClient.signIn(this.form.email, this.form.password), true);
-    });
-  }
-  navigateToTab(tab: string): void {
-    void this.router.navigateByUrl(`/${tab}`);
-  }
-  logout(): void {
-    this.session.set(null);
-    void this.account.connect(null);
-    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-    this.form.password = '';
-    void this.authClient?.signOut().catch(() => undefined);
-    // 配置库按账号打开且其实例被根注入器缓存：关闭后重新加载页面，下一个账号拿到自己的库。
-    if (this.configHost.isOpen()) void this.configHost.close().finally(() => this.document.location.reload());
-  }
-  private async enterAdmin(session: AdminSession, persist: boolean): Promise<void> {
-    const auth = this.authClient;
-    if (!auth) throw new Error('账号服务尚未准备好。');
-    try {
-      if (this.ssoPreview()) await auth.authorization();
-      else await new ProductClient(() => auth.authorization()).admin('session');
-    } catch (error) {
-      this.logout();
-      throw error;
-    }
-    this.session.set(session);
-    if (persist) localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
-    this.form.password = '';
-    await this.router.navigateByUrl(this.ssoPreview() ? '/preview' : '/users');
-  }
-  private async run(operation: () => Promise<void>): Promise<void> {
-    if (this.busy()) return;
-    this.busy.set(true);
-    this.message.set('');
-    try {
-      await operation();
-    } catch (error) {
-      this.message.set(error instanceof Error ? error.message : '请求失败，请重试。');
-    } finally {
-      this.busy.set(false);
-    }
-  }
-  private async request<T>(url: string, payload?: unknown): Promise<T> {
-    const response = await fetch(url, {
-      method: payload === undefined ? 'GET' : 'POST',
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(30000),
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
-      ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
-    });
-    if (response.headers.get('cf-mitigated') === 'challenge')
-      throw new Error('安装接口被 Cloudflare 安全验证拦截，请联系站点管理员检查网关配置。');
-    const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-    if (contentType !== 'application/json' && !contentType?.endsWith('+json'))
-      throw new Error(`安装接口未返回 JSON（HTTP ${response.status}），请检查站点网关或反向代理。`);
-    let result: unknown;
-    try {
-      result = await response.json();
-    } catch {
-      throw new Error('安装接口返回了无效的 JSON，请联系站点管理员。');
-    }
-    if (!response.ok) {
-      const error = (result as { error?: unknown } | null)?.error;
-      throw new Error(typeof error === 'string' && error ? error : '服务暂不可用，请重试。');
-    }
-    return result as T;
+    const unsubscribeHere = shellLocation.subscribe(() => this.here.set(shellLocation.value));
+    inject(DestroyRef).onDestroy(unsubscribeHere);
   }
 }

@@ -105,7 +105,9 @@
 2. [MEDIA-US-208](stories/account/MEDIA-US-208-supabase-admin-boundary.md) 的 Edge Function 边界改为数据库函数边界。
 3. 提示词模板只来自后台，用户端不再打包。现有 12 条里的 11 条导入工作台，带参数的 `coffee` 删除；断网时显示上次加载的目录。
 
-协作包和新版 `@aiao/*` 包从 npm 安装。媒体是协作包的第一个业务使用方，替上游做真实业务验证；缺少的接口提给上游，本仓库不另带一份源码。
+三条故事退出范围，编号不复用：MEDIA-US-306（后台服务双向同步）、MEDIA-US-307（`rx-model` 驱动后台配置编辑）、MEDIA-US-308（配置分支提交与后台应用同步）。它们的用途由工作台承担，管理端的实现已删除。`apps/api` 的 `backend-rx/`、`backend-config-commit.ts` 和对应的表还留着，等各部署都换到工作台以后在阶段 7 删除；在那之前它们的隔离用例继续跑，用来证明旧部署不受影响。
+
+新版 `@aiao/*` 包从 npm 安装。协作包不发布到 npm，以文件安装：编译好的包放在 [vendor/](../vendor/README.md)，那里记着每个文件的来源提交和校验值。这一条由产品负责人在 2026-12-23 确定，取代原先写的「从 npm 安装」；同时要求后端用 `rx-admin-template` 开发，尽量照它的标准做。媒体是协作包的第一个业务使用方，替上游做真实业务验证；缺少的接口提给上游，本仓库不另带一份源码。
 
 ## 当前执行条件
 
@@ -117,7 +119,7 @@
 
 ## 版本与证据
 
-独立仓库已升级到 AiaoRX `0.0.30`，Supabase JS 使用工作区 `^2.120.0`。新客户端要求[平台对象改名](../deploy/supabase/platform-services.md#平台对象改名schema-30)。本机持久化、旧 0.0.26 数据升级和真实本地 Auth 已通过[迁入验收](plans/rxdb-import-verification.md)。
+独立仓库已升级到 AiaoRX `0.0.31`，Supabase JS 使用工作区 `^2.120.0`。新客户端要求[平台对象改名](../deploy/supabase/platform-services.md#平台对象改名schema-30)。本机持久化、旧 0.0.26 数据升级和真实本地 Auth 已通过[迁入验收](plans/rxdb-import-verification.md)。
 
 最小同步已消费本仓 Supabase adapter、history 与 sync plugin，产品绑定、DTO/RLS 和双独立副本已通过[本地产品验收](plans/local-delivery-verification.md)；本地通过不代表正式服务已上线。原仓基线和依赖版本见[导入清单](plans/source-import.json)，不再以同级仓库软链接或另装 0.0.26 作为构建前置。
 

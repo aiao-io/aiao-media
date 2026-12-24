@@ -357,7 +357,7 @@ export const apiRoutes = {
         content: { 'application/json': { schema: PublishedTemplatesSchema } }
       },
       503: {
-        description: '安装配置不可用',
+        description: '没有配置数据库地址，或目录暂时读不到；不代表目录是空的',
         content: { 'application/json': { schema: ApiErrorSchema } }
       }
     }

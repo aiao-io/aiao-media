@@ -20,7 +20,16 @@ before(async () => {
     $$;
     INSERT INTO auth.users VALUES ('${actor}', 'admin@example.test'), ('${owner}', 'artist@example.test'), ('${other}', 'other@example.test');
   `);
-  for (const name of ['002-product-workspaces', '004-admin-foundation', '012-credits', '013-relay-credit-abandonment'])
+  for (const name of [
+    '002-product-workspaces',
+    '004-admin-foundation',
+    '012-credits',
+    '013-relay-credit-abandonment',
+    '017-admin-direct-boundary',
+    '022-admin-account-profile',
+    '035-console-operations',
+    '036-task-ledger'
+  ])
     await db.exec(await readFile(new URL(`../../infra/supabase/migrations/${name}.sql`, import.meta.url), 'utf8'));
   await db.query('INSERT INTO public.media_admin_memberships(user_id) VALUES ($1)', [actor]);
 });
@@ -172,4 +181,159 @@ test('放弃先于迟到预占也会封存任务，已扣积分的结算不能�
   const before = await account();
   assert.equal((await abort(paid)).state, 'charged');
   assert.deepEqual(await account(), before);
+});
+
+const speech = ['text-to-speech', 'voice-a', '配音 A'];
+const image = ['text-to-image', 'gpt-image-1', 'GPT Image 1'];
+/** 新版 API 用的两个函数：参数在旧的五个之后多三个描述。 */
+const describe =
+  name =>
+  (task, usage, { cost = 1, fingerprint = 'a'.repeat(64) } = {}) =>
+    rows(`SELECT public.${name}($1,$2,$3,$4,$5,$6,$7,$8) AS value`, [
+      owner,
+      task,
+      cost,
+      fingerprint,
+      'b'.repeat(64),
+      ...usage
+    ]).then(result => result[0].value);
+const [reserveTask, abortTask] = ['media_reserve_task', 'media_abort_task'].map(describe);
+const hold = async task =>
+  (
+    await rows(
+      `SELECT state, operation, model_id, model_label, ended_at FROM public.media_credit_reservations WHERE task_id=$1`,
+      [task]
+    )
+  )[0];
+const usageOf = row => [row.operation, row.model_id, row.model_label];
+
+test('预占记下能力类型和模型，重放不改第一次的记录，只回状态', async () => {
+  await adjust(20, '任务台账');
+  const before = await account();
+  const task = crypto.randomUUID();
+  assert.deepEqual(await reserveTask(task, image, { cost: 2 }), { state: 'reserved' });
+  // 模型改名后重放同一任务：不报冲突，也不多占一次
+  assert.deepEqual(await reserveTask(task, ['text-to-image', 'gpt-image-1', '新名字'], { cost: 2 }), {
+    state: 'reserved'
+  });
+  assert.deepEqual(await account(), [{ balance: before[0].balance, reserved: before[0].reserved + 2 }]);
+  assert.deepEqual(await hold(task), {
+    state: 'reserved',
+    operation: 'text-to-image',
+    model_id: 'gpt-image-1',
+    model_label: 'GPT Image 1',
+    ended_at: null
+  });
+  await assert.rejects(reserveTask(task, image, { cost: 3 }), { code: 'PT409' });
+  await assert.rejects(reserveTask(task, image, { cost: 2, fingerprint: 'c'.repeat(64) }), { code: 'PT409' });
+  await abortTask(task, image, { cost: 2 });
+  assert.deepEqual(await account(), before);
+});
+
+test('扣费、退回、放弃和直接封存都记结束时间，重放不改它，流水原因按能力类型写', async () => {
+  const reserved = async usage => {
+    const task = crypto.randomUUID();
+    await reserveTask(task, usage);
+    return task;
+  };
+  const [charged, released, aborted, sealed] = [
+    await reserved(speech),
+    await reserved(image),
+    await reserved(image),
+    crypto.randomUUID()
+  ];
+  const [{ value: receipt }] = await settle(charged, true);
+  assert.deepEqual([receipt.state, 'fingerprint' in receipt, 'token_hash' in receipt], ['charged', false, false]);
+  await settle(released, false);
+  await abortTask(aborted, image);
+  // 放弃先到：预占还没写进来，直接写一行已退回的，之后迟到的预占不能再占积分
+  assert.deepEqual(await abortTask(sealed, speech), { state: 'released' });
+  const balance = await account();
+  assert.deepEqual(await reserveTask(sealed, speech), { state: 'released' });
+  assert.deepEqual(await account(), balance);
+
+  const ended = [];
+  for (const task of [charged, released, aborted, sealed]) {
+    const row = await hold(task);
+    assert.ok(row.ended_at instanceof Date, row.state);
+    ended.push(row.ended_at.getTime());
+  }
+  assert.deepEqual(usageOf(await hold(sealed)), speech);
+  await db.query('SELECT pg_sleep(0.01)');
+  const [{ value: replayed }] = await settle(charged, true);
+  assert.deepEqual(['fingerprint' in replayed, 'token_hash' in replayed], [false, false]);
+  await settle(released, false);
+  assert.deepEqual(await abortTask(charged, speech), { state: 'charged' });
+  await abortTask(aborted, image);
+  await abortTask(sealed, speech);
+  assert.deepEqual(
+    await Promise.all([charged, released, aborted, sealed].map(async task => (await hold(task)).ended_at.getTime())),
+    ended
+  );
+  assert.deepEqual(await rows('SELECT reason FROM public.media_credit_ledger WHERE request_id=$1', [charged]), [
+    { reason: '语音合成' }
+  ]);
+  assert.deepEqual(await account(), balance);
+});
+
+test('三个描述要么都有要么都没有；类型或名称不合法时整笔预占不落库', async () => {
+  const before = await account();
+  for (const [usage, code] of [
+    [[null, 'gpt-image-1', 'GPT Image 1'], '22023'],
+    [['text-to-image', null, null], '22023'],
+    [['text-to-text', 'model', '模型'], '23514'],
+    [['text-to-image', '', '模型'], '23514'],
+    [['text-to-image', 'x'.repeat(129), '模型'], '23514'],
+    [['text-to-image', 'model', '  '], '23514'],
+    [['text-to-image', 'model', '长'.repeat(81)], '23514']
+  ])
+    for (const run of [reserveTask, abortTask]) {
+      const task = crypto.randomUUID();
+      await assert.rejects(run(task, usage), { code }, JSON.stringify(usage));
+      assert.equal(await hold(task), undefined);
+    }
+  assert.deepEqual(await account(), before);
+
+  // 升级前接单、升级后才退回的任务没有描述，三个都为空也能退
+  const task = crypto.randomUUID();
+  await reserve(task, 1);
+  assert.deepEqual(await abortTask(task, [null, null, null]), { state: 'released' });
+  assert.deepEqual(usageOf(await hold(task)), [null, null, null]);
+});
+
+test('旧版 API 的预占、放弃和结算在新库上照常可用，结束时间也有', async () => {
+  const before = await account();
+  const [settled, aborted] = [crypto.randomUUID(), crypto.randomUUID()];
+  assert.equal((await reserve(settled, 1)).state, 'reserved');
+  await settle(settled, true);
+  await rows('SELECT public.media_abort_credits($1,$2,$3,$4,$5)', [owner, aborted, 1, 'a'.repeat(64), 'b'.repeat(64)]);
+  for (const task of [settled, aborted]) {
+    const row = await hold(task);
+    assert.deepEqual(usageOf(row), [null, null, null]);
+    assert.ok(row.ended_at instanceof Date);
+  }
+  assert.deepEqual(await account(), [{ ...before[0], balance: before[0].balance - 1 }]);
+  assert.deepEqual(await rows('SELECT reason FROM public.media_credit_ledger WHERE request_id=$1', [settled]), [
+    { reason: '图片生成' }
+  ]);
+});
+
+test('预占和放弃只有服务端能调，登录账号和匿名都不行', async () => {
+  for (const role of ['anon', 'authenticated']) {
+    await db.exec(`SET ROLE ${role}`);
+    try {
+      for (const run of [reserveTask, abortTask])
+        await assert.rejects(run(crypto.randomUUID(), image), { code: '42501' }, role);
+    } finally {
+      await db.exec('RESET ROLE');
+    }
+  }
+  await db.exec('SET ROLE service_role');
+  try {
+    const task = crypto.randomUUID();
+    assert.equal((await reserveTask(task, image)).state, 'reserved');
+    assert.equal((await abortTask(task, image)).state, 'released');
+  } finally {
+    await db.exec('RESET ROLE');
+  }
 });

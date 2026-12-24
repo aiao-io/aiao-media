@@ -6,6 +6,9 @@
  *   3. 原样复制的服务端 SQL（docker/README.md 记录来源版本与提交）；
  *   4. 平台故事镜像索引（requirements/external/rx-platform-stories.json 里每条 URL 钉住的提交）。
  *
+ * 管理端与命令服务用的 `@rx-admin-template/collaboration` 不发布到 npm，以文件装在 vendor/ 里，按同一个平台版本打包，
+ * 版本形如 `0.0.31-file.h<内容摘要>`。它的平台版本要与上面四处相同，各清单引用同一个文件。
+ *
  * Dependabot 只会改第 1 处。分两步校验：
  *
  *   - 离线（rxVersionProblems，scripts/ci/rx-version.spec.mjs 在 CI 的根项目 test 里跑）：
@@ -27,6 +30,7 @@ const sqlReadme = 'docker/README.md';
 const storyIndex = 'requirements/external/rx-platform-stories.json';
 export const rxRepository = 'https://github.com/aiao-io/aiao';
 const separateRelease = '@aiao/platform-auth';
+const collaborationPackage = '@rx-admin-template/collaboration';
 
 async function manifests(root) {
   const files = ['package.json'];
@@ -58,6 +62,22 @@ async function aiaoDependencies(root) {
     for (const section of ['dependencies', 'devDependencies', 'peerDependencies'])
       for (const [name, version] of Object.entries(pkg[section] ?? {}))
         if (name.startsWith('@aiao/') && name !== separateRelease) found.push({ file, section, name, version });
+  }
+  return found;
+}
+
+/** 引用协作包的清单，以及文件名里的平台版本；写法不是 vendor/ 里带内容摘要的文件时版本为 undefined。 */
+async function collaborationFiles(root) {
+  const found = [];
+  for (const file of await manifests(root)) {
+    const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
+    const source = pkg.dependencies?.[collaborationPackage] ?? pkg.devDependencies?.[collaborationPackage];
+    if (source === undefined) continue;
+    const version =
+      /^file:(?:\.\.\/)*vendor\/rx-admin-template-collaboration-(\d+\.\d+\.\d+)-file\.h[0-9a-f]+\.tgz$/.exec(
+        source
+      )?.[1];
+    found.push({ file, source, version });
   }
   return found;
 }
@@ -104,6 +124,15 @@ export async function rxVersionProblems(root) {
     return problems;
   }
   const tag = `v${version}`;
+
+  const collaboration = await collaborationFiles(root);
+  for (const entry of collaboration)
+    if (entry.version !== version)
+      problems.push(`${entry.file}：协作包 ${entry.source} 不是按平台版本 ${version} 打的 vendor/ 文件`);
+  if (new Set(collaboration.map(entry => entry.source)).size > 1)
+    problems.push(
+      `协作包必须是同一个文件：${collaboration.map(({ file, source }) => `${source}（${file}）`).join('，')}`
+    );
 
   const toml = /^aiao-rx-tauri = \{ git = "https:\/\/github\.com\/aiao-io\/aiao", tag = "([^"]+)" \}$/m.exec(
     await read(cargoToml)

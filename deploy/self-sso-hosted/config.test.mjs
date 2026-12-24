@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { mediaDeployment, mediaIngress, mediaProductIngress } from './config.mjs';
 
 const env = {
@@ -10,6 +14,13 @@ const env = {
   MEDIA_PLATFORM_APP_ID: 'aiao-media',
   MEDIA_OAUTH_CLIENT_ID: '00000000-0000-4000-8000-000000000010',
   SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture'
+};
+const routing = { MEDIA_API_PORT: '19124', MEDIA_STATIC_ROOT: '/srv/example/media/web' };
+const business = {
+  ...routing,
+  MEDIA_SSO_BUSINESS: '1',
+  IDENTITY_GATEWAY_PORT: '18329',
+  MEDIA_WORKBENCH_PORT: '19125'
 };
 
 test('公开配置和两处精确回调由同一清单派生，私密值不被读取', () => {
@@ -46,21 +57,109 @@ test('不接受默认登录、通配来源、嵌入凭据或服务端密钥', ()
     MEDIA_PLATFORM_APP_ID: 'aiao-media/other'
   }))
     assert.throws(() => mediaDeployment({ ...env, [key]: value }), Error, key);
+  // 后台的会话用 `<应用标识>-admin` 分开存，平台的 SDK 最多认 63 个字符
+  assert.equal(mediaDeployment({ ...env, MEDIA_PLATFORM_APP_ID: 'a'.repeat(57) }).browser.appId.length, 57);
+  assert.throws(() => mediaDeployment({ ...env, MEDIA_PLATFORM_APP_ID: 'a'.repeat(58) }), /MEDIA_PLATFORM_APP_ID/);
   assert.throws(() => mediaDeployment({ ...env, AUTH_PUBLIC_ORIGIN: env.MEDIA_PUBLIC_ORIGIN }), /distinct/);
 });
 
 test('入口只代理动态回环端口，两个回调不缓存且来源不使用通配符', () => {
   const deployment = mediaDeployment(env);
-  const routing = { MEDIA_API_PORT: '19124', MEDIA_STATIC_ROOT: '/srv/example/media/web' };
   const fragment = mediaIngress(deployment, routing);
   assert.match(fragment, /media\.example\.test \{/);
-  assert.match(fragment, /@private path \/auth\/callback \/admin\/\*/);
+  assert.match(fragment, /@private path \/auth\/callback\n/);
   assert.match(fragment, /Cache-Control no-store/);
   assert.match(fragment, /reverse_proxy 127\.0\.0\.1:19124/);
   assert.match(fragment, /wss:\/\/identity\.example\.test/);
   assert.doesNotMatch(fragment, /https?:\/\/\*/);
   assert.throws(() => mediaIngress(deployment, { ...routing, MEDIA_STATIC_ROOT: '/srv/example/../web' }), Error);
   assert.throws(() => mediaIngress(deployment, { ...routing, MEDIA_API_PORT: '65536' }), Error);
+});
+
+test('后台的缓存规则和独立部署的 Caddyfile 相同', async () => {
+  const caddyfile = await readFile(new URL('../self-hosted/Caddyfile', import.meta.url), 'utf8');
+  const fragment = mediaIngress(mediaDeployment(env), routing);
+  const patterns = text => [...text.matchAll(/path_regexp (.+)$/gm)].map(match => match[1]);
+  assert.equal(patterns(fragment).length, 2);
+  assert.deepEqual(patterns(fragment), patterns(caddyfile));
+});
+
+test('只有业务模式转发命令服务，三个回环端口互不相同', () => {
+  const deployment = mediaDeployment(env);
+  const preview = mediaIngress(deployment, routing);
+  assert.doesNotMatch(preview, /collaboration-api/);
+  const fragment = mediaIngress(deployment, business);
+  assert.match(fragment, /handle \/collaboration-api\/\* \{[\s\S]*reverse_proxy 127\.0\.0\.1:19125\n/);
+  for (const [port, reason] of [
+    [undefined, /MEDIA_WORKBENCH_PORT/],
+    ['0', /MEDIA_WORKBENCH_PORT/],
+    [business.MEDIA_API_PORT, /distinct/],
+    [business.IDENTITY_GATEWAY_PORT, /distinct/]
+  ])
+    assert.throws(() => mediaIngress(deployment, { ...business, MEDIA_WORKBENCH_PORT: port }), reason, port);
+});
+
+test('命令服务要单独启用，只从只读文件拿自己的连接串，环境变量里没有密钥；不启用也要给它的几个变量', async () => {
+  const settings = {
+    ...env,
+    ...business,
+    COMPOSE_PROJECT_NAME: 'media-fixture',
+    MEDIA_API_UID: '1234',
+    MEDIA_API_GID: '1235',
+    MEDIA_SSO_GATEWAY_URL: 'http://127.0.0.1:18329',
+    MEDIA_SSO_DATABASE_FILE: '/srv/private/media-db-url',
+    MEDIA_WORKBENCH_DATABASE_FILE: '/srv/private/workbench-db-url',
+    MEDIA_TASK_DIRECTORY: '/srv/media-tasks'
+  };
+  const compose = async (args, values = settings) => {
+    const file = join(import.meta.dirname, 'compose.business.yaml');
+    const { stdout } = await promisify(execFile)(
+      'docker',
+      ['compose', '-f', file, ...args, 'config', '--format', 'json'],
+      { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...values } }
+    );
+    return JSON.parse(stdout).services;
+  };
+  assert.deepEqual(Object.keys(await compose([])), ['media']);
+  // 工作台多要的变量，没启用时也缺不得。逐个从文件里取，部署文档要写全
+  const [api, commands] = (await readFile(join(import.meta.dirname, 'compose.business.yaml'), 'utf8')).split(
+    '\n  workbench:\n'
+  );
+  const required = text => [...new Set([...text.matchAll(/\$\{(\w+):\?/g)].map(match => match[1]))];
+  const added = required(commands).filter(name => !required(api).includes(name));
+  const manual = await readFile(join(import.meta.dirname, 'cohosted-release.md'), 'utf8');
+  const paragraph = manual.split('\n').find(line => line.includes('给内容工作台用，部署机上'));
+  assert.equal(added.length, 4);
+  for (const name of added) {
+    await assert.rejects(compose([], { ...settings, [name]: '' }), error => error.stderr.includes(name), name);
+    assert.ok(paragraph?.includes(`\`${name}\``), `cohosted-release.md 没有写 ${name}`);
+  }
+
+  const { media, workbench } = await compose(['--profile', 'workbench']);
+  assert.equal(media.volumes.find(({ target }) => target === '/etc/aiao/sso.json').bind.create_host_path, false);
+  assert.deepEqual(workbench.profiles, ['workbench']);
+  assert.equal(workbench.image, media.image);
+  assert.equal(workbench.user, '1234:1235');
+  assert.equal(workbench.read_only, true);
+  assert.deepEqual(workbench.cap_drop, ['ALL']);
+  assert.deepEqual(
+    workbench.volumes.map(({ source, target, read_only }) => [source, target, read_only]),
+    [
+      [join(import.meta.dirname, 'workbench'), '/app', true],
+      [settings.MEDIA_WORKBENCH_DATABASE_FILE, '/etc/aiao/workbench-db-url', true]
+    ]
+  );
+  // 逐个列出来：多了哪一个都要先想清楚它是不是机密
+  assert.deepEqual(workbench.environment, {
+    SUPABASE_URL: settings.MEDIA_SSO_GATEWAY_URL,
+    SUPABASE_ANON_KEY: env.SUPABASE_PUBLISHABLE_KEY,
+    ADMIN_PUBLIC_SUPABASE_URL: env.IDENTITY_PUBLIC_ORIGIN,
+    ADMIN_DATABASE_URL_FILE: '/etc/aiao/workbench-db-url',
+    ADMIN_ALLOWED_ORIGINS: env.MEDIA_PUBLIC_ORIGIN,
+    ADMIN_API_HOST: '127.0.0.1',
+    ADMIN_API_PORT: business.MEDIA_WORKBENCH_PORT
+  });
+  assert.ok(!JSON.stringify(media).includes(settings.MEDIA_WORKBENCH_DATABASE_FILE));
 });
 
 test('业务身份网关只公开明确的媒体资源和同步协议，不开放项目管理', () => {

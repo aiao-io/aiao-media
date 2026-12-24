@@ -27,7 +27,6 @@ export {
   MediaConfigCommitChange,
   MediaPlatformModel,
   MediaPromptTemplate,
-  MediaProviderPolicy,
   assertValidMediaConfigCommit,
   canTransitionMediaConfigCommit,
   createMediaConfigChangeFingerprint,

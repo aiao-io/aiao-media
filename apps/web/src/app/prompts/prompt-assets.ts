@@ -1,18 +1,16 @@
-import type * as CatalogRuntime from './catalog-data';
 import type * as EditorRuntime from './prompt-editor-runtime';
 
 type RuntimeWindow = Window & {
   AiaoPromptEditor?: typeof EditorRuntime;
-  AiaoPromptCatalog?: typeof CatalogRuntime;
 };
 const pending = new Map<string, Promise<unknown>>();
 
 /** Classic script loads can be retried without a poisoned ES module map.
- * Only two fixed, locally bundled paths are accepted, under script-src 'self'.
+ * Only fixed, locally bundled paths are accepted, under script-src 'self'.
  * Non-fingerprinted files use no-store online and the integrity-checked offline
  * manifest in installed Web / Desktop shells. No credentials or personal data.
  */
-async function loadAsset<T>(name: 'editor' | 'catalog', read: () => T | undefined): Promise<T> {
+async function loadAsset<T>(name: 'editor', read: () => T | undefined): Promise<T> {
   const loaded = read();
   if (loaded) return loaded;
   const waiting = pending.get(name);
@@ -51,7 +49,4 @@ async function loadAsset<T>(name: 'editor' | 'catalog', read: () => T | undefine
 }
 export function loadPromptEditor() {
   return loadAsset('editor', () => (window as RuntimeWindow).AiaoPromptEditor);
-}
-export function loadPromptCatalog() {
-  return loadAsset('catalog', () => (window as RuntimeWindow).AiaoPromptCatalog);
 }

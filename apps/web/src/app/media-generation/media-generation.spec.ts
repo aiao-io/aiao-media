@@ -303,6 +303,61 @@ describe('多模态媒体独立页面配置', () => {
     });
     expect(fixture.componentInstance.canSubmit()).toBe(true);
   });
+
+  it.each([
+    ['换过', 2, '这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。'],
+    ['没换', 1, '平台拒绝本次接单（HTTP 400），请核对参数；本次未扣积分。']
+  ])('提交被拒时能力%s，提示和页面用的修订号对得上，填好的内容还在', async (_case, revision, message) => {
+    const catalog = (providerRevision: number) => ({
+      revision: providerRevision,
+      capabilities: [
+        {
+          providerInstanceId,
+          providerRevision,
+          kind: 'audio',
+          operation: 'text-to-music',
+          label: 'Fixture music',
+          modelId: 'fixture-music',
+          credits: 1,
+          input: { textMaxLength: 1000 },
+          parameters: { durationsSeconds: [5, 10], instrumental: [true] },
+          output: { mediaTypes: ['audio/wav'], maxBytes: 32 * 1024 * 1024, maxDurationMs: 300_000 }
+        }
+      ]
+    });
+    const catalogs = [catalog(1), catalog(revision)];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+      String(input).endsWith('/api/media/capabilities') ?
+        Response.json(catalogs.shift())
+      : new Response(null, { status: 400 })
+    );
+    const { store } = storeStub();
+    const submissions = {
+      createMediaSubmission: vi.fn(async () => ({ key: 'submission', idempotencyKey: taskId, firstSentAt: null })),
+      markMediaSubmissionSent: vi.fn(async () => undefined),
+      confirmMediaSubmission: vi.fn(async () => undefined)
+    };
+    const fixture = TestBed.createComponent(MediaGeneration);
+    fixture.componentRef.setInput('client', {
+      authorization: vi.fn(async () => access),
+      credits: vi.fn(async () => ({ account: { available: 10 } }))
+    } as unknown as ProductClient);
+    fixture.componentRef.setInput('store', Object.assign(store, submissions));
+    fixture.componentRef.setInput('authReady', true);
+    fixture.componentRef.setInput('initialOperation', 'text-to-music');
+    fixture.detectChanges();
+    const page = fixture.componentInstance;
+    await vi.waitFor(() => expect(page.selectedCapability()?.providerRevision).toBe(1));
+    page.text.set('一段轻快的钢琴');
+    page.musicDuration.set(10);
+
+    await page.submit();
+    expect(page.error()).toBe(message);
+    expect(page.selectedCapability()?.providerRevision).toBe(revision);
+    expect([page.text(), page.musicDuration()]).toEqual(['一段轻快的钢琴', 10]);
+    expect(page.canSubmit()).toBe(true);
+    expect(catalogs).toEqual([]);
+  });
 });
 
 describe('多模态媒体保存重试', () => {

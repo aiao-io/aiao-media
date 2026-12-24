@@ -1,7 +1,8 @@
 @import 'tailwindcss';
-@import '@aiao/rx-admin-angular/tailwind.css';
 @import '@aiao/rx-model-angular/tailwind.css';
+@import '@aiao/rx-admin-angular/tailwind.css';
 @import '@aiao/rx-admin/admin.css';
+@import '@rx-admin-template/collaboration/tailwind.css';
 
 @plugin 'daisyui/index.js' {
   themes:
@@ -15,32 +16,39 @@
   root: ':is(:host, :root)';
 }
 
-* {
-  box-sizing: border-box;
+@utility page-host {
+  @apply bg-base-100 flex h-full flex-col;
 }
-html,
-body {
-  margin: 0;
-  min-height: 100%;
-  min-width: 320px;
-  font-family:
-    Inter,
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+
+/* Tailwind v4 preflight 不再给裸 button 设手形，无 daisyUI .btn 类的按钮与 summary 触发器会退回默认箭头；禁用态由更高层的 DaisyUI 规则保持 not-allowed */
+@layer base {
+  button:not(:disabled):not([aria-disabled='true']),
+  summary {
+    cursor: pointer;
+  }
 }
 
 html,
 body,
-aiao-media-admin-root {
+app-root {
   height: 100%;
 }
-button,
-input,
-select,
-textarea {
-  font: inherit;
+
+/* 实体表单：字段说明用的 .label 不换行，说明一长就盖住旁边一列、撑出横向滚动；fieldset 默认又不肯比内容窄 */
+rx-entity-detail fieldset[data-field] {
+  min-width: 0;
+}
+
+rx-entity-detail fieldset[data-field] > p.label {
+  white-space: normal;
+}
+
+/* 没选中的页签默认是半透明的字，对比度不够 */
+rx-entity-detail [role='tab']:not([aria-selected='true']) {
+  color: color-mix(in oklab, var(--color-base-content) 75%, transparent);
+}
+
+/* 列表里删除失败的原因：浅底红字对比度不够，底色已经说明是错误 */
+rx-entity-list [data-testid='delete-error'] {
+  color: var(--color-base-content);
 }

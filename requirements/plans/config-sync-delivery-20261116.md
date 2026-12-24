@@ -1,6 +1,6 @@
 # 后台配置同步与提交工作流交付记录
 
-日期：2026-11-16。范围：Spec Kit 特性 `001-supabase-rx-backend` 余下的 T035、T036、T041、T044、T046、T051、T052，对应 [MEDIA-US-307](../stories/local-first/MEDIA-US-307-admin-rx-model.md) 与 [MEDIA-US-308](../stories/local-first/MEDIA-US-308-config-branch-commit-sync.md)。证据均来自本地真实 Supabase（Docker）、真实 AiaoRX 与真实浏览器；生产部署、双区域与正式账号不在本轮范围内。
+日期：2026-11-16。范围：Spec Kit 特性 `001-supabase-rx-backend` 余下的 T035、T036、T041、T044、T046、T051、T052，对应 MEDIA-US-307 与 MEDIA-US-308。证据均来自本地真实 Supabase（Docker）、真实 AiaoRX 与真实浏览器；生产部署、双区域与正式账号不在本轮范围内。
 
 ## 交付内容
 

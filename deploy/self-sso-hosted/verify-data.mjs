@@ -128,7 +128,8 @@ function channel(env, token, name) {
   };
 }
 
-async function channelStatus(env, token, topic) {
+/** 直接连 Realtime 订阅一个私有频道，返回应答的状态，成功时是 `ok`。 */
+export async function channelStatus(env, token, topic) {
   const socket = channel(env, token, topic);
   try {
     return (await socket.join()).status;

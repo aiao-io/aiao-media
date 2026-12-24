@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountLabel, normalizeDisplayName, parseAccountIdentity, parseAdminProfile } from './admin-profile';
+import { normalizeDisplayName, parseAccountIdentity, parseAdminProfile } from './admin-profile';
 
 const profile = {
   userId: 'owner',
@@ -23,12 +23,6 @@ describe('管理员资料契约', () => {
     }
   );
 
-  it('缺少名称时依次显示邮箱和短账号 ID', () => {
-    expect(accountLabel('小明', 'a@example.test', '123456789012')).toBe('小明');
-    expect(accountLabel(null, 'a@example.test', '123456789012')).toBe('a@example.test');
-    expect(accountLabel(null, null, '123456789012')).toBe('12345678');
-  });
-
   it('允许旧账号缺少资料，拒绝串号和不完整回执', () => {
     expect(parseAdminProfile(profile, 'owner')).toEqual(profile);
     expect(() => parseAdminProfile(profile, 'another')).toThrow();
@@ -45,9 +39,22 @@ describe('账户服务回执校验', () => {
       parseAccountIdentity({ ...identity, email: null, lastSignInAt: identity.createdAt }, 'owner').email
     ).toBeNull();
   });
+  it('带回后台角色和工作台有没有启用；没有角色是 null，旧数据库没有这一项', () => {
+    expect(parseAccountIdentity({ ...identity, role: 'editor', workbench: true }, 'owner')).toMatchObject({
+      role: 'editor',
+      workbench: true
+    });
+    expect(parseAccountIdentity({ ...identity, role: null, workbench: false }, 'owner').role).toBeNull();
+    expect(parseAccountIdentity(identity, 'owner').role).toBeUndefined();
+    expect(parseAccountIdentity({ ...identity, capabilities: true }, 'owner').capabilities).toBe(true);
+    expect(parseAccountIdentity(identity, 'owner').capabilities).toBeUndefined();
+  });
   it.each([
     null,
     {},
+    { ...identity, role: 'owner' },
+    { ...identity, role: 'admin', capabilities: 1 },
+    { ...identity, role: 'admin', workbench: 'yes' },
     { ...identity, userId: 'other' },
     { ...identity, email: 1 },
     { ...identity, createdAt: 'bad' },

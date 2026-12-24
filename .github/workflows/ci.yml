@@ -8,7 +8,9 @@ name: CI
 #   desktop-native   Tauri 壳的 Rust 格式 / 检查 / 测试，以及 aiao-io/aiao 发版 tag 的联网核对；
 #   supabase         固定端口的本地 Supabase 栈：产品服务、浏览器验收、数据库契约、发布 dry-run；
 #   isolated-stacks  每次自建、随机凭据的一次性 Docker 栈：capability / 后端 AiaoRx / 同步管理验收、
-#                    图片存储验收、pgmq 队列与 Edge Runtime 演练；
+#                    图片存储验收、pgmq 队列与 Edge Runtime 演练、管理端工作台的安装与权限验收和浏览器验收、
+#                    自托管入口（Caddy）的转发与缓存规则；
+#   self-hosted      照部署文档从空环境装一套独立部署，再升级、回退、重新启用；
 #   gate             needs 上面全部 job（scripts/ci/workflow-gate.spec.mjs 校验没有漏加）。
 #
 # 手动部署在 aiao-media.yml：它以 workflow_call 复用本文件，全部通过才部署，部署本身不挂在 gate 上。
@@ -97,18 +99,21 @@ jobs:
       - name: Offline updates and rollback
         id: offline
         run: pnpm nx run aiao-media-e2e:offline-update-e2e --output-style=static
+      - name: Admin offline shell, updates and rollback
+        id: admin-offline
+        run: pnpm nx run aiao-media-e2e:admin-offline-e2e --output-style=static
       # 模拟供应商下的配音、转写、音乐、视频生成与结算。
       - name: Multimodal generation with simulated providers
         id: multimodal
         run: pnpm nx run aiao-media-e2e:multimodal-e2e --output-style=static
       - name: Unit and real browser data coverage
         run: pnpm nx run aiao-media:coverage --output-style=static
-      # Admin 产物不含 service-role 等服务端凭据；安装页在打包产物上用 Chromium 走一遍首次安装。
+      # Admin 和命令服务的产物不含 service-role、数据库连接串和角色口令；安装页在打包产物上用 Chromium 走一遍首次安装。
       - name: Release artifact checks
-        run: pnpm nx run-many -t bundle-security installation-browser-test -p aiao-media-admin aiao-media --parallel=1 --output-style=static
+        run: pnpm nx run-many -t bundle-security installation-browser-test -p aiao-media-admin aiao-media-workbench aiao-media --parallel=1 --output-style=static
       # 只在跑 Playwright 的步骤失败时上传：那时对应 outputDir 一定有 error-context，找不到文件说明路径脱节。
       - name: Upload Playwright output
-        if: ${{ failure() && (steps.e2e.outcome == 'failure' || steps.offline.outcome == 'failure' || steps.multimodal.outcome == 'failure') }}
+        if: ${{ failure() && (steps.e2e.outcome == 'failure' || steps.offline.outcome == 'failure' || steps.admin-offline.outcome == 'failure' || steps.multimodal.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-output-e2e
@@ -209,8 +214,9 @@ jobs:
     name: Isolated Docker acceptance stacks
     runs-on: ubuntu-latest
     # 实测约 12.5 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
-    # 约 2.5 倍余量，覆盖镜像冷拉取。
-    timeout-minutes: 30
+    # 加上工作台验收（三套环境，本机负载很高时一共 19 分钟，联合部署那套占 6 分钟）和它的浏览器验收
+    # （本机连构建 7 到 9 分钟），剩下的留给镜像冷拉取。
+    timeout-minutes: 55
     env:
       AIAO_PLAYWRIGHT_CHANNEL: chromium
     steps:
@@ -234,19 +240,45 @@ jobs:
         run: pnpm nx run aiao-media:image-storage-test --output-style=static
       - name: pgmq queue and Edge Runtime drills
         run: pnpm nx run-many -t pgmq-local-test pgmq-edge-test -p aiao-media-api --parallel=1 --output-style=static
-      # 只在 capability 那一步失败时上传（理由同 supabase job）：capability.config.ts 把 trace、截图与 error-context
-      # 写到 apps/web-e2e/test-output/playwright/capability-<模式>；图片存储验收不经 Playwright 测试运行器。
+      # 和图片存储验收同一套隔离环境，端口由系统现分，不用预留；每条检查的名字以故事和验收编号开头。
+      - name: Workbench install, roles and publishing acceptance
+        run: pnpm nx run aiao-media-workbench:stack-test --output-style=static
+      # 同一套隔离环境，加上正式构建的用户端和管理端、真的命令服务，在浏览器里走一遍。
+      - name: Workbench browser acceptance
+        id: workbench
+        run: pnpm nx run aiao-media-e2e:workbench-e2e --output-style=static
+      # 部署时的 Caddy 镜像加载真的 Caddyfile 和联合部署生成的入口片段：转发范围、请求体上限、哈希文件的缓存与 404。
+      - name: Self-hosted and joint deployment entry rules
+        run: pnpm nx run-many -t self-hosted-caddy-test self-sso-hosted-caddy-test -p aiao-media --parallel=1 --output-style=static
+      # 只在跑 Playwright 的两步失败时上传（理由同 supabase job）：capability.config.ts 和 workbench.config.ts 把 trace、截图与
+      # error-context 写到 apps/web-e2e/test-output/playwright/ 下各自的目录；图片存储验收不经 Playwright 测试运行器。
       - name: Upload Playwright output
-        if: ${{ failure() && steps.capability.outcome == 'failure' }}
+        if: ${{ failure() && (steps.capability.outcome == 'failure' || steps.workbench.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-output-isolated
           path: apps/web-e2e/test-output/playwright/
           if-no-files-found: error
 
+  # 占用主机的 80、443、8000 和 8787，容器用主机网络，所以单独一个 job。镜像和 compose.yaml 与部署时相同。
+  self-hosted:
+    name: Self-hosted installation from scratch
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AIAO_PLAYWRIGHT_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+        with:
+          free-disk: 'true'
+      - uses: ./.github/actions/playwright-chromium
+      - name: Install, upgrade, roll back and enable again
+        run: pnpm nx run aiao-media:self-hosted-install-test --output-style=static
+
   gate:
     name: gate
-    needs: [main, e2e, desktop-native, supabase, isolated-stacks]
+    needs: [main, e2e, desktop-native, supabase, isolated-stacks, self-hosted]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -272,6 +304,7 @@ jobs:
           check desktop-native  "${{ needs.desktop-native.result }}"
           check supabase        "${{ needs.supabase.result }}"
           check isolated-stacks "${{ needs.isolated-stacks.result }}"
+          check self-hosted     "${{ needs.self-hosted.result }}"
 
           if [ ${#failed[@]} -gt 0 ]; then
             echo

@@ -1,0 +1,77 @@
+-- 协作工作台要独占这几个名字：rx_team、admin_private、rx_caller_grants() 和协作包放在 public 里的表、视图、函数。
+-- 数据库里已经有别的应用在用时不安装。只看得到数据库里的使用；别的应用的浏览器直接调用要由平台侧确认（MEDIA-US-009 AC20）。
+DO $name_guard$
+DECLARE
+  -- 协作包放在 public 里的全部名字：前 19 个是表和视图，其余是函数。由测试与它的 install-baseline-host.json 比对
+  c_names constant text[] := ARRAY['admin_audit', 'admin_audit_events', 'admin_candidates', 'admin_changes', 'admin_comments', 'admin_commits',
+    'admin_invitations', 'admin_members', 'admin_notifications', 'admin_prs', 'admin_receipts', 'admin_reviews', 'admin_schemas',
+    'admin_task_comparisons', 'admin_tasks', 'admin_threads', 'admin_workspace_versions', 'admin_workspaces', 'rx_team_refs',
+    'admin_audit_page', 'admin_branch_overview', 'admin_commit_change_counts', 'admin_commit_changes', 'admin_commit_history',
+    'admin_commit_lineage', 'admin_commit_path_page', 'admin_invitation_preview', 'admin_notice_page', 'admin_pr_page',
+    'admin_review_inbox', 'admin_shared_records', 'admin_task_page', 'rx_team_broadcast', 'rx_team_commit_page',
+    'rx_team_invitation_accept', 'rx_team_invitation_decline', 'rx_team_invitation_preview', 'rx_team_invitation_revoke',
+    'rx_team_invitations', 'rx_team_invite', 'rx_team_leave', 'rx_team_members', 'rx_team_set_permissions'];
+  -- 协作包安装的第一步就写这条注释，装到一半失败以后重跑也认得出是自己的
+  v_ours boolean := pg_catalog.obj_description(pg_catalog.to_regnamespace('admin_private')::oid, 'pg_namespace')
+    IS NOT DISTINCT FROM 'aiao admin collaboration: installed in host mode';
+  v_grants text := (
+    SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.rx_caller_grants()')
+  );
+  v_conflicts text;
+BEGIN
+  SELECT pg_catalog.string_agg(c.name, E'\n  - ' ORDER BY c.name) INTO v_conflicts FROM (
+    SELECT '模式 ' || n.nspname AS name FROM pg_catalog.pg_namespace n
+      WHERE NOT v_ours AND n.nspname IN ('rx_team', 'admin_private')
+    UNION ALL
+    SELECT 'public.' || o.name FROM (
+        SELECT c.relname::text FROM pg_catalog.pg_class c
+          WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        UNION
+        SELECT p.proname::text FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+      ) o(name)
+      WHERE NOT v_ours AND o.name = ANY (c_names)
+    UNION ALL
+    -- 协作包自己不会留下这两个名字，装过以后也要查
+    SELECT 'public.' || c.relname || t.reason FROM pg_catalog.pg_class c
+      JOIN (VALUES ('admin_presence', '（安装会连数据一起删掉它）'), ('shared_records', '（协作包装到一半会停下）')) AS t(name, reason)
+        ON t.name = c.relname
+      WHERE c.relnamespace = 'public'::regnamespace AND (c.relname = 'admin_presence' OR c.relkind IN ('r', 'p'))
+    UNION ALL
+    -- 客户端能执行的 rx_team_ 函数也一样
+    SELECT '函数 ' || p.oid::regprocedure::text || '（客户端能执行，协作包装到一半会停下）' FROM pg_catalog.pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND pg_catalog.left(p.proname, 8) = 'rx_team_' AND p.proname <> ALL (c_names)
+        AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+          OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+    UNION ALL
+    SELECT 'public.rx_caller_grants() 不是平台默认，也不是协作包的版本'
+      WHERE v_grants IS NOT NULL AND pg_catalog.strpos(v_grants, 'admin_private.host_admits_caller()') = 0
+        AND pg_catalog.btrim(pg_catalog.regexp_replace(v_grants, '\s+', ' ', 'g')) <>
+          'SELECT ''user:'' || auth.uid()::text, ARRAY[''read'', ''edit'']::text[] WHERE auth.uid() IS NOT NULL'
+    UNION ALL
+    SELECT '函数 ' || p.oid::regprocedure::text
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'rx_team', 'admin_private', 'media_private')
+        AND NOT (n.nspname = 'public' AND (p.proname ~ '^(rx|media)_' OR p.proname = ANY (c_names)))
+        -- SQL 标准写法（BEGIN ATOMIC）的函数体不在 prosrc 里
+        AND pg_catalog.concat_ws(' ', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid)) ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
+    UNION ALL
+    SELECT '策略 ' || p.policyname || ' on ' || p.schemaname || '.' || p.tablename FROM pg_catalog.pg_policies p
+      WHERE p.schemaname NOT IN ('rx_team', 'admin_private', 'media_private')
+        -- 看策略挂在哪张表上，不看策略叫什么：平台的策略名别的应用也会用
+        AND NOT (p.schemaname = 'public' AND (p.tablename ~ '^(rx|media)_' OR p.tablename = ANY (c_names)))
+        -- 协作包自己的两条
+        AND NOT (p.schemaname = 'realtime' AND p.policyname IN ('rx_team_receive', 'rx_team_presence'))
+        AND pg_catalog.concat_ws(' ', p.qual, p.with_check) ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
+    UNION ALL
+    SELECT '视图 ' || c.oid::regclass::text
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('v', 'm')
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'rx_team', 'admin_private', 'media_private')
+        AND NOT (n.nspname = 'public' AND (c.relname ~ '^(rx|media)_' OR c.relname = ANY (c_names)))
+        AND pg_catalog.pg_get_viewdef(c.oid) ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
+  ) c;
+  IF v_conflicts IS NOT NULL THEN
+    RAISE EXCEPTION '数据库里已经有别的应用在用工作台的名字，不安装：%', E'\n  - ' || v_conflicts USING ERRCODE = '55000';
+  END IF;
+END
+$name_guard$;

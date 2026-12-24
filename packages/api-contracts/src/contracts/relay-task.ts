@@ -4,6 +4,18 @@ export const relayTaskTokenHeader = 'x-relay-task-token';
 /** 服务端代理任务状态：已发出、已收到结果、明确拒绝、待核对。 */
 export type RelayTaskStatus = 'dispatched' | 'received' | 'rejected' | 'needs_review';
 
+/** 平台任务的能力类型，任务台账按它记录和筛选；增加时要同时改 036 迁移里的取值范围。 */
+export const generationOperations = [
+  'text-to-image',
+  'reference-image',
+  'text-to-speech',
+  'speech-to-text',
+  'text-to-music',
+  'text-to-video'
+] as const;
+/** 平台任务的一种能力类型。 */
+export type GenerationOperation = (typeof generationOperations)[number];
+
 /** 查询代理任务时返回的视图，不含令牌、Key 或提示词。 */
 export interface RelayTaskView {
   status: RelayTaskStatus;
@@ -12,8 +24,7 @@ export interface RelayTaskView {
   updatedAt: string;
   /** 清洗后的供应商关联 ID，不包含凭据、URL 或原始错误。 */
   providerRequestId?: string;
-  operation?:
-    'text-to-image' | 'reference-image' | 'text-to-speech' | 'speech-to-text' | 'text-to-music' | 'text-to-video';
+  operation?: GenerationOperation;
   resultMimeType?: string | null;
   result?: unknown;
   creditState?: 'pending' | 'reserved' | 'charged' | 'released';

@@ -5,7 +5,15 @@ import type {
   VideoGenerationOption
 } from './generation-jobs.ts';
 
-export type MediaCapabilityOperation = 'text-to-speech' | 'speech-to-text' | 'text-to-music' | 'text-to-video';
+export const MEDIA_CAPABILITY_OPERATIONS = [
+  'text-to-speech',
+  'speech-to-text',
+  'text-to-music',
+  'text-to-video'
+] as const;
+export type MediaCapabilityOperation = (typeof MEDIA_CAPABILITY_OPERATIONS)[number];
+/** 公开目录里最多的音视频能力数。 */
+export const MEDIA_CAPABILITY_LIMIT = 200;
 export interface MediaCapabilityBase {
   providerInstanceId: string;
   providerRevision: number;
@@ -150,7 +158,7 @@ export function validateMediaCapabilityCatalog(value: unknown): MediaCapabilityC
   keys(catalog, ['revision', 'capabilities']);
   if (!integer(catalog['revision'], 2_147_483_647)) throw new GenerationProtocolError();
   const capabilities = catalog['capabilities'];
-  if (!Array.isArray(capabilities) || capabilities.length > 200) throw new GenerationProtocolError();
+  if (!Array.isArray(capabilities) || capabilities.length > MEDIA_CAPABILITY_LIMIT) throw new GenerationProtocolError();
   const seen = new Set<string>();
   for (const entry of capabilities) {
     const input = object(entry);

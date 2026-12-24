@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { supabaseRolePasswordSql } from './supabase-local.mjs';
+import { migrationFiles, supabaseRolePasswordSql, workbenchInstaller } from './supabase-local.mjs';
 
 test('generates role password synchronization SQL for an existing Supabase database', () => {
   assert.equal(
@@ -18,6 +19,36 @@ test('generates role password synchronization SQL for an existing Supabase datab
 
 test('rejects passwords that cannot come from the local environment format', () => {
   assert.throws(() => supabaseRolePasswordSql('password with spaces'), /POSTGRES_PASSWORD/);
+});
+
+test('装过工作台的库不再重放 01，其余文件和先后都不变', async () => {
+  const fresh = await migrationFiles(false);
+  assert.deepEqual(
+    fresh.slice(0, 6).map(file => basename(file)),
+    [
+      'rx-rename-upgrade.sql',
+      '01-rx-system-tables.sql',
+      '02-rx-sync-functions.sql',
+      '04-rx-utils-functions.sql',
+      'rx-change-grants.sql',
+      '001-local-account-checks.sql'
+    ]
+  );
+  const system = resolve(import.meta.dirname, '../../docker/sql/01-rx-system-tables.sql');
+  assert.deepEqual(
+    await migrationFiles(true),
+    fresh.filter(file => file !== system)
+  );
+
+  // 跳过 01 的原因：它把 public 里全部的表授给访客和登录账号。别的文件要是也这么写，同样不能重放
+  const grantsEverything = /^GRANT ALL ON ALL TABLES IN SCHEMA public TO (?:anon|authenticated)/m;
+  const opening = [];
+  for (const file of fresh) if (grantsEverything.test(await readFile(file, 'utf8'))) opening.push(file);
+  assert.deepEqual(opening, [system]);
+});
+
+test('工作台的安装程序还没构建时，迁移之前就说清楚', () => {
+  assert.throws(() => workbenchInstaller(import.meta.dirname), /aiao-media-workbench:build/);
 });
 
 test('local gateway permits Supabase browser requests from both product applications', async () => {

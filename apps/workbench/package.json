@@ -1,0 +1,31 @@
+{
+  "name": "@aiao-media/workbench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aiao-media/api-contracts": "workspace:*",
+    "@aiao-media/domain": "workspace:*",
+    "@aiao/error-reporting": "0.0.31",
+    "@aiao/rx": "0.0.31",
+    "@aiao/rx-adapter-supabase": "0.0.31",
+    "@aiao/rx-model": "0.0.31",
+    "@aiao/rx-plugin-history": "0.0.31",
+    "@aiao/rx-plugin-sync": "0.0.31",
+    "@aiao/rx-plugin-team": "0.0.31",
+    "@aiao/rx-plugin-working-tree": "0.0.31",
+    "@aiao/supabase-dev": "0.0.31",
+    "@aiao/supabase-jwt": "0.0.31",
+    "@aiao/supabase-sql": "0.0.31",
+    "@aiao/utils": "0.0.31",
+    "@rx-admin-template/collaboration": "file:../../vendor/rx-admin-template-collaboration-0.0.31-file.h028f832b45.tgz",
+    "@supabase/supabase-js": "^2.120.0",
+    "@visactor/vtable": "~1.26.9",
+    "@visactor/vtable-editors": "~1.26.9",
+    "pg": "^8.23.1",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

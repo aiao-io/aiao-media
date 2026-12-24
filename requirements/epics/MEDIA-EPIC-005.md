@@ -1,7 +1,7 @@
 ---
 id: MEDIA-EPIC-005
-status: Backlog
-startDate: TBD
+status: In Progress
+startDate: 2026-12-22
 targetDate: TBD
 owner: jimmy
 ---

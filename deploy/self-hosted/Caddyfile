@@ -29,11 +29,47 @@
 	handle_path /admin/* {
 		root * /srv/web/admin
 		header {
-			Cache-Control no-store
 			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self' https: wss:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 		}
-		try_files {path} /index.html
-		file_server
+
+		# 构建时名字里带上哈希的文件，内容变了名字就变，可以一直缓存。只认构建放它们的两个目录：
+		# 原样复制的文件也可能碰巧叫 xx-promiser.mjs，那里面的内容会变。升级 SQL 也在根目录，
+		# upgrade-supabase-first-admin-rx.sql 就碰上了，单独排除
+		@hashed {
+			path_regexp ^/(media/)?[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$
+			not path *.sql
+			file
+		}
+		handle @hashed {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		# 换版以后旧页面还会来要旧脚本。没有就回 404，不能回首页：浏览器会把首页当成脚本执行，也看不出要刷新。
+		# 后台的离线脚本 offline-worker.js 也走这里：不缓存，换版才及时；退回没有它的版本时，浏览器靠 404 知道该停用
+		@code path_regexp \.(js|mjs|css|wasm|map)$
+		handle @code {
+			header Cache-Control no-store
+			file_server
+		}
+		handle {
+			header Cache-Control no-store
+			try_files {path} /index.html
+			file_server
+		}
+	}
+
+	# 只转发管理端用到的三类路径。健康检查和以后新增的路径外部都访问不到
+	handle /collaboration-api/* {
+		@commands path /collaboration-api/config /collaboration-api/teams /collaboration-api/teams/* /collaboration-api/workspaces /collaboration-api/workspaces/*
+		handle @commands {
+			request_body {
+				max_size 5MiB
+			}
+			reverse_proxy {$MEDIA_WORKBENCH_ADDRESS}:8790
+		}
+		handle {
+			respond 404
+		}
 	}
 
 	handle /api/* {

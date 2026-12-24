@@ -8,7 +8,8 @@ const supervisor = resolve(import.meta.dirname, 'supervise.mjs');
 const longRunning = [
   ['apps/web/project.json', 'dev'],
   ['apps/web/project.json', 'supabase-dev'],
-  ['apps/api/project.json', 'dev']
+  ['apps/api/project.json', 'dev'],
+  ['apps/workbench/project.json', 'dev']
 ];
 
 function unsupervised(projects) {
@@ -32,7 +33,8 @@ test('a long-running command that bypasses the supervisor is reported', () => {
   });
   const projects = {
     'apps/web/project.json': target('.', 'node scripts/dev/supervise.mjs node scripts/dev/open-dashboard.mjs'),
-    'apps/api/project.json': target('apps/api', 'pnpm exec wrangler dev --port 8787')
+    'apps/api/project.json': target('apps/api', 'pnpm exec wrangler dev --port 8787'),
+    'apps/workbench/project.json': target('apps/workbench', 'node ../../scripts/dev/supervise.mjs node dist/server.mjs')
   };
   assert.deepEqual(unsupervised(projects), ['apps/api/project.json:dev']);
 });

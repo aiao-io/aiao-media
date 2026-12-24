@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chmod, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -96,17 +96,20 @@ async function initialize() {
   }
 }
 
-export function run(command, args, { input, env = process.env } = {}) {
+/** `capture` 为真时不打印标准输出，改为返回它。 */
+export function run(command, args, { input, env = process.env, capture = false } = {}) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(command, args, {
       cwd: workspaceRoot,
       env,
-      stdio: [input ? 'pipe' : 'inherit', 'inherit', 'inherit']
+      stdio: [input ? 'pipe' : 'inherit', capture ? 'pipe' : 'inherit', 'inherit']
     });
     if (input) child.stdin.end(input);
+    let output = '';
+    child.stdout?.setEncoding('utf8').on('data', text => (output += text));
     child.on('error', reject);
-    child.on('exit', (code, signal) =>
-      code === 0 ? resolveRun() : reject(new Error(`${command} exited ${code ?? signal}`))
+    child.on('close', (code, signal) =>
+      code === 0 ? resolveRun(output) : reject(new Error(`${command} exited ${code ?? signal}`))
     );
   });
 }
@@ -143,8 +146,58 @@ export function supabaseRolePasswordSql(password) {
 
 async function syncSupabaseRolePasswords() {
   const { env } = await localEnvironment();
-  await compose(['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
+  await compose(psql, {
     input: supabaseRolePasswordSql(env.POSTGRES_PASSWORD)
+  });
+}
+
+const psql = ['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'];
+
+/** 迁移要执行的文件，按先后。装过工作台的库不重放 01：它把 public 里全部的表授给访客和登录账号，工作台的表也在里面。 */
+export async function migrationFiles(workbenchInstalled) {
+  // 改名升级打头：0.0.30 之前建的本地库还是 rxdb_* 旧名，先原地改名，后面的新名参考 SQL 才不会另建一套空表；
+  // 新库与已改名的库上它是空操作。整批同一事务，提交前由它核对 02 / 04 / 权限脚本都已重放
+  const core = [
+    'production/rx-rename-upgrade.sql',
+    ...(workbenchInstalled ? [] : ['01-rx-system-tables.sql']),
+    '02-rx-sync-functions.sql',
+    '04-rx-utils-functions.sql',
+    'production/rx-change-grants.sql'
+  ];
+  return [
+    ...core.map(name => resolve(workspaceRoot, 'docker/sql', name)),
+    ...(await readdir(resolve(directory, 'migrations')))
+      .filter(name => name.endsWith('.sql'))
+      .sort()
+      .map(name => resolve(directory, 'migrations', name))
+  ];
+}
+
+/** 工作台的安装程序，由 apps/workbench 构建出来。 */
+export function workbenchInstaller(root = workspaceRoot) {
+  const installer = resolve(root, 'apps/workbench/dist/workbench.mjs');
+  if (!existsSync(installer))
+    throw new Error('这个库装过工作台，迁移之后要重跑安装。先构建：pnpm nx run aiao-media-workbench:build');
+  return installer;
+}
+
+async function migrate() {
+  const workbenchInstalled =
+    (await compose([...psql, '-Atc', "SELECT to_regnamespace('rx_team') IS NOT NULL"], { capture: true })).trim() ===
+    't';
+  const installer = workbenchInstalled ? workbenchInstaller() : undefined;
+  const scripts = await Promise.all((await migrationFiles(workbenchInstalled)).map(file => readFile(file, 'utf8')));
+  await compose(psql, {
+    input: `BEGIN;\n${scripts.map(sql => sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '')).join('\n')}\nCOMMIT;`
+  });
+  if (!installer) return;
+  // 刚才的重放把授权函数换回了平台默认，也把停写的权限授了回去，所以安装要在最后
+  const { env } = await localEnvironment();
+  await run(process.execPath, [installer, 'install'], {
+    env: {
+      PATH: process.env.PATH,
+      ADMIN_OWNER_DATABASE_URL: `postgresql://supabase_admin:${env.POSTGRES_PASSWORD}@127.0.0.1:${env.DB_PORT}/postgres`
+    }
   });
 }
 
@@ -186,26 +239,7 @@ async function main(action) {
   } else if (action === 'logs' || action === 'logs-follow') {
     await compose(['--profile', 'studio', 'logs', '--tail', '60', ...(action === 'logs-follow' ? ['--follow'] : [])]);
   } else if (action === 'migrate') {
-    // 改名升级打头：0.0.30 之前建的本地库还是 rxdb_* 旧名，先原地改名，后面的新名参考 SQL 才不会另建一套空表；
-    // 新库与已改名的库上它是空操作。整批同一事务，提交前由它核对 02 / 04 / 权限脚本都已重放
-    const core = [
-      'production/rx-rename-upgrade.sql',
-      '01-rx-system-tables.sql',
-      '02-rx-sync-functions.sql',
-      '04-rx-utils-functions.sql',
-      'production/rx-change-grants.sql'
-    ];
-    const files = [
-      ...core.map(name => resolve(workspaceRoot, 'docker/sql', name)),
-      ...(await readdir(resolve(directory, 'migrations')))
-        .filter(name => name.endsWith('.sql'))
-        .sort()
-        .map(name => resolve(directory, 'migrations', name))
-    ];
-    const scripts = await Promise.all(files.map(file => readFile(file, 'utf8')));
-    await compose(['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
-      input: `BEGIN;\n${scripts.map(sql => sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '')).join('\n')}\nCOMMIT;`
-    });
+    await migrate();
   } else if (action === 'preview') {
     const { publicEnv, env: local, url } = await localEnvironment();
     const privateConfig = {

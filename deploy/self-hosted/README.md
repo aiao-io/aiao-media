@@ -7,6 +7,8 @@ Compose 只把这个文件传给 API。主配置显式设置的账号服务凭�
 
 已有站点升级前，保存当前配置和产物，备份数据库及原图，再核对数据库 marker。`10 → 11 → 13 → 16` 三段增量 SQL 的顺序与保护见[正式验收清单](../../requirements/plans/release-completion-tasks.md#现有生产库的升级顺序)。已有数据的数据库不运行新项目初始化包。
 
+用户端不再内置提示词模板。新站点在[首次安装](../installation.md)第 7 步初始化内容工作台时导入，不用执行 SQL。只有不启用工作台的站点，或者先换上这一版 `web` 目录、以后才启用工作台的站点，执行一次 `web/admin/seed-templates.sql`，见[首批提示词模板](../supabase/platform-services.md#首批提示词模板)。启用过工作台以后不要再执行，回退之后也一样。
+
 旧部署可能仍使用没有 SMTP 参数的 Auth 配置。升级时保留已核对的账号服务设置，合入 API 的 `env_file` 接线并删除旧的硬编码模型允许列表；不要用新版整份 Compose 覆盖尚未具备 SMTP 配置的旧部署。
 
 配置检查通过 Nx 运行，需要本机可用的 Docker Compose：
@@ -28,3 +30,12 @@ pnpm nx run aiao-media:prepare-self-hosted
 ```
 
 部署前应确认规范域名与所有别名的 DNS A 记录都指向目标主机。
+
+## 内容工作台
+
+提示词模板的编辑、审核和发布由 `workbench` 容器执行，安装和初始化用一次性容器 `workbench-install`，完整步骤见[内容工作台](../supabase/workbench.md)。
+
+- `workbench` 和 API 用同一个 Node 镜像，限 256 MB，和数据库在同一内部网络，不发布端口。它只有公开 key 和受限角色的连接串，没有 `JWT_SECRET` 和 `SERVICE_ROLE_KEY`。
+- Caddy 只转发 `/collaboration-api/` 下的 `config`、`teams`、`workspaces`，请求体上限 5 MiB，其余路径回 404。
+- `/admin/` 下文件名带哈希的脚本和样式长期缓存，首页不缓存；不存在的脚本回 404，不会返回首页。
+- 入口规则用真的 Caddy 镜像检查：`pnpm nx run aiao-media:self-hosted-caddy-test`，需要 Docker。

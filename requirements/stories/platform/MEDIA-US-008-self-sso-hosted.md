@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 dependsOn: [MEDIA-US-006, MEDIA-US-007]
 tags: [deployment, self-hosted, sso]
 ---
@@ -24,13 +24,14 @@ tags: [deployment, self-hosted, sso]
 ### In Scope
 
 - 独立维护 `self-sso-hosted`。公开来源、SSH 目标、路径和端口由环境提供，两处回调均精确登记。
-- Web 与 Admin 使用平台 SDK；Admin 会话不持久化，新部署不接受旧密码、独立安装或旧后台令牌。
+- Web 与 Admin 使用平台 SDK；Admin 会话单独存一份到本机，不和 Web 共用，两端各自退出；新部署不接受旧密码、独立安装或旧后台令牌。
 - 产品 API 和直连数据策略只接受当前应用 OAuth 会话。后台特权限于 Media，不持有中央项目级密钥。
 - 演练账号 UUID、工作区、积分、原图和任务恢复；发布、回滚不能产生双写。
 
 ### Out of Scope
 
 - 以预发包覆盖现有生产模式、改变已有浏览器来源或变更海外发布。
+- 协作工作台的安装和启用，归 [MEDIA-US-009](MEDIA-US-009-workbench-service.md)；后台页面归 [MEDIA-US-209](../account/MEDIA-US-209-admin-shell-operations.md)。
 - 按相同邮箱自动合并两个身份源的用户，或把旧管理员提升为平台管理员。
 
 ## 验收标准
@@ -44,11 +45,13 @@ tags: [deployment, self-hosted, sso]
 
 ## 技术笔记
 
-验收 1–2 已在浏览器和一次性夹具中通过。验收 3 已在真实 GoTrue、PostgreSQL、PostgREST、Storage 和 Realtime 的隔离产品库验证，包括 Media Node API 与无表权限的账本角色；尚未在目标环境经过实际入口和网关复验。验收 4 已在一次性 Docker 栈验证迁移重放、错绑回滚、PostgreSQL 备份恢复、原图卷字节对账，以及第二个 OAuth 会话凭原设备令牌读取冷恢复的任务夹具。正式数据副本、真实浏览器双设备续接和写入后回迁尚未验收。
+验收 1–2 已在浏览器和一次性夹具中通过，见 [sso-preview.spec.ts](../../../apps/web-e2e/src/sso-preview.spec.ts) 和 [node-server.test.ts](../../../apps/api/test/node-server.test.ts)「SSO 预发只公开动态身份配置，不初始化旧账号服务或处理旧业务请求」；[2026-12-24 的 CI](https://github.com/aiao-io/aiao-media/actions/runs/51474819177) 里两组都通过。验收 3 已在真实 GoTrue、PostgreSQL、PostgREST、Storage 和 Realtime 的隔离产品库验证，包括 Media Node API 与无表权限的账本角色；尚未在目标环境经过实际入口和网关复验。授权 SQL `media-sso.sql` 在 2026-12-23 有改动，改后只在 PGlite 的平台替身上复验（打包测试「联合部署的 SQL 装在当前版本上：账号之间照样隔离」「联合部署的后台函数：平台管理员都能用，只看得到、也只动得了本组织有媒体权限的账号」「联合部署的运营函数与独立部署同一套参数和形状，只看得到本组织的 Media 成员」），还要在真实服务上重跑一次。验收 4 已在一次性 Docker 栈验证迁移重放、错绑回滚、PostgreSQL 备份恢复、原图卷字节对账，以及第二个 OAuth 会话凭原设备令牌读取冷恢复的任务夹具。正式数据副本、真实浏览器双设备续接和写入后回迁尚未验收。
 
 ## 实现文件
 
 - [运行时配置和预发部署](../../../deploy/self-sso-hosted/README.md)
+- [联合部署的授权 SQL](../../../deploy/self-sso-hosted/media-sso.sql)、[真实服务验证](../../../deploy/self-sso-hosted/verify-database.mjs)
+- [后台登录会话](../../../apps/admin/src/app/console/console-session.ts)
 - [浏览器预发测试](../../../apps/web-e2e/src/sso-preview.spec.ts)
 
 ## References

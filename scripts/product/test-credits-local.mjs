@@ -73,15 +73,18 @@ try {
     'PASS real Auth, administrator grants, eight concurrent idempotent adjustments, own balance, ledger immutability and email search'
   );
 
+  // 预占和放弃按现行 API 的调用方式；只有「Reserve failed task」那一处仍用旧版 API 的五个参数，两种都要能用
+  const usage = { p_operation: 'text-to-image', p_model_id: 'fixture-model', p_model_label: '验收模型' };
   const taskIds = Array.from({ length: 8 }, () => randomUUID());
   const reservations = await Promise.all(
     taskIds.map(task =>
-      admin.rpc('media_reserve_credits', {
+      admin.rpc('media_reserve_task', {
         p_owner: owner.id,
         p_task: task,
         p_cost: 7,
         p_fingerprint: 'a'.repeat(64),
-        p_token_hash: 'b'.repeat(64)
+        p_token_hash: 'b'.repeat(64),
+        ...usage
       })
     )
   );
@@ -117,13 +120,14 @@ try {
     p_task: randomUUID(),
     p_cost: 3,
     p_fingerprint: 'e'.repeat(64),
-    p_token_hash: 'f'.repeat(64)
+    p_token_hash: 'f'.repeat(64),
+    ...usage
   };
-  ok(await admin.rpc('media_abort_credits', abandoned), 'Seal before delayed reservation');
-  const delayed = ok(await admin.rpc('media_reserve_credits', abandoned), 'Reject delayed reservation');
-  assert.equal(delayed.state, 'released');
+  ok(await admin.rpc('media_abort_task', abandoned), 'Seal before delayed reservation');
+  const delayed = ok(await admin.rpc('media_reserve_task', abandoned), 'Reject delayed reservation');
+  assert.deepEqual(delayed, { state: 'released' });
   assert.equal((await (await handleCredits(request(owner, 'credits'), environment)).json()).account.available, 3);
-  assert.ok((await owner.client.rpc('media_abort_credits', abandoned)).error);
+  assert.ok((await owner.client.rpc('media_abort_task', abandoned)).error);
   console.log(
     'PASS abandoned task seals its identifier before delayed reservation and cannot be forged by an ordinary user'
   );

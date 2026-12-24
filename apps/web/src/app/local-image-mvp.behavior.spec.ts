@@ -14,9 +14,12 @@ import { LocalImageMvp } from './local-image-mvp';
 import type { LocalProvider } from './local-provider';
 import * as providerApi from './local-provider';
 import { ProductClient } from './product-client';
+import { templateState, type PromptTemplate } from './prompts/prompt-catalog';
 import { plainPrompt } from './prompts/prompt-state';
 import * as relayApi from './relay-task-client';
 import { SupabaseAuthClient } from './supabase-auth';
+import { readCachedCatalog, templateCatalogStorageKey } from './template-catalog';
+import { cacheFixtureCatalog, catalogBody, fixtureTemplates, parametrizedTemplate } from './template-catalog.fixture';
 import type { LibraryWork } from './work-library-session';
 
 const cleanup: (() => void)[] = [];
@@ -379,6 +382,7 @@ beforeEach(() => {
   vi.spyOn(LocalImageMvp.prototype, 'ngOnInit').mockImplementation(() => undefined);
   vi.stubGlobal('crypto', webcrypto);
   localStorage.clear();
+  cacheFixtureCatalog();
   sessionStorage.clear();
   backupApi.createLocalBackup.mockReset();
   backupApi.readLocalBackup.mockReset();
@@ -2041,6 +2045,23 @@ describe('account form and credential lifetime', () => {
     expect(r.component.authOpen()).toBe(false);
   });
 
+  it.each([
+    ['unverified', '再验证一次', 2],
+    ['signed-in', '不再验证', 1]
+  ] as const)('正在验证会话时网络恢复：这一次的结果是 %s 就%s', async (result, _outcome, calls) => {
+    const r = authRig();
+    const checking = deferred<undefined>();
+    r.component.authStatus.set('checking');
+    // 已经在验证时，restore() 返回的就是正在进行的那一次
+    r.auth.restore.mockReturnValueOnce(checking.promise);
+    r.component.onOnline();
+    r.component.authStatus.set(result);
+    checking.resolve(undefined);
+    await checking.promise;
+    await Promise.resolve();
+    expect(r.auth.restore).toHaveBeenCalledTimes(calls);
+  });
+
   it('does not open or submit account forms when no account service is configured', async () => {
     const { component } = rig();
     component.openAuth();
@@ -2060,33 +2081,279 @@ describe('account form and credential lifetime', () => {
   });
 });
 
-describe('published catalog selection', () => {
-  it('merges published templates with built-in inspiration and retains the selected revision', async () => {
-    vi.stubGlobal('__AIAO_SUPABASE_CONFIG__', { url: 'https://account.example', anonKey: 'sb_publishable_fixture' });
-    vi.spyOn(SupabaseAuthClient.prototype, 'restore').mockResolvedValue(undefined);
-    const published = { ...rig().component.templates()[0], id: 'published-fixture', title: '在线模板' };
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify({ templates: [{ template: published, revision: 7 }] }))
-    );
+describe('线上灵感目录', () => {
+  /** 只应答模板目录，其他请求照常失败。 */
+  const serve = (answer: () => Response | Promise<Response>) =>
+    vi
+      .mocked(fetch)
+      .mockImplementation(async input =>
+        String(input).endsWith('/api/templates') ? answer() : Promise.reject(new Error('测试禁止真实网络'))
+      );
+  const online = (templates: readonly PromptTemplate[], revision = 1) =>
+    Response.json(catalogBody(templates, revision));
+  const catalogRequests = () =>
+    vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/api/templates')).length;
+
+  it('没有连接账号也读取线上目录，整份替换上次的目录并保存到本机', async () => {
+    const [kept, ...withdrawn] = fixtureTemplates;
+    const added = { ...kept, id: 'published-fixture', title: '在线模板', featuredRank: 0 };
+    const response = deferred<Response>();
+    serve(() => response.promise);
+
     const r = await boot();
-    await vi.waitFor(() => expect(r.component.templates().some(template => template.id === published.id)).toBe(true));
-    expect(r.component.templates().length).toBeGreaterThan(1);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    r.component.applyTemplate(published);
+    expect(r.component.targetKind()).toBe('disconnected');
+    expect(r.component.templates()).toEqual(fixtureTemplates);
+    expect(r.component.catalogStatus()).toBe('');
+
+    response.resolve(online([kept, added], 7));
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    expect(r.component.templates()).toEqual([added, kept]);
+    expect(r.component.templates()).not.toContainEqual(withdrawn[0]);
+    expect(readCachedCatalog(localStorage)?.map(entry => [entry.template.id, entry.revision])).toEqual([
+      [added.id, 7],
+      [kept.id, 7]
+    ]);
+    r.component.applyTemplate(r.component.templates()[0]);
     expect(r.component.selectedVersion()).toBe(7);
   });
 
-  it.each([{ templates: null }, { templates: [{ template: null, revision: 1 }] }])(
-    'retains built-in inspiration when the published catalog is invalid',
-    async data => {
-      vi.stubGlobal('__AIAO_SUPABASE_CONFIG__', { url: 'https://account.example', anonKey: 'sb_publishable_fixture' });
-      vi.spyOn(SupabaseAuthClient.prototype, 'restore').mockResolvedValue(undefined);
-      vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(data)));
-      const r = await boot();
-      await vi.waitFor(() => expect(r.component.catalogMessage()).toContain('内置灵感'));
-      expect(r.component.templates().length).toBeGreaterThan(0);
+  it('线上全部撤下后显示空目录，下次离线打开也不再出现旧模板', async () => {
+    serve(() => online([]));
+    const r = await boot();
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    expect(r.component.templates()).toEqual([]);
+    expect(r.component.catalogStatus()).toBe('现在没有上架的灵感。');
+
+    serve(() => Promise.reject(new Error('offline')));
+    const next = await boot();
+    await vi.waitFor(() => expect(next.component.catalogState()).toBe('cached'));
+    expect(next.component.templates()).toEqual([]);
+    expect(next.component.catalogStatus()).toContain('上次加载时没有上架的灵感');
+  });
+
+  it.each([
+    ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['接口出错', () => new Response(null, { status: 502 })],
+    ['接口没有配置数据库地址或读不到目录', () => Response.json({ error: '产品服务未配置。' }, { status: 503 })],
+    ['响应不是目录', () => Response.json({ templates: null })],
+    ['有一条不合法', () => Response.json({ templates: [{ template: null, revision: 1 }] })]
+  ])('%s时显示上次加载的目录并说明，本机那一份不变', async (_name, answer) => {
+    const saved = localStorage.getItem(templateCatalogStorageKey);
+    serve(answer);
+    const r = await boot();
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('cached'));
+    expect(r.component.templates()).toEqual(fixtureTemplates);
+    expect(r.component.catalogStatus()).toContain('上次加载的内容');
+    expect(localStorage.getItem(templateCatalogStorageKey)).toBe(saved);
+  });
+
+  it('第一次打开就断网时提示联网后再试，本机创作照常；网络恢复后自动重新读取', async () => {
+    localStorage.removeItem(templateCatalogStorageKey);
+    serve(() => Promise.reject(new TypeError('Failed to fetch')));
+    const r = await boot();
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('unavailable'));
+    expect(r.component.templates()).toEqual([]);
+    expect(r.component.catalogStatus()).toContain('联网后再试');
+    expect(r.component.localStatus()).toBe('ready');
+    expect(localStorage.getItem(templateCatalogStorageKey)).toBeNull();
+
+    serve(() => online(fixtureTemplates));
+    r.component.onOnline();
+    await vi.waitFor(() => expect(r.component.catalogState()).toBe('online'));
+    expect(r.component.templates()).toEqual(fixtureTemplates);
+    expect(r.component.catalogStatus()).toBe('');
+
+    const requests = catalogRequests();
+    r.component.onOnline();
+    expect(catalogRequests()).toBe(requests);
+  });
+
+  describe('网络在请求还没结束时恢复', () => {
+    /** 先失败一次，再重试；重试的请求挂着没有结果。 */
+    async function retrying() {
+      serve(() => Promise.reject(new TypeError('Failed to fetch')));
+      const { component } = rig();
+      await component.loadCatalog();
+      const pending = deferred<Response>();
+      serve(() => pending.promise);
+      const loading = component.loadCatalog();
+      return { component, pending, loading, before: catalogRequests() };
     }
-  );
+
+    it.each([
+      ['没有上次的目录', false],
+      ['有上次的目录', true]
+    ])('第一次读取失败后自动再读一次（%s）', async (_name, cached) => {
+      if (!cached) localStorage.removeItem(templateCatalogStorageKey);
+      const pending = deferred<Response>();
+      serve(() => pending.promise);
+      const { component } = await boot();
+      expect(component.catalogState()).toBe('loading');
+      serve(() => online(fixtureTemplates));
+      component.onOnline();
+      expect(catalogRequests()).toBe(1);
+      pending.reject(new TypeError('Failed to fetch'));
+      await vi.waitFor(() => expect(component.catalogState()).toBe('online'));
+      expect(component.templates()).toEqual(fixtureTemplates);
+      expect(catalogRequests()).toBe(2);
+    });
+
+    it('手动重试时也一样；再读仍然失败就停下，不反复请求', async () => {
+      const { component, pending, loading, before } = await retrying();
+      serve(() => new Response(null, { status: 503 }));
+      component.onOnline();
+      pending.reject(new TypeError('Failed to fetch'));
+      await loading;
+      await vi.waitFor(() => expect(component.catalogBusy()).toBe(false));
+      expect(component.catalogState()).toBe('cached');
+      expect(catalogRequests()).toBe(before + 1);
+    });
+
+    it('挂着的请求成功了就不再读', async () => {
+      const { component, pending, loading, before } = await retrying();
+      component.onOnline();
+      pending.resolve(online(fixtureTemplates));
+      await loading;
+      expect(component.catalogState()).toBe('online');
+      expect(catalogRequests()).toBe(before);
+    });
+
+    it('页面已经关闭就不再读', async () => {
+      const { component, pending, loading, before } = await retrying();
+      component.onOnline();
+      component.ngOnDestroy();
+      pending.reject(new TypeError('Failed to fetch'));
+      await loading;
+      expect(catalogRequests()).toBe(before);
+    });
+  });
+
+  it('重试期间说明正在读取，重复点击只发一次请求，再次失败后重新说明', async () => {
+    const { component } = rig();
+    serve(() => new Response(null, { status: 503 }));
+    await component.loadCatalog();
+    expect(component.catalogState()).toBe('cached');
+
+    const response = deferred<Response>();
+    serve(() => response.promise);
+    const requests = catalogRequests();
+    const first = component.loadCatalog();
+    const second = component.loadCatalog();
+    expect(catalogRequests()).toBe(requests + 1);
+    expect(component.catalogStatus()).toContain('正在重新读取');
+    response.resolve(new Response(null, { status: 503 }));
+    await Promise.all([first, second]);
+    expect(component.catalogStatus()).toContain('上次加载的内容');
+  });
+
+  it('15 秒没有响应按读不到处理，不一直停在加载中', async () => {
+    localStorage.removeItem(templateCatalogStorageKey);
+    const { component } = rig();
+    vi.useFakeTimers();
+    vi.mocked(fetch).mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) =>
+          init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        )
+    );
+    const loading = component.loadCatalog();
+    expect(component.catalogStatus()).toBe('正在加载灵感…');
+    await vi.advanceTimersByTimeAsync(15000);
+    await loading;
+    expect(component.catalogState()).toBe('unavailable');
+  });
+
+  it('本机存不下时照常显示线上目录，上次的那一份保留', async () => {
+    const { component } = rig();
+    const saved = localStorage.getItem(templateCatalogStorageKey);
+    serve(() => online([fixtureTemplates[1]]));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await component.loadCatalog();
+    expect(component.catalogState()).toBe('online');
+    expect(component.templates()).toEqual([fixtureTemplates[1]]);
+    expect(localStorage.getItem(templateCatalogStorageKey)).toBe(saved);
+  });
+});
+
+describe('草稿来源模板不在目录里', () => {
+  const draft = (template: PromptTemplate, templateId = template.id) => ({
+    revision: 3,
+    state: { ...templateState(template), aspectRatio: 'portrait' as const, templateId, templateVersion: 2 }
+  });
+  const withDraft = (snapshot: ReturnType<typeof draft>) => (r: ReturnType<typeof rig>) => {
+    r.store.studioDraft.mockResolvedValue(snapshot as never);
+  };
+  const lastSaved = async (r: Awaited<ReturnType<typeof boot>>) => {
+    await vi.waitFor(() => expect(r.store.saveStudioDraft).toHaveBeenCalled());
+    return r.store.saveStudioDraft.mock.lastCall![0];
+  };
+
+  it('用已删除的 coffee 建的旧草稿能打开、修改和生成，再次保存仍记着来源，只是不显示', async () => {
+    const r = await boot(withDraft(draft(parametrizedTemplate, 'coffee')));
+    r.component.editorReady.set(true);
+    r.component.models.set([{ id: 'standard', name: '平台生图', credits: 3, protocol: 'openai' }]);
+    r.component.modelId.set('standard');
+    expect(r.component.selected()).toBeNull();
+    expect(r.component.promptState().fields.map(field => field.id)).toEqual(['product', 'headline']);
+    expect(r.component.serialized().text).toContain('手冲咖啡');
+    expect(r.component.canGenerate()).toBe(true);
+
+    const state = r.component.promptState();
+    r.component.onPromptChanged({ ...state, values: { ...state.values, product: '挂耳咖啡' } });
+    const saved = await lastSaved(r);
+    expect(saved).toMatchObject({ templateId: 'coffee', templateVersion: 2, values: { product: '挂耳咖啡' } });
+  });
+
+  it('旧草稿改成纯文本后不再记着来源', async () => {
+    const r = await boot(withDraft(draft(parametrizedTemplate, 'coffee')));
+    r.component.onPromptChanged(plainPrompt('改成自己的一句话'));
+    expect(await lastSaved(r)).not.toHaveProperty('templateId');
+  });
+
+  it('在旧草稿上套用不带参数的模板，来源换成新模板', async () => {
+    const r = await boot(withDraft(draft(parametrizedTemplate, 'coffee')));
+    const plain = r.component.templates()[1];
+    r.component.applyTemplate(plain);
+    expect(r.component.selected()).toBe(plain);
+    expect(await lastSaved(r)).toMatchObject({ templateId: plain.id, templateVersion: 1 });
+  });
+
+  it('目录比草稿晚到时补上来源，版本仍是草稿当时的；模板撤下后不再显示来源', async () => {
+    localStorage.removeItem(templateCatalogStorageKey);
+    const response = deferred<Response>();
+    const template = fixtureTemplates[1];
+    vi.mocked(fetch).mockImplementation(async input =>
+      String(input).endsWith('/api/templates') ? response.promise : Promise.reject(new Error('offline'))
+    );
+    const r = await boot(withDraft(draft(template)));
+    expect(r.component.serialized().text).toBe(template.prompt);
+    expect(r.component.selected()).toBeNull();
+
+    response.resolve(Response.json(catalogBody(fixtureTemplates, 9)));
+    await vi.waitFor(() => expect(r.component.selected()).toEqual(template));
+    expect(r.component.selectedVersion()).toBe(2);
+
+    vi.mocked(fetch).mockResolvedValue(Response.json(catalogBody([])));
+    await r.component.loadCatalog();
+    expect(r.component.selected()).toBeNull();
+    r.component.setRatio('landscape');
+    expect(await lastSaved(r)).toMatchObject({ templateId: template.id, templateVersion: 2 });
+  });
+
+  it.each([
+    ['开始新的创作', (r: Awaited<ReturnType<typeof boot>>) => r.component.newImage()],
+    [
+      '复用作品提示词',
+      (r: Awaited<ReturnType<typeof boot>>) => r.component.reuseWork({ ...work, prompt: '作品提示词' })
+    ]
+  ])('%s后，已撤下模板的来源随旧草稿一起清掉', async (_name, act) => {
+    const r = await boot(withDraft(draft(fixtureTemplates[1], 'withdrawn-plain')));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await act(r);
+    expect(await lastSaved(r)).not.toHaveProperty('templateId');
+  });
 });
 
 describe('late task journal updates', () => {

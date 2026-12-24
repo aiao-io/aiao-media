@@ -17,7 +17,7 @@ owner: TBD
 - [x] 平台积分生图与额度（[MEDIA-US-108](../stories/generation/MEDIA-US-108-platform-generation.md)）
 - [x] 平台生图服务端任务与刷新续接（[MEDIA-US-109](../stories/generation/MEDIA-US-109-relay-durable-task.md)）
 - [x] 图片生成与本机交付：提示词与可选参考图 → 按模型配置逐张生成 PNG/JPEG → 本地保存与下载（[MEDIA-US-102](../stories/generation/MEDIA-US-102-image-generation.md)）
-- [x] 图片提示词灵感库与一键套用（[MEDIA-US-106](../stories/generation/MEDIA-US-106-prompt-gallery.md)）
+- [ ] 图片提示词灵感库与一键套用（[MEDIA-US-106](../stories/generation/MEDIA-US-106-prompt-gallery.md)）
 
 - [ ] PGMQ 生成任务队列 PoC（不改变当前 Durable Object 生产链路，[MEDIA-US-110](../stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)）
 - [ ] 移动设备验收（隔离验收，真机另验，[MEDIA-US-107](../stories/generation/MEDIA-US-107-mobile-verification.md)）

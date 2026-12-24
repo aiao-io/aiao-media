@@ -9,6 +9,7 @@ import { storageAcceptanceEnvironment } from '../../scripts/supabase/storage-acc
 import { rehearseBoundary } from './rehearsal.mjs';
 import { verifyData } from './verify-data.mjs';
 import { verifyMediaRuntime } from './verify-runtime.mjs';
+import { verifyWorkbench } from './verify-workbench.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const platform = process.env.AIAO_PLATFORM_CHECKOUT;
@@ -231,15 +232,51 @@ try {
     disable: () => setPermission(false),
     enable: () => setPermission(true)
   });
-  const users = await rpc('media_sso_admin_users', media, { p_query: '', p_page: 1, p_limit: 25 });
-  assert.equal(users.status, 200);
-  assert.equal((await users.json()).total, 2);
-  // 账号库由多个应用共用：会列出全部账号的那组函数在这里不开放，媒体管理员也调不动。
-  for (const [name, body] of [
-    ['media_console_users', { p_query: '', p_page: 1, p_limit: 25 }],
-    ['media_console_credit_read', { p_target: user }]
-  ])
-    assert.equal((await rpc(name, media, body)).status, 403, name);
+  const operations = async (name, body, status = 200) => {
+    const reply = await rpc(`media_sso_admin_${name}`, media, body);
+    const value = await reply.json();
+    assert.equal(reply.status, status, `${name} ${JSON.stringify(value)}`);
+    return value;
+  };
+  // 旧页面只传前三个参数，新页面多传状态：同名函数只能有一份，否则 PostgREST 回 300
+  assert.equal((await operations('users', { p_query: '', p_page: 1, p_limit: 25 })).total, 2);
+  const active = await operations('users', { p_query: 'GUEST@', p_page: 1, p_limit: 25, p_status: 'active' });
+  assert.deepEqual(
+    active.users.map(row => [row.id, row.admin, row.balance, row.available]),
+    [[guestId, true, 0, 0]]
+  );
+  await operations('users', { p_status: 'unknown' }, 400);
+  const identity = await operations('account', {});
+  assert.deepEqual([identity.userId, identity.role, identity.workbench], [user, 'admin', false]);
+  // 账号库由多个应用共用：运营函数只收媒体的令牌，只看得到本组织的账号
+  const day = { p_from: '2026-12-01T00:00:00Z', p_to: '2026-12-02T00:00:00Z', p_timezone: 'UTC' };
+  const operating = [
+    ['account', {}],
+    ['users', {}],
+    ['credit_read', { p_target: user }],
+    ['tasks', {}],
+    ['usage', day]
+  ];
+  for (const token of [central, other])
+    for (const [name, body] of operating)
+      assert.equal((await rpc(`media_console_${name}`, token, body)).status, 403, name);
+  const seen = {};
+  for (const [name, body] of operating) {
+    const reply = await rpc(`media_console_${name}`, media, body);
+    seen[name] = await reply.json();
+    assert.equal(reply.status, 200, `${name} ${JSON.stringify(seen[name])}`);
+  }
+  assert.deepEqual([seen.account.role, seen.account.workbench, seen.users.total], ['admin', false, 2]);
+  const stranger = await system.auth.admin.createUser({
+    email: 'stranger@example.test',
+    password,
+    email_confirm: true
+  });
+  assert.ifError(stranger.error);
+  for (const p_target of [stranger.data.user.id, randomUUID()]) {
+    const reply = await rpc('media_console_credit_read', media, { p_target });
+    assert.deepEqual([reply.status, (await reply.json()).code], [404, 'PT404']);
+  }
   assert.equal(
     (
       await rpc('media_sso_admin_credit_adjust', central, {
@@ -259,6 +296,18 @@ try {
   });
   assert.equal(credit.status, 200);
   assert.equal((await credit.json()).entry.balance_after, 25);
+  const access = { p_revision: 0, p_request_id: randomUUID(), p_reason: '联合部署验收' };
+  for (const p_target of [user, guestId])
+    assert.equal((await operations('set_account', { ...access, p_target, p_disabled: true }, 400)).code, '23514');
+  const enabled = await operations('set_account', { ...access, p_target: guestId, p_disabled: false });
+  assert.deepEqual([enabled.account.disabled, 'reason' in enabled.account], [false, false]);
+  const ledger = await operations('credit_read', { p_target: user, p_page: 1, p_limit: 10 });
+  assert.deepEqual([ledger.account.balance, ledger.entries.length, ledger.total], [25, 1, 1]);
+  assert.equal(ledger.people[user].email, email);
+  const audit = await operations('audit', { p_page: 1, p_action: 'account-state', p_query: guestEmail });
+  assert.deepEqual([audit.total, audit.entries[0].after_data.reason], [1, access.p_reason]);
+  assert.deepEqual(Object.keys(audit.people).sort(), [user, guestId].sort());
+  assert.deepEqual(Object.keys(await operations('audit', {})), ['entries']);
   await db.query(
     `CREATE ROLE media_test_login LOGIN INHERIT PASSWORD 'disposable-local-test'; GRANT media_sso_runtime TO media_test_login;`
   );
@@ -278,14 +327,25 @@ try {
     );
     await assert.rejects(runtimeDb.query('SELECT * FROM auth.users'), { code: '42501' });
     await assert.rejects(runtimeDb.query('SELECT * FROM public.media_credit_accounts'), { code: '42501' });
-    const reservation = await runtimeDb.query('SELECT public.media_reserve_credits($1,$2,$3,$4,$5) receipt', [
+    const usage = ['text-to-image', 'fixture-model', '验收模型'];
+    const reservation = await runtimeDb.query('SELECT public.media_reserve_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
       user,
       task,
       3,
       'a'.repeat(64),
-      await relayTaskTokenHash(deviceToken)
+      await relayTaskTokenHash(deviceToken),
+      ...usage
     ]);
-    assert.equal(reservation.rows[0].receipt.state, 'reserved');
+    assert.deepEqual(reservation.rows[0].receipt, { state: 'reserved' });
+    const sealed = await runtimeDb.query('SELECT public.media_abort_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
+      user,
+      randomUUID(),
+      3,
+      'a'.repeat(64),
+      'b'.repeat(64),
+      ...usage
+    ]);
+    assert.deepEqual(sealed.rows[0].receipt, { state: 'released' });
     const settlement = await runtimeDb.query('SELECT public.media_settle_credits($1,true) receipt', [task]);
     assert.equal(settlement.rows[0].receipt.state, 'charged');
     assert.equal(
@@ -314,7 +374,40 @@ try {
     task,
     deviceToken
   });
-  await db.query('UPDATE platform_registry.permissions SET active=false WHERE code=$1', [`${app}:workspace:use`]);
+  // 切到别的组织：先把人挪过去再登录，拿到的令牌属于那个组织，然后挪回来
+  const elsewhere = randomUUID();
+  await db.query(`INSERT INTO public.tenants (id,name) VALUES ($1,'Another fixture')`, [elsewhere]);
+  const move = async (from, to) => {
+    await db.query(`INSERT INTO platform_registry.tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'member')`, [
+      to,
+      user
+    ]);
+    await db.query('INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)', [
+      to,
+      user,
+      role
+    ]);
+    for (const table of ['user_roles', 'tenant_memberships'])
+      await db.query(`DELETE FROM platform_registry.${table} WHERE tenant_id=$1 AND user_id=$2`, [from, user]);
+  };
+  await move(tenant, elsewhere);
+  const moved = await client.auth.signInWithPassword({ email, password });
+  assert.ifError(moved.error);
+  const switched = await authorize(`${env.url}/auth/v1`, one, redirect, moved.data.session.access_token);
+  await move(elsewhere, tenant);
+  const setAdmin = active =>
+    db.query('UPDATE platform_registry.permissions SET active=$2 WHERE code=$1', [`${app}:workspace:admin`, active]);
+  await verifyWorkbench({
+    env,
+    db,
+    user,
+    media,
+    refused: { 中央登录: central, 别的应用: other, 别的组织: switched },
+    colleague: outsider,
+    disable: () => setAdmin(false),
+    enable: () => setAdmin(true)
+  });
+  await setPermission(false);
   assert.deepEqual(await read(media), []);
   assert.equal((await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() })).status, 403);
   console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');

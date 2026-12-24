@@ -81,6 +81,7 @@ function setup(context, upstream = () => Response.json(result)) {
   return {
     env,
     calls,
+    holds: fixture.holds,
     task,
     name,
     create: (data = image, headers = {}) => send('PUT', '', { data, headers }),
@@ -139,6 +140,7 @@ function mediaSetup(
   return {
     env,
     calls,
+    holds: fixture.holds,
     task,
     name,
     create: data => send('PUT', '', { data }),
@@ -359,6 +361,7 @@ test('多模态结果保存清洗后的供应商回执 ID，并在重复查询�
   await t.settled();
   const view = await t.view();
   assert.equal(view.status, 'received');
+  assert.deepEqual(t.holds.get(t.task.id).usage, ['text-to-speech', 'fixture-tts', 'Fixture TTS']);
   assert.equal(view.providerRequestId, 'media-provider-request-01');
   const repeated = await (await t.status()).json();
   assert.equal(repeated.providerRequestId, 'media-provider-request-01');
@@ -616,6 +619,7 @@ test('GPT 图生图使用服务端构造的 multipart 请求', async context => 
     202
   );
   await t.settled();
+  assert.deepEqual(t.holds.get(t.task.id).usage, ['reference-image', 'gpt-edit', imageEditModel.name]);
   assert.equal(t.calls[0].url, `${provider}/images/edits`);
   assert.equal(t.calls[0].init.headers.authorization, 'Bearer fixture-model-private');
   assert.equal(t.calls[0].init.headers['content-type'], undefined);

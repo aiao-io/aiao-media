@@ -19,6 +19,12 @@ export class ProductApiError extends Error {
     this.status = status;
   }
 }
+/** 数据库里还没有当前服务要用的函数。先发布了服务、后升级数据库时会遇到，这时什么都没有写入。 */
+export class DatabaseOutdatedError extends ProductApiError {
+  constructor() {
+    super(503, '数据库版本低于当前服务，请联系管理员先升级数据库。');
+  }
+}
 /** 判断外部标识是否为受支持的 UUID。 */
 export const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -171,6 +177,7 @@ export function backend(env: WorkerEnv) {
         typeof data?.error_code === 'string' ? data.error_code
         : typeof data?.code === 'string' ? data.code
         : '';
+      if (code === 'PGRST202') throw new DatabaseOutdatedError();
       if (code === 'invalid_credentials') reject(401, '邮箱或密码错误，请使用该账号的原密码。');
       if (result.status === 401) reject(401, '账号会话已失效。');
       if (result.status === 403 || code === '42501') reject(403, '没有此操作权限。');

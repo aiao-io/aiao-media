@@ -9,6 +9,7 @@ import {
 } from './display-preferences';
 import { LocalImageMvp } from './local-image-mvp';
 import { PromptInput } from './prompts/prompt-input';
+import { cacheFixtureCatalog } from './template-catalog.fixture';
 
 class Observer implements ResizeObserver {
   static instances: Observer[] = [];
@@ -314,6 +315,8 @@ describe('设置页的「显示」分区', () => {
 });
 
 describe('卡片大小对发现灵感和我的图片的影响', () => {
+  beforeEach(() => cacheFixtureCatalog());
+
   it('单列最小宽度随卡片大小变化，瀑布流按主区宽度重新分列', () => {
     const { component, resize, columns, settle } = open('discover');
     resize(1168);

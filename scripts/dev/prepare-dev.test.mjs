@@ -57,7 +57,13 @@ test('local development isolates Worker secrets and needs no frontend build', as
     assert.equal((await stat(resolve(generated.assets.directory, 'index.html'))).mode & 0o777, 0o600);
     assert.match(homepage, /Aiao Media 开发导航/);
     assert.match(homepage, /href="\/api\/templates"/);
-    for (const address of ['http://localhost:4300', 'http://localhost:4302', local.url, local.mailUrl])
+    for (const address of [
+      'http://localhost:4300',
+      'http://localhost:4302/admin/',
+      local.url,
+      local.mailUrl,
+      'http://127.0.0.1:8790/collaboration-api/health'
+    ])
       assert.ok(homepage.includes(`href="${address}"`), address);
     assert.ok(homepage.includes('http://127.0.0.1:55423'));
     assert.ok(homepage.includes('127.0.0.1:55422'));
@@ -99,5 +105,21 @@ test('local development isolates Worker secrets and needs no frontend build', as
     assert.equal((await stat(secrets)).mode & 0o777, 0o600);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('开发导航里的管理端地址就是开发服务器的地址：两种启动方式都在 /admin/ 下', async () => {
+  const root = resolve(import.meta.dirname, '../..');
+  const { targets } = JSON.parse(await readFile(resolve(root, 'apps/admin/project.json'), 'utf8'));
+  const dashboard = await readFile(resolve(root, 'scripts/dev/dashboard.html'), 'utf8');
+  for (const { options, configurations, defaultConfiguration } of [targets.dev, targets.serve]) {
+    const { buildTarget, port, servePath } = { ...options, ...configurations?.[defaultConfiguration] };
+    const [project, target, configuration] = buildTarget.split(':');
+    assert.equal(project, 'aiao-media-admin');
+    const build = { ...targets[target].options, ...targets[target].configurations[configuration] };
+    // 没有另写 servePath 时，开发服务器用构建的 baseHref
+    const address = `http://localhost:${port}${servePath ?? build.baseHref}`;
+    assert.equal(address, 'http://localhost:4302/admin/');
+    assert.ok(dashboard.includes(`href="${address}"`), address);
   }
 });

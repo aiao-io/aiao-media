@@ -12,6 +12,7 @@ const scopes = [
   { value: 'web',           name: 'web:            apps/web（aiao-media）' },
   { value: 'admin',         name: 'admin:          apps/admin（aiao-media-admin）' },
   { value: 'api',           name: 'api:            apps/api（aiao-media-api）' },
+  { value: 'workbench',     name: 'workbench:      apps/workbench（管理端的命令服务）' },
   { value: 'desktop',       name: 'desktop:        apps/desktop（aiao-media-desktop，Tauri）' },
   { value: 'web-e2e',       name: 'web-e2e:        apps/web-e2e（aiao-media-e2e）' },
   { value: 'api-contracts', name: 'api-contracts:  packages/api-contracts' },
