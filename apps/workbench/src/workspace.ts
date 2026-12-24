@@ -25,15 +25,18 @@ type Schema = Awaited<ReturnType<typeof readSchema>>;
 export interface InitializeInput {
   readonly teamId: string;
   readonly name: string;
-  /** `local`、`test` 或 `production`，决定以后能不能清空。 */
+  /** `local`、`test` 或 `production`，决定以后能不能清空，第一次启用以后不能改。 */
   readonly environment: string;
+  /** 首名管理员，只在新建时用。 */
   readonly adminId: string;
   readonly schema: Schema;
 }
 
 /**
  * 建工作台并启用：点名的账号成为首名管理员，旧管理员表里已启用的都加为成员，主干保护是「无需审核」。
- * 参数相同时可以重复执行，已有的内容、成员和主干保护都不动。
+ *
+ * 可以重复执行。工作台已经建好时，名称、内容、成员和主干保护都不动，回退过的重新启用；
+ * 这时不看点名的是谁：当初的首名管理员可能已经停用或删掉，管理员以现有成员为准。
  */
 export async function initialize(db: pg.Pool, input: InitializeInput, log: Log): Promise<ActiveWorkbench> {
   const { teamId, name, environment, adminId, schema } = input;
@@ -41,26 +44,33 @@ export async function initialize(db: pg.Pool, input: InitializeInput, log: Log):
     throw new Refusal(`MEDIA_WORKBENCH_ENVIRONMENT 要填 ${environments.join('、')} 之一`);
   const current = await findWorkbench(db);
   // 先挡住：不然会多建出一个用不上的团队
-  if (current && (current.teamId !== teamId || current.environment !== environment))
+  if (current && current.teamId !== teamId)
     throw new Refusal(`已经启用了工作台 ${current.teamId}（${current.environment}），先回退或清空它`);
 
-  const admin = await usableAccount(db, adminId);
-  await new CollaborationRepository(db).initialize({
-    teamId,
-    appId,
+  const existing = await findWorkspace(db, teamId);
+  const workspace = existing ?? {
     name,
-    bootstrapKey: await bootstrapKey(db, teamId),
-    admin,
-    schema,
-    protection: 'none'
-  });
-  const { rows } = await db.query<{ first: boolean }>('SELECT media_private.workbench_activate($1, $2, $3) AS first', [
-    teamId,
-    appId,
-    environment
-  ]);
-  log(rows[0]?.first ? `工作台 ${teamId} 已启用，管理员 ${admin.email}` : `工作台 ${teamId} 早已启用，没有改动`);
+    bootstrapKey: randomUUID() as string,
+    admin: await firstAdministrator(db, adminId)
+  };
+  await new CollaborationRepository(db).initialize({ teamId, appId, schema, protection: 'none', ...workspace });
+  const { rows } = await db.query<{ activated: boolean }>(
+    'SELECT media_private.workbench_activate($1, $2, $3) AS activated',
+    [teamId, appId, environment]
+  );
+  if (!rows[0]?.activated) log(`工作台 ${teamId} 早已启用，没有改动`);
+  else if (existing) log(`工作台 ${teamId} 重新启用，内容、成员和名称都是原来的`);
+  else log(`工作台 ${teamId} 已启用，管理员 ${workspace.admin.email}`);
+  if (workspace.admin.id !== adminId)
+    log('ADMIN_INITIAL_USER_ID 只在新建工作台时有用，这次没有用上。管理员都进不来时运行 reappoint-admin');
   return { teamId, appId, environment };
+}
+
+/** 新工作台的首名管理员。旧管理员里有加不了的也在这里拒绝：等到启用时才发现，工作区已经按这名管理员建好了。 */
+async function firstAdministrator(db: pg.Pool, userId: string) {
+  const account = await usableAccount(db, userId);
+  await db.query('SELECT media_private.workbench_check_administrators()');
+  return account;
 }
 
 /** 邮箱已验证、没有停用的账号。直接读账号表，不用账号服务的最高权限密钥。 */
@@ -74,15 +84,21 @@ async function usableAccount(db: pg.Pool, userId: string) {
 }
 
 /**
- * 协作包靠这个键判断是不是同一次初始化。库里已有工作区时沿用它的，所以不用另外保管一个密钥；
- * 首名管理员和名称是否一致，协作包仍会核对。
+ * 已经建好的工作区；没有时返回 undefined。协作包按键、名称和首名管理员的标识判断是不是同一次初始化，
+ * 沿用库里的，所以不用另外保管一个密钥。账号可能已经删掉，邮箱这时为空，协作包不看它。
  */
-async function bootstrapKey(db: pg.Pool, teamId: string): Promise<string> {
-  const { rows } = await db.query<{ key: string }>(
-    'SELECT bootstrap_key AS key FROM admin_private.workspaces WHERE team_id = $1 AND app_id = $2',
+async function findWorkspace(db: pg.Pool, teamId: string) {
+  const { rows } = await db.query<{ name: string; bootstrapKey: string; id: string; email: string; verified: boolean }>(
+    `SELECT w.name, w.bootstrap_key AS "bootstrapKey", w.initial_admin_id AS id, coalesce(u.email, '') AS email,
+       u.email_confirmed_at IS NOT NULL AS verified
+     FROM admin_private.workspaces w LEFT JOIN auth.users u ON u.id::text = w.initial_admin_id
+     WHERE w.team_id = $1 AND w.app_id = $2`,
     [teamId, appId]
   );
-  return rows[0]?.key ?? randomUUID();
+  const [row] = rows;
+  if (!row) return undefined;
+  const { name, bootstrapKey, ...admin } = row;
+  return { name, bootstrapKey, admin };
 }
 
 /**

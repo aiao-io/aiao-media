@@ -3,7 +3,7 @@ import { computed, DestroyRef, effect, inject, Injectable, signal } from '@angul
 import { firstValueFrom } from 'rxjs';
 import { ProductRequestError } from '../product-client';
 import { ConfirmDialogComponent, type ConfirmRequest } from './confirm-dialog';
-import { CONSOLE_ACCESS } from './console-access';
+import { CONSOLE_ACCESS, isDenied } from './console-access';
 
 export interface OpsFailure {
   readonly message: string;
@@ -30,7 +30,7 @@ export function describeFailure(error: unknown): OpsFailure {
     message: error.status === 401 ? '登录已失效，请重新登录。' : message,
     status: error.status,
     code: error.code,
-    denied: error.status === 401 || error.status === 403,
+    denied: isDenied(error),
     unsettled: error.status === 0 || error.status >= 500
   };
 }
@@ -63,11 +63,14 @@ export class OpsSession {
     inject(DestroyRef).onDestroy(() => this.open?.close(false));
   }
 
-  /** 归类一次失败；权限没了就清空整页。 */
+  /** 归类一次失败；权限没了就清空整页，并让外壳重新核对角色。 */
   fail(error: unknown): OpsFailure {
     const failure = describeFailure(error);
     const account = this.access.identity()?.id;
-    if (failure.denied && account) this.refusal.set({ account, message: failure.message });
+    if (failure.denied && account) {
+      this.refusal.set({ account, message: failure.message });
+      void this.access.check();
+    }
     return failure;
   }
 

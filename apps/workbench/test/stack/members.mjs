@@ -20,6 +20,7 @@ import {
   rpc,
   run,
   serviceDatabase,
+  serviceRole,
   setDisabled,
   setPermissions,
   signIn,
@@ -173,6 +174,11 @@ check('210 AC9（独立部署）：只有数据库属主能重新指定管理员
     }
   }
   await assert.rejects(rpc(visitor, 'workbench_appoint_admin', { p_target: rescue.id }), { status: 404 });
+  // 旧的授权入口带着服务角色密钥也不行：它不经过成员表
+  const membership = { p_target: rescue.id, p_enabled: true, p_revision: 0, p_request_id: randomUUID() };
+  await assert.rejects(rpc({ client: serviceRole }, 'media_trusted_membership', membership), denied);
+  const { error } = await serviceRole.from('media_admin_memberships').insert({ user_id: rescue.id });
+  assert.equal(error?.code, '42501');
   assert.equal(await isAdministrator(rescue), undefined);
 
   await run('reappoint-admin', settings);

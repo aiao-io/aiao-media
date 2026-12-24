@@ -317,6 +317,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private profileId = '';
   private epoch = 0;
   private disposed = false;
+  /** 灵感请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
+  private catalogReloadPending = false;
   private dirtyInput = false;
   private readonly subscriptions = new Subscription();
   private library?: WorkLibrarySession;
@@ -833,7 +835,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 同一个组件对同一个事件只能登记一个处理函数，网络恢复后要做的事都放在这里。 */
   onOnline() {
     this.recheckAuth();
-    if (this.catalogFailed()) void this.loadCatalog();
+    if (this.catalogBusy()) this.catalogReloadPending = true;
+    else if (this.catalogFailed()) void this.loadCatalog();
   }
   navigate(view: View, event?: Event) {
     if (
@@ -918,6 +921,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   async loadCatalog(): Promise<void> {
     if (this.catalogBusy()) return;
     this.catalogBusy.set(true);
+    this.catalogReloadPending = false;
     // 15 秒没有结果按读不到处理。旧版桌面端 WebKit 没有 AbortSignal.any，这里自己转发页面关闭时的中止。
     const controller = new AbortController();
     const stop = () => controller.abort();
@@ -940,6 +944,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.lifetime.signal.removeEventListener('abort', stop);
       this.catalogBusy.set(false);
     }
+    if (this.catalogReloadPending && this.catalogFailed() && !this.disposed) void this.loadCatalog();
   }
   async changeSyncTarget(kind: SyncTarget['kind']) {
     if (this.settingsBusy() || this.targetBusy()) return;
@@ -1050,7 +1055,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   @HostListener('window:focus')
   recheckAuth() {
-    if (this.authStatus() === 'unverified') void this.restoreAuth();
+    const retry = () => {
+      if (this.authStatus() === 'unverified') void this.restoreAuth();
+    };
+    // 正在验证时先等这一次的结果（restore 返回的就是它），没验证成再来一次
+    if (this.authStatus() === 'checking') void this.restoreAuth().then(retry);
+    else retry();
     if (this.imageSyncEnabled()) void this.resumeImageQueue();
   }
   async refreshModels(): Promise<void> {

@@ -6,7 +6,7 @@ import { roleLabel } from '@rx-admin-template/collaboration/auth';
 import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { submit } from '../console/public-page';
-import { CONSOLE_ACCESS } from '../ops/console-access';
+import { CONSOLE_ACCESS, isDenied } from '../ops/console-access';
 import type { ConsoleUser } from '../product-client-console';
 
 /** 五个角色各能做什么，按权限从多到少。 */
@@ -106,7 +106,7 @@ export default class AddMemberPage {
 
   search(): Promise<void> {
     this.added.set('');
-    return submit(this, async () => {
+    return this.submit(async () => {
       this.target = '';
       this.candidates.set(await findCandidates(this.access.client, this.text));
     });
@@ -117,11 +117,22 @@ export default class AddMemberPage {
     if (!account) return Promise.resolve();
     const role = this.selected;
     this.added.set('');
-    return submit(this, async () => {
+    return this.submit(async () => {
       await addMember(await this.console.authorization(), account.id, role);
       this.candidates.set(null);
       this.text = this.target = '';
       this.added.set(`已把 ${account.email ?? account.id} 加为${roleLabel(role)}。`);
+    });
+  }
+
+  private submit(operation: () => Promise<void>): Promise<void> {
+    return submit(this, async () => {
+      try {
+        await operation();
+      } catch (error) {
+        if (isDenied(error)) void this.access.check();
+        throw error;
+      }
     });
   }
 }

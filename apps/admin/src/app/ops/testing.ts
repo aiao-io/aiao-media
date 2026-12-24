@@ -20,7 +20,7 @@ export function fakeAccess(mode?: 'platform-sso') {
         session: { access_token: 'fixture-session' }
       }) as ProductAuthorization
   );
-  return { client, identity, role } satisfies ConsoleAccess;
+  return { client, identity, role, check: async () => undefined } satisfies ConsoleAccess;
 }
 
 /** 由测试决定何时返回的请求。 */

@@ -1,3 +1,10 @@
+/**
+ * 在一次性 Supabase 上跑用户端和后台的浏览器用例，跑完连数据卷一起删掉。要先启动 Docker。
+ *
+ * 用法：node scripts/capability-supabase.mjs [--backend-rx | --sync-management] [--workbench] [-- Playwright 参数]
+ * `--workbench` 先在库里装上协作工作台，看装过以后用户端是否照常；要先构建 aiao-media-workbench。
+ * 只跑一组：node scripts/capability-supabase.mjs -- --project=billing
+ */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -22,6 +29,9 @@ const project = 'aiao-capability-' + randomUUID().slice(0, 8);
 const environment = { ...process.env, COMPOSE_PROJECT_NAME: project };
 const port = 4497;
 const origin = 'http://127.0.0.1:' + port;
+const separator = process.argv.indexOf('--');
+const flags = new Set(process.argv.slice(2, separator < 0 ? undefined : separator));
+const playwrightArgs = separator < 0 ? [] : process.argv.slice(separator + 1);
 const digest = value => createHash('sha256').update(value).digest('hex');
 
 function child(command, args, env = environment, cwd = suite) {
@@ -56,6 +66,13 @@ try {
   await prepare();
   const { localEnvironment } = await import(pathToFileURL(script));
   const local = await localEnvironment();
+  if (flags.has('--workbench')) {
+    const owner = `postgresql://supabase_admin:${local.env.POSTGRES_PASSWORD}@127.0.0.1:${local.env.DB_PORT}/postgres`;
+    await child(process.execPath, [join(media, 'apps/workbench/dist/workbench.mjs'), 'install'], {
+      PATH: process.env.PATH,
+      ADMIN_OWNER_DATABASE_URL: owner
+    }).done;
+  }
   await buildSupabaseConfig(local.publicEnv, join(assets, 'app-config.js'));
   await fingerprintSupabaseConfig(assets);
   const template = await readFile(join(media, 'apps/web/public/_headers'), 'utf8');
@@ -64,7 +81,7 @@ try {
   const config = JSON.parse(await readFile(join(media, 'apps/api/wrangler.json'), 'utf8'));
   const asr = randomBytes(24).toString('hex');
   const tts = randomBytes(24).toString('hex');
-  const billing = !process.argv.includes('--backend-rx') && !process.argv.includes('--sync-management');
+  const billing = !flags.has('--backend-rx') && !flags.has('--sync-management');
   const merchant = 'sk_test_' + randomBytes(24).toString('hex');
   const webhook = randomBytes(32).toString('hex');
   const color = { width: 96, height: 54, channels: 3, background: '#527482' };
@@ -142,7 +159,7 @@ try {
     AIAO_FIXTURE_ASR: asr,
     AIAO_FIXTURE_TTS: tts
   };
-  const backend = process.argv.includes('--backend-rx');
+  const backend = flags.has('--backend-rx');
   if (backend) {
     await child(
       'pnpm',
@@ -160,10 +177,10 @@ try {
       join(media, 'apps/api')
     ).done;
   }
-  await child('pnpm', ['exec', 'playwright', 'test', '-c', 'capability.config.ts'], {
+  await child('pnpm', ['exec', 'playwright', 'test', '-c', 'capability.config.ts', ...playwrightArgs], {
     ...fixture,
     ...(billing ? { AIAO_FIXTURE_WEBHOOK: webhook } : {}),
-    AIAO_FIXTURE_SYNC_MANAGEMENT: process.argv.includes('--sync-management') ? '1' : '0',
+    AIAO_FIXTURE_SYNC_MANAGEMENT: flags.has('--sync-management') ? '1' : '0',
     AIAO_FIXTURE_BACKEND_RX: backend ? '1' : '0'
   }).done;
 } finally {

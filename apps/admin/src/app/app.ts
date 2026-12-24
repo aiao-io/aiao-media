@@ -32,6 +32,7 @@ import { closeTabsAt } from './console/console-tabs';
 import { AccountMenu } from './shell/account-menu';
 import { isPublicPage, loginUrl } from './shell/auth-gate';
 import { BasePathLinks } from './shell/base-path-links';
+import { NewTabClicks } from './shell/new-tab-clicks';
 import { pageAddress } from './shell/page-address';
 import { PushableBadge } from './shell/pushable-badge';
 import { SyncSlot } from './shell/sync-slot';
@@ -60,6 +61,7 @@ import {
     BasePathLinks,
     RouterOutlet,
     LucideDynamicIcon,
+    NewTabClicks,
     NgTemplateOutlet,
     AccountMenu,
     SyncSlot,
@@ -116,6 +118,7 @@ import {
         [sidebarStart]="settingsOpen() ? back : undefined"
         [url]="layoutUrl()"
         appBasePathLinks
+        appNewTabClicks
       >
         <svg [lucideIcon]="Clapperboard" [size]="18" aria-hidden="true" brandIcon></svg>
         <ng-template #menuExtra let-node>

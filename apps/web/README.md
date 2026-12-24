@@ -132,7 +132,7 @@ node scripts/supabase/supabase-local.mjs preview
 
 1. 点账号入口注册。本地 Auth 不自动确认邮箱，到 `http://127.0.0.1:54324`（Inbucket）收信并点确认链接，再登录。
 2. 登录不会自动上传。在账号窗口里点「启用同步」后，才同步草稿、供应商公开配置和作品信息；API Key 留在本机，原图需单独确认才上传。设置页的「同步」分区（`/providers#sync`）只提供平台账号入口；另一设备使用同一账号即可继续同步。
-3. 首个管理员用 `pnpm nx run aiao-media:admin-membership --user-id=<Auth 用户 UUID> --state=enabled` 授权（UUID 在 Studio 的 `auth.users` 表里取）。管理端是单独的 `apps/admin` 应用，本地开发地址是 `http://localhost:4302/admin/`，打包后随站点发布在 `/admin/`；它的工作台页面还需要命令服务，只有 `pnpm nx dev aiao-media` 会一起启动。
+3. 首个管理员用 `pnpm nx run aiao-media:admin-membership --user-id=<Auth 用户 UUID> --state=enabled` 授权（UUID 在 Studio 的 `auth.users` 表里取）。内容工作台启用以后这条命令会被拒绝，管理员改在管理端的「成员」里加减，都进不来时见[应急做法](../../deploy/supabase/workbench.md#应急管理员都进不来)。管理端是单独的 `apps/admin` 应用，本地开发地址是 `http://localhost:4302/admin/`，打包后随站点发布在 `/admin/`；它的工作台页面还需要命令服务，只有 `pnpm nx dev aiao-media` 会一起启动。
 
 ### 验收、状态和停止
 

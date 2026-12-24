@@ -280,6 +280,41 @@ test('每种角色都认得出来；没有角色、停用、邮箱没验证的�
     });
   }));
 
+test('是不是管理员只看有没有「管理」：自定义的一组带着它，后台角色、旧管理员表和运营函数都认', () =>
+  withWorkbench(async (db, admin) => {
+    const custom = [
+      ['read', 'merge'],
+      ['read', 'manage'],
+      ['read', 'edit', 'review', 'merge', 'manage']
+    ];
+    for (const permissions of [...Object.values(roles), ...custom]) {
+      const user = await account(db, permissions.join('-'));
+      await addMember(db, user, roles.viewer);
+      await as(db, admin, () => setPermissions(db, user, permissions));
+      const manages = permissions.includes('manage');
+      await as(db, user, async () => {
+        const { role } = await value(db, 'SELECT public.media_console_account()');
+        assert.equal(role === 'admin', manages, `${permissions}：${role}`);
+        if (manages) await adjustCredits(db, user);
+        else await assert.rejects(adjustCredits(db, user), denied);
+      });
+      assert.equal((await oldAdmin(db, user)) ?? false, manages, `${permissions}`);
+    }
+  }));
+
+test('账号已经删掉、令牌还没过期：身份和角色都拒绝，不返回空值', () =>
+  withWorkbench(async db => {
+    const user = await account(db, 'gone');
+    await db.query('DELETE FROM public.media_workspaces WHERE owner_id = $1', [user]);
+    await db.query('DELETE FROM auth.users WHERE id = $1', [user]);
+    for (const name of ['media_console_identity', 'media_console_account'])
+      await assert.rejects(
+        as(db, user, () => value(db, `SELECT public.${name}()`)),
+        denied,
+        name
+      );
+  }));
+
 test('应急指定管理员：只有数据库属主能执行，两边都留下操作记录', () =>
   withWorkbench(async (db, admin) => {
     const viewer = await account(db, 'viewer');
@@ -341,4 +376,13 @@ test('回退期间浏览器改不了成员；期间撤掉的管理员，重新�
       [await oldAdmin(db, admin), await oldAdmin(db, second), await oldAdmin(db, third)],
       [true, false, true]
     );
+
+    // 首名管理员也一样，主干上还没有内容时也算启用过；他停用了不挡别人重新启用
+    await rollback(db);
+    await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [admin]);
+    await setDisabled(db, admin, true);
+    await install(db);
+    await initialize(db, admin);
+    assert.deepEqual((await memberOf(db, admin)).permissions, roles.merger);
+    assert.deepEqual([await oldAdmin(db, admin), await oldAdmin(db, third)], [false, true]);
   }));

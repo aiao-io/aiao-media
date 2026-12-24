@@ -9,22 +9,42 @@ import { PublicPage } from '../console/public-page';
   selector: 'app-no-access-page',
   imports: [PublicPage, RouterLink],
   host: { style: 'display: contents' },
-  template: `<app-public-page heading="没有后台权限">
-    <p role="alert">{{ reason() || '这个账号不是后台成员。' }}</p>
-    <p>已经退出登录。需要使用后台时，请联系管理员把你的账号加为成员，再重新登录。</p>
-    <a class="btn btn-primary self-start" routerLink="/login">换个账号登录</a>
+  template: `<app-public-page [heading]="reason() ? '没有后台权限' : '核对权限'">
+    @if (reason(); as text) {
+      <p role="alert">{{ text }}</p>
+      <p>已经退出登录。需要使用后台时，请联系管理员把你的账号加为成员，再重新登录。</p>
+      <a class="btn btn-primary self-start" routerLink="/login">换个账号登录</a>
+    } @else {
+      <p role="status">正在核对权限…</p>
+    }
   </app-public-page>`
 })
 export default class NoAccessPage {
+  private readonly account = inject(ConsoleAccount);
+  private readonly console = inject(CONSOLE_SESSION);
+  private readonly router = inject(Router);
+  /** 被拒绝的原因，确实退出之后才有。 */
   readonly reason = signal('');
 
   constructor() {
-    const account = inject(ConsoleAccount);
-    const { session } = inject(CONSOLE_SESSION);
+    void this.decide();
+  }
+
+  /** 刷新或从收藏打开时，会话还没恢复，角色也没核对过，要先等它们。 */
+  private async decide(): Promise<void> {
+    const { session } = this.console;
+    const installation = await this.console.load().catch(() => null);
+    await session.initialize().catch(() => undefined);
+    // 登录预发环境不查后台角色
+    if (!installation?.preview) await this.account.ready();
+    if (!session.user || this.account.role() !== null) {
+      // 没登录、有权限或一时核对不出来，都不能在这里下结论：回后台，由登录守卫和页面的门接着处理
+      await this.router.navigateByUrl('/', { replaceUrl: true });
+      return;
+    }
     // 退出会清掉账号信息，先记下原因
-    this.reason.set(account.refusal());
-    if (account.role() === null) void session.logout();
-    // 有权限的人直接打开这个地址：回到后台，不能把他退出
-    else if (session.user) void inject(Router).navigateByUrl('/', { replaceUrl: true });
+    const reason = this.account.refusal() || '这个账号不是后台成员。';
+    await session.logout();
+    this.reason.set(reason);
   }
 }

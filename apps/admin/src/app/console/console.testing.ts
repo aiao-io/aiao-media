@@ -27,12 +27,17 @@ export const EMPTY: Installation = {
 /** 单测用的会话：只有后台用到的那几个成员，换账号用 {@link FakeSession.become}。 */
 export class FakeSession extends EventTarget {
   user: { id: string; email: string } | null = null;
+  /** 本机存着登录状态的账号：和真的会话一样，`initialize()` 之前 `user` 还是空的。 */
+  stored: string | null = null;
   initialized = 0;
   /** 调过哪些退出方法，按先后。 */
   readonly exits: string[] = [];
 
   async initialize(): Promise<void> {
     this.initialized += 1;
+    const { stored } = this;
+    this.stored = null;
+    if (stored) this.become(stored);
   }
 
   async logout(): Promise<void> {
