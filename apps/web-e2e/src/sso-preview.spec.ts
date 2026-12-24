@@ -58,7 +58,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
   const signedOut: Surface[] = [];
   const renewed: Surface[] = [];
   /** `account` 是平台上现在登录着的账号。 */
-  const state = { admin, online: true, account: member };
+  const state = { admin, use: true, online: true, account: member };
   const cors = {
     'access-control-allow-origin': media,
     'access-control-allow-headers': '*',
@@ -153,7 +153,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
       return route.fulfill({ headers: cors, json: { tenant_id: '00000000-0000-4000-8000-000000000011' } });
     if (path === '/rest/v1/rpc/platform_has_shared_app_permission') {
       const body = request.postDataJSON() as { permission: string };
-      return route.fulfill({ headers: cors, json: !body.permission.endsWith(':admin') || state.admin });
+      return route.fulfill({ headers: cors, json: state[body.permission.endsWith(':admin') ? 'admin' : 'use'] });
     }
     if (path === '/rest/v1/rpc/media_console_account') return route.fulfill({ headers: cors, json: adminAccount });
     if (path === '/rest/v1/rpc/media_console_users') return route.fulfill({ headers: cors, json: usersPage });
@@ -235,6 +235,29 @@ test('平台已登录但没有 Media 管理权限时仍然拒绝后台', async (
   await expect.poll(() => completed).toEqual([redirects[1]]);
   await expect(page.getByText('没有此应用权限，请联系平台管理员。')).toBeVisible();
   await expect(verified(page)).toHaveCount(0);
+});
+
+test('平台账号没有 Media 使用权限时，用户端说明原因，开通后可以重新验证，也可以退出', async ({ context, page }) => {
+  const { media, state, signedOut } = await environment(context, 'refused');
+  state.use = false;
+  await page.goto(media);
+  await page.getByRole('button', { name: '登录账号', exact: true }).click();
+  await page.getByRole('button', { name: '前往统一登录', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('没有此应用权限，请联系平台管理员。')).toBeVisible();
+
+  state.use = true;
+  await dialog.getByRole('button', { name: '重新验证会话', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+
+  state.use = false;
+  await page.reload();
+  await page.getByRole('button', { name: '账号待验证', exact: true }).click();
+  await expect(dialog.getByText('没有此应用权限，请联系平台管理员。')).toBeVisible();
+  await dialog.getByRole('button', { name: '退出此设备会话', exact: true }).click();
+  await expect.poll(() => stored(page)).toEqual([]);
+  expect(signedOut).toEqual(['web']);
+  await expect(dialog.getByRole('button', { name: '退出此设备会话', exact: true })).toHaveCount(0);
 });
 
 test('平台收回权限以后刷新后台：退出，回登录页说明原因，不再显示已验证', async ({ context, page }) => {
