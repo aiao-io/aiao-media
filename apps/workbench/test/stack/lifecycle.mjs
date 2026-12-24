@@ -87,11 +87,12 @@ check('009 AC5：库里已有工作台时再跑本地迁移，不重放全库授
   }
   assert.deepEqual([await functions(), await grants(), await publicTemplates()], before);
   await run('verify');
-  // 命令服务能照常重启，成员和普通账号都不受影响
+  // 命令服务能照常重启，成员不受影响
   await restart();
   await publish('迁移之后', { 'role-one': { name: '迁移之后' } });
-  await syncWork(people.visitor);
 });
+
+check('009 AC5：再跑本地迁移以后，普通账号的两台设备照常同步作品', () => syncWork(people.visitor));
 
 check(
   '009 AC12（数据库部分）、309 AC12：停服务、回退后旧页面能撤下工作台的模板，内部的不会重新公开，云同步照常',
