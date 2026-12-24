@@ -17,7 +17,7 @@ describe('提示词模板的表单', () => {
   const i18n = createWorkbenchI18n();
   beforeEach(() => {
     database = new AiaoRx({
-      dbName: 'template-form-spec',
+      dbName: 'entity-form-spec',
       entities: [...ENTITIES],
       sync: { local: { adapter: 'sqlite-wasm' }, type: SyncType.None }
     });

@@ -52,11 +52,14 @@ describe('账户服务回执校验', () => {
     });
     expect(parseAccountIdentity({ ...identity, role: null, workbench: false }, 'owner').role).toBeNull();
     expect(parseAccountIdentity(identity, 'owner').role).toBeUndefined();
+    expect(parseAccountIdentity({ ...identity, capabilities: true }, 'owner').capabilities).toBe(true);
+    expect(parseAccountIdentity(identity, 'owner').capabilities).toBeUndefined();
   });
   it.each([
     null,
     {},
     { ...identity, role: 'owner' },
+    { ...identity, role: 'admin', capabilities: 1 },
     { ...identity, role: 'admin', workbench: 'yes' },
     { ...identity, userId: 'other' },
     { ...identity, email: 1 },

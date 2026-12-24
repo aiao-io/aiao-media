@@ -4,7 +4,7 @@ import type { ConsoleRole } from '../ops/console-access';
 import { ProductRequestError, type ProductClient } from '../product-client';
 
 /**
- * 当前账号在后台的角色，以及工作台有没有启用。来自数据库函数 `media_console_account`，不经命令服务。
+ * 当前账号在后台的角色，以及工作台有没有启用、平台能力有没有改由它发布。来自数据库函数 `media_console_account`，不经命令服务。
  *
  * @remarks 换账号或退出时清空，晚到的结果丢掉。
  */
@@ -15,6 +15,11 @@ export class ConsoleAccount {
   readonly role = signal<ConsoleRole | null | undefined>(undefined);
   /** 工作台是否启用；还不知道时为 undefined。 */
   readonly workbench = signal<boolean | undefined>(undefined);
+  /**
+   * 图片模型和音视频能力有没有改由工作台发布；还不知道时为 undefined。没改之前它们合并进主干也不影响用户端，
+   * 仍由「媒体平台」页维护。
+   */
+  readonly capabilities = signal<boolean | undefined>(undefined);
   /** 没核对成的原因。这时不下结论，页面给出重试。 */
   readonly failure = signal('');
   /** 被拒绝时服务端给的说明。 */
@@ -52,6 +57,7 @@ export class ConsoleAccount {
         throw new Error('后台数据库还没有升级到这一版，请先执行「运营页分页与筛选（34 → 35）」。');
       this.role.set(account.role);
       this.workbench.set(account.workbench === true);
+      this.capabilities.set(account.capabilities === true);
     } catch (error) {
       if (this.identity()?.id !== userId) return;
       this.fail(error);
@@ -73,6 +79,7 @@ export class ConsoleAccount {
     this.identity.set(user && { id: user.id, email: user.email });
     this.role.set(undefined);
     this.workbench.set(undefined);
+    this.capabilities.set(undefined);
     this.failure.set('');
     this.refusal.set('');
     this.checking = null;

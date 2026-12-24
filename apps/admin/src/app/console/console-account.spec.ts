@@ -11,6 +11,18 @@ describe('后台角色', () => {
     expect(account.identity()).toEqual({ id: 'alice', email: 'alice@example.test' });
   });
 
+  it('平台能力有没有改由工作台发布：旧数据库没有这一项，当成没有', async () => {
+    const { account, session, signInAs, answerWith } = fakeConsole();
+    expect(account.capabilities()).toBeUndefined();
+    await signInAs('admin', true, 'alice', true);
+    expect(account.capabilities()).toBe(true);
+    answerWith({ role: 'admin', workbench: true });
+    session.become('bob');
+    expect(account.capabilities()).toBeUndefined();
+    await account.ready();
+    expect(account.capabilities()).toBe(false);
+  });
+
   it('被拒绝时是没有角色，留下服务端给的原因，不退出账号', async () => {
     const { account, session, answerWith } = fakeConsole();
     answerWith(new ProductRequestError(403, '没有此应用权限，请联系平台管理员。'));

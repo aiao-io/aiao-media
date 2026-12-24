@@ -2,10 +2,10 @@ import { AUDIO_TEXT_MAX_LENGTH, validateMediaCapabilityCatalog } from '@aiao-med
 import { structuralEqual } from '@aiao/rx-model/headless';
 import { Component, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { isDenied } from '../ops/console-access';
+import { ProductRequestError, type ProductClient } from '../product-client';
 import { AdminCapabilityEditorComponent, type CapabilityCommand } from './admin-capability-editor';
 import { capabilityTarget, type CapabilitySummary } from './admin-capability-fields';
-import { isDenied } from './ops/console-access';
-import { ProductRequestError, type ProductClient } from './product-client';
 
 interface PlatformConfigurationResponse {
   revision: number;

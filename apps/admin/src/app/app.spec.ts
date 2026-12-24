@@ -374,6 +374,20 @@ describe('外壳布局：工作台', () => {
       expect(byTestId('console-platforms')).toBeNull();
     });
 
+    it('平台能力改由工作台发布之后，媒体平台的菜单没有了，留下的页签也关掉', async () => {
+      await mountApp();
+      mocks.tabs.value.tabs = [
+        { key: '/platforms', url: '/platforms', pinned: true },
+        { key: '/users', url: '/users' }
+      ];
+      await parts.signInAs('admin', true, 'alice', true);
+      await settle();
+      expect(byTestId('console-platforms')).toBeNull();
+      expect(byTestId('console-users')).not.toBeNull();
+      expect(mocks.tabs.togglePin).toHaveBeenCalledWith('/platforms');
+      expect(mocks.tabs.close.mock.calls.flat()).toEqual(['/platforms']);
+    });
+
     it('菜单链接带 /admin/，打开用户端的链接不带', async () => {
       await mountApp();
       await parts.signInAs('admin');
