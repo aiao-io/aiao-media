@@ -1,7 +1,7 @@
+import type { AccountMenuOptions } from '@aiao/rx-collaboration/auth';
 import type { I18n } from '@aiao/rx-i18n';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import type { AccountMenuOptions } from '@rx-admin-template/collaboration/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleAccount } from '../console/console-account';
 import { fakeConsole } from '../console/console.testing';
@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({
   mount: vi.fn<(host: HTMLElement, options: AccountMenuOptions) => () => void>()
 }));
 
-vi.mock('@rx-admin-template/collaboration/auth', async importOriginal => ({
-  ...(await importOriginal<typeof import('@rx-admin-template/collaboration/auth')>()),
+vi.mock('@aiao/rx-collaboration/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@aiao/rx-collaboration/auth')>()),
   mountAccount: mocks.mount
 }));
 vi.mock('./workbench-shell', () => ({ workbenchShell: mocks.shell }));
@@ -113,9 +113,8 @@ describe('顶栏的账号菜单（ADMIN-US-237 AC#12）', () => {
   });
 
   it('MEDIA-US-207 AC1、AC3：真的菜单里有名称、邮箱和「账户详情」，链接带 /admin', async () => {
-    const { mountAccount, setBasePath } = await vi.importActual<typeof import('@rx-admin-template/collaboration/auth')>(
-      '@rx-admin-template/collaboration/auth'
-    );
+    const { mountAccount, setBasePath } =
+      await vi.importActual<typeof import('@aiao/rx-collaboration/auth')>('@aiao/rx-collaboration/auth');
     setBasePath('/admin/');
     mocks.mount.mockImplementation((host, options) => mountAccount(host, { ...options, session: parts.gate.session }));
     await parts.signInAs('admin');

@@ -5,7 +5,7 @@ import worker from '../src/local-first-worker.ts';
 import { fixtureMediaEnvironment } from '../src/media-fixtures.ts';
 // 协作包只装在后台应用里
 const collaboration = createRequire(new URL('../../admin/package.json', import.meta.url)).resolve(
-  '@rx-admin-template/collaboration/auth'
+  '@aiao/rx-collaboration/auth'
 );
 const { deliveredSpaceRoutes, retiredSpaceRoutes } = await import(collaboration);
 const origin = 'https://app.example.test';

@@ -1,6 +1,6 @@
+import { deliveredSpaceRoutes, retiredSpaceRoutes } from '@aiao/rx-collaboration/auth';
 import { inject } from '@angular/core';
 import { Router, type RedirectFunction, type Route, type Routes } from '@angular/router';
-import { deliveredSpaceRoutes, retiredSpaceRoutes } from '@rx-admin-template/collaboration/auth';
 import { ConsoleGate } from './console/console-gate';
 import { CONSOLE_PAGES } from './console/console-pages';
 import { WorkbenchGate } from './console/workbench-gate';

@@ -1,3 +1,4 @@
+import { mountAccount } from '@aiao/rx-collaboration/auth';
 import {
   afterNextRender,
   Component,
@@ -10,7 +11,6 @@ import {
   untracked,
   viewChild
 } from '@angular/core';
-import { mountAccount } from '@rx-admin-template/collaboration/auth';
 import { appConfig } from '../app-config';
 import { ConsoleAccount } from '../console/console-account';
 import { pageAddress } from './page-address';

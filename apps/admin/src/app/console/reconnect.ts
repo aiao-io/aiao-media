@@ -1,4 +1,4 @@
-import type { AuthSession } from '@rx-admin-template/collaboration/auth';
+import type { AuthSession } from '@aiao/rx-collaboration/auth';
 import type { ConsoleAccount } from './console-account';
 
 /**

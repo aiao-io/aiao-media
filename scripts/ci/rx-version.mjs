@@ -6,7 +6,7 @@
  *   3. 原样复制的服务端 SQL（docker/README.md 记录来源版本与提交）；
  *   4. 平台故事镜像索引（requirements/external/rx-platform-stories.json 里每条 URL 钉住的提交）。
  *
- * 管理端与命令服务用的 `@rx-admin-template/collaboration` 不发布到 npm，以文件装在 vendor/ 里，按同一个平台版本打包，
+ * 管理端与命令服务用的 `@aiao/rx-collaboration` 不发布到 npm，以文件装在 vendor/ 里，按同一个平台版本打包，
  * 版本形如 `0.0.31-file.h<内容摘要>`。它的平台版本要与上面四处相同，各清单引用同一个文件。
  *
  * Dependabot 只会改第 1 处。分两步校验：
@@ -29,8 +29,9 @@ const cargoLock = 'apps/desktop/src-tauri/Cargo.lock';
 const sqlReadme = 'docker/README.md';
 const storyIndex = 'requirements/external/rx-platform-stories.json';
 export const rxRepository = 'https://github.com/aiao-io/aiao';
-const separateRelease = '@aiao/platform-auth';
-const collaborationPackage = '@rx-admin-template/collaboration';
+const collaborationPackage = '@aiao/rx-collaboration';
+/** 名字也在 `@aiao/` 下、但不随 npm 发版的包：都以文件装在 vendor/ 里。协作包的平台版本另由 collaborationFiles 核对。 */
+const fileInstalled = new Set(['@aiao/platform-auth', collaborationPackage]);
 
 async function manifests(root) {
   const files = ['package.json'];
@@ -61,7 +62,7 @@ async function aiaoDependencies(root) {
     const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
     for (const section of ['dependencies', 'devDependencies', 'peerDependencies'])
       for (const [name, version] of Object.entries(pkg[section] ?? {}))
-        if (name.startsWith('@aiao/') && name !== separateRelease) found.push({ file, section, name, version });
+        if (name.startsWith('@aiao/') && !fileInstalled.has(name)) found.push({ file, section, name, version });
   }
   return found;
 }
@@ -73,10 +74,9 @@ async function collaborationFiles(root) {
     const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
     const source = pkg.dependencies?.[collaborationPackage] ?? pkg.devDependencies?.[collaborationPackage];
     if (source === undefined) continue;
-    const version =
-      /^file:(?:\.\.\/)*vendor\/rx-admin-template-collaboration-(\d+\.\d+\.\d+)-file\.h[0-9a-f]+\.tgz$/.exec(
-        source
-      )?.[1];
+    const version = /^file:(?:\.\.\/)*vendor\/aiao-rx-collaboration-(\d+\.\d+\.\d+)-file\.h[0-9a-f]+\.tgz$/.exec(
+      source
+    )?.[1];
     found.push({ file, source, version });
   }
   return found;

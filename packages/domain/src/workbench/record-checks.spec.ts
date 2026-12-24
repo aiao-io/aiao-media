@@ -1,6 +1,6 @@
 import { validatePublishedTemplate } from '@aiao-media/api-contracts';
 import { getEntityMetadata } from '@aiao/rx';
-import type { RecordCheck as CollaborationRecordCheck } from '@rx-admin-template/collaboration/server';
+import type { RecordCheck as CollaborationRecordCheck } from '@aiao/rx-collaboration/server';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   connectionSamples,

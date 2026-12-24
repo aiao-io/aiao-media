@@ -1,4 +1,4 @@
-import type { CollaborationLabels } from '@rx-admin-template/collaboration';
+import type { CollaborationLabels } from '@aiao/rx-collaboration';
 import { visibleEntityEntries } from './entity-registry';
 import { ENTITIES } from './workbench-entities';
 

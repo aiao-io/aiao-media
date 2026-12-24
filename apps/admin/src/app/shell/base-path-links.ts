@@ -1,5 +1,5 @@
+import { siteHref } from '@aiao/rx-collaboration/auth';
 import { afterNextRender, DestroyRef, Directive, ElementRef, inject } from '@angular/core';
-import { siteHref } from '@rx-admin-template/collaboration/auth';
 import './package-setup';
 
 /**

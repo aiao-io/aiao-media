@@ -1,8 +1,4 @@
-import {
-  CollaborationRepository,
-  confirmedAccount,
-  parseSchemaManifest
-} from '@rx-admin-template/collaboration/server';
+import { CollaborationRepository, confirmedAccount, parseSchemaManifest } from '@aiao/rx-collaboration/server';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type pg from 'pg';

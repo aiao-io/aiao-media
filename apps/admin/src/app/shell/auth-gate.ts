@@ -1,6 +1,6 @@
+import { canLeaveSpace, loginUrl, workbenchHome } from '@aiao/rx-collaboration/auth';
 import { inject } from '@angular/core';
 import { Router, type CanActivateChildFn, type CanActivateFn } from '@angular/router';
-import { canLeaveSpace, loginUrl, workbenchHome } from '@rx-admin-template/collaboration/auth';
 import { ConsoleAccount } from '../console/console-account';
 import { CONSOLE_SESSION } from '../console/console-session';
 
