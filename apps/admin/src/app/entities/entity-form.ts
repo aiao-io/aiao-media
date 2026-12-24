@@ -1,5 +1,9 @@
 import { isBlank, type RecordProblem, type RecordValue } from '@aiao-media/domain/workbench';
+import type { ImageModel, PromptTemplate, ProviderConnection } from '@aiao-media/domain/workbench/entities';
 import type { EntityFormData, FormFieldConfig, FormFieldValidationError } from '@aiao/rx-model/headless';
+
+/** 用 `key` 标识一条记录的实体。 */
+export type KeyedEntity = typeof PromptTemplate | typeof ProviderConnection | typeof ImageModel;
 
 /** 表单现在的情形，填的内容之外还要知道的。 */
 export interface EntityFormContext {
@@ -19,8 +23,8 @@ export interface EntityForm {
   fields(fields: readonly FormFieldConfig[], data: EntityFormData, context: EntityFormContext): FormFieldConfig[];
   /** 要显示的问题，与送审、发布时用的是同一套检查 */
   errors(data: EntityFormData): FormFieldValidationError[];
-  /** 不能和别的记录相同的字段。实体上不声明唯一，合并时才拒绝，所以表单先提醒 */
-  readonly uniqueField?: string;
+  /** `key` 不能和别的记录相同的实体。实体上不声明唯一，合并时才拒绝，所以表单先提醒 */
+  readonly keyed?: KeyedEntity;
   /** 现在选的协议或能力类型用不到的字段 */
   unused?(data: EntityFormData): readonly string[];
   /** 空文本之外，也算没填的取值 */

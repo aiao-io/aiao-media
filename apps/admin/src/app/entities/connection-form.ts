@@ -4,6 +4,7 @@ import {
   type ConnectionField,
   type RecordFields
 } from '@aiao-media/domain/workbench';
+import { ProviderConnection } from '@aiao-media/domain/workbench/entities';
 import { formErrors, orderFields, type EntityForm } from './entity-form';
 
 /** 图片模型和音视频能力里「供应商连接」一项的说明。 */
@@ -25,5 +26,5 @@ export const connectionForm: EntityForm = {
     })),
   errors: data =>
     formErrors(connectionProblems(data as RecordFields), data, { required: ['name', 'key'], whole: 'name' }),
-  uniqueField: 'key'
+  keyed: ProviderConnection
 };
