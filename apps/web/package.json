@@ -18,7 +18,7 @@
     "@angular/forms": "22.3.3",
     "@angular/platform-browser": "22.3.3",
     "@angular/router": "22.3.3",
-    "@supabase/supabase-js": "^2.120.0",
+    "@supabase/supabase-js": "^2.120.1",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-document": "3.35.2",
     "@tiptap/extension-hard-break": "3.35.2",
