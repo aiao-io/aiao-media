@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
     i18n: undefined as unknown as I18n,
     palette: { registerSource: vi.fn<(source: { id: string; search?: unknown }) => () => void>() }
   },
+  offlineShell: { script: '/admin/offline-worker.js', scope: '/admin/' },
   dispose: vi.fn<() => void>(),
   mount: vi.fn<typeof mountCollaboration>(),
   createTeamDatabase: vi.fn<TeamDatabaseFactory>(),
@@ -87,6 +88,7 @@ vi.mock('@rx-admin-template/collaboration/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@rx-admin-template/collaboration/auth')>()),
   authSession: () => ({})
 }));
+vi.mock('../shell/offline-shell', () => ({ offlineShell: () => mocks.offlineShell }));
 vi.mock('../shell/workbench-shell', () => ({ workbenchShell: mocks.shell }));
 // 预取只 import()、不渲染：实体壳与列表页换成空模块，单测不拉进实体列表组件的依赖
 vi.mock('./entity-shell', () => ({ default: class {} }));
@@ -162,9 +164,9 @@ describe('工作台布局接线（ADMIN-US-237）', () => {
     expect(mocks.shell.i18n.changes$.observed).toBe(false);
   });
 
-  it('断网外壳关着：协作包的 Service Worker 会顶掉用户端的那一个', async () => {
+  it('离线外壳用后台自己的脚本，不用协作包注册在站点根的那一个：它会顶掉用户端的', async () => {
     await renderPage();
-    expect(lastMount().options.offlineShell).toBe(false);
+    expect(lastMount().options.offlineShell).toBe(mocks.offlineShell);
   });
 
   it.each([

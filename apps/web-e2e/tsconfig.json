@@ -25,6 +25,7 @@
     "capability.config.ts",
     "upgrade.config.ts",
     "offline-update.config.ts",
+    "admin-offline.config.ts",
     "workbench.config.ts"
   ],
   "references": [

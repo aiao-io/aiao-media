@@ -30,6 +30,11 @@ export class FakeSession extends EventTarget {
   /** 本机存着登录状态的账号：和真的会话一样，`initialize()` 之前 `user` 还是空的。 */
   stored: string | null = null;
   initialized = 0;
+  /** 最近一次有没有连上账号服务。 */
+  online = true;
+  /** 恢复联网时账号服务确认出来的账号；和真的会话一样，断网时过期的登录要到这时才恢复。 */
+  renewed: string | null = null;
+  reconnects = 0;
   /** 调过哪些退出方法，按先后。 */
   readonly exits: string[] = [];
 
@@ -38,6 +43,13 @@ export class FakeSession extends EventTarget {
     const { stored } = this;
     this.stored = null;
     if (stored) this.become(stored);
+  }
+
+  async reconnect(): Promise<void> {
+    this.reconnects += 1;
+    this.online = navigator.onLine;
+    if (this.online && this.renewed) this.become(this.renewed);
+    this.dispatchEvent(new Event('change'));
   }
 
   async logout(): Promise<void> {

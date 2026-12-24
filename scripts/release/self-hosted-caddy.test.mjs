@@ -1,5 +1,6 @@
 /**
- * 用部署时的那个 Caddy 镜像加载真的 Caddyfile，后面接一个替身：转发哪些路径、请求体上限、缓存和 404（MEDIA-US-009 AC8、AC15、AC16）。
+ * 用部署时的那个 Caddy 镜像加载真的 Caddyfile，后面接一个替身：转发哪些路径、请求体上限、缓存和 404（MEDIA-US-009 AC8、AC15、AC16，
+ * MEDIA-US-209 AC17）。
  *
  * 证书换成本机自签的，其余配置原样。要先启动 Docker。用法：pnpm nx run aiao-media:self-hosted-caddy-test
  */
@@ -23,13 +24,15 @@ const upstream = `${name}-upstream`;
 let directory;
 let port;
 
-/** 静态文件：一份首页、一个带哈希的脚本，还有名字碰巧像带哈希的一个脚本和一份升级 SQL。 */
+/** 静态文件：一份首页、一个带哈希的脚本，名字碰巧像带哈希的一个脚本和一份升级 SQL，还有两端各自的离线脚本。 */
 const files = {
   'web/admin/index.html': '<!doctype html><title>admin</title>',
   'web/admin/main-AbCd1234.js': 'export const page = 1;',
+  'web/admin/offline-worker.js': "const scope = '/admin/';",
   'web/admin/vendor/worker-promiser.mjs': 'export const copied = 1;',
   'web/admin/upgrade-supabase-first-admin-rx.sql': 'SELECT 1;',
   'web/index.html': '<!doctype html><title>web</title>',
+  'web/offline-worker.js': "const scope = '/';",
   // 替身把收到的请求体整个读完再原样返回，超出上限时才会在转发途中断开
   Upstream: ':8790 {\n\theader X-Upstream reached\n\trespond "{http.request.body}"\n}\n'
 };
@@ -144,4 +147,25 @@ test('009 AC16：带哈希的文件长期缓存，首页不缓存；不存在的
     const copied = await fetchPage(path);
     assert.deepEqual([copied.status, copied.headers['cache-control']], [200, 'no-store'], path);
   }
+});
+
+test('209 AC17：后台的离线脚本不缓存、不放宽范围；没有这个文件时回 404，不回首页也不回用户端的那一个', async () => {
+  const path = '/admin/offline-worker.js';
+  const script = await fetchPage(path);
+  assert.deepEqual([script.status, script.headers['cache-control']], [200, 'no-store']);
+  assert.match(script.headers['content-type'], /javascript/);
+  assert.equal(script.text, files['web/admin/offline-worker.js']);
+  assert.equal(script.headers['service-worker-allowed'], undefined);
+  assert.match(script.headers['content-security-policy'], /worker-src 'self'/);
+
+  const user = await fetchPage('/offline-worker.js');
+  assert.deepEqual(
+    [user.status, user.headers['cache-control'], user.text],
+    [200, 'no-cache', files['web/offline-worker.js']]
+  );
+  assert.equal(user.headers['service-worker-allowed'], undefined);
+
+  await rm(join(directory, 'web/admin/offline-worker.js'));
+  const missing = await fetchPage(path);
+  assert.deepEqual([missing.status, missing.headers['cache-control'], missing.text], [404, 'no-store', '']);
 });

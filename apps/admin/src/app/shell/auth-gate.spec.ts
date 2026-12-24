@@ -97,6 +97,15 @@ describe('后台的首页', () => {
     await signInAs('admin', true, 'carol');
     expect(home()).toBe('/dashboard');
   });
+
+  it('断网时去概览：只有工作台在本机有数据，用户页要联网', async () => {
+    const { home, session, answerWith, account } = setup();
+    session.online = false;
+    answerWith(new ProductRequestError(0, '连接不上服务，请检查网络后重试。'));
+    session.become('alice');
+    await account.ready();
+    expect(home()).toBe('/dashboard');
+  });
 });
 
 describe('外壳之外的页面', () => {
