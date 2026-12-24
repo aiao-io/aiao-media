@@ -343,7 +343,7 @@ test('209 AC17：管理端联网打开过一次，断网冷启动仍能看和改
   await expect(composer(offlineUser)).toBeVisible();
 
   await context.setOffline(false);
-  await expect(cold.getByRole('heading', { name: '用户与积分', exact: true })).toBeVisible(landing);
+  await expect(cold.getByRole('heading', { name: '用户与积分', exact: true }).first()).toBeVisible(landing);
   await cold.goto('/admin/entities/media/PromptTemplate');
   await workbenchReady(cold);
   await push(cold);

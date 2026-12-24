@@ -27,8 +27,14 @@ describe('后台的菜单', () => {
       '协作',
       '设置'
     ]);
-    expect(labels(menu, 'space-media')).toEqual(['提示词模板', '供应商连接', '图片模型', '音视频能力']);
-    expect(labels(menu, 'console-capability')).toEqual(['媒体平台', '供应商密钥']);
+    expect(labels(menu, 'space-media')).toEqual(['提示词模板']);
+    expect(labels(menu, 'console-capability')).toEqual([
+      '图片模型',
+      '音视频能力',
+      '供应商连接',
+      '媒体平台',
+      '供应商密钥'
+    ]);
     expect(labels(menu, 'console-operations')).toEqual(['用户与积分', '任务与用量', '操作记录']);
     expect(labels(menu, 'space-settings')).toEqual(expect.arrayContaining(['成员与权限', '添加成员', '账户资料']));
     expect(menu.at(-1)?.id).toBe('space-settings');
@@ -37,14 +43,16 @@ describe('后台的菜单', () => {
   it('平台能力改由工作台发布之后，媒体平台从菜单里去掉；还不知道时先留着', () => {
     const capability = (capabilities: boolean | undefined) =>
       labels(buildSpaceMenu(EVERYTHING, { ...admin, capabilities }), 'console-capability');
-    expect(capability(true)).toEqual(['供应商密钥']);
-    expect(capability(undefined)).toEqual(['媒体平台', '供应商密钥']);
+    expect(capability(true)).toEqual(['图片模型', '音视频能力', '供应商连接', '供应商密钥']);
+    expect(capability(undefined)).toContain('媒体平台');
   });
 
   it('每个实体有自己的图标，和别的入口分得开', () => {
     const icons = buildSpaceMenu(EVERYTHING, admin)
-      .find(node => node.id === 'space-media')!
-      .children!.map(node => node.icon);
+      .flatMap(node => node.children ?? [])
+      .filter(node => node.route?.startsWith('/entities/'))
+      .map(node => node.icon);
+    expect(icons).toHaveLength(4);
     expect(new Set(icons).size).toBe(4);
     expect(icons).not.toContain(undefined);
   });
@@ -77,6 +85,11 @@ describe('后台的菜单', () => {
       expect(routes).toContain('/entities/media/ImageModel');
     }
   );
+
+  it('不是管理员的成员：能力组里只有工作台的三项', () => {
+    const menu = buildSpaceMenu(grants('edit'), { role: 'editor', workbench: true, capabilities: false });
+    expect(labels(menu, 'console-capability')).toEqual(['图片模型', '音视频能力', '供应商连接']);
+  });
 
   it('工作台没启用时只剩普通页面，添加成员和供应商密钥也不出现', () => {
     const menu = buildSpaceMenu(grants(), { ...admin, workbench: false });
