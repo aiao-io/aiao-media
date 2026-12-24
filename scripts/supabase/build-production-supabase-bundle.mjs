@@ -49,7 +49,8 @@ export const productionSources = [
   'infra/supabase/migrations/033-rx-record-count.sql',
   'infra/supabase/migrations/034-workbench-foundation.sql',
   'infra/supabase/migrations/035-console-operations.sql',
-  'infra/supabase/migrations/036-task-ledger.sql'
+  'infra/supabase/migrations/036-task-ledger.sql',
+  'infra/supabase/migrations/037-provider-credentials.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -279,6 +280,12 @@ export const productionUpgrades = [
     fromVersion: 35,
     toVersion: 36,
     required: ['public.media_credit_reservations', 'public.media_credit_ledger']
+  },
+  {
+    name: 'provider-credentials',
+    fromVersion: 36,
+    toVersion: 37,
+    required: ['public.media_platform_configuration', 'media_private.workbench']
   }
 ];
 

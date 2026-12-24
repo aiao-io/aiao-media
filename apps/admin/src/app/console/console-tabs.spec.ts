@@ -18,7 +18,7 @@ describe('关页签', () => {
     shell.setMenu([
       ...buildSpaceMenu(
         { status: 'known', permissions: ['read', 'edit', 'comment', 'review', 'merge', 'manage'] },
-        { role: 'admin', workbench: true }
+        { role: 'admin', workbench: true, capabilities: false }
       ),
       { id: 'archive', label: '名字相近', route: '/users-archive' }
     ]);

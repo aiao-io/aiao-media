@@ -114,6 +114,38 @@ export interface ConsoleUsage {
   readonly totals: ConsoleUsageCount;
 }
 
+/** 公开了、但因为连接没有密钥而不出现在用户端的条目。 */
+export interface ConsoleWaitingEntry {
+  readonly kind: 'image-model' | 'media-capability';
+  readonly id: string;
+  readonly name: string;
+  readonly key: string;
+}
+/** 主干上的一个供应商连接。地址和密钥读不回来，只知道设过没有。 */
+export interface ConsoleConnection {
+  readonly id: string;
+  readonly key: string;
+  readonly name: string;
+  readonly configured: boolean;
+  readonly updatedAt: string | null;
+  readonly updatedBy: {
+    readonly id: string;
+    readonly email: string | null;
+    readonly displayName: string | null;
+  } | null;
+  readonly waiting: readonly ConsoleWaitingEntry[];
+}
+export interface ConsoleCredentials {
+  /** 图片模型和音视频能力有没有改由工作台发布；没有时设好的密钥先不影响用户端 */
+  readonly enabled: boolean;
+  readonly connections: readonly ConsoleConnection[];
+}
+export interface ConsoleCredentialChange {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly requestId: string;
+}
+
 /** 回执缺字段或类型不对。调用方据此保留页面上已有的内容，不拿半截数据覆盖。 */
 export class InvalidReceipt extends Error {}
 
@@ -225,6 +257,36 @@ export function parseOperations(value: unknown): ConsoleOperations {
       createdAt: text(entry['created_at'])
     }))
   };
+}
+
+function waitingEntry(value: Row): ConsoleWaitingEntry {
+  const kind = value['kind'];
+  if (kind !== 'image-model' && kind !== 'media-capability') throw new InvalidReceipt();
+  return { kind, id: text(value['id']), name: text(value['name']), key: text(value['key']) };
+}
+
+/** 逐个字段取：万一回执里多带了什么，也不会留在页面上。 */
+export function parseConnection(value: unknown): ConsoleConnection {
+  const connection = row(value);
+  const person = connection['updatedBy'] === null ? null : row(connection['updatedBy']);
+  return {
+    id: text(connection['id']),
+    key: text(connection['key']),
+    name: text(connection['name']),
+    configured: flag(connection['configured']),
+    updatedAt: optionalText(connection['updatedAt']),
+    updatedBy: person && {
+      id: text(person['id']),
+      email: optionalText(person['email']),
+      displayName: optionalText(person['displayName'])
+    },
+    waiting: rows(connection['waiting'], waitingEntry)
+  };
+}
+
+export function parseCredentials(value: unknown): ConsoleCredentials {
+  const credentials = row(value);
+  return { enabled: flag(credentials['enabled']), connections: rows(credentials['connections'], parseConnection) };
 }
 
 const taskKind = (value: Row) => ({

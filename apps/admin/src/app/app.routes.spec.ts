@@ -122,6 +122,17 @@ describe('打开地址', () => {
     expect(await open(from)).toBe(to);
   });
 
+  it('媒体平台：能力改由工作台发布之后转到图片模型，看不了它的角色也一样；没改之前照常打开', async () => {
+    const { open, find, signInAs } = await setup();
+    await signInAs('admin');
+    expect(await open('/platforms')).toBe('/platforms');
+    expect(find('page')).not.toBeNull();
+    await signInAs('admin', true, 'bob', true);
+    expect(await open('/platforms?tab=import')).toBe('/entities/media/ImageModel');
+    await signInAs('viewer', true, 'carol', true);
+    expect(await open('/platforms')).toBe('/entities/media/ImageModel');
+  });
+
   it.each(CONSOLE_SEGMENTS)('没有登录直达 /%s 去登录页，还没初始化去安装页', async segment => {
     const { open, install } = await setup();
     expect(await open(`/${segment}?q=1`)).toBe(`/login?redirect=%2F${segment}%3Fq%3D1`);
@@ -138,9 +149,11 @@ describe('工作台或命令服务不可用时', () => {
     await signInAs('admin');
     await open('/pulls');
     expect(find('space-unavailable')).not.toBeNull();
-    await open('/users');
-    expect(find('page')).not.toBeNull();
-    expect(find('space-unavailable')).toBeNull();
+    for (const url of ['/users', '/credentials']) {
+      await open(url);
+      expect(find('page'), url).not.toBeNull();
+      expect(find('space-unavailable'), url).toBeNull();
+    }
   });
 
   it('工作台没启用：工作台的地址说明一句，不载入它；普通页面照常打开', async () => {
@@ -152,7 +165,7 @@ describe('工作台或命令服务不可用时', () => {
     expect(find('page')).toBeNull();
     for (const { segment, workbench } of CONSOLE_PAGES) {
       expect(await open(`/${segment}`)).toBe(`/${segment}`);
-      // 添加成员要用到工作台：直接打开地址也说明一句，不给一张提交不了的表单
+      // 添加成员和供应商密钥要用到工作台：直接打开地址也说明一句，不给一张提交不了的表单
       expect(find('page') === null, segment).toBe(workbench === true);
       expect(find('workbench-off') !== null, segment).toBe(workbench === true);
     }
@@ -178,6 +191,18 @@ describe('按角色', () => {
     const { open, signInAs } = await setup();
     await signInAs(null);
     for (const url of ['/', '/users', '/pulls']) expect(await open(url)).toBe('/no-access');
+  });
+
+  it('停在媒体平台上才核对出账号，能力已经改由工作台发布：不显示旧页面，转到图片模型', async () => {
+    const { open, find, session, answerWith, account, settle } = await setup();
+    answerWith(new Error('服务暂不可用，请重试。'));
+    session.become('alice');
+    expect(await open('/platforms')).toBe('/platforms');
+    answerWith({ role: 'admin', workbench: true, capabilities: true });
+    await account.check();
+    await settle();
+    expect(TestBed.inject(Router).url).toBe('/entities/media/ImageModel');
+    expect(find('console-gate')).toBeNull();
   });
 
   it('核对不出角色时给出原因和重试，重试成功后当场放行', async () => {

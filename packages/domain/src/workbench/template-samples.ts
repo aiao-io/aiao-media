@@ -2,20 +2,13 @@
  * 提示词模板的合格与不合格样例（MEDIA-US-309 AC8）。数据库发布函数、公开目录的校验函数和记录检查跑同一份，
  * 结论必须一致。新规则和踩过的坑都往这里加，不要在各自的测试里另写。
  *
- * 只含数据，Node 能直接加载 `.ts`：脚本里的用例按相对路径导入即可。取值为 undefined 表示记录里没有这个键，
- * `JSON.stringify` 会去掉它。
+ * 只含数据，Node 能直接加载 `.ts`：脚本里的用例按相对路径导入即可。
  */
-import type { RecordFields } from './public-template.ts';
+import { lines, type RecordSample } from './record-sample.ts';
+import type { RecordFields } from './record-values.ts';
 import type { TemplateField } from './template-fields.ts';
 
-/** 一条样例。`fields` 就是工作台记录里的字段，写法与浏览器或脚本提交上来的相同。 */
-export interface TemplateSample {
-  /** 说明，用作用例名 */
-  readonly name: string;
-  readonly fields: RecordFields;
-  /** 不合格的字段；合格时为 null */
-  readonly problem: TemplateField | null;
-}
+export type TemplateSample = RecordSample<TemplateField>;
 
 const original: RecordFields = {
   name: '一只陶杯',
@@ -53,9 +46,6 @@ const bad = (
   fields: RecordFields,
   base: RecordFields = original
 ): TemplateSample => ({ name, fields: { ...base, ...fields }, problem });
-
-const lines = (count: number, text: (index: number) => string) =>
-  Array.from({ length: count }, (_, i) => text(i)).join('\n');
 
 /** 公开模板：发布函数与 `validatePublishedTemplate` 对每一条的结论都要与 `problem` 一致。 */
 export const publicTemplateSamples: readonly TemplateSample[] = [

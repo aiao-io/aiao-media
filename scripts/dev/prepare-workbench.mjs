@@ -72,6 +72,19 @@ export async function findWorkbench(owner) {
   return rows[0] ?? { teamId: `local-${randomUUID().slice(0, 8)}`, active: false, policyUntouched: true };
 }
 
+/**
+ * 模型和音视频能力要不要改由合并发布。新库直接启用；旧页面已经配过、或主干上有发布不了的，启用会让本机正在用的
+ * 模型消失或者启动不了，留给人决定。
+ *
+ * @returns `enable` 现在启用，`ask` 提示要执行的命令，`done` 已经启用
+ */
+export async function capabilityStep(owner) {
+  const { rows } = await owner.query('SELECT media_private.workbench_capability_state() AS state');
+  const { enabled, current, problems } = rows[0].state;
+  if (enabled) return 'done';
+  return current.models + current.capabilities === 0 && problems.length === 0 ? 'enable' : 'ask';
+}
+
 /** 装好工作台，第一次还要初始化；之后只登记新的数据模式、补导模板。可以重复执行。 */
 export async function prepareWorkbench(local, root = workspaceRoot) {
   const { env } = local;
@@ -94,9 +107,12 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
       .filter(({ role }) => role !== 'user')
       .map(async account => ({ role: account.role, ...(await signIn(local, account)) }))
   );
-  const owner = new pg.Client({ connectionString: ownerUrl });
-  await owner.connect();
-  const { teamId, active, policyUntouched } = await findWorkbench(owner).finally(() => owner.end());
+  const asOwner = async work => {
+    const owner = new pg.Client({ connectionString: ownerUrl });
+    await owner.connect();
+    return work(owner).finally(() => owner.end());
+  };
+  const { teamId, active, policyUntouched } = await asOwner(findWorkbench);
   const asService = { ADMIN_DATABASE_URL: serviceUrl };
   if (active) {
     await workbench('register-schema', { ADMIN_RELEASE_ID: 'local' });
@@ -111,6 +127,14 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
   // 预置了编辑者和审核者，要审核才看得出两者的分工；之后在界面上改过的不再动
   if (policyUntouched) await workbench('set-policy review', asService);
   await addDevelopmentMembers(admin, teamId, members);
+
+  const step = await asOwner(capabilityStep);
+  if (step === 'enable') await workbench('enable-capabilities');
+  if (step === 'ask')
+    console.log(
+      '本机的模型和音视频能力还是旧页面配的，没有改动。要改成合并后公开：先在工作台里建好、设好密钥，再执行\n' +
+        '  node apps/workbench/dist/workbench.mjs enable-capabilities --dry-run（连接方法见 deploy/supabase/workbench.md 的「本地开发」）'
+    );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

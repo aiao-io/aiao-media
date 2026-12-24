@@ -10,7 +10,7 @@ import { buildSpaceMenu, menuGrants, pushableBadgeOf, type MenuAccount } from '.
 /** 已知授权：查看权加给出的权限。 */
 const grants = (...held: Permission[]) => ({ status: 'known' as const, permissions: ['read' as const, ...held] });
 const EVERYTHING = grants('edit', 'comment', 'review', 'merge', 'manage');
-const admin: MenuAccount = { role: 'admin', workbench: true };
+const admin: MenuAccount = { role: 'admin', workbench: true, capabilities: false };
 const all = (nodes: readonly MenuNode<never>[]): MenuNode<never>[] =>
   nodes.flatMap(node => [node, ...all((node.children ?? []) as MenuNode<never>[])]);
 const flat = (menu: ReturnType<typeof buildSpaceMenu>) => all(menu as unknown as MenuNode<never>[]);
@@ -27,11 +27,26 @@ describe('后台的菜单', () => {
       '协作',
       '设置'
     ]);
-    expect(labels(menu, 'space-media')).toEqual(['提示词模板']);
-    expect(labels(menu, 'console-capability')).toEqual(['媒体平台']);
+    expect(labels(menu, 'space-media')).toEqual(['提示词模板', '供应商连接', '图片模型', '音视频能力']);
+    expect(labels(menu, 'console-capability')).toEqual(['媒体平台', '供应商密钥']);
     expect(labels(menu, 'console-operations')).toEqual(['用户与积分', '任务与用量', '操作记录']);
     expect(labels(menu, 'space-settings')).toEqual(expect.arrayContaining(['成员与权限', '添加成员', '账户资料']));
     expect(menu.at(-1)?.id).toBe('space-settings');
+  });
+
+  it('平台能力改由工作台发布之后，媒体平台从菜单里去掉；还不知道时先留着', () => {
+    const capability = (capabilities: boolean | undefined) =>
+      labels(buildSpaceMenu(EVERYTHING, { ...admin, capabilities }), 'console-capability');
+    expect(capability(true)).toEqual(['供应商密钥']);
+    expect(capability(undefined)).toEqual(['媒体平台', '供应商密钥']);
+  });
+
+  it('每个实体有自己的图标，和别的入口分得开', () => {
+    const icons = buildSpaceMenu(EVERYTHING, admin)
+      .find(node => node.id === 'space-media')!
+      .children!.map(node => node.icon);
+    expect(new Set(icons).size).toBe(4);
+    expect(icons).not.toContain(undefined);
   });
 
   it('模板的订单、资产和邀请页面都没有，菜单地址都是站内路由', () => {
@@ -45,24 +60,35 @@ describe('后台的菜单', () => {
   it.each(['merger', 'editor', 'reviewer', 'viewer', 'custom', null, undefined] as const)(
     '%s 看不到只给管理员的页面',
     (role: ConsoleRole | null | undefined) => {
-      const nodes = flat(buildSpaceMenu(grants('edit', 'comment'), { role, workbench: true }));
+      const nodes = flat(buildSpaceMenu(grants('edit', 'comment'), { role, workbench: true, capabilities: false }));
       const routes = nodes.flatMap(node => node.route ?? []);
-      for (const segment of ['users', 'tasks', 'operations', 'dev-ledger', 'platforms', 'add-member', 'account'])
+      for (const segment of [
+        'users',
+        'tasks',
+        'operations',
+        'dev-ledger',
+        'platforms',
+        'credentials',
+        'add-member',
+        'account'
+      ])
         expect(routes).not.toContain(`/${segment}`);
       expect(routes).toContain('/entities/media/PromptTemplate');
+      expect(routes).toContain('/entities/media/ImageModel');
     }
   );
 
-  it('工作台没启用时只剩普通页面，添加成员也不出现', () => {
-    const menu = buildSpaceMenu(grants(), { role: 'admin', workbench: false });
+  it('工作台没启用时只剩普通页面，添加成员和供应商密钥也不出现', () => {
+    const menu = buildSpaceMenu(grants(), { ...admin, workbench: false });
     expect(menu.map(node => node.label)).toEqual(['能力', '运营', '设置']);
+    expect(labels(menu, 'console-capability')).toEqual(['媒体平台']);
     expect(labels(menu, 'space-settings')).toEqual(['账户资料']);
   });
 
   it('还没进过工作台：管理员先看得到成员和主干保护，其他角色等授权', () => {
     const unknown = { status: 'unknown' as const, permissions: [] };
     expect(menuGrants(unknown, admin)).toEqual({ status: 'known', permissions: ['read', 'manage'] });
-    expect(menuGrants(unknown, { role: 'editor', workbench: true })).toBe(unknown);
+    expect(menuGrants(unknown, { ...admin, role: 'editor' })).toBe(unknown);
     expect(menuGrants(EVERYTHING, admin)).toBe(EVERYTHING);
     expect(labels(buildSpaceMenu(unknown, admin), 'space-settings')).toContain('成员与权限');
   });

@@ -109,7 +109,8 @@ const operationActions: Readonly<Record<string, string>> = {
   'config-commit-apply': '应用配置提交',
   'config-commit-rollback': '回滚配置提交',
   'template-commit-release': '发布模板',
-  'platform-configuration': '修改媒体平台配置'
+  'platform-configuration': '修改媒体平台配置',
+  'provider-credential': '设置或清除供应商密钥'
 };
 export const operationActionOptions = Object.entries(operationActions).map(([code, label]) => ({ code, label }));
 
@@ -126,6 +127,9 @@ export function operationLabel(action: string, after: unknown): string {
   if (action === 'credits-adjust' && typeof delta === 'number') return delta > 0 ? '增加积分' : '扣减积分';
   const enabled = field(after, 'enabled');
   if (action === 'trusted-membership' && typeof enabled === 'boolean') return enabled ? '授予管理员' : '撤销管理员';
+  const configured = field(after, 'configured');
+  if (action === 'provider-credential' && typeof configured === 'boolean')
+    return configured ? '设置供应商密钥' : '清除供应商密钥';
   return labelled(operationActions, action);
 }
 export function operationSummary(action: string, after: unknown): string {

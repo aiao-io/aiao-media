@@ -12,12 +12,12 @@ INSERT INTO media_private.sso_binding (app_id, tenant_id) VALUES (:'app_id', :'t
 SELECT set_config('media.expected_app', :'app_id', true), set_config('media.expected_tenant', :'tenant_id', true);
 DO $$
 BEGIN
-  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 36'
+  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 37'
     OR NOT EXISTS (SELECT 1 FROM media_private.sso_binding b JOIN platform_registry.apps a USING (app_id)
       JOIN public.tenants t ON t.id = b.tenant_id
       WHERE b.app_id = current_setting('media.expected_app') AND b.tenant_id::text = current_setting('media.expected_tenant')
         AND a.auth_mode = 'shared' AND a.oauth_client_id IS NOT NULL AND a.status IN ('active','disabled') AND t.status = 'active')
-  THEN RAISE EXCEPTION 'Media SSO requires schema 36 and the same registered app and tenant'; END IF;
+  THEN RAISE EXCEPTION 'Media SSO requires schema 37 and the same registered app and tenant'; END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION media_private.sso_permission(p_action text)
@@ -144,7 +144,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.media_sso_admin_account()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT jsonb_build_object('userId', id, 'email', email, 'createdAt', created_at, 'lastSignInAt', last_sign_in_at,
-    'role', 'admin', 'workbench', false)
+    'role', 'admin', 'workbench', false, 'capabilities', false)
   FROM auth.users WHERE id=auth.uid() AND public.media_admin_authorized();
 $$;
 

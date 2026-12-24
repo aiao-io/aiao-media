@@ -63,6 +63,8 @@ describe('运营页面的显示格式', () => {
     expect(operationLabel('account-state', null)).toBe('停用或恢复媒体访问');
     expect(operationLabel('credits-adjust', { delta: -3 })).toBe('扣减积分');
     expect(operationLabel('trusted-membership', { enabled: true })).toBe('授予管理员');
+    expect(operationLabel('provider-credential', { configured: true })).toBe('设置供应商密钥');
+    expect(operationLabel('provider-credential', { configured: false })).toBe('清除供应商密钥');
     expect(operationLabel('future-action', {})).toBe('future-action');
     expect(operationSummary('credits-adjust', { delta: 20, reason: '活动补发' })).toBe('+20 积分，活动补发');
     expect(operationSummary('content-save', { title: '海报' })).toBe('—');

@@ -1,5 +1,8 @@
 /** 平台任务原始响应和请求协议，不暴露上游地址或型号。 */
-export type ImageResponseProtocol = 'openai' | 'minimax' | 'gemini';
+export const IMAGE_PROTOCOLS = ['openai', 'minimax', 'gemini'] as const;
+export type ImageResponseProtocol = (typeof IMAGE_PROTOCOLS)[number];
+/** 公开目录里最多的图片模型数。 */
+export const PLATFORM_MODEL_LIMIT = 20;
 /** 用户可见的平台模型及每次单张生成预占的积分。 */
 export interface PlatformModel {
   id: string;
@@ -17,7 +20,8 @@ export interface PlatformModel {
   supportsImageEditing?: boolean;
 }
 const defaultSizes = ['1024x1024', '1536x1024', '1024x1536'];
-const geminiRatios = [
+/** Gemini 支持的画幅，按常用程度排。 */
+export const GEMINI_ASPECT_RATIOS = [
   '1:1',
   '3:2',
   '2:3',
@@ -32,17 +36,19 @@ const geminiRatios = [
   '4:1',
   '1:8',
   '8:1'
-];
-const allowedResolutions = ['512', '1K', '2K', '4K'];
-const allowedQualities = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
-const allowedComplexities = ['low', 'medium', 'high'];
-const allowedThinkingLevels = ['minimal', 'low', 'medium', 'high'];
+] as const;
+/** Gemini 的分辨率档位。 */
+export const IMAGE_RESOLUTIONS = ['512', '1K', '2K', '4K'] as const;
+/** 图片模型能给用户选的质量、复杂度和思考强度。 */
+export const IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const IMAGE_COMPLEXITIES = ['low', 'medium', 'high'] as const;
+export const IMAGE_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
 /** 严格读取公开目录；未知字段和重复模型不能进入界面或本机记录。 */
 export function validatePlatformModels(value: unknown): PlatformModel[] {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).join() !== 'models')
     throw new Error('平台模型目录无效。');
   const models: unknown = Reflect.get(value, 'models');
-  if (!Array.isArray(models) || models.length > 20) throw new Error('平台模型目录无效。');
+  if (!Array.isArray(models) || models.length > PLATFORM_MODEL_LIMIT) throw new Error('平台模型目录无效。');
   const ids = new Set<string>();
   return models.map((item: unknown) => {
     if (
@@ -80,17 +86,17 @@ export function validatePlatformModels(value: unknown): PlatformModel[] {
       !Number.isSafeInteger(model.credits) ||
       model.credits < 1 ||
       model.credits > 100000 ||
-      !['openai', 'minimax', 'gemini'].includes(model.protocol)
+      !IMAGE_PROTOCOLS.includes(model.protocol)
     )
       throw new Error('平台模型目录无效。');
     if (
       (model.sizes !== undefined && !validSizes(model.sizes)) ||
       (model.aspectRatios !== undefined && !validAspectRatios(model.aspectRatios, model.protocol)) ||
-      (model.resolutions !== undefined && !validStringOptions(model.resolutions, allowedResolutions)) ||
+      (model.resolutions !== undefined && !validStringOptions(model.resolutions, IMAGE_RESOLUTIONS)) ||
       (model.imageOptions !== undefined && !validImageOptions(model.imageOptions)) ||
-      (model.qualities !== undefined && !validStringOptions(model.qualities, allowedQualities)) ||
-      (model.complexities !== undefined && !validStringOptions(model.complexities, allowedComplexities)) ||
-      (model.thinkingLevels !== undefined && !validStringOptions(model.thinkingLevels, allowedThinkingLevels))
+      (model.qualities !== undefined && !validStringOptions(model.qualities, IMAGE_QUALITIES)) ||
+      (model.complexities !== undefined && !validStringOptions(model.complexities, IMAGE_COMPLEXITIES)) ||
+      (model.thinkingLevels !== undefined && !validStringOptions(model.thinkingLevels, IMAGE_THINKING_LEVELS))
     )
       throw new Error('平台模型目录无效。');
     const sizes = model.sizes ?? (model.protocol === 'gemini' ? [] : defaultSizes);
@@ -114,10 +120,10 @@ export function validatePlatformModels(value: unknown): PlatformModel[] {
       !validSizes(sizes) ||
       (model.protocol !== 'gemini' && !sizes.length) ||
       !validAspectRatios(aspectRatios, model.protocol) ||
-      !validStringOptions(resolutions, allowedResolutions) ||
-      !validStringOptions(qualities, allowedQualities) ||
-      !validStringOptions(complexities, allowedComplexities) ||
-      !validStringOptions(thinkingLevels, allowedThinkingLevels) ||
+      !validStringOptions(resolutions, IMAGE_RESOLUTIONS) ||
+      !validStringOptions(qualities, IMAGE_QUALITIES) ||
+      !validStringOptions(complexities, IMAGE_COMPLEXITIES) ||
+      !validStringOptions(thinkingLevels, IMAGE_THINKING_LEVELS) ||
       !Array.isArray(counts) ||
       !counts.length ||
       counts.length > 10 ||
@@ -180,7 +186,7 @@ function validSizes(sizes: unknown, alignment = 16): sizes is string[] {
 }
 function validAspectRatios(value: unknown, protocol: ImageResponseProtocol): value is string[] {
   if (!Array.isArray(value) || value.length > 24 || value.some(ratio => typeof ratio !== 'string')) return false;
-  const allowed = protocol === 'gemini' ? geminiRatios : null;
+  const allowed: readonly string[] | null = protocol === 'gemini' ? GEMINI_ASPECT_RATIOS : null;
   return (
     value.every(ratio => {
       if (!/^(\d{1,2}):(\d{1,2})$/.test(ratio)) return false;
@@ -203,7 +209,7 @@ function validImageOptions(value: unknown): value is { aspectRatio: string; reso
       Array.isArray(option) ||
       Object.keys(option).sort().join() !== 'aspectRatio,outputSize,resolution' ||
       !validAspectRatios([option.aspectRatio], 'gemini') ||
-      !allowedResolutions.includes(option.resolution) ||
+      !IMAGE_RESOLUTIONS.includes(option.resolution) ||
       typeof option.outputSize !== 'string' ||
       !validSizes([option.outputSize], 1) ||
       aspectCategory(ratio(option.outputSize)) !== aspectCategory(option.aspectRatio)
@@ -221,10 +227,10 @@ function unique(values: string[]): string[] {
 function sameValues(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every(value => right.includes(value));
 }
-function validStringOptions(value: unknown, allowed: string[]): value is string[] {
+function validStringOptions(value: unknown, allowed: readonly string[]): value is string[] {
   return (
     Array.isArray(value) &&
-    value.length <= (allowed === allowedResolutions ? 4 : 6) &&
+    value.length <= (allowed === IMAGE_RESOLUTIONS ? 4 : 6) &&
     value.every(option => typeof option === 'string' && allowed.includes(option)) &&
     new Set(value).size === value.length
   );

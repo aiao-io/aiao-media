@@ -1,14 +1,14 @@
 import { validatePublishedTemplate } from '@aiao-media/api-contracts';
 import type { EntityFieldsDescriptor } from '@aiao/rx';
 import {
-  isBlank,
-  templateTags,
-  toPublicTemplate,
-  type PublicTemplateCandidate,
-  type PublicTemplateField,
-  type RecordFields,
-  type RecordValue
-} from './public-template.ts';
+  capabilityProblems,
+  connectionProblems,
+  imageModelProblems,
+  imageOptionProblems,
+  voiceProblems
+} from './capability-checks.ts';
+import { toPublicTemplate, type PublicTemplateCandidate, type PublicTemplateField } from './public-template.ts';
+import { isBlank, textLines, type RecordFields, type RecordProblem, type RecordValue } from './record-values.ts';
 import {
   TEMPLATE_FIELD_LABELS as labels,
   TEMPLATE_RANK_MAX,
@@ -42,10 +42,7 @@ export interface Check {
 }
 
 /** 一条提示词模板里的一处问题。 */
-export interface TemplateProblem {
-  readonly field: TemplateField | '$record';
-  readonly message: string;
-}
+export type TemplateProblem = RecordProblem<TemplateField>;
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,59}$/;
 const TEXT_MAX = 10_000;
@@ -80,7 +77,7 @@ function draftProblems(fields: RecordFields): TemplateProblem[] {
     const value = fields[field];
     if (typeof value === 'string' && value.length > max) add(field, `${labels[field]}最长 ${max} 个字符`);
   }
-  const tags = templateTags(fields['tags']);
+  const tags = textLines(fields['tags']);
   if (Array.isArray(tags) && (tags.length > TAGS_MAX || tags.some(tag => tag.length > TAG_MAX)))
     add('tags', tagsMessage);
   if (!isBlank(fields['rights']) && !isOneOf(TEMPLATE_RIGHTS, fields['rights']))
@@ -202,13 +199,26 @@ export function templateProblems(fields: RecordFields): TemplateProblem[] {
   return found.sort((a, b) => order.indexOf(a.field) - order.indexOf(b.field));
 }
 
+/** 每个实体的检查，键是实体名。登记了新实体就要在这里加上，用例会核对。 */
+const recordProblems: ReadonlyMap<string, (fields: RecordFields) => readonly RecordProblem[]> = new Map<
+  string,
+  (fields: RecordFields) => readonly RecordProblem[]
+>([
+  ['PromptTemplate', templateProblems],
+  ['ProviderConnection', connectionProblems],
+  ['ImageModel', imageModelProblems],
+  ['ImageModelOption', imageOptionProblems],
+  ['MediaCapability', capabilityProblems],
+  ['CapabilityVoice', voiceProblems]
+]);
+
 /**
- * 工作台的记录检查，交给协作包的 `engine.checks`。每条改动过的提示词模板单独检查；
- * 重复标识和总数上限要看整份目录，由发布函数检查。
+ * 工作台的记录检查，交给协作包的 `engine.checks`。每条改动过的记录单独检查；重复、要不要子记录、
+ * 总数上限要看整份主干，由发布函数检查。
  */
 export const workbenchRecordCheck: RecordCheck = ({ changed }) =>
-  changed.flatMap(({ id, after }) =>
-    after?.entity === 'PromptTemplate' ?
-      templateProblems(after.fields).map(problem => ({ recordId: id, ...problem }))
-    : []
-  );
+  changed.flatMap(({ id, after }) => {
+    if (!after) return [];
+    const problems = recordProblems.get(after.entity)?.(after.fields) ?? [];
+    return problems.map(problem => ({ recordId: id, ...problem }));
+  });

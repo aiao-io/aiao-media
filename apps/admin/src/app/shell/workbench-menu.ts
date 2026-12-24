@@ -14,14 +14,18 @@ import {
   LucideGitBranch as GitBranch,
   LucideGitPullRequest as GitPullRequest,
   LucideHistory as History,
+  LucideImage as Image,
+  LucideKeyRound as KeyRound,
   LucideLayoutDashboard as LayoutDashboard,
   LucideMail as Mail,
+  LucidePlug as Plug,
   LucideScrollText as ScrollText,
   LucideSearch as Search,
   LucideShield as Shield,
   LucideUserPlus as UserPlus,
   LucideUserRound as UserRound,
-  LucideUsers as Users
+  LucideUsers as Users,
+  LucideVideo as Video
 } from '@lucide/angular';
 import {
   deliveredSpaceRoutes,
@@ -42,7 +46,10 @@ import { SPACE_PAGES } from '../space-pages';
 
 /** 实体图标（按实体名映射，未知实体用通用盒子图标）。 */
 const ENTITY_ICONS: Record<string, AdminIcon> = {
-  PromptTemplate: FileText
+  PromptTemplate: FileText,
+  ProviderConnection: Plug,
+  ImageModel: Image,
+  MediaCapability: Video
 };
 
 /** 工作台实体组菜单项 id 的前缀（ADMIN-US-238）：协作包的同一个常量（所需权限声明按它找到实体）。 */
@@ -90,6 +97,7 @@ const SPACE_ICONS: Record<string, AdminIcon> = {
 /** 普通页面的图标，按地址段。 */
 const CONSOLE_ICONS: Record<string, AdminIcon> = {
   platforms: Clapperboard,
+  credentials: KeyRound,
   users: Users,
   tasks: ClipboardList,
   operations: History,
@@ -109,6 +117,7 @@ const ENTITY_GROUPS: readonly {
 export interface MenuAccount {
   readonly role: ReturnType<ConsoleAccount['role']>;
   readonly workbench: ReturnType<ConsoleAccount['workbench']>;
+  readonly capabilities?: ReturnType<ConsoleAccount['capabilities']>;
 }
 
 /**
@@ -164,7 +173,11 @@ export function buildSpaceMenu(
   ];
   const pages = (group: ConsoleMenuGroup): MenuNode<AdminIcon>[] =>
     CONSOLE_PAGES.filter(
-      page => page.menu.group === group && page.role === account.role && (!page.workbench || account.workbench === true)
+      page =>
+        page.menu.group === group &&
+        page.role === account.role &&
+        (!page.workbench || account.workbench === true) &&
+        !(page.replacedBy && account.capabilities)
     ).map(page => ({
       id: page.menu.key,
       label: page.menu.label,

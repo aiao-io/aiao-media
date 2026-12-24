@@ -22,6 +22,7 @@ const fields = (value: unknown): Fields =>
 const fieldLabels: Readonly<Record<string, string>> = {
   disabled: '已停用',
   enabled: '已启用',
+  configured: '已设置密钥',
   revision: '版本',
   reason: '原因',
   delta: '变动',
