@@ -14,6 +14,8 @@ export interface WorkspaceProfile {
   id: string;
   account: WorkspaceAccount | null;
   binding: WorkspaceBinding | null;
+  /** 解除绑定以前连过的远端工作区：默认的同步库里是它的行。 */
+  replicaWorkspaceId?: string;
 }
 export interface WorkspaceRegistryState {
   version: 1;
@@ -30,6 +32,18 @@ export interface WorkspaceRegistryPort {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const sameAccount = (a: WorkspaceAccount | null, b: WorkspaceAccount | null): boolean =>
   a !== null && b !== null && a.userId === b.userId && a.projectOrigin === b.projectOrigin;
+/** 这份副本已经和这个账号的远端工作区连上；点过启用、还没连上远端的不算。 */
+export const boundTo = ({ account, binding }: WorkspaceProfile, identity: WorkspaceAccount): boolean =>
+  !!binding && (binding.initialized || binding.remoteWorkspaceId !== null) && sameAccount(account, identity);
+/** 同步库的标识。一个库只放一个远端工作区的行，换了工作区就另用一个；数据库名最长 49 字节，工作区只取前 8 位。 */
+export const replicaId = ({ id, replicaWorkspaceId }: WorkspaceProfile, workspaceId: string): string =>
+  !replicaWorkspaceId || replicaWorkspaceId === workspaceId ? id : `${id}-${workspaceId.slice(0, 8)}`;
+
+/** 忘掉连过的远端工作区以前，记下默认的同步库是哪一个工作区的。 */
+function rememberReplica(profile: WorkspaceProfile): void {
+  const workspaceId = profile.binding?.remoteWorkspaceId;
+  if (workspaceId) profile.replicaWorkspaceId ??= workspaceId;
+}
 
 function account(value: WorkspaceAccount): WorkspaceAccount {
   const url = new URL(value.projectOrigin);
@@ -63,6 +77,8 @@ function validate(value: unknown): WorkspaceRegistryState {
     if (!profile || !uuid.test(profile.id) || ids.has(profile.id)) throw new Error('工作区标识重复或无效。');
     ids.add(profile.id);
     if (profile.account !== null) account(profile.account);
+    if (profile.replicaWorkspaceId !== undefined && !uuid.test(profile.replicaWorkspaceId))
+      throw new Error('同步库的工作区标识无效。');
     if (
       profile.binding !== null &&
       (!profile.account ||
@@ -101,9 +117,11 @@ export class WorkspaceRegistry {
       const current = this.selected(state);
       if (current.binding && !sameAccount(current.account, target)) current.binding.state = 'paused';
       if (!target) return state;
+      const own = state.profiles.filter(profile => sameAccount(profile.account, target));
       const known =
-        state.profiles.filter(profile => sameAccount(profile.account, target) && profile.binding).at(-1) ??
-        state.profiles.filter(profile => sameAccount(profile.account, target)).at(-1);
+        own.filter(profile => boundTo(profile, target)).at(-1) ??
+        own.filter(profile => profile.binding).at(-1) ??
+        own.at(-1);
       if (known) state.selectedId = known.id;
       else if (current.account) {
         const profile: WorkspaceProfile = { id: this.createId(), account: target, binding: null };
@@ -114,16 +132,69 @@ export class WorkspaceRegistry {
     });
   }
 
+  /** 只重绑通过远端核对的旧副本。原库、任务和工作区 UUID 不变，等待用户重新启用同步。 */
+  adoptAccount(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount, remoteWorkspaceId: string) {
+    const source = account(previous);
+    const target = account(identity);
+    return this.mutate(state => {
+      const profile = state.profiles.find(item => item.id === profileId);
+      if (
+        !profile?.binding?.initialized ||
+        profile.binding.remoteWorkspaceId !== remoteWorkspaceId ||
+        !sameAccount(profile.account, source) ||
+        source.userId !== target.userId ||
+        source.projectOrigin === target.projectOrigin ||
+        state.profiles.some(item => item.id !== profileId && boundTo(item, target))
+      )
+        throw new Error('旧工作区与当前远端身份不匹配；原配置保留。');
+      // 还没连上远端的首次启用作废，不然下次登录会打开那一份
+      for (const item of state.profiles) if (item !== profile && sameAccount(item.account, target)) item.binding = null;
+      profile.account = target;
+      profile.binding.state = 'paused';
+      state.selectedId = profileId;
+      return state;
+    });
+  }
+
+  /**
+   * 接入没同步过的旧副本：不用核对远端，只换归属，等用户重新启用同步。首次同步没做完的，远端工作区可能就是它建的，
+   * 留着请求标识，再启用时接着用这一份。加入别处建的工作区没做完的不留：接着加入会用远端草稿盖掉这里写的。
+   * 挪到最后，这个账号还没有同步中的副本时，下次登录打开的就是它。
+   */
+  adoptLocalCopy(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount) {
+    const source = account(previous);
+    const target = account(identity);
+    return this.mutate(state => {
+      const profile = state.profiles.find(item => item.id === profileId);
+      if (
+        !profile ||
+        profile.binding?.initialized ||
+        !sameAccount(profile.account, source) ||
+        source.userId !== target.userId ||
+        source.projectOrigin === target.projectOrigin
+      )
+        throw new Error('这份旧副本不能直接接入；原配置保留。');
+      const current = this.selected(state);
+      if (current.id !== profileId && current.binding) current.binding.state = 'paused';
+      profile.account = target;
+      rememberReplica(profile);
+      profile.binding =
+        profile.binding?.mode === 'create' ? { ...profile.binding, state: 'paused', remoteWorkspaceId: null } : null;
+      state.profiles = [...state.profiles.filter(item => item !== profile), profile];
+      state.selectedId = profileId;
+      return state;
+    });
+  }
+
   prepareBinding(identity: WorkspaceAccount, newCopy = false): Promise<WorkspaceBinding> {
     const target = account(identity);
     return this.mutate(state => {
       let profile = this.selected(state);
       if (profile.account && !sameAccount(profile.account, target)) throw new Error('账号已切换，绑定未执行。');
       if (newCopy && (!profile.binding || (profile.binding.mode === 'create' && !profile.binding.initialized))) {
-        if (profile.binding) {
-          profile.account = null;
-          profile.binding = null;
-        }
+        // 只解除绑定，仍归这个账号：没有归属的副本，下一个登录的人能打开，还能同步到自己名下
+        rememberReplica(profile);
+        profile.binding = null;
         profile = { id: this.createId(), account: null, binding: null };
         state.profiles.push(profile);
         state.selectedId = profile.id;

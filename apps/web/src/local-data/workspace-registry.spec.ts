@@ -15,7 +15,11 @@ function rig() {
     },
     exclusive: async operation => operation()
   };
-  return { registry: new WorkspaceRegistry(id(3), port, () => id(++next)), persisted: () => stored?.payload ?? '' };
+  return {
+    registry: new WorkspaceRegistry(id(3), port, () => id(++next)),
+    persisted: () => stored?.payload ?? '',
+    replace: (state: object) => (stored = { payload: JSON.stringify(state), revision: (stored?.revision ?? 0) + 1 })
+  };
 }
 describe('local workspace account registry', () => {
   it('keeps an anonymous workspace unchanged when signing in before explicit confirmation', async () => {
@@ -127,4 +131,132 @@ it('拒绝损坏的空值身份或绑定，避免将旧副本当成未绑定数�
     await expect(registry.selectAccount(b)).rejects.toThrow();
     expect(writes).toBe(0);
   }
+});
+
+it('只有经过用户确认的同 UUID、同远端工作区迁移才能接管原本机副本', async () => {
+  const r = rig();
+  const intent = await r.registry.prepareBinding(a);
+  await r.registry.activateBinding(a, intent.requestId, id(4));
+  const target = { ...a, projectOrigin: 'https://identity.example.test' };
+  const before = r.persisted();
+  await expect(r.registry.adoptAccount(id(3), a, target, id(5))).rejects.toThrow();
+  await expect(r.registry.adoptAccount(id(3), a, { ...target, userId: b.userId }, id(4))).rejects.toThrow();
+  expect(r.persisted()).toBe(before);
+  const selected = await r.registry.adoptAccount(id(3), a, target, id(4));
+  expect(selected.selectedId).toBe(id(3));
+  expect(selected.profiles).toHaveLength(1);
+  expect(selected.profiles[0]).toMatchObject({
+    account: target,
+    binding: { remoteWorkspaceId: id(4), initialized: true, state: 'paused' }
+  });
+});
+
+describe('接入没同步过的旧副本', () => {
+  const target = { ...a, projectOrigin: 'https://identity.example.test' };
+
+  it.each(['没启用过同步', '首次同步只做了一半'])('%s：只换归属，等用户重新启用同步', async state => {
+    const r = rig();
+    if (state === '没启用过同步') {
+      await r.registry.prepareBinding(b);
+      await r.registry.selectAccount(a);
+    } else {
+      const intent = await r.registry.prepareBinding(a);
+      await r.registry.recordRemote(a, intent.requestId, id(4));
+    }
+    const old = (await r.registry.read()).selectedId;
+    const before = r.persisted();
+    await expect(r.registry.adoptLocalCopy(old, a, { ...target, userId: b.userId })).rejects.toThrow();
+    await expect(r.registry.adoptLocalCopy(old, b, target)).rejects.toThrow();
+    await expect(r.registry.adoptLocalCopy(old, a, a)).rejects.toThrow();
+    await expect(r.registry.adoptLocalCopy(id(99), a, target)).rejects.toThrow();
+    expect(r.persisted()).toBe(before);
+    const adopted = await r.registry.adoptLocalCopy(old, a, target);
+    expect(adopted.selectedId).toBe(old);
+    const profile = adopted.profiles.find(item => item.id === old);
+    if (state === '没启用过同步') return expect(profile).toEqual({ id: old, account: target, binding: null });
+    // 远端工作区就是它建的：留着当时的请求标识，再启用同步时接着用这一份，不会另开一份空的
+    const { requestId } = profile!.binding!;
+    expect(profile).toMatchObject({
+      account: target,
+      binding: { mode: 'create', state: 'paused', initialized: false, remoteWorkspaceId: null }
+    });
+    expect((await r.registry.prepareBinding(target)).requestId).toBe(requestId);
+    await r.registry.recordRemote(target, requestId, id(4));
+    expect((await r.registry.read()).profiles).toHaveLength(1);
+  });
+
+  it('接入的旧副本还没有真的同步，不妨碍再接入同步过的那一份', async () => {
+    const r = rig();
+    const synced = await r.registry.prepareBinding(a);
+    await r.registry.activateBinding(a, synced.requestId, id(4));
+    const state = JSON.parse(r.persisted());
+    state.profiles.push({
+      id: id(8),
+      account: a,
+      binding: {
+        ...state.profiles[0].binding,
+        requestId: id(9),
+        remoteWorkspaceId: null,
+        initialized: false,
+        state: 'pending'
+      }
+    });
+    r.replace(state);
+    await r.registry.adoptLocalCopy(id(8), a, target);
+    const adopted = await r.registry.adoptAccount(id(3), a, target, id(4));
+    expect(adopted.selectedId).toBe(id(3));
+    expect(adopted.profiles.find(profile => profile.id === id(8))?.binding).toBeNull();
+    expect((await r.registry.selectAccount(target)).selectedId).toBe(id(3));
+  });
+
+  it('加入到一半的没有换掉在同步的那份：重新登录打开的还是在同步的', async () => {
+    const r = rig();
+    const synced = await r.registry.prepareBinding(target);
+    await r.registry.activateBinding(target, synced.requestId, id(4));
+    const state = JSON.parse(r.persisted());
+    const { binding } = state.profiles[0];
+    const half = { ...binding, requestId: id(9), remoteWorkspaceId: null, initialized: false, state: 'pending' };
+    state.profiles.push({ id: id(8), account: a, binding: half });
+    r.replace(state);
+    await r.registry.adoptLocalCopy(id(8), a, target);
+    expect((await r.registry.selectAccount(target)).selectedId).toBe(id(3));
+  });
+
+  it('同步库记错工作区时不读，也不重写注册表', async () => {
+    const r = rig();
+    await r.registry.prepareBinding(a);
+    const state = JSON.parse(r.persisted());
+    r.replace({ ...state, profiles: [{ ...state.profiles[0], replicaWorkspaceId: '../other' }] });
+    const before = r.persisted();
+    await expect(r.registry.selectAccount(b)).rejects.toThrow('同步库');
+    expect(r.persisted()).toBe(before);
+  });
+
+  it('同步过的副本不能这样接入，它要先核对远端', async () => {
+    const r = rig();
+    const intent = await r.registry.prepareBinding(a);
+    await r.registry.activateBinding(a, intent.requestId, id(4));
+    await expect(r.registry.adoptLocalCopy(id(3), a, target)).rejects.toThrow();
+  });
+
+  it('新账号已经在同步别的副本：那份先停下；都没同步时，下次登录打开的是刚接入的', async () => {
+    const r = rig();
+    await r.registry.prepareBinding(b);
+    const old = (await r.registry.selectAccount(a)).selectedId;
+    const fresh = (await r.registry.selectAccount(target)).selectedId;
+    await r.registry.adoptLocalCopy(old, a, target);
+    expect((await r.registry.selectAccount(target)).selectedId).toBe(old);
+
+    await r.registry.selectProfile(fresh, (await r.registry.read()).generation);
+    const second = await r.registry.selectAccount({ ...a, userId: id(7) });
+    const bound = await r.registry.prepareBinding({ ...a, userId: id(7) });
+    await r.registry.activateBinding({ ...a, userId: id(7) }, bound.requestId, id(5));
+    const from = { ...a, projectOrigin: 'http://127.0.0.1:54399', userId: id(7) };
+    const state = JSON.parse(r.persisted());
+    state.profiles.push({ id: id(8), account: from, binding: null });
+    r.replace(state);
+    const adopted = await r.registry.adoptLocalCopy(id(8), from, { ...a, userId: id(7) });
+    expect(adopted.selectedId).toBe(id(8));
+    expect(adopted.profiles.find(profile => profile.id === second.selectedId)?.binding?.state).toBe('paused');
+  });
 });

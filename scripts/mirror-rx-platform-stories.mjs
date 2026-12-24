@@ -5,7 +5,7 @@
  * scripts/check-requirements.mjs 对照这份索引校验。索引钉在一个固定提交上，升级 `@aiao/rx*`
  * 时用对应版本 tag 重新生成：
  *
- *   node scripts/mirror-rx-platform-stories.mjs <aiao 检出目录> v0.0.30
+ *   node scripts/mirror-rx-platform-stories.mjs <aiao 检出目录> v0.0.31
  *
  * 只读 aiao 检出的 git 对象（ls-tree / show），不改它的工作区。
  */

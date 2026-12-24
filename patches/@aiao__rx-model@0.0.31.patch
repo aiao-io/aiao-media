@@ -1,0 +1,13 @@
+diff --git a/dist/index.js b/dist/index.js
+index e2ffafac5f5d4c1ef39bab817a0a543a546c21b6..d7e0a9d87fcf77e97175016753e60039f056e267 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -381,7 +381,7 @@ function ln(e, t) {
+ }
+ function un(e, t, n) {
+ 	let r = e.groupBy;
+-	if (!r) return { groupBy: [] };
++	if (!r) return {};
+ 	let i = t.find((e) => e.field === r), a = typeof i?.title == "string" ? i.title : r, o = i?.fieldFormat;
+ 	return {
+ 		groupBy: [r],

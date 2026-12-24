@@ -1,8 +1,8 @@
+import { starterTemplates } from '@aiao-media/api-contracts/starter-templates';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { imageMvpCatalog } from './image-mvp-catalog';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 
 const published = (image: string) => resolve(import.meta.dirname, '../../public', image.slice(1));
@@ -18,7 +18,7 @@ async function pixelSize(image: string): Promise<{ width: number; height: number
 }
 
 describe('灵感封面宽高比', () => {
-  it.each(imageMvpCatalog.map(template => [template.id, template.image] as const))(
+  it.each(starterTemplates.map(template => [template.id, template.image] as const))(
     '%s 的比例与随应用发布的图片文件一致',
     async (_id, image) => {
       const { width, height } = await pixelSize(image);

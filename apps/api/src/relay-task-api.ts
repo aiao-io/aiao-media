@@ -2,7 +2,7 @@ import { isRelayTaskToken, relayTaskTokenHeader } from '@aiao-media/api-contract
 import { mediaProviderInput } from './media-provider.ts';
 import { platformImageInput } from './platform-models.ts';
 import { endpoint, member, originAllowed, reject, uuid } from './product-http.ts';
-import { missingRelayTask, relayTaskLimits } from './relay-task.ts';
+import { missingRelayTask, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 type ForwardOperation = { path: string; method: string; write?: boolean; body?: string };
@@ -57,6 +57,7 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
             url: input.url,
             body: input.body,
             protocol: input.protocol,
+            usage: { operation: input.operation, modelId: input.request.modelId, modelLabel: input.modelLabel },
             operation: input.operation,
             resultKind: input.resultKind,
             maxResultBytes: input.maxResultBytes,
@@ -79,15 +80,21 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           cost: input.cost,
           url: input.url,
           body: input.body,
-          protocol: input.protocol
+          protocol: input.protocol,
+          usage: input.usage
         })
       });
     }
     const forward = operations[operation](url, taskId);
     if (forward.write && !originAllowed(request, env)) reject(403, '仅允许同源操作。');
+    const owner = env.MEDIA_PLATFORM_SSO ? (await member(request, env)).userId : undefined;
     return task.fetch(`https://relay-task.internal${forward.path}`, {
       method: forward.method,
-      headers: { [relayTaskTokenHeader]: token, ...(forward.body ? { 'content-type': 'application/json' } : {}) },
+      headers: {
+        [relayTaskTokenHeader]: token,
+        ...(owner ? { [relayTaskOwnerHeader]: owner } : {}),
+        ...(forward.body ? { 'content-type': 'application/json' } : {})
+      },
       ...(forward.body ? { body: forward.body } : {})
     });
   });

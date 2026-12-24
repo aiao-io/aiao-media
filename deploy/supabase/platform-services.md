@@ -28,7 +28,91 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 2. 停在 schema 16 且仍是旧同步布局的库，先运行一次性脚本 [`upgrade-schema16-image-sync.sql`](upgrade-schema16-image-sync.sql)，再用 [`verify-schema16-image-sync.sql`](verify-schema16-image-sync.sql) 核对。这两份脚本作用于改名前的库，按旧名 `rxdb_*` 断言，刻意不改。
 3. 按安装页的顺序逐个执行升级包，直到 schema 29。schema 30 之前的升级包都按旧名生成，对还没改名的库执行。
 4. 执行安装页的 `upgrade-rx-rename.sql`（29 → 30）。它在一个事务里把旧名对象原地改名（保留数据、序列当前值、权限与 RLS），接着重放平台 SQL 与产品权限迁移 003，提交前核对整批完整；任何一步失败整批回滚，库停在 29。取不到日志表的锁会在 5 秒后放弃，稍后重试即可。已在 30 的库重复执行是空操作。
-5. 数据库到 30 之后，再发布新版 Worker、Web、桌面与 Admin。旧版应用在这之后无法同步，需要刷新或更新。
+5. 数据库到 30 之后，再发布新版 Worker、Web 与桌面；新版 Admin 还要先升到 32，见下一节。旧版应用在这之后无法同步，需要刷新或更新。
+
+## 后台函数（schema 32）
+
+后台的用户、积分、操作记录和账户信息由数据库函数 `media_console_*` 提供，浏览器带管理员自己的登录令牌直接调用，不再经过 Edge Function `admin-api`。所以**先升级数据库，再发布新版 Admin**；顺序反了，这几页以及模板和策略页的提交状态都会提示先升级数据库。
+
+1. 备份正式项目，确认数据库在 schema 30。
+2. 执行 `upgrade-change-owner-scope.sql`（30 → 31），再执行 `upgrade-console-functions.sql`（31 → 32）。两份文件随待发布的版本生成，在 `aiao-media:package-admin` 的产物 `apps/web/dist/browser/admin/` 里。它们只替换函数，不改表也不动数据，重复执行没有副作用；Web 和旧版 Admin 不受影响。
+3. 发布新版 Admin。
+
+封禁账号从此只停媒体访问，不再在账号服务里限制登录。以前由 `admin-api` 设过的登录限制仍然有效，用户列表的「登录限制」一列显示「限制登录中」，要在 Supabase 的账号管理里解除。
+
+## 升级到管理端工作台这一版
+
+这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
+
+1. 核对供应商运行策略，见下一节。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
+4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
+5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
+
+以后给工作台加内容类型时注意：已经登记过的实体不能再加字段，可空的也不行。打开过旧版本的浏览器得不到新的列，会读不了也写不了这个实体。要加信息就新建实体；`scripts/schema-manifest.mjs` 会拒绝这种改动。
+
+### 供应商运行策略不再起作用
+
+以前可以在后台发布一份供应商策略，停用某个图片供应商，或只放行部分图片模型和尺寸。新版 API 不再读它，**只靠策略停用的图片模型升级后会重新出现，并且可以生成和扣费**。ASR、TTS、音乐和视频一直不受它限制。升级前先查有没有这份策略：
+
+```sql
+SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' AND key = 'runtime';
+```
+
+没有结果就不用处理。有结果时，在「媒体平台」里删掉不该开放的模型，并去掉不该开放的尺寸，再发布新版 API。以下几种以前都不开放：
+
+- 供应商不在策略里，或者 `enabled`、`proxy` 是 `false`；
+- 模型不在这个供应商的 `models` 里；
+- 尺寸不在这个供应商的 `sizes` 里。
+
+原来的数据留在库里不动。旧版 Admin 的策略页还能打开，但保存和发布都没有效果；走旧接口的会收到 410 和说明。
+
+## 平台同步 SQL 0.0.31（schema 33）
+
+`@aiao/*` 升到 0.0.31，同步函数随之更新：待拉数把同一次事务里的多行变更算成一条，变更日志和通知带上事务编号。表结构不变，也不动已有数据。
+
+1. 备份正式项目，确认数据库在 schema 32。
+2. 执行 `upgrade-rx-record-count.sql`（32 → 33）。它在一个事务里重放平台 SQL 02、04 与生产权限脚本，接着重放产品迁移 003、031，最后执行 033；重复执行没有副作用。
+3. 发布新版 Worker、Web、Admin 与桌面。新旧应用与新旧数据库可以任意搭配：旧库上的新应用、新库上的旧应用都继续按行计数，同步本身不受影响。
+
+## 工作台基础、运营页、任务台账与供应商密钥（schema 34–37）
+
+四份升级包都只加函数、表和可空的列，不改已有数据，旧版 API 与旧版 Admin 在新库上照常工作。反过来不行：新版 API 预占积分时要写任务类型和模型，新版 Admin 要用新的分页参数，所以**先升级数据库，再发布 API，最后发布 Admin**。
+
+1. 备份正式项目，确认数据库在 schema 33。
+2. 执行 `upgrade-workbench-foundation.sql`（33 → 34）：后台资格判断、命令服务用的身份函数、当前工作台与发布记录两张私有表。工作台本身由单独的安装命令负责，不在这份升级里，见[内容工作台](workbench.md)。已经装过工作台的库，每次执行完编号升级都要重跑它的安装。
+3. 执行 `upgrade-console-operations.sql`（34 → 35）：用户、积分流水和操作记录的服务端分页、筛选与余额；停用账号要填原因，管理员账号不能停用。
+4. 执行 `upgrade-task-ledger.sql`（35 → 36）：积分预占记下能力类型、模型和结束时间，后台的任务列表与用量从这里读。升级前的任务没有这些信息，页面显示「未记录」。
+5. 执行 `upgrade-provider-credentials.sql`（36 → 37）：存供应商地址与密钥、启用能力发布时备份原配置的两张私有表。表是空的，在工作台里启用能力发布之前什么都不变，见[内容工作台](workbench.md)。
+6. 依次发布 API 与 Admin。
+
+联合部署不执行上面这几份，用发布包里的 `database/upgrade.sql`，它已经包含这些升级和 `media-sso.sql`。
+
+## 首批提示词模板
+
+用户端不再内置模板，灵感页只显示 `/api/templates` 返回的内容。以前打包在产物里的 11 个模板改由种子 SQL 写进数据库；带参数的咖啡海报不在其中，旧草稿仍能打开和生成。**先写入模板，再发布新版 Web 与桌面**，顺序反了灵感页会是空的。
+
+种子 SQL 从 `packages/api-contracts/src/starter-templates.ts` 生成，三个地方拿到的内容相同：
+
+- `apps/web/dist/browser/admin/seed-templates.sql`：随 `aiao-media:package-admin` 生成，发布检查要求它存在；
+- `tmp/media-self-sso-hosted/database/seed-templates.sql`：随 `aiao-media:package-self-sso-hosted` 生成；
+- `tmp/template-seed.sql`：单独执行 `pnpm nx run aiao-media:template-seed`。
+
+步骤：
+
+1. 备份正式项目，确认数据库在 schema 34 或更高。
+2. 用能写 `media_private` 的数据库管理连接执行 `seed-templates.sql`（`psql -X -v ON_ERROR_STOP=1 -f seed-templates.sql`，或粘贴到 SQL 编辑器）。最后一条查询列出现在公开的模板。
+3. 打开 `https://<站点>/api/templates`，核对 11 个标识都在。
+4. 发布新版 Web，再发布桌面版。
+
+执行时的规则：
+
+- 只写入库里没有的标识，并且只公开这一次写入的那些。后台已经有的草稿、改过的内容、撤下的模板都不动，重复执行没有副作用。
+- 公开模板最多 200 个，超过就整批放弃。
+- 工作台启用后拒绝执行：那时模板以工作台为准。
+- **启用工作台之后又回退的，不要再执行。** 回退后种子不再拒绝，会把在工作台里撤下的首批模板重新公开。直接沿用库里已有的公开模板。
+- 旧版 Admin 的「模板」页会多出这 11 个草稿，可以照常编辑和撤下。
 
 ## 账号与跨设备同步
 

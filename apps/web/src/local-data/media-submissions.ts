@@ -120,10 +120,13 @@ function validateSubmission(value: unknown): LocalMediaSubmission {
   } as LocalMediaSubmission;
 }
 
+/** 一份副本里最多记这么多条。 */
+const limit = 32;
+
 export function validateMediaSubmissionBook(value: unknown): MediaSubmissionBook {
   const input = object(value);
   keys(input, ['version', 'submissions']);
-  if (input['version'] !== 1 || !Array.isArray(input['submissions']) || input['submissions'].length > 32)
+  if (input['version'] !== 1 || !Array.isArray(input['submissions']) || input['submissions'].length > limit)
     throw new MediaSubmissionError();
   const submissions = input['submissions'].map(validateSubmission);
   const ids = new Set(submissions.map(item => item.key));
@@ -156,7 +159,14 @@ export function createMediaSubmission(
     resultHandled: false,
     revision: 1
   };
-  book.submissions = [submission, ...book.submissions];
+  // 满了先去掉最旧的、处理完的；没处理完的还要靠它核对，不能丢
+  const kept = [...book.submissions];
+  while (kept.length >= limit) {
+    const handled = kept.map(item => item.resultHandled).lastIndexOf(true);
+    if (handled < 0) throw new MediaSubmissionError(`已有 ${limit} 个媒体任务没有处理完，请先处理它们再提交。`);
+    kept.splice(handled, 1);
+  }
+  book.submissions = [submission, ...kept];
   return submission;
 }
 

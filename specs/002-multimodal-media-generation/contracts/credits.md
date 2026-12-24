@@ -10,9 +10,11 @@
 
 实现使用 `BackendRelayCredits` 和现有产品 RPC。
 
-- `media_reserve_credits`
+- `media_reserve_task`：预占额度，同时记下能力类型、模型标识和显示名，供后台的任务列表使用
 - `media_settle_credits`
-- `media_abort_credits`
+- `media_abort_task`：参数与 `media_reserve_task` 相同；还没接单就放弃的任务也留下同样的记录
+
+`media_reserve_credits` 与 `media_abort_credits` 只为升级期间仍在运行的旧版 API 保留，新代码不再调用。
 
 ## Lifecycle
 

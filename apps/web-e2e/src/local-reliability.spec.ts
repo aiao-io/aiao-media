@@ -418,7 +418,7 @@ test('编辑器资源失败不丢草稿、不允许提交，重试加载后可�
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
 });
 
-test('模板字段可撤销重做，刷新恢复画幅，替换模板后撤销不串回旧内容', async ({ page }) => {
+test('模板字段可撤销重做，刷新恢复画幅，换模板前先确认，换完撤销不串回旧内容', async ({ page }) => {
   await platformAccount(page);
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page
@@ -446,7 +446,24 @@ test('模板字段可撤销重做，刷新恢复画幅，替换模板后撤销�
   await product.fill('不应进入下一模板的输入');
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page.getByRole('button', { name: '查看一件陶器，也有自己的年轮', exact: true }).click();
-  await page.getByRole('button', { name: '用这个灵感创作' }).click();
+  const apply = page.getByRole('button', { name: '用这个灵感创作' });
+  const question = '用「一件陶器，也有自己的年轮」替换当前输入？改过的内容不会保留。';
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toBe(question);
+    await dialog.dismiss();
+  });
+  // 取消以后详情还开着，焦点还在按钮上，回到创作页改过的都在
+  await apply.press('Enter');
+  await expect(apply).toBeFocused();
+  await page.getByRole('button', { name: '关闭模板详情' }).click();
+  await page.goBack();
+  await expect(product).toHaveValue('不应进入下一模板的输入');
+  await expect(portraitRatio).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('link', { name: '发现灵感', exact: true }).click();
+  await page.getByRole('button', { name: '查看一件陶器，也有自己的年轮', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await apply.press('Enter');
   const editor = page.locator('[contenteditable=true]');
   await expect(editor).toContainText('当代陶瓷展览海报');
   await page.getByRole('button', { name: '撤销', exact: true }).click();

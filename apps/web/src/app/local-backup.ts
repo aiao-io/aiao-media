@@ -9,7 +9,7 @@ import { strFromU8, strToU8, unzip, zip, type AsyncZippable, type Unzipped } fro
 import type { LocalMediaStore, StudioPromptState } from '../local-data/index';
 import { ownedStudioPrompt } from '../local-data/studio-draft';
 import { publicProvider, type LocalProvider } from './local-provider';
-type Task = GenerationJobSummary & {
+export type BackupTask = GenerationJobSummary & {
   channel?: 'direct' | 'proxy' | 'platform';
   saved?: boolean;
   acknowledged?: boolean;
@@ -30,11 +30,12 @@ interface BackupContent {
   providers: LocalProvider[];
   defaultId: string;
   draft: StudioPromptState | null;
-  tasks: Task[];
+  tasks: BackupTask[];
 }
 export type LocalBackup = BackupContent &
   ({ version: 1; images: LegacyBackupImage[] } | { version: 2; images: ArchivedBackupImage[] });
-const limit = 64 * 1024 * 1024;
+export const backupLimit = 64 * 1024 * 1024;
+const limit = backupLimit;
 const imageLimit = 16 * 1024 * 1024;
 const archiveImagePath =
   /^images\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg)$/i;
@@ -129,7 +130,7 @@ function validateArchivedImage(image: ArchivedBackupImage): void {
   if (image.path !== `images/${image.job.id}.png` && image.path !== `images/${image.job.id}.jpg`)
     throw new Error('备份图片路径无效。');
 }
-function createArchive(files: AsyncZippable): Promise<Uint8Array<ArrayBuffer>> {
+export function createArchive(files: AsyncZippable): Promise<Uint8Array<ArrayBuffer>> {
   return new Promise((resolve, reject) => {
     zip(files, (error, result) => (error ? reject(error) : resolve(result)));
   });
@@ -166,24 +167,47 @@ function readArchive(bytes: Uint8Array): Promise<Unzipped> {
     );
   });
 }
+export interface BackupSource {
+  jobId: string;
+  createdAt?: string;
+  image: Awaited<ReturnType<LocalMediaStore['backupImage']>>;
+}
 export async function createLocalBackup(
   store: LocalMediaStore,
   providers: LocalProvider[],
   defaultId: string,
-  tasks: Task[]
+  tasks: BackupTask[]
 ): Promise<Blob> {
-  const images: ArchivedBackupImage[] = [];
-  const files: AsyncZippable = {};
+  const sources: BackupSource[] = [];
   let total = 0;
   for (const work of await store.list()) {
     const image = await store.backupImage(work.jobId);
     total += image.blob.size;
     if (total > limit) throw new Error('备份超过 64 MiB，请先单独下载部分作品。');
+    sources.push({ jobId: work.jobId, createdAt: work.createdAt, image });
+  }
+  return packLocalBackup(sources, {
+    providers,
+    defaultId,
+    draft: (await store.studioDraft())?.state ?? null,
+    tasks
+  });
+}
+/** 把读好的图片和记录打成一份能导入的 ZIP。 */
+export async function packLocalBackup(
+  sources: readonly BackupSource[],
+  content: Pick<BackupContent, 'providers' | 'defaultId' | 'draft' | 'tasks'>
+): Promise<Blob> {
+  const images: ArchivedBackupImage[] = [];
+  const files: AsyncZippable = {};
+  let total = 0;
+  for (const { jobId, createdAt, image } of sources) {
+    total += image.blob.size;
     const bytes = new Uint8Array(await image.blob.arrayBuffer());
-    const path = `images/${work.jobId}.${imageExtension(imageMetadata(bytes).mimeType)}`;
+    const path = `images/${jobId}.${imageExtension(imageMetadata(bytes).mimeType)}`;
     files[path] = [bytes, { level: 0 }];
     images.push({
-      job: imageJob(work.jobId, image, work.createdAt ?? new Date().toISOString()),
+      job: imageJob(jobId, image, createdAt ?? new Date().toISOString()),
       path,
       sha256: await digest(image.blob)
     });
@@ -192,10 +216,10 @@ export async function createLocalBackup(
     format: 'aiao-local-backup',
     version: 2,
     createdAt: new Date().toISOString(),
-    providers: providers.map(backupProvider),
-    defaultId,
-    draft: (await store.studioDraft())?.state ?? null,
-    tasks: tasks.map(t => ({
+    providers: content.providers.map(backupProvider),
+    defaultId: content.defaultId,
+    draft: content.draft,
+    tasks: content.tasks.map(t => ({
       ...(t.channel ? { channel: t.channel } : {}),
       ...validateImageGenerationJobSummary({
         id: t.id,

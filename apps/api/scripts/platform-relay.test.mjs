@@ -167,7 +167,7 @@ test('预占应答丢失会释放或封存，原标识重试不再调用上游',
   const t = rig(context);
   context.mock.method(globalThis, 'fetch', async (input, init) => {
     const receipt = await t.backendFetch(input, init);
-    if (String(input).endsWith('/media_reserve_credits')) throw new Error('lost reservation receipt');
+    if (String(input).endsWith('/media_reserve_task')) throw new Error('lost reservation receipt');
     return receipt;
   });
   assert.equal((await t.create()).status, 502);
@@ -205,7 +205,7 @@ test('释放账本暂不可用时保留预占并由 alarm 重试，不丢失结�
   const t = rig(context, async () => new Response('unavailable', { status: 503 }));
   let unavailable = true;
   context.mock.method(globalThis, 'fetch', (input, init) => {
-    if (String(input).endsWith('/media_abort_credits') && unavailable) throw new Error('ledger unavailable');
+    if (String(input).endsWith('/media_abort_task') && unavailable) throw new Error('ledger unavailable');
     return t.backendFetch(input, init);
   });
   await t.create();
@@ -252,7 +252,7 @@ test('预占期间实例重置，不派发上游，恢复时释放迟到的预�
   });
   context.mock.method(globalThis, 'fetch', async (input, init) => {
     const receipt = await t.backendFetch(input, init);
-    if (String(input).endsWith('/media_reserve_credits')) {
+    if (String(input).endsWith('/media_reserve_task')) {
       reserved();
       await pending;
     }
@@ -278,7 +278,7 @@ test('到期释放失败时不删持久任务和结果，恢复账本后再完�
   context.mock.method(Date, 'now', () => now + 25 * 60 * 60 * 1000);
   let unavailable = true;
   context.mock.method(globalThis, 'fetch', (input, init) => {
-    if (String(input).endsWith('/media_abort_credits') && unavailable) throw new Error('ledger unavailable');
+    if (String(input).endsWith('/media_abort_task') && unavailable) throw new Error('ledger unavailable');
     return t.backendFetch(input, init);
   });
   await assert.rejects(t.env.RELAY_TASKS.alarm(t.name), /unavailable/);
@@ -318,44 +318,91 @@ test('后台模型配置或平台凭据无效时明确停用，不泄露配置�
   assert.equal((await worker.fetch(new Request(`${origin}/api/models`), t.env)).status, 200);
   assert.equal(t.calls.length, 0);
 });
-test('模型目录遵守后台停用策略，三画幅与协议由服务端固定', async context => {
+test('模型目录和接单只看平台配置，不再读旧的供应商运行策略', async context => {
   const t = rig(context),
     model = JSON.parse(t.env.MEDIA_PLATFORM_MODELS)[0];
   const minimax = { ...model, baseUrl: 'https://api.minimax.cn/v1', model: 'image-01' };
   t.env.MEDIA_PLATFORM_MODELS = JSON.stringify([minimax]);
-  let enabled = false;
+  const paths = [];
   context.mock.method(globalThis, 'fetch', (input, init) => {
-    if (String(input).includes('/media_public_content'))
-      return Response.json([
-        {
-          revision: 1,
-          payload: {
-            version: 1,
-            providers: [
-              {
-                id: crypto.randomUUID(),
-                name: 'private',
-                baseUrl: minimax.baseUrl,
-                models: ['image-01'],
-                sizes: ['1024x1024'],
-                direct: false,
-                proxy: true,
-                enabled
-              }
-            ]
-          }
-        }
-      ]);
+    paths.push(new URL(String(input)).pathname);
     return t.backendFetch(input, init);
   });
-  assert.deepEqual(await (await worker.fetch(new Request(`${origin}/api/models`), t.env)).json(), { models: [] });
-  enabled = true;
   const catalog = await (await worker.fetch(new Request(`${origin}/api/models`), t.env)).json();
   assert.equal(catalog.models[0].protocol, 'minimax');
-  assert.deepEqual(catalog.models[0].sizes, ['1024x1024']);
-  assert.deepEqual(catalog.models[0].aspectRatios, ['1:1']);
-  assert.equal((await t.create({ ...body, size: '1536x1024' })).status, 403);
+  assert.deepEqual(catalog.models[0].aspectRatios, ['1:1', '3:2', '2:3']);
   assert.equal((await t.create({ ...body, prompt: 'x'.repeat(1501) })).status, 400);
+  assert.equal(t.calls.length, 0);
+  assert.equal((await t.create({ ...body, size: '1536x1024' })).status, 202);
+  await t.settled();
+  assert.equal(t.calls.length, 1);
+  assert.ok(!paths.includes('/rest/v1/media_public_content'));
+});
+test('预占和退回都带上能力和模型，用平台目录的标识与名称，不带供应商型号', async context => {
+  const t = rig(context, async () => new Response('private-model-error', { status: 400 }));
+  const sent = [];
+  context.mock.method(globalThis, 'fetch', async (input, init) => {
+    const name = new URL(String(input)).pathname.split('/').at(-1);
+    if (/^media_(reserve|abort)_task$/.test(name)) sent.push([name, JSON.parse(init.body)]);
+    return t.backendFetch(input, init);
+  });
+  assert.equal((await t.create()).status, 202);
+  await t.settled();
+  assert.deepEqual(
+    sent.map(([name, value]) => [name, value.p_operation, value.p_model_id, value.p_model_label]),
+    [
+      ['media_reserve_task', 'text-to-image', 'standard', '平台生图'],
+      ['media_abort_task', 'text-to-image', 'standard', '平台生图']
+    ]
+  );
+  assert.equal(t.ledger.reserved, 0);
+  assert.ok(!JSON.stringify(sent).includes('private-image-model'));
+  // 图片任务的状态视图不因为记了用途就变成音视频的那种
+  assert.deepEqual(Object.keys(await (await t.send()).json()), ['status', 'upstreamStatus', 'updatedAt']);
+});
+test('升级前接的任务没有记过用途，退回时三个描述都为空', async context => {
+  let respond;
+  const t = rig(
+    context,
+    () =>
+      new Promise(resolve => {
+        respond = resolve;
+      })
+  );
+  await t.create();
+  // 升级前的任务表没有这三列：重置实例后由新代码补上
+  for (const column of ['usage_operation', 'model_id', 'model_label'])
+    t.env.RELAY_TASKS.exec(t.name, `ALTER TABLE relay_task DROP COLUMN ${column}`);
+  t.env.RELAY_TASKS.reset(t.name);
+  respond(new Response('late', { status: 503 }));
+  await t.settled();
+  t.holds.delete(t.id);
+  t.ledger.reserved = 0;
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal((await (await t.send()).json()).status, 'needs_review');
+  assert.deepEqual(t.holds.get(t.id), { state: 'released', cost: 3, usage: [null, null, null] });
+});
+test('数据库还没升级时明确说明，不占积分也不调用上游，升级后自动封存', async context => {
+  const t = rig(context);
+  let outdated = true;
+  context.mock.method(globalThis, 'fetch', async (input, init) =>
+    outdated && /\/media_(reserve|abort)_task$/.test(String(input)) ?
+      Response.json(
+        { code: 'PGRST202', message: 'Could not find the function public.media_reserve_task in the schema cache' },
+        { status: 404 }
+      )
+    : t.backendFetch(input, init)
+  );
+  const refused = await t.create();
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), { error: '数据库版本低于当前服务，请联系管理员先升级数据库。' });
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.ledger.reserved, 0);
+  assert.equal((await (await t.send()).json()).status, 'rejected');
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) <= Date.now() + 30_000);
+  outdated = false;
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal(t.holds.get(t.id).state, 'released');
   assert.equal(t.calls.length, 0);
 });
 test('确认前密文丢失不消费，过期查询释放积分，旧任务标识不能再次生成', async context => {

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
+import { clearPlatformConfiguration, fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
 import { asrWav } from './multimodal-fixture.ts';
 
 const transcript = '隔离环境识别成功';
@@ -54,6 +54,7 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
       })
     ).error === null
   ).toBe(true);
+  await clearPlatformConfiguration(db);
   const seed = await db
     .from('media_platform_configuration')
     .insert({ id: 'default', revision: 1, capabilities: [tts] });

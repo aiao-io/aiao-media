@@ -1,200 +1,493 @@
-import { provideAdminShell } from '@aiao/rx-admin-angular';
-import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { afterEach, vi } from 'vitest';
-import { adminShell } from './admin-shell';
-import { ADMIN_SESSION_STORAGE_KEY, App } from './app';
-import { appRoutes } from './app.routes';
+import { provideAdminShell, type AdminIcon } from '@aiao/rx-admin-angular';
+import { createTestShell, type TestShell } from '@aiao/rx-admin/testing';
+import type { I18n } from '@aiao/rx-i18n';
+import { provideI18n } from '@aiao/rx-i18n-angular';
+import { Component, inject, provideZonelessChangeDetection } from '@angular/core';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { createApplication } from '@angular/platform-browser';
+import { provideRouter, Router, withEnabledBlockingInitialNavigation, type Route } from '@angular/router';
+import { shellLocation, type AccountFollowHandlers } from '@rx-admin-template/collaboration/auth';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './app';
+import { ConsoleAccount } from './console/console-account';
+import { fakeConsole } from './console/console.testing';
+import { createWorkbenchI18n } from './i18n/workbench-i18n';
+import { pageAddress } from './shell/page-address';
 
-const initial = { initialized: false, managed: false, auth: null };
-const ready = {
-  ...initial,
-  initialized: true,
-  auth: { url: 'https://project.supabase.co', anonKey: 'sb_publishable_fixture' }
-};
-const supabaseUser = {
-  id: 'owner',
-  email: 'owner@example.test',
-  app_metadata: {},
-  user_metadata: {},
-  aud: 'authenticated',
-  created_at: '2026-01-01T00:00:00Z'
-};
-const supabaseSession = {
-  access_token: 'fixture-session',
-  refresh_token: 'fixture-refresh-token',
-  expires_in: 3600,
-  expires_at: Math.floor(Date.now() / 1000) + 3600,
-  token_type: 'bearer',
-  user: supabaseUser
-};
-afterEach(() => {
-  localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-  localStorage.removeItem('aiao-media-admin-supabase-session-v1:https%3A%2F%2Fproject.supabase.co');
-  vi.unstubAllGlobals();
-  TestBed.resetTestingModule();
+const mocks = vi.hoisted(() => {
+  let layoutListener: ((value: { showSidebar: boolean }) => void) | undefined;
+  let preferencesListener: ((value: { extension: Record<string, unknown> }) => void) | undefined;
+  return {
+    session: {
+      user: { id: 'u1' } as { id: string } | null,
+      addEventListener: vi.fn<(type: string, listener: () => void) => void>(),
+      removeEventListener: vi.fn<(type: string, listener: () => void) => void>()
+    },
+    tabs: {
+      value: { tabs: [] as { key: string; url: string; pinned?: boolean }[] },
+      close: vi.fn<(key: string) => void>(),
+      togglePin: vi.fn<(key: string) => void>()
+    },
+    /** 会话换人时外壳要做的事，用例直接触发。 */
+    follow: undefined as unknown as AccountFollowHandlers,
+    mountSlot: vi.fn<(...args: unknown[]) => () => void>(() => () => undefined),
+    /** 各同步槽位按挂载顺序记下的部件名。 */
+    mounted: [] as string[],
+    /** 侧栏显隐存储（工作台外壳布局的子集）：测试里直接改 `showSidebar` 并通知订阅方。 */
+    layout: {
+      value: { showSidebar: true },
+      subscribe(listener: (value: { showSidebar: boolean }) => void): () => void {
+        layoutListener = listener;
+        return () => undefined;
+      },
+      setShowSidebar(showSidebar: boolean): void {
+        this.value = { showSidebar };
+        layoutListener?.({ showSidebar });
+      }
+    },
+    /** 偏好存储（工作台外壳偏好的子集）：测试里直接改 `extension` 并通知订阅方。 */
+    preferences: {
+      value: { extension: {} } as { extension: Record<string, unknown> },
+      subscribe(listener: (value: { extension: Record<string, unknown> }) => void): () => void {
+        preferencesListener = listener;
+        return () => undefined;
+      },
+      setExtension(extension: Record<string, unknown>): void {
+        this.value = { extension };
+        preferencesListener?.({ extension });
+      }
+    },
+    i18n: {
+      changes$: { subscribe: vi.fn<() => () => void>(() => () => undefined) },
+      t: vi.fn<(key: string) => string>(key => key)
+    }
+  };
 });
 
-describe('App', () => {
-  beforeEach(async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => Response.json(initial))
+/** 工作台外壳的替身：只留根组件用到的成员；账号菜单、同步槽位与徽标的挂载函数在协作包的替身里替换。 */
+vi.mock('./shell/workbench-shell', () => ({
+  isHeaderWidgetKey: (key: string) => ['sync', 'presence', 'bell'].includes(key),
+  SHOW_ACCOUNT_KEY: 'showAccount',
+  SHOW_MENU_TOGGLE_KEY: 'showMenuToggle',
+  SHOW_SETTINGS_KEY: 'showSettings',
+  workbenchShell: {
+    tabs: mocks.tabs,
+    layout: mocks.layout,
+    preferences: mocks.preferences,
+    navigate: vi.fn<(url: string) => void>(),
+    i18n: mocks.i18n,
+    isMobile: { value: false, subscribe: () => () => undefined },
+    compactHeader: { value: false, subscribe: () => () => undefined }
+  },
+  bindWorkbenchNavigator: vi.fn()
+}));
+
+vi.mock('@rx-admin-template/collaboration/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@rx-admin-template/collaboration/auth')>()),
+  authSession: () => mocks.session,
+  followSessionAccount: (_session: unknown, handlers: AccountFollowHandlers) => {
+    mocks.follow = handlers;
+    return () => undefined;
+  },
+  mountAccount: mocks.mountSlot,
+  mountSyncSlot: (...args: unknown[]) => (mocks.mounted.push('sync'), mocks.mountSlot(...args)),
+  mountPresenceSlot: (...args: unknown[]) => (mocks.mounted.push('presence'), mocks.mountSlot(...args)),
+  mountNotificationsSlot: (...args: unknown[]) => (mocks.mounted.push('bell'), mocks.mountSlot(...args)),
+  mountBranchSlot: (...args: unknown[]) => (mocks.mounted.push('branch'), mocks.mountSlot(...args)),
+  mountStatusSlot: (...args: unknown[]) => (mocks.mounted.push('status'), mocks.mountSlot(...args)),
+  mountPushableBadge: mocks.mountSlot
+}));
+
+/** 路由出口的替身页面：只证明导航结束后出口回到了内容。 */
+@Component({ selector: 'app-dummy-page', template: '<b data-testid="dummy-page">页面</b>' })
+class DummyPage {}
+
+describe('外壳布局：工作台', () => {
+  let fixture: ComponentFixture<App>;
+  let shell: TestShell<AdminIcon>['shell'];
+  let router: Router;
+  let runtime: I18n;
+  let resolveLoad: (() => void) | undefined;
+  let parts: ReturnType<typeof fakeConsole>;
+
+  const settle = async (): Promise<void> => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+  };
+
+  /**
+   * 轮询直到断言通过：路由提交与 outlet 重建可能跨几轮变更检测。
+   * 不用 `whenStable`：挂起的路由懒加载会把应用标记为不稳定，`whenStable` 会一直等到加载完成。
+   */
+  const tickUntil = async (assertion: () => void): Promise<void> => {
+    const start = Date.now();
+    for (;;) {
+      fixture.detectChanges();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      try {
+        assertion();
+        return;
+      } catch (error) {
+        if (Date.now() - start > 5000) throw error;
+      }
+    }
+  };
+
+  const byTestId = (id: string): HTMLElement | null => document.querySelector(`[data-testid="${id}"]`);
+  const allByTestId = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+  const menu = (): HTMLElement => byTestId('admin-menu') as HTMLElement;
+
+  /** 把位置信号设为工作台，授权用给定的权限。 */
+  function enterWorkbench(permissions: readonly string[]): void {
+    shellLocation.set({
+      kind: 'space',
+      teamId: 'team',
+      appId: 'media',
+      name: '工作台',
+      role: 'admin',
+      permissions,
+      loading: false,
+      databaseConnected: true
+    });
+  }
+
+  beforeEach(() => {
+    const gate = new Promise<void>(resolve => {
+      resolveLoad = resolve;
+    });
+    runtime = createWorkbenchI18n();
+    parts = fakeConsole();
+    mocks.tabs.value.tabs = [];
+    mocks.tabs.close.mockReset();
+    mocks.tabs.togglePin.mockReset();
+    mocks.session.user = { id: 'u1' };
+    mocks.session.addEventListener.mockReset();
+    mocks.session.removeEventListener.mockReset();
+    mocks.mountSlot.mockClear();
+    mocks.mounted.length = 0;
+    mocks.layout.setShowSidebar(true);
+    shell = createTestShell<AdminIcon>({
+      brand: { title: '工作台' },
+      widgets: ['sync', 'presence', 'bell'].map(key => ({ key, label: key, pinned: true }))
+    }).shell;
+    TestBed.configureTestingModule({
+      providers: [
+        provideAdminShell(shell),
+        provideI18n(runtime),
+        { provide: ConsoleAccount, useValue: parts.account },
+        provideRouter([
+          { path: 'slow', loadComponent: () => gate.then(() => DummyPage) },
+          { path: '**', component: DummyPage }
+        ] satisfies Route[]),
+        provideZonelessChangeDetection()
+      ]
+    });
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    shell.destroy();
+    runtime.destroy();
+    shellLocation.set({ kind: 'local' });
+  });
+
+  async function mountApp(): Promise<void> {
+    fixture = TestBed.createComponent(App);
+    router = TestBed.inject(Router);
+    await router.initialNavigation();
+    await settle();
+  }
+
+  describe('侧栏设置子菜单', () => {
+    it('设置按钮把侧栏切到设置组子项，返回按钮回主菜单；space-settings 与 space-search 不进主菜单', async () => {
+      enterWorkbench(['read', 'edit', 'manage']);
+      await mountApp();
+      // 完整菜单里有搜索与设置，侧栏把它们过滤掉
+      expect(menu().querySelector('[data-testid="space-my-changes"]')).not.toBeNull();
+      expect(menu().querySelector('[data-testid="space-search"]')).toBeNull();
+      expect(menu().textContent).toContain('我的修改');
+      expect(menu().textContent).not.toContain('设置');
+      expect(menu().textContent).not.toContain('搜索');
+
+      byTestId('workbench-settings')?.click();
+      await settle();
+      // 侧栏只显示设置组子项，顶部是返回按钮
+      expect(menu().querySelector('[data-testid="space-members"]')).not.toBeNull();
+      expect(menu().querySelector('[data-testid="space-my-changes"]')).toBeNull();
+      expect(byTestId('workbench-settings')).toBeNull();
+      expect(byTestId('workbench-preferences')).toBeNull();
+      expect(byTestId('workbench-settings-back')).not.toBeNull();
+
+      byTestId('workbench-settings-back')?.click();
+      await settle();
+      expect(menu().querySelector('[data-testid="space-my-changes"]')).not.toBeNull();
+      expect(menu().querySelector('[data-testid="space-members"]')).toBeNull();
+      expect(byTestId('workbench-settings-back')).toBeNull();
+      expect(byTestId('workbench-settings')).not.toBeNull();
+    });
+
+    it('授权已知但没有 manage（编辑者）：设置组被功能权限表过滤掉，侧栏与顶栏都不渲染设置按钮，不会点开空面板；授权未知时同样没有，授权到位后按钮随设置组出现', async () => {
+      await mountApp();
+      // 授权未知（位置信号不在工作台）：设置组本来就不出现，按钮也不渲染
+      expect(byTestId('workbench-settings')).toBeNull();
+
+      enterWorkbench(['read', 'edit', 'comment']);
+      await settle();
+      expect(menu().querySelector('[data-testid="space-my-changes"]')).not.toBeNull();
+      expect(byTestId('workbench-settings')).toBeNull();
+      // 没有侧栏时按钮补进顶栏：设置组不在，顶栏同样没有（账号菜单仍在）
+      mocks.layout.setShowSidebar(false);
+      await settle();
+      expect(allByTestId('workbench-settings')).toHaveLength(0);
+      expect(document.querySelectorAll('app-account-menu').length).toBeGreaterThan(0);
+
+      mocks.layout.setShowSidebar(true);
+      enterWorkbench(['read', 'edit', 'manage']);
+      await settle();
+      expect(allByTestId('workbench-settings')).toHaveLength(1);
+    });
+
+    it('从顶栏直接打开偏好抽屉', async () => {
+      enterWorkbench(['read', 'edit', 'manage']);
+      await mountApp();
+      const preferences = document.querySelector<HTMLButtonElement>('header [data-testid="admin-widget-preferences"]');
+      expect(preferences).not.toBeNull();
+      expect(byTestId('admin-widget-search')).not.toBeNull();
+      preferences?.click();
+      await settle();
+      expect(byTestId('admin-preferences')?.querySelector('#admin-prefs-title')).toBeInstanceOf(HTMLElement);
+    });
+
+    it('侧栏收起时，返回 / 设置按钮与账号菜单移到顶栏', async () => {
+      enterWorkbench(['read', 'edit', 'manage']);
+      await mountApp();
+      expect(allByTestId('workbench-settings')).toHaveLength(1);
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(1);
+      expect(document.querySelector('app-account-menu span.workbench-account-trigger')).not.toBeNull();
+
+      mocks.layout.setShowSidebar(false);
+      await settle();
+      expect(allByTestId('workbench-settings')).toHaveLength(2);
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(2);
+      expect(document.querySelectorAll('app-account-menu span.workbench-account-trigger')).toHaveLength(1);
+
+      byTestId('workbench-settings')?.click();
+      await settle();
+      expect(allByTestId('workbench-settings-back')).toHaveLength(2);
+    });
+
+    it('顶栏按钮随偏好挂卸（2026-12-10 拍板）：账号菜单、设置按钮与切换导航各有一个开关', async () => {
+      enterWorkbench(['read', 'edit', 'manage']);
+      await mountApp();
+      expect(allByTestId('workbench-settings')).toHaveLength(1);
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(1);
+      expect(byTestId('admin-menu-toggle')).not.toBeNull();
+
+      mocks.preferences.setExtension({ showAccount: false });
+      await settle();
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(0);
+      expect(allByTestId('workbench-settings')).toHaveLength(1);
+
+      mocks.preferences.setExtension({ showAccount: true, showSettings: false });
+      await settle();
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(1);
+      expect(byTestId('workbench-settings')).toBeNull();
+
+      mocks.preferences.setExtension({ showAccount: false, showSettings: false, showMenuToggle: false });
+      await settle();
+      expect(byTestId('admin-menu-toggle')).toBeNull();
+      // 没有侧栏时账号菜单与设置按钮同样受开关控制
+      mocks.layout.setShowSidebar(false);
+      await settle();
+      expect(allByTestId('workbench-settings')).toHaveLength(0);
+      expect(document.querySelectorAll('app-account-menu')).toHaveLength(0);
+    });
+
+    it('顶栏的同步组、在线成员与通知铃铛经外壳登记的部件渲染（2026-12-10 拍板）：按偏好里的顺序摆在部件区，各挂各的槽位，随排序移动', async () => {
+      enterWorkbench(['read', 'edit']);
+      await mountApp();
+      const order = (): (string | null)[] =>
+        [...document.querySelectorAll('[data-testid="admin-widgets"] > [data-widget]')]
+          .filter(node => node.querySelector('app-sync-slot'))
+          .map(node => node.getAttribute('data-widget'));
+      expect(order()).toEqual(['sync', 'presence', 'bell']);
+      expect(mocks.mounted).toEqual(expect.arrayContaining(['sync', 'presence', 'bell', 'branch', 'status']));
+      expect(mocks.mounted.filter(part => part === 'sync')).toHaveLength(1);
+      // 登记的部件在偏好里不可隐藏，位置跟着偏好里的顺序走
+      shell.preferences.setPath('widget.hidden', ['sync']);
+      shell.preferences.setPath('widget.order', [
+        'bell',
+        ...shell.preferences.value.widget.order.filter(k => k !== 'bell')
+      ]);
+      await settle();
+      expect(order()).toEqual(['bell', 'sync', 'presence']);
+    });
+  });
+
+  describe('加载兜底', () => {
+    it('路由懒加载期间渲染加载占位，结束后回到路由出口', async () => {
+      enterWorkbench(['read']);
+      await mountApp();
+      expect(byTestId('loading-fallback')).toBeNull();
+
+      const navigation = router.navigateByUrl('/slow');
+      await tickUntil(() => expect(byTestId('loading-fallback')).not.toBeNull());
+      const fallback = byTestId('loading-fallback');
+      expect(fallback?.getAttribute('aria-label')).toBe('加载中');
+      expect([...(fallback?.classList ?? [])]).toEqual(['flex', 'h-full', 'items-center', 'justify-center']);
+      expect(fallback?.querySelector('span.loading.loading-spinner.loading-lg')).not.toBeNull();
+
+      resolveLoad?.();
+      await navigation;
+      await tickUntil(() => {
+        expect(byTestId('loading-fallback')).toBeNull();
+        expect(byTestId('dummy-page')).not.toBeNull();
+      });
+    });
+  });
+
+  describe('公开页面（外壳之外单独渲染）', () => {
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
+    it.each(['/admin/login?redirect=%2F', '/admin/install', '/admin/auth/callback?code=x', '/admin/preview'])(
+      '%s 首帧就没有外壳：不先渲染外壳再切换',
+      url => {
+        window.history.replaceState({}, '', url);
+        fixture = TestBed.createComponent(App);
+        // 单测环境的 Location 是替身，初始导航总落到 /，所以只看首帧
+        fixture.detectChanges();
+        expect(document.querySelector('rx-admin-layout')).toBeNull();
+        expect(document.querySelector('router-outlet')).not.toBeNull();
+      }
     );
-    await TestBed.configureTestingModule({
-      imports: [App],
-      providers: [provideRouter(appRoutes), provideAdminShell(adminShell)]
-    }).compileComponents();
   });
 
-  it('should render title', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('后台管理');
-  });
-
-  it('首次访问显示初始化且不读取后台数据', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('首次初始化');
-    expect(fixture.nativeElement.textContent).not.toContain('安装凭据');
-    expect(fixture.nativeElement.querySelector('input[name="token"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('input[name="email"]')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('app-admin-console')).toBeNull();
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('自托管配置自动带入，初始化成功后清除秘密并进入登录', async () => {
-    const request = vi.mocked(fetch);
-    request.mockResolvedValueOnce(Response.json({ ...initial, managed: true }));
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    const app = fixture.componentInstance;
-    Object.assign(app.form, {
-      email: 'owner@example.test',
-      password: 'a-long-password',
-      confirmation: 'a-long-password',
-      bootstrapSecret: 'a'.repeat(32)
+  describe('普通页面的菜单', () => {
+    it('随后台角色变化：管理员有运营和能力，换成编辑者就没有', async () => {
+      await mountApp();
+      await parts.signInAs('admin');
+      await settle();
+      expect(byTestId('console-users')).not.toBeNull();
+      expect(byTestId('console-platforms')).not.toBeNull();
+      await parts.signInAs('editor', true, 'bob');
+      await settle();
+      expect(byTestId('console-users')).toBeNull();
+      expect(byTestId('console-platforms')).toBeNull();
     });
-    request.mockResolvedValueOnce(Response.json({ initialized: true })).mockResolvedValueOnce(Response.json(ready));
-    await app.initialize();
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('管理员登录');
-    const options = request.mock.calls[1][1]!;
-    expect(JSON.parse(String(options.body))).toEqual({
-      email: 'owner@example.test',
-      password: 'a-long-password',
-      bootstrapSecret: 'a'.repeat(32)
+
+    it('平台能力改由工作台发布之后，媒体平台的菜单没有了，留下的页签也关掉', async () => {
+      await mountApp();
+      mocks.tabs.value.tabs = [
+        { key: '/platforms', url: '/platforms', pinned: true },
+        { key: '/users', url: '/users' }
+      ];
+      await parts.signInAs('admin', true, 'alice', true);
+      await settle();
+      expect(byTestId('console-platforms')).toBeNull();
+      expect(byTestId('console-users')).not.toBeNull();
+      expect(mocks.tabs.togglePin).toHaveBeenCalledWith('/platforms');
+      expect(mocks.tabs.close.mock.calls.flat()).toEqual(['/platforms']);
     });
-    expect(new Headers(options.headers).has('authorization')).toBe(false);
-    expect(app.form.password + app.form.bootstrapSecret + app.form.serviceRoleKey).toBe('');
+
+    it('菜单链接带 /admin/，打开用户端的链接不带', async () => {
+      await mountApp();
+      await parts.signInAs('admin');
+      await settle();
+      await vi.waitFor(() =>
+        expect(document.querySelector('a[data-testid="console-users"]')?.getAttribute('href')).toBe('/admin/users')
+      );
+      expect(document.querySelector('[data-leaves-admin]')?.getAttribute('href')).toBe('/');
+    });
   });
 
-  it('初始化失败显示错误，保留输入以便继续且不显示登录成功', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    Object.assign(fixture.componentInstance.form, { password: 'a-long-password', confirmation: 'a-long-password' });
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: '连接失败' }, { status: 503 }));
-    await fixture.componentInstance.initialize();
-    expect(fixture.componentInstance.message()).toBe('连接失败');
-    expect(fixture.componentInstance.installation()?.initialized).toBe(false);
-    expect(fixture.componentInstance.form.password).toBe('a-long-password');
+  describe('退出和换账号', () => {
+    it('关掉工作台和普通页面的全部页签，固定过的先取消固定', async () => {
+      await mountApp();
+      mocks.tabs.value.tabs = [
+        { key: '/users', url: '/users?q=a', pinned: true },
+        { key: '/account', url: '/account' },
+        { key: '/pulls', url: '/pulls' }
+      ];
+      mocks.follow.closeTabs();
+      expect(mocks.tabs.togglePin).toHaveBeenCalledWith('/users');
+      expect(mocks.tabs.close.mock.calls.flat()).toEqual(expect.arrayContaining(['/users', '/account', '/pulls']));
+    });
+
+    it('退出后带着当前地址去登录页；换了账号整页重新载入', async () => {
+      const reload = vi.spyOn(pageAddress, 'reload').mockImplementation(() => undefined);
+      vi.spyOn(pageAddress, 'current').mockReturnValue('/tasks?status=failed');
+      await mountApp();
+      const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+      mocks.follow.signedOut();
+      expect(navigate).toHaveBeenCalledWith('/login?redirect=%2Ftasks%3Fstatus%3Dfailed', { state: { leftBy: 'u1' } });
+      mocks.follow.switched();
+      expect(reload).toHaveBeenCalledOnce();
+      vi.restoreAllMocks();
+    });
+
+    it('进来之后才确认的账号也记得住，会话清空之后还知道刚才是谁', async () => {
+      mocks.session.user = null;
+      await mountApp();
+      const changeTo = (user: { id: string } | null) => {
+        mocks.session.user = user;
+        for (const [type, listener] of mocks.session.addEventListener.mock.calls) if (type === 'identity') listener();
+      };
+      changeTo({ id: 'u2' });
+      changeTo(null);
+      const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+      mocks.follow.signedOut();
+      expect(navigate).toHaveBeenCalledWith(expect.any(String), { state: { leftBy: 'u2' } });
+      vi.restoreAllMocks();
+    });
+
+    it('在登录、无权限这些公开页面上不插手', async () => {
+      const reload = vi.spyOn(pageAddress, 'reload').mockImplementation(() => undefined);
+      await mountApp();
+      await router.navigateByUrl('/no-access');
+      const navigate = vi.spyOn(router, 'navigateByUrl');
+      mocks.follow.signedOut();
+      mocks.follow.switched();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
   });
 
-  it('登录仅使用经服务端授权的会话，退出后无法继续调用后台', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json(ready));
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    const app = fixture.componentInstance;
-    Object.assign(app.form, { email: 'owner@example.test', password: 'password' });
-    Object.assign(fixture.componentInstance.form, { email: 'owner@example.test', password: 'password' });
-    vi.mocked(fetch).mockImplementation(async input => {
-      const url = String(input);
-      if (url.includes('/auth/v1/token')) return Response.json(supabaseSession);
-      if (url.includes('/auth/v1/user')) return Response.json(supabaseUser);
-      if (url.includes('/rest/v1/rpc/media_admin_authorized')) return Response.json(true);
-      if (url.includes('/functions/v1/admin-api')) return Response.json({ actorId: 'owner' });
-      return Response.json({ actorId: 'owner' });
+  it('整页打开时守卫把人送去公开页面，那一页只创建一次，外壳不先出来', async () => {
+    const created: string[] = [];
+    @Component({ selector: 'app-refused-page', template: '<b data-testid="refused">没有后台权限</b>' })
+    class RefusedPage {
+      constructor() {
+        created.push(document.querySelector('rx-admin-layout') ? '外壳里' : '外壳外');
+      }
+    }
+    vi.spyOn(pageAddress, 'current').mockReturnValue('/users');
+    const host = document.body.appendChild(document.createElement('app-root'));
+    // 和 main.ts 一样先等守卫判断完再建根组件，TestBed 走不到这个先后
+    const app = await createApplication({
+      providers: [
+        provideAdminShell(shell),
+        provideI18n(runtime),
+        { provide: ConsoleAccount, useValue: parts.account },
+        provideRouter(
+          [
+            { path: 'no-access', component: RefusedPage },
+            { path: '**', component: DummyPage, canActivate: [() => inject(Router).parseUrl('/no-access')] }
+          ],
+          withEnabledBlockingInitialNavigation()
+        ),
+        provideZonelessChangeDetection()
+      ]
     });
-    await app.login();
-    expect((await app.client.authorization()).session.access_token).toBe('fixture-session');
-    app.logout();
-    await expect(app.client.authorization()).rejects.toThrow('登录已过期');
-    expect(app.session()).toBeNull();
-    expect(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY)).toBeNull();
-  });
-
-  it('登录后保存会话并切换到全屏后台外壳', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json(ready));
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    const session = { accessToken: 'fixture-session', expiresAt: Date.now() + 60000, user: { id: 'owner' } };
-    Object.assign(fixture.componentInstance.form, { email: 'owner@example.test', password: 'password' });
-    vi.mocked(fetch).mockImplementation(async input => {
-      const url = String(input);
-      if (url.includes('/auth/v1/token'))
-        return Response.json({
-          ...supabaseSession,
-          access_token: session.accessToken,
-          user: { ...supabaseUser, id: session.user.id }
-        });
-      if (url.includes('/auth/v1/user')) return Response.json({ ...supabaseUser, id: session.user.id });
-      if (url.includes('/rest/v1/rpc/media_admin_authorized')) return Response.json(true);
-      if (url.includes('/functions/v1/admin-api')) return Response.json({ actorId: session.user.id });
-      return Response.json({ actorId: session.user.id });
-    });
-    await fixture.componentInstance.login();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(JSON.parse(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY)!)).toMatchObject({
-      accessToken: session.accessToken,
-      user: { id: session.user.id }
-    });
-    expect(JSON.parse(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY)!).expiresAt).toBeGreaterThan(Date.now());
-    expect(fixture.nativeElement.querySelector('.access-shell')).toBeNull();
-    expect(fixture.nativeElement.querySelector('[data-testid="admin-shell"]')).not.toBeNull();
-  });
-
-  it('刷新后恢复未过期的管理员会话', async () => {
-    const session = { accessToken: 'stored-session', expiresAt: Date.now() + 60000, user: { id: 'owner' } };
-    localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
-    vi.mocked(fetch).mockImplementation(async input => {
-      const url = String(input);
-      if (url.includes('/auth/v1/user')) return Response.json({ ...supabaseUser, id: 'owner' });
-      return Response.json(ready);
-    });
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    expect(fixture.componentInstance.session()).toEqual(session);
-  });
-
-  it('刷新时清除已过期的管理员会话', async () => {
-    localStorage.setItem(
-      ADMIN_SESSION_STORAGE_KEY,
-      JSON.stringify({ accessToken: 'expired-session', expiresAt: Date.now() - 1, user: { id: 'owner' } })
-    );
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json(ready));
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance.installation()).not.toBeNull());
-    fixture.detectChanges();
-    expect(fixture.componentInstance.session()).toBeNull();
-    expect(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY)).toBeNull();
-    expect(fixture.nativeElement.querySelector('.access-shell')).not.toBeNull();
+    try {
+      app.bootstrap(App, host);
+      await vi.waitFor(() => expect(byTestId('refused')).not.toBeNull());
+      await app.whenStable();
+      expect(created).toEqual(['外壳外']);
+    } finally {
+      app.destroy();
+      host.remove();
+      vi.restoreAllMocks();
+    }
   });
 });

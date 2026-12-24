@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   productRecordId,
-  validateProviderPolicy,
   validatePublishedTemplate,
   validateSyncPayload,
   validateTaskReport
@@ -87,37 +86,6 @@ describe('product transport field whitelists', () => {
     expect(validatePublishedTemplate(template)).toEqual(template);
     expect(() => validatePublishedTemplate({ ...template, image: 'javascript:alert(1)' })).toThrow();
     expect(() => validatePublishedTemplate({ ...template, templateDocument: { type: 'script' } })).toThrow();
-  });
-
-  it('拒绝策略中的凭据、重复目标和非法地址', () => {
-    const provider = {
-      id: uuid,
-      name: '供应商',
-      baseUrl: 'https://provider.example.test/v1',
-      models: ['image'],
-      sizes: ['1024x1024'],
-      direct: true,
-      proxy: true,
-      enabled: true
-    };
-    expect(validateProviderPolicy({ version: 1, providers: [provider] })).toEqual({
-      version: 1,
-      providers: [provider]
-    });
-    expect(
-      validateProviderPolicy({ version: 1, providers: [{ ...provider, sizes: ['2048x2048', '4096x3072'] }] })
-        .providers[0].sizes
-    ).toEqual(['2048x2048', '4096x3072']);
-    for (const value of [
-      { ...provider, baseUrl: 'http://provider.example.test' },
-      { ...provider, baseUrl: 'https://user:secret@provider.example.test' },
-      { ...provider, apiKey: 'secret' },
-      { ...provider, models: ['bad/model'] },
-      { ...provider, sizes: ['8192x8192'] },
-      { ...provider, sizes: ['1023x1024'] }
-    ])
-      expect(() => validateProviderPolicy({ version: 1, providers: [value] })).toThrow();
-    expect(() => validateProviderPolicy({ version: 1, providers: [provider, provider] })).toThrow();
   });
 
   it('keeps unknown usage unknown and excludes prompts and credentials', () => {

@@ -7,9 +7,10 @@ import type {
 import {
   createRelayTaskToken,
   imageExtension,
+  MediaAccessRefused,
+  mediaSsoCallbacks,
   productRecordId,
   validatePlatformModels,
-  validatePublishedTemplate,
   validateSyncPayload,
   type CreditAccount,
   type ImageMimeType,
@@ -46,6 +47,7 @@ import { libraryWhere, type LocalWorkFilters } from '../local-data/library-query
 import { applyProductProjection, collectProductSnapshot } from '../local-data/product-projection';
 import type { ProductRecord } from '../local-data/product-sync-store';
 import {
+  boundTo,
   WorkspaceRegistry,
   type WorkspaceProfile,
   type WorkspaceRegistryState
@@ -87,12 +89,11 @@ import {
   type DisplayPreferences
 } from './display-preferences';
 import { ElementWidthDirective } from './element-width.directive';
-import { imageMvpCatalog } from './image-mvp-catalog';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
 import { MediaGeneration, type MediaOperation } from './media-generation/media-generation';
-import { ProductClient } from './product-client';
+import { ProductClient, type RemoteWorkspace } from './product-client';
 import { ProductWorkspaceController, type ProductWorkspaceState } from './product-workspace';
 import { applyIssue, templateState, type PromptTemplate } from './prompts/prompt-catalog';
 import { PromptInput } from './prompts/prompt-input';
@@ -100,8 +101,15 @@ import { plainPrompt, serializePrompt, type PromptState } from './prompts/prompt
 import { StudioDraftSession, type StudioDraftStatus } from './prompts/studio-draft-session';
 import {
   deleteRelayTask,
+  foreignTaskMessage,
+  relayAccess,
+  relayAuthorization,
   RelayContinuationFailure,
+  relayOwnerChange,
+  relayOwners,
+  relayOwnersKey,
   relayTickets,
+  retryDelay,
   runRelayTask,
   type RelayTicket
 } from './relay-task-client';
@@ -111,6 +119,7 @@ import {
   RemoteImagePreviewSession,
   type RemoteImagePreview
 } from './remote-image-preview-session';
+import { keepReturnPage, takeReturnPage, type ReturnPage } from './return-page';
 import {
   readSupabaseAuthConfig,
   SupabaseAuthClient,
@@ -125,6 +134,8 @@ import {
   verifySyncTarget,
   type SyncTarget
 } from './sync-target';
+import { trimJournal, unfinishedTask } from './task-journal';
+import { parseCatalog, readCachedCatalog, saveCachedCatalog, type CatalogEntry } from './template-catalog';
 import { WorkLibrarySession, type LibraryState, type LibraryWork } from './work-library-session';
 import { WorkMetadataSession } from './work-metadata-session';
 import { WorkVisibleDirective } from './work-visible.directive';
@@ -197,6 +208,9 @@ const routeViews: Record<string, View> = {
   '/video': 'video'
 } satisfies Record<string, View>;
 const routeView = (path: string): View => routeViews[path] ?? 'discover';
+/** 登录回来要打开的地址；记下的不是用户端页面时回首页。 */
+const returnAddress = (page: ReturnPage | null): string =>
+  page && Object.hasOwn(routeViews, page.path) ? page.path + page.hash : '/';
 // Settings sections are in-page tabs; the hash only deep-links a tab and never adds a route.
 const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'providers', label: '平台生图' },
@@ -274,6 +288,38 @@ const emptyLibrary = (): LibraryState => ({
   error: null
 });
 const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${work.jobId}`;
+/** 旧平台副本的处理结果：接入了、用户说不接入、和现在的远端工作区对不上。 */
+type Adoption = 'adopted' | 'moved' | 'declined' | 'unmatched';
+/** 这个账号留在旧平台名下的本机副本。 */
+interface PreviousCopy {
+  id: string;
+  /** 同步过：接入前要核对远端工作区。 */
+  synced: boolean;
+  /** 同步过的副本，这个账号在新平台启用同步以后就不能再接入，只能导出。 */
+  adoptable: boolean;
+}
+const adoptionMessages: Record<Adoption, string> = {
+  adopted: '已接入旧副本，同步保持暂停，可以手动恢复。',
+  moved: '已接入旧副本。它还没有启用同步，内容只在这台设备上。',
+  declined: '没有接入，旧副本仍留在这台设备上。',
+  unmatched: '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。需要里面的内容，可以导出旧副本。'
+};
+const declinedNotice =
+  '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。';
+function copyResult(count: number, skipped: number): string {
+  const missing = skipped ? `有 ${skipped} 个作品的文件已损坏，没有导出。` : '';
+  if (!count) return missing || '旧副本里没有可以导出的内容。';
+  return `旧副本已打包成 ${count} 个文件。浏览器询问时，请允许下载多个文件。backup 开头那部分可以用「导入备份」读回；音频、视频和转写在 media 那部分里，可以直接打开。${missing}旧副本没有改动。`;
+}
+/** 核对旧副本时没连上平台：还没问过用户，也没改动本机，可以自己再试。 */
+class CopyCheckFailure extends Error {}
+/** 页面不在前台，浏览器会压掉询问窗口，直接当成「否」。等用户回到页面再核对，不用自己重试。 */
+class PageInBackground extends CopyCheckFailure {
+  constructor() {
+    super('回到这个页面以后，会接着核对旧平台账号的本机副本。');
+  }
+}
+
 @Component({
   selector: 'app-root',
   imports: [
@@ -294,7 +340,8 @@ const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${wo
     '[style.--page-max]': 'pageMaxStyle()',
     '[style.--library-card-min]': 'libraryCardMinStyle()',
     '[style.--library-columns]': 'libraryColumnsStyle()',
-    '(window:storage)': 'onStorage($event); onWorkspaceChanged($event)'
+    '(window:storage)': 'onStorage($event); onWorkspaceChanged($event)',
+    '(window:online)': 'onOnline()'
   },
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -323,9 +370,34 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private transitionCount = 0;
   private attachment = Promise.resolve();
   private workspaceSubscriptions = new Subscription();
-  private templateVersions = new Map<string, number>();
+  /** 上次读到的灵感目录；先于首屏读取，断网打开时页面一开始就有内容。null 表示从没读到过。 */
+  private readonly catalog = signal<CatalogEntry[] | null>(readCachedCatalog(localStorage));
+  /** 当前草稿来自哪个模板。目录里没有这个模板（撤下了，或目录还没读到）时也要留着，再次保存才不会丢。 */
+  private draftTemplateId: string | null = null;
   private identityVersion = 0;
+  /** 最后核对过的账号，退出才清掉；会话失效时还记着，好认出回来的是不是同一个人。 */
+  private lastAccount: string | null = null;
   private identitySelection: string | null = null;
+  /** 切换到账号的本机副本没有走完；`version` 是哪一次核对。 */
+  private readonly identityFailure = signal<{ error: Error; version: number } | null>(null);
+  /** 平台明确不让用的原因。 */
+  private readonly authRefusal = signal('');
+  private accountRetry?: ReturnType<typeof setTimeout>;
+  private readonly accountRetries = signal(0);
+  /** 显示着的任务是另一个账号留下的：只说明，不挡住自己的。 */
+  private readonly foreignJob = computed(() => {
+    const job = this.job();
+    return !!job && this.taskAccess(job.id) === 'foreign';
+  });
+  private readonly operationBusy = computed(
+    () =>
+      this.imageDeleteBusy() ||
+      this.sending() ||
+      this.modelBusy() ||
+      this.dataBusy() ||
+      this.sync().busy ||
+      this.workspaceSwitching()
+  );
 
   private studio: StudioDraftSession | null = null;
   private readonly lifetime = new AbortController();
@@ -339,6 +411,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private profileId = '';
   private epoch = 0;
   private disposed = false;
+  /** 灵感请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
+  private catalogReloadPending = false;
   private dirtyInput = false;
   private readonly subscriptions = new Subscription();
   private library?: WorkLibrarySession;
@@ -351,7 +425,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private resultBlob: Blob | null = null;
   /** Device-only relay tickets from the last journal read, keyed by task id. */
   private tickets: Record<string, RelayTicket> = {};
-  private relayResuming: string | null = null;
+  /** 联合部署里提交各个任务的账号，只留在这台设备。 */
+  private readonly taskOwners = signal<Record<string, string>>({});
+  private relayResuming: { id: string } | null = null;
+  /** 正在取任务结果，同步等取完再恢复。 */
+  private syncAfterRelay = false;
   private releasing = false;
   private releaseAgain = false;
   private readonly injector = inject(Injector);
@@ -413,7 +491,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       })[this.sync().status]
   );
   readonly adminApi = new ProductClient(() => {
-    if (!this.auth) throw new Error('账号服务不可用。');
+    if (!this.auth) throw new MediaAccessRefused('账号服务不可用。');
     return this.auth.authorizeProduct();
   });
   readonly nativeMode = nativeBackend;
@@ -439,9 +517,22 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (isMediaView(view)) return mediaPages[view].title;
     return '设置';
   });
-  readonly templates = signal(imageMvpCatalog);
+  readonly templates = computed(() => (this.catalog() ?? []).map(entry => entry.template));
   readonly selectedVersion = signal(1);
-  readonly catalogMessage = signal('');
+  /** loading 还没有结果；online 已读到线上目录；cached 读不到，显示上次的；unavailable 读不到，也没有上次的。 */
+  readonly catalogState = signal<'loading' | 'online' | 'cached' | 'unavailable'>('loading');
+  readonly catalogBusy = signal(false);
+  readonly catalogFailed = computed(() => this.catalogState() === 'cached' || this.catalogState() === 'unavailable');
+  /** 灵感页的目录说明，状态变化时由读屏播报；目录正常显示时为空。 */
+  readonly catalogStatus = computed(() => {
+    const state = this.catalogState(),
+      empty = !this.templates().length;
+    if (state === 'loading') return empty ? '正在加载灵感…' : '';
+    if (state === 'online') return empty ? '现在没有上架的灵感。' : '';
+    if (this.catalogBusy()) return '正在重新读取灵感…';
+    if (state === 'unavailable') return '灵感需要联网加载，请联网后再试。';
+    return empty ? '在线灵感暂时读不到，上次加载时没有上架的灵感。' : '在线灵感暂时读不到，显示的是上次加载的内容。';
+  });
 
   readonly categories = ['全部灵感', '产品海报', '人像头像', '插画绘本', '创意设计'];
   readonly category = signal('全部灵感');
@@ -493,6 +584,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly imageThinkingLevel = signal('');
   readonly imageCount = signal(1);
   readonly referenceImage = signal<File | null>(null);
+  /** 媒体页里的文字和上传的音频名，去统一登录之前要看它们会不会丢。 */
+  readonly mediaText = signal('');
+  readonly mediaAudio = signal('');
   readonly referencePreviewUrl = signal<string | null>(null);
   readonly editorReady = signal(false);
   readonly settingsTabs = settingsTabs;
@@ -624,6 +718,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   );
   readonly platformAvailable = signal(false);
   readonly authConfigured = signal(false);
+  readonly usesPlatformSso = signal(false);
   readonly authStatus = signal<SupabaseAuthState['status']>('signed-out');
   readonly authConfigError = signal('');
   readonly authOpen = signal(false);
@@ -634,34 +729,57 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly authPasswordVisible = signal(false);
   readonly authMode = signal<SupabaseAuthMode>('sign-in');
   readonly authUser = signal<SupabaseAuthUser | null>(null);
+  /** 核对完、也切到了自己副本的账号；联合部署里只有这时才能继续没取完结果的任务。 */
+  readonly relayAccount = signal<string | null>(null);
+  /** 这台设备上还有这个账号在旧平台的副本，可以手动接入。 */
+  readonly previousCopies = signal<PreviousCopy[]>([]);
+  /** 启用同步以后，有旧副本会从此接不进来。 */
+  readonly syncBlocksAdoption = computed(() => this.previousCopies().some(copy => copy.synced && copy.adoptable));
+  readonly adoptingWorkspace = signal(false);
   readonly inFlight = computed(
     () =>
       this.sending() ||
       this.uncertain() ||
       // A relay task keeps running on the server while this page waits for the tab that resumes it.
-      this.job()?.status === 'processing' ||
-      (this.job()?.status === 'completed' && !this.job()?.saved && !!this.tickets[this.job()!.id]) ||
+      (!this.foreignJob() &&
+        (this.job()?.status === 'processing' ||
+          (this.job()?.status === 'completed' && !this.job()?.saved && !!this.tickets[this.job()!.id]))) ||
       this.modelBusy() ||
       this.dataBusy() ||
       this.sync().busy ||
       this.workspaceSwitching() ||
       this.identityBlocked()
   );
-  readonly settingsBusy = computed(
-    () =>
-      this.imageDeleteBusy() ||
-      this.sending() ||
-      this.modelBusy() ||
-      this.dataBusy() ||
-      this.sync().busy ||
-      this.workspaceSwitching() ||
-      this.identityBlocked()
-  );
+  readonly settingsBusy = computed(() => this.operationBusy() || this.identityBlocked());
+  /** 账号还没核对完时也能导出旧副本：打开着的可能就是那一份，导出只读它。 */
+  readonly copyBusy = computed(() => this.operationBusy() || this.adoptingWorkspace());
   readonly working = computed(
-    () => this.sending() || this.job()?.status === 'queued' || this.job()?.status === 'processing'
+    () => this.sending() || (!this.foreignJob() && ['queued', 'processing'].includes(this.job()?.status ?? ''))
   );
   /** Failed and uncertain requests explain their error inside the result panel. */
   readonly panelError = computed(() => this.uncertain() || this.job()?.status === 'failed');
+  /** 账号还不能继续任务的原因；正在核对账号时不用说明，自己重试时说明不变。 */
+  readonly accountNotice = computed(() => {
+    if (this.relayAccount() || this.authBusy()) return '';
+    const status = this.authStatus(),
+      failure = this.identityFailure()?.error;
+    if (status === 'signed-out') return '请登录后继续这个任务。';
+    if (this.authRefusal()) return this.authRefusal();
+    if (failure instanceof MediaAccessRefused) return failure.message;
+    if (failure) return '这个账号的本机副本还没有核对完，核对后会接着取回结果。';
+    return status === 'unverified' || (status === 'checking' && this.accountRetries()) ?
+        '账号还没有通过验证，验证后会接着取回结果。'
+      : '';
+  });
+  /** 任务还不能继续的原因。 */
+  readonly relayNotice = computed(() => {
+    const job = this.job();
+    if (!job || job.saved || this.resultUrl()) return '';
+    // 自己这次出了错就先说自己的
+    if (this.foreignJob()) return job.status === 'failed' || this.error() ? '' : foreignTaskMessage;
+    if (!['processing', 'completed'].includes(job.status)) return '';
+    return this.taskAccess(job.id) === 'waiting' ? this.accountNotice() : '';
+  });
   readonly resultState = computed(() =>
     this.saved() ? 'saved'
     : this.resultUrl() ? 'unsaved'
@@ -723,6 +841,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
 
   constructor() {
     effect(() => this.remoteImages.page(this.remotePreviewWorks()));
+    // 上传的音频跟着媒体页一起没了，文件名不能留下
+    effect(() => {
+      if (!this.mediaPageVisible()) this.mediaAudio.set('');
+    });
     afterRenderEffect(() => {
       if (!this.promptFocusRequested()) return;
       if (this.view() !== 'studio') {
@@ -759,18 +881,32 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   ngOnInit() {
     const initialPath = location.pathname;
+    const kept = takeReturnPage();
+    if (kept) {
+      this.mediaText.set(kept.text);
+      this.lastAccount = kept.account;
+    }
     this.view.set(routeView(initialPath));
     if (initialPath === '/create') history.replaceState(null, '', `${paths.studio}${location.search}${location.hash}`);
     this.settingsTab.set(hashTab(location.hash));
     try {
       const platform = readSupabaseAuthConfig();
       this.platformAvailable.set(platform !== null);
-      this.configureTarget(readSyncTarget(localStorage, platform));
+      const isCallback = initialPath === mediaSsoCallbacks[0] && platform?.mode === 'platform-sso';
+      this.configureTarget(readSyncTarget(localStorage, platform), !isCallback);
+      if (isCallback) {
+        const callback = new URL(location.href);
+        history.replaceState(null, '', returnAddress(kept));
+        this.view.set(routeView(location.pathname));
+        this.settingsTab.set(hashTab(location.hash));
+        void this.completePlatformLogin(callback);
+      }
     } catch {
       this.authConfigError.set('账号服务配置无效，请联系部署方。本机创作仍可继续。');
     }
     void this.openLocal();
     void this.refreshModels();
+    void this.loadCatalog();
     if (!nativeBackend && 'serviceWorker' in navigator) {
       void navigator.serviceWorker
         .register('/offline-worker.js', {
@@ -802,6 +938,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.closeViewer();
     this.unsubscribeAuth?.();
     this.auth?.dispose();
+    clearTimeout(this.accountRetry);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.workspaceSession?.close();
     this.product?.close();
@@ -815,6 +952,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.releaseMediaPreviews();
     void this.store?.close();
     this.mediaStore.set(null);
+  }
+  /** 从登录页退回来，浏览器原样恢复了页面：输入都在，暂存的那份用不上了。 */
+  @HostListener('window:pageshow', ['$event']) onPageShow(event: PageTransitionEvent) {
+    if (event.persisted) takeReturnPage();
   }
   @HostListener('window:popstate') onPopState() {
     const next = routeView(location.pathname);
@@ -840,6 +981,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   onStorage(event: StorageEvent) {
     if (event.storageArea === localStorage && (event.key === null || event.key === displayStorageKey))
       this.display.set(readDisplayPreferences(localStorage));
+  }
+  /** 同一个组件对同一个事件只能登记一个处理函数，网络恢复后要做的事都放在这里。 */
+  onOnline() {
+    this.recheckAuth();
+    if (this.catalogBusy()) this.catalogReloadPending = true;
+    else if (this.catalogFailed()) void this.loadCatalog();
   }
   navigate(view: View, event?: Event) {
     if (
@@ -921,6 +1068,35 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.search.set('');
     this.category.set('全部灵感');
   }
+  /** 读取线上灵感目录。每个页面打开时都会读，与账号和同步目标无关；读不到时保留已经显示的内容。 */
+  async loadCatalog(): Promise<void> {
+    if (this.catalogBusy()) return;
+    this.catalogBusy.set(true);
+    this.catalogReloadPending = false;
+    // 15 秒没有结果按读不到处理。旧版桌面端 WebKit 没有 AbortSignal.any，这里自己转发页面关闭时的中止。
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    this.lifetime.signal.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, 15000);
+    try {
+      const response = await fetch(apiEndpoint('/api/templates'), {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error('灵感目录不可用');
+      const entries = parseCatalog(await response.json());
+      if (!this.disposed) this.acceptCatalog(entries);
+    } catch {
+      if (!this.disposed) this.catalogState.set(this.catalog() ? 'cached' : 'unavailable');
+    } finally {
+      clearTimeout(timer);
+      this.lifetime.signal.removeEventListener('abort', stop);
+      this.catalogBusy.set(false);
+    }
+    if (this.catalogReloadPending && this.catalogFailed() && !this.disposed) void this.loadCatalog();
+  }
   async changeSyncTarget(kind: SyncTarget['kind']) {
     if (this.settingsBusy() || this.targetBusy()) return;
     this.targetBusy.set(true);
@@ -961,6 +1137,49 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   async restoreAuth() {
     await this.auth?.restore();
   }
+  /** 说过不接入旧平台的副本以后，用户自己再来接入；核对和自动询问时一样。 */
+  async adoptPreviousWorkspace(id: string): Promise<void> {
+    if (this.settingsBusy() || this.adoptingWorkspace()) return;
+    this.adoptingWorkspace.set(true);
+    this.identitySelection = null;
+    const syncing = this.syncInitialized();
+    let message = '没有完成核对，请稍后重试。';
+    try {
+      const adoption = await this.reconcileIdentity(id);
+      if (adoption) message = adoptionMessages[adoption];
+      if (adoption === 'moved' && syncing)
+        message += '原来在同步的那份已经暂停，内容还在，可以在「本机副本」里切换回去。';
+      if ((adoption === 'adopted' || adoption === 'moved') && this.storageMessage() === declinedNotice)
+        this.storageMessage.set('');
+    } catch (error) {
+      if (error instanceof MediaAccessRefused) message = error.message;
+    }
+    this.adoptingWorkspace.set(false);
+    this.authMessage.set(message);
+  }
+  /** 把旧平台账号的一份副本打包下载。只读它，不换当前副本，也不改归属。 */
+  async exportPreviousWorkspace(id: string): Promise<void> {
+    const user = this.authUser()?.id;
+    if (!this.previousCopies().some(copy => copy.id === id) || this.copyBusy()) return;
+    this.dataBusy.set(true);
+    this.authMessage.set('正在读取旧副本并打包，请不要关闭页面…');
+    let message: string;
+    try {
+      message = await navigator.locks.request(
+        `aiao-local-generation-${id}`,
+        { ifAvailable: true },
+        async (lock): Promise<string> => {
+          if (!lock) throw new Error('另一个标签页正在使用这份旧副本，请稍后再导出。');
+          return this.downloadCopy(id, () => !this.disposed && this.authUser()?.id === user);
+        }
+      );
+    } catch (error) {
+      message = error instanceof Error ? error.message : '导出失败，旧副本没有改动。';
+    }
+    this.dataBusy.set(false);
+    this.authMessage.set(message);
+    void this.reconcileIdentity();
+  }
   openAuth(event?: Event) {
     if (!this.auth) return;
     event?.preventDefault();
@@ -979,6 +1198,20 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.authMode.update(mode => (mode === 'sign-in' ? 'sign-up' : 'sign-in'));
     this.clearAuthPassword();
     this.authMessage.set('');
+  }
+  async beginPlatformLogin() {
+    if (!this.auth || this.authBusy()) return;
+    this.authBusy.set(true);
+    this.authMessage.set('');
+    try {
+      if (await this.readyToLeave()) location.assign(await this.auth.startPlatformLogin());
+    } catch (error) {
+      // 没去成，页面上的内容都还在；不清掉的话，以后刷新时旧的会冒出来
+      takeReturnPage();
+      this.authMessage.set(error instanceof Error ? error.message : '统一登录暂不可用。');
+    } finally {
+      this.authBusy.set(false);
+    }
   }
   async submitAuth() {
     if (!this.auth || this.authBusy()) return;
@@ -1002,6 +1235,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!this.auth || this.authBusy()) return;
     this.authBusy.set(true);
     this.clearAuthPassword();
+    this.mediaText.set('');
+    this.lastAccount = null;
     try {
       await this.auth.signOut();
       if (!this.disposed) {
@@ -1016,10 +1251,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.authBusy.set(false);
     }
   }
-  @HostListener('window:online')
   @HostListener('window:focus')
   recheckAuth() {
-    if (this.authStatus() === 'unverified') void this.restoreAuth();
+    const retry = () => {
+      if (this.authStatus() === 'unverified') void this.auth?.restore(true);
+    };
+    // 正在验证时先等这一次的结果（restore 返回的就是它），没验证成再来一次
+    if (this.authStatus() === 'checking') void this.auth?.restore(true).then(retry);
+    else retry();
+    const failure = this.pendingFailure();
+    if (failure instanceof CopyCheckFailure || failure instanceof MediaAccessRefused) void this.reconcileIdentity();
     if (this.imageSyncEnabled()) void this.resumeImageQueue();
   }
   async refreshModels(): Promise<void> {
@@ -1158,7 +1399,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           return;
         }
         await this.readTasks();
-        if (this.uncertain() || this.job()?.status === 'processing') return;
+        if (this.uncertain() || (this.job()?.status === 'processing' && !this.foreignJob())) return;
         await this.studio?.flush();
         const referenceImage = await this.readReferenceImage(model, file);
         for (let index = 0; index < count; index++) {
@@ -1188,12 +1429,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
             failure: null
           };
-          await this.writeTask(task, ticket);
+          await this.writeTask(task, ticket, this.usesPlatformSso() ? identity : null);
           await this.runTask(
             task,
             signal =>
               runRelayTask({
                 id: task.id,
+                authorize: this.relayAuthorization(identity),
                 ticket,
                 ratio,
                 signal,
@@ -1271,7 +1513,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   onPromptChanged(state: PromptState) {
     this.dirtyInput = true;
-    if (this.selected()?.fields?.length && !state.fields.length) this.selected.set(null);
+    // 带参数的草稿改成了纯文本，就不再算来自那个模板。模板不在目录里时，按草稿自己带的参数判断。
+    const template = this.selected();
+    if ((template ? template.fields : this.promptState().fields)?.length && !state.fields.length)
+      this.useTemplate(null);
     this.promptState.set(state);
     this.studio?.edit(this.draftState());
     this.product?.captureSoon();
@@ -1385,9 +1630,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.studio?.keepCurrent();
     await this.reconcileIdentity();
   }
-  applyTemplate(template: PromptTemplate) {
+  async applyTemplate(template: PromptTemplate) {
     if (this.inFlight()) {
       this.notify('请先等待当前图片任务完成。');
+      return;
+    }
+    // 存着的草稿读出来以前，看不出会不会盖掉改过的内容
+    if (this.localStatus() === 'opening') {
+      this.notify('正在读取本机草稿，请稍后再套用。');
       return;
     }
     const issue = applyIssue(template, false);
@@ -1395,8 +1645,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.notify(issue);
       return;
     }
-    this.selected.set(template);
-    this.selectedVersion.set(this.templateVersions.get(template.id) ?? 1);
+    if (this.promptEdited() && !(await this.confirm(`用「${template.title}」替换当前输入？改过的内容不会保留。`)))
+      return;
+    this.useTemplate(template);
+    this.selectedVersion.set(this.catalog()?.find(entry => entry.template.id === template.id)?.revision ?? 1);
     this.onPromptChanged(templateState(template));
     this.navigate('studio');
   }
@@ -1413,7 +1665,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.revokeResult();
     this.saved.set(false);
     this.error.set('');
-    this.selected.set(null);
+    this.useTemplate(null);
     this.onPromptChanged(plainPrompt(''));
     this.navigate('studio');
   }
@@ -1510,7 +1762,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       return;
     }
     if (this.serialized().text.trim() && !(await this.confirm('用这张图片的提示词替换当前输入？'))) return;
-    this.selected.set(null);
+    this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
     this.navigate('studio');
   }
@@ -1584,7 +1836,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         await this.readTasks();
         const { createLocalBackup } = await import('./local-backup');
         if (!this.store) throw new Error('本机工作区不可用。');
-        const imageTasks = this.history().filter((task): task is ImageLocalTask => task.request.kind === 'image');
+        // 走到这里时没取完的只会是别的账号的，留在这份副本里等原账号
+        const imageTasks = this.history().filter(
+          (task): task is ImageLocalTask => task.request.kind === 'image' && !unfinishedTask(task)
+        );
         const blob = await createLocalBackup(this.store, this.legacyProviders, this.legacyDefaultId, imageTasks);
         const saved = await saveDownload(blob, `aiao-backup-${new Date().toISOString().slice(0, 10)}.zip`);
         if (saved === false) {
@@ -1695,7 +1950,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       const workspace = readBackupWorkspaces(localStorage).find(item => item.id === id && item.id !== this.profileId);
       if (!workspace) throw new Error('未找到可返回的本机工作区。');
       const identity = this.backupIdentity();
-      if (!identity) throw new Error('账号正在验证，请稍后切换本机工作区。');
+      if (!identity)
+        throw new Error(
+          this.authRefusal() ?
+            `${this.authRefusal()}也可以先在账号窗口退出此设备会话，再切换本机工作区。`
+          : '账号正在验证，请稍后切换本机工作区。'
+        );
       if (!(await this.confirm(`切换到「${workspace.label}」？当前草稿和作品会保留，两边内容不会合并。`))) return;
       this.dataBusy.set(true);
       this.dataMessage.set('正在打开所选本机工作区…');
@@ -2707,7 +2967,41 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private syncPauseKey() {
     return `aiao-media-sync-paused-v1:${encodeURIComponent(this.auth?.config.url ?? '')}:${this.authUser()?.id ?? ''}:${this.profileId}`;
   }
-  private configureTarget(target: SyncTarget) {
+  /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
+  private async readyToLeave(): Promise<boolean> {
+    await this.studio?.flush();
+    const text = this.mediaText();
+    const kept = keepReturnPage({
+      path: location.pathname,
+      hash: location.hash,
+      text,
+      account: this.lastAccount
+    });
+    const lost = [
+      this.referenceImage() && '选好的参考图',
+      this.mediaAudio() && '上传的音频',
+      (['dirty', 'saving', 'failed', 'conflict'].includes(this.draftStatus()) || (!this.studio && this.dirtyInput)) &&
+        '没有保存成功的生图草稿',
+      !kept && text && '媒体页里的文字'
+    ].filter(Boolean);
+    if (!lost.length) return true;
+    if (await this.confirm(`前往统一登录会离开这个页面，${lost.join('、')}不会保留。仍要前往吗？`)) return true;
+    takeReturnPage();
+    return false;
+  }
+  private async completePlatformLogin(callback: URL) {
+    this.authOpen.set(true);
+    this.authBusy.set(true);
+    try {
+      if (!this.auth) throw new Error('请先在设置中连接平台账号。');
+      await this.auth.completePlatformLogin(callback);
+    } catch (error) {
+      this.authMessage.set(error instanceof Error ? error.message : '统一登录失败，请重试。');
+    } finally {
+      this.authBusy.set(false);
+    }
+  }
+  private configureTarget(target: SyncTarget, restore = true) {
     this.unsubscribeAuth?.();
     this.auth?.dispose();
     this.auth = null;
@@ -2719,7 +3013,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.creditAccount.set(null);
     this.authStatus.set('signed-out');
     this.authUser.set(null);
+    this.relayAccount.set(null);
+    this.authRefusal.set('');
+    this.clearIdentityFailure();
+    clearTimeout(this.accountRetry);
+    this.accountRetry = undefined;
+    this.accountRetries.set(0);
     this.authConfigured.set(target.config !== null);
+    this.usesPlatformSso.set(target.config?.mode === 'platform-sso');
     this.targetKind.set(target.kind);
     this.imageSyncEnabled.set(false);
     this.imageSyncMessage.set('');
@@ -2734,46 +3035,66 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         this.imageSyncEnabled.set(false);
       }
       this.syncReady.set(false);
+      if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
+      this.clearIdentityFailure();
+      if (state.user) this.mediaTextFor(state.user.id);
       this.authUser.set(state.user);
       this.authStatus.set(state.status);
+      this.authRefusal.set(state.refused ? state.message : '');
+      if (state.refused || state.status === 'signed-out') this.accountRetries.set(0);
       void this.refreshCredits();
       this.authMessage.set(state.message);
       this.product?.pause();
       this.identitySelection = null;
       this.refreshProfiles();
       void this.reconcileIdentity();
+      this.retryAccount();
     });
-    void this.restoreAuth();
-    if (target.kind === 'platform') void this.loadCatalog();
+    if (restore) void this.restoreAuth();
   }
-  private async loadCatalog(): Promise<void> {
+  /** 换了个人登录，上一个人没提交的文字不给看；没登录时写的、自己重新登录的都留着。 */
+  private mediaTextFor(account: string): void {
+    if (this.lastAccount && this.lastAccount !== account) this.mediaText.set('');
+    this.lastAccount = account;
+  }
+  private acceptCatalog(entries: CatalogEntry[]): void {
+    // 读到之后「重试」按钮会消失；焦点还在它上面时交给标题，键盘和读屏用户不会掉回页首。
+    const retrying = document.activeElement?.id === 'catalog-retry';
+    this.catalog.set(entries);
+    this.catalogState.set('online');
+    this.resolveDraftTemplate();
+    if (retrying) afterNextRender(() => document.getElementById('feed-title')?.focus(), { injector: this.injector });
     try {
-      const response = await fetch(apiEndpoint('/api/templates'), {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: this.lifetime.signal
-      });
-      if (!response.ok) throw new Error('目录不可用');
-      const result = (await response.json()) as { templates: { template: unknown; revision: number }[] };
-      if (!Array.isArray(result.templates) || result.templates.length > 200) throw new Error('目录无效');
-      const templates = result.templates.map(row => ({
-        template: validatePublishedTemplate(row.template),
-        revision: row.revision
-      }));
-      if (templates.some(row => !Number.isSafeInteger(row.revision) || row.revision < 1))
-        throw new Error('目录版本无效');
-      if (this.disposed) return;
-      this.templateVersions = new Map(templates.map(row => [row.template.id, row.revision]));
-      const published = new Map(templates.map(row => [row.template.id, row.template]));
-      for (const template of imageMvpCatalog) if (!published.has(template.id)) published.set(template.id, template);
-      this.templates.set([...published.values()].slice(0, 200));
+      saveCachedCatalog(localStorage, entries);
     } catch {
-      if (!this.disposed) this.catalogMessage.set('在线模板暂不可用，显示内置灵感。');
+      // 空间不足或存储被禁用：线上目录已经显示，本机上次的那一份还在。
     }
   }
+  /** 换掉当前输入会不会丢东西：空的、或者套用以后没动过的模板不会。 */
+  private promptEdited(): boolean {
+    const { document, fields, values } = this.promptState();
+    const nodes = (document.content ?? []).flatMap(paragraph => paragraph.content ?? []);
+    // 只看正文里还在的参数：全部删掉以后，参数的值还留在状态里
+    const used = new Set(nodes.map(node => node.attrs?.fieldId));
+    if (fields.some(field => used.has(field.id) && values[field.id] !== field.defaultValue)) return true;
+    if (!nodes.some(node => (node.attrs ? values[node.attrs.fieldId] : node.text)?.trim())) return false;
+    const template = this.selected();
+    return !template || this.serialized().text !== serializePrompt(templateState(template)).text;
+  }
+  private useTemplate(template: PromptTemplate | null): void {
+    this.draftTemplateId = template?.id ?? null;
+    this.selected.set(template);
+  }
+  /** 草稿和目录谁先读到都可以；目录里没有这个模板时不显示来源，草稿照常使用。 */
+  private resolveDraftTemplate(): void {
+    this.selected.set(this.templates().find(template => template.id === this.draftTemplateId) ?? null);
+  }
   private async confirm(message: string): Promise<boolean> {
-    if (this.confirmationPending || this.disposed) return false;
+    return (await this.ask(message)) === true;
+  }
+  /** 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。 */
+  private async ask(message: string): Promise<boolean | null> {
+    if (this.confirmationPending || this.disposed) return null;
     const profileId = this.profileId,
       identity = this.backupIdentity(),
       epoch = this.epoch,
@@ -2782,7 +3103,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.confirmationPending = true;
     try {
       const accepted = await confirmAction(message);
-      if (this.disposed) return false;
+      if (this.disposed) return null;
       if (
         profileId !== this.profileId ||
         identity !== this.backupIdentity() ||
@@ -2791,12 +3112,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         inFlight !== this.inFlight()
       ) {
         if (accepted) this.notify('当前状态已变化，请重新确认。');
-        return false;
+        return null;
       }
       return accepted;
     } catch {
       if (!this.disposed) this.notify('确认窗口未能打开，请重试；当前操作未执行。');
-      return false;
+      return null;
     } finally {
       this.confirmationPending = false;
     }
@@ -3000,7 +3321,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.dirtyInput = false;
       this.promptState.set(plainPrompt(''));
       this.ratio.set('square');
-      this.selected.set(null);
+      this.useTemplate(null);
     }
     this.localStatus.set('opening');
     const epoch = this.epoch;
@@ -3023,7 +3344,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             const size = model?.sizes?.find(option => dimensionsRatio(option) === ratioValue);
             if (size) this.imageSize.set(size);
           }
-          this.selected.set(this.templates().find(template => template.id === state.templateId) ?? null);
+          this.draftTemplateId = state.templateId ?? null;
+          this.resolveDraftTemplate();
           this.selectedVersion.set(state.templateVersion ?? 1);
         },
         status => {
@@ -3112,6 +3434,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     );
     this.syncInitialized.set(!!this.currentProfile()?.binding?.initialized);
     this.availableProfiles.set(this.registryState?.profiles.filter(profile => this.canActivate(profile)) ?? []);
+    const user = this.authUser(),
+      config = this.auth?.config;
+    this.previousCopies.set(
+      user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
+        this.copiesOf(user.id, config.url, config.previousDataOrigin)
+      : []
+    );
   }
   private async refreshRegistry(): Promise<void> {
     if (!this.registry) return;
@@ -3137,7 +3466,109 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.modelBusy.set(false);
     void this.reconcileIdentity();
   }
-  private async reconcileIdentity(): Promise<void> {
+  private copiesOf(userId: string, origin: string, previousOrigin: string): PreviousCopy[] {
+    const own = (this.registryState?.profiles ?? []).filter(profile => profile.account?.userId === userId);
+    const bound = this.boundCopy(userId, origin);
+    return own
+      .filter(profile => profile.account?.projectOrigin === previousOrigin)
+      .map(({ id, binding }) => {
+        const synced = !!binding?.initialized;
+        return { id, synced, adoptable: !synced || !bound };
+      });
+  }
+  /** 这个账号在现在的平台上已经启用过同步。 */
+  private boundCopy(userId: string, origin: string): boolean {
+    return (this.registryState?.profiles ?? []).some(profile => boundTo(profile, { userId, projectOrigin: origin }));
+  }
+  /** 登录后自动问哪一份：先问同步过的；都没同步过时问最近的，已经在用新平台同步就不问。 */
+  private copyToOffer(userId: string, origin: string, previousOrigin: string): PreviousCopy | undefined {
+    if (this.boundCopy(userId, origin)) return undefined;
+    const copies = this.copiesOf(userId, origin, previousOrigin);
+    return copies.find(copy => copy.synced) ?? copies.at(-1);
+  }
+  /** 逐个下载一份副本打包出来的文件，返回给用户看的结果。 */
+  private async downloadCopy(id: string, current: () => boolean): Promise<string> {
+    const { LocalMediaStore } = await import('../local-data/index');
+    const { exportCopy } = await import('./previous-copy');
+    // 核对没走完时，打开着的可能就是这一份
+    const opened = id === this.profileId ? this.store : undefined;
+    const store = opened ?? (await LocalMediaStore.open(id));
+    let count = 0;
+    try {
+      const files = exportCopy(store);
+      for (;;) {
+        const next = await files.next();
+        if (!current()) return '账号已变化，没有导出完。旧副本没有改动。';
+        if (next.done) return copyResult(count, next.value);
+        if ((await saveDownload(next.value.blob, next.value.name)) === false) return '已取消导出，旧副本没有改动。';
+        count++;
+      }
+    } finally {
+      if (!opened) await store.close();
+    }
+  }
+  /** 这个账号现在的远端工作区；会话已经不是这个账号时是 undefined。 */
+  private async remoteWorkspace(userId: string, origin: string): Promise<RemoteWorkspace | null | undefined> {
+    try {
+      const access = await this.adminApi.authorization();
+      if (access.userId !== userId || access.config.url !== origin) return undefined;
+      return await this.adminApi.ownWorkspace(access);
+    } catch (error) {
+      if (error instanceof MediaAccessRefused) throw error;
+      throw new CopyCheckFailure(error instanceof Error ? error.message : '暂时不能核对远端工作区。');
+    }
+  }
+  private async adoptSsoWorkspace(
+    userId: string,
+    origin: string,
+    previousOrigin: string,
+    chosen: string | null
+  ): Promise<Adoption | null> {
+    const askAgain = chosen !== null;
+    const copy =
+      askAgain ?
+        this.copiesOf(userId, origin, previousOrigin).find(item => item.id === chosen && item.adoptable)
+      : this.copyToOffer(userId, origin, previousOrigin);
+    const previous = this.registryState?.profiles.find(profile => profile.id === copy?.id);
+    if (!this.workspaceSession || !copy || !previous?.account) return null;
+    const remoteId = copy.synced ? (previous.binding?.remoteWorkspaceId ?? null) : null;
+    const declinedKey = `aiao-media-adoption-declined-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
+    if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
+    const assertForeground = () => {
+      if (!askAgain && !document.hasFocus()) throw new PageInBackground();
+    };
+    assertForeground();
+    if (copy.synced) {
+      const current = await this.remoteWorkspace(userId, origin);
+      if (current === undefined) return null;
+      if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
+      assertForeground();
+    }
+    const answer = await this.ask(
+      copy.synced ?
+        '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。不接入的话，旧副本仍留在这台设备上，以后可以在账号窗口里再接入；启用同步以后就不能再接入，只能导出。'
+      : '这台设备上有旧平台账号的本机副本，它没有同步过，内容只在这台设备上。是否接入新的统一登录并打开它？同步不会自动启用。不接入的话，它仍留在这台设备上，以后可以在账号窗口里再接入。'
+    );
+    if (answer === null) return null;
+    if (!answer) {
+      localStorage.setItem(declinedKey, '1');
+      // 浏览器没弹出确认框时得到的也是「否」，不能让旧作品悄悄不见
+      if (!askAgain) {
+        this.notify(declinedNotice);
+        this.storageMessage.set(declinedNotice);
+      }
+      return 'declined';
+    }
+    if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
+      throw new Error('账号已切换，未迁移工作区。');
+    await this.workspaceSession.adopt(previous.id, previous.account, { userId, projectOrigin: origin }, remoteId);
+    return copy.synced ? 'adopted' : 'moved';
+  }
+
+  /**
+   * `chosen` 是用户自己来接入的那份旧副本，说过不接入也再问一次，出错时抛出原因。返回旧副本的处理结果，没走完是 null。
+   */
+  private async reconcileIdentity(chosen: string | null = null): Promise<Adoption | null> {
     if (
       !this.workspaceSession ||
       this.sending() ||
@@ -3145,32 +3576,105 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.modelBusy() ||
       !['signed-in', 'signed-out'].includes(this.authStatus())
     )
-      return;
+      return null;
     const config = this.auth?.config ?? null,
       user = this.authUser();
     const identityKey = `${this.authStatus()}:${config?.url ?? ''}:${user?.id ?? ''}`;
-    if (identityKey === this.identitySelection) return;
+    if (identityKey === this.identitySelection) return null;
     const version = ++this.identityVersion;
     try {
+      const adoption =
+        user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
+          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin, chosen)
+        : null;
+      if (version !== this.identityVersion || this.disposed) return null;
       const explicitSelection = consumeBackupSelection(sessionStorage, this.profileId, identityKey);
-      if (explicitSelection && !this.identityBlocked()) await this.workspaceSession.follow();
-      else
+      // 打开着的已经是这个账号的：可能是用户自己选的，不换成在同步的那一份
+      const own = this.usesPlatformSso() && !!user && !!this.currentProfile()?.account && !this.identityBlocked();
+      if (own || (explicitSelection && !this.identityBlocked())) await this.workspaceSession.follow();
+      else if (adoption !== 'adopted' && adoption !== 'moved')
         await this.workspaceSession.select(
           this.authStatus() === 'signed-in' && user && config ? { userId: user.id, projectOrigin: config.url } : null
         );
       await this.attachment;
-      if (version !== this.identityVersion || this.disposed) return;
+      if (version !== this.identityVersion || this.disposed) return null;
       this.identitySelection = identityKey;
+      this.clearIdentityFailure();
       this.refreshProfiles();
+      if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
-      if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
-        void this.product?.resume();
+      await this.resumeVerified(user?.id ?? null);
+      if (version !== this.identityVersion || this.disposed) return null;
+      // 同步中不能保存图片，取结果时也不能同步：先取完结果
+      this.syncAfterRelay = this.usesPlatformSso() && this.relayResuming !== null;
+      if (!this.syncAfterRelay) this.resumeSync();
+      return adoption;
     } catch (error) {
-      if (version === this.identityVersion)
-        this.storageMessage.set(error instanceof Error ? error.message : '账号工作区切换未完成，本机输入保留。');
+      if (version === this.identityVersion) {
+        const failure = error instanceof Error ? error : new Error('账号工作区切换未完成，本机输入保留。');
+        this.storageMessage.set(failure.message);
+        if (this.usesPlatformSso()) this.identityFailure.set({ error: failure, version });
+        this.retryAccount();
+      }
+      if (chosen) throw error;
+      return null;
     }
+  }
+  private clearIdentityFailure(): void {
+    const message = this.identityFailure()?.error.message;
+    if (message && this.storageMessage() === message) this.storageMessage.set('');
+    this.identityFailure.set(null);
+  }
+  /** 上一次核对账号的本机副本为什么没走完；正在重新核对时是 null。 */
+  private pendingFailure(): Error | null {
+    const failure = this.identityFailure();
+    return failure?.version === this.identityVersion ? failure.error : null;
+  }
+  /** 有平台任务要等账号核对完才能继续。 */
+  private awaitingAccount(): boolean {
+    return this.history().some(
+      task =>
+        !!this.tickets[task.id] &&
+        ['processing', 'completed'].includes(task.status) &&
+        !task.saved &&
+        this.taskAccess(task.id) === 'waiting'
+    );
+  }
+  /** 账号一时没核对成，可以自己再试；被拒绝、退出或已经核对完都不用试。 */
+  private accountUnfinished(): boolean {
+    if (this.disposed || !this.usesPlatformSso()) return false;
+    if (this.authStatus() === 'signed-in') {
+      const failure = this.pendingFailure();
+      return failure instanceof CopyCheckFailure && !(failure instanceof PageInBackground);
+    }
+    return this.authStatus() === 'unverified' && !this.authRefusal() && this.awaitingAccount();
+  }
+  /** 平台恢复时浏览器不会通知页面，按取结果的间隔自己再核对，不用等用户切换窗口。 */
+  private retryAccount(): void {
+    if (this.accountRetry || !this.accountUnfinished()) return;
+    this.accountRetry = setTimeout(() => {
+      this.accountRetry = undefined;
+      if (!this.accountUnfinished()) return;
+      this.accountRetries.update(count => count + 1);
+      void (this.authStatus() === 'signed-in' ? this.reconcileIdentity() : this.auth?.restore(true));
+    }, retryDelay(this.accountRetries()));
+  }
+  /** 账号核对完以后，接着处理等它的任务。令牌续期还是同一个账号，不会再来一次。 */
+  private async resumeVerified(account: string | null): Promise<void> {
+    this.accountRetries.set(0);
+    if (account === this.relayAccount()) return;
+    this.relayAccount.set(account);
+    if (!account || !this.usesPlatformSso() || this.sending() || (this.resultUrl() && !this.saved())) return;
+    await this.readTasks().catch(() => this.storageMessage.set('任务记录读取失败，请刷新后重试。'));
+    // 上一个账号留下的提示和现在的账号无关
+    if (this.foreignJob()) this.error.set('');
+  }
+  private resumeSync(): void {
+    this.syncAfterRelay = false;
+    if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
+      void this.product?.resume();
   }
   private async readSettings() {
     const store = this.store,
@@ -3306,7 +3810,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async readTasks() {
     const store = this.store,
       epoch = this.epoch;
-    const [row, relay] = await Promise.all([store?.preference('tasks-v1'), store?.preference('relay-tasks-v1')]);
+    const [row, relay, owners] = await Promise.all([
+      store?.preference('tasks-v1'),
+      store?.preference('relay-tasks-v1'),
+      store?.preference(relayOwnersKey)
+    ]);
     if (epoch !== this.epoch || store !== this.store) return;
     const tasks =
       store && row ?
@@ -3318,14 +3826,17 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (epoch !== this.epoch || store !== this.store) return;
     if (!Array.isArray(tasks)) throw new Error('Invalid task journal');
     this.tickets = relayTickets(relay?.payload ?? null);
+    this.taskOwners.set(relayOwners(owners?.payload ?? null));
     this.history.set(tasks);
-    const unresolved = tasks.find(
+    const waiting = tasks.filter(
       (t): t is ImageLocalTask =>
         t.request.kind === 'image' &&
         !t.acknowledged &&
         (['processing', 'needs_review'].includes(t.status) ||
           (t.status === 'completed' && !t.saved && !!this.tickets[t.id]))
     );
+    // 别的账号的任务不能挡住自己的；只剩它的时候显示出来说明，自己的结果或失败原因还在页面上就不换
+    const unresolved = waiting.find(t => this.taskAccess(t.id) !== 'foreign');
     if (
       unresolved &&
       (unresolved.status === 'processing' || (unresolved.status === 'completed' && !unresolved.saved)) &&
@@ -3342,22 +3853,27 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } else {
       this.uncertain.set(false);
       const current = this.job();
-      if (current && ['processing', 'needs_review'].includes(current.status)) this.job.set(null);
+      const failed = current?.status === 'failed' && !this.foreignJob();
+      if (waiting.length && !this.resultUrl() && !failed) this.job.set(waiting[0]);
+      else if (current && ['processing', 'needs_review'].includes(current.status)) this.job.set(null);
     }
     if (Object.keys(this.tickets).some(id => this.settledTask(id))) this.releaseRelay();
+    this.retryAccount();
     // The task's old saved flag can outlive a deletion or lag journal recovery.
     // The library compares tasks with readable works instead of trusting it.
   }
-  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null) {
+  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null, owner: string | null = null) {
     const store = this.store,
       epoch = this.epoch;
     if (!store) throw new Error('本机记录不可用，未发送请求。');
-    const [row, relay] = await Promise.all([
+    const [row, relay, owners] = await Promise.all([
       store.preference('tasks-v1'),
-      ticket ? store.preference('relay-tasks-v1') : null
+      store.preference('relay-tasks-v1'),
+      owner ? store.preference(relayOwnersKey) : null
     ]);
+    const tickets = relayTickets(relay?.payload ?? null);
     const tasks: LocalTask[] = row ? JSON.parse(row.payload) : [];
-    const next = [task, ...tasks.filter(t => t.id !== task.id)].slice(0, 100);
+    const next = trimJournal([task, ...tasks.filter(t => t.id !== task.id)], tickets);
     await store.savePreferences(
       [
         { key: 'tasks-v1', payload: JSON.stringify(next), revision: row?.revision ?? null },
@@ -3366,16 +3882,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           [
             {
               key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...relayTickets(relay?.payload ?? null), [task.id]: ticket }),
+              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
               revision: relay?.revision ?? null
             }
           ]
-        : [])
+        : []),
+        ...(owner ? [relayOwnerChange(owners, tickets, task.id, owner)] : [])
       ],
       true
     );
     if (!this.disposed && epoch === this.epoch && store === this.store) {
       if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
+      if (owner) this.taskOwners.update(owners => ({ ...owners, [task.id]: owner }));
       this.history.set(next);
     }
   }
@@ -3391,8 +3909,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** Continues an unsettled relay task once no other tab of this workspace is generating or resuming. */
   private resumeRelay(task: ImageLocalTask): void {
-    if (this.relayResuming === task.id) return;
-    this.relayResuming = task.id;
+    if (this.relayResuming?.id === task.id || this.taskAccess(task.id) !== 'ready') return;
+    const resuming = { id: task.id };
+    this.relayResuming = resuming;
+    const finished = () => {
+      if (this.relayResuming === resuming) this.relayResuming = null;
+    };
+    if (this.usesPlatformSso()) this.error.set('');
     const epoch = this.epoch;
     navigator.locks
       .request(`aiao-local-generation-${this.profileId}`, { signal: this.lifetime.signal }, async () => {
@@ -3405,6 +3928,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           this.sending.set(false);
           this.stopElapsed();
           if (this.resultUrl() || this.panelError()) this.revealResult();
+          // 收尾期间可能又登录过，先让出位置，下面核对完账号才能重新续接
+          finished();
           if (!this.disposed && epoch === this.epoch) {
             void this.refreshCredits();
             void this.reconcileIdentity();
@@ -3416,8 +3941,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (!this.disposed) this.storageMessage.set('平台任务续接失败，请刷新页面重试；任务不会重复生成。');
       })
       .finally(() => {
-        if (this.relayResuming === task.id) this.relayResuming = null;
+        finished();
+        // 账号又变过时，由那一次核对来恢复同步
+        if (this.syncAfterRelay && !this.relayResuming && this.identitySelection) this.resumeSync();
       });
+  }
+  private taskAccess(id: string) {
+    return relayAccess(this.taskOwners()[id], this.usesPlatformSso(), this.relayAccount());
+  }
+  private relayAuthorization(owner?: string) {
+    return this.usesPlatformSso() ? relayAuthorization(this.adminApi, owner) : undefined;
   }
   private async continueRelay(id: string): Promise<void> {
     // Another tab may have settled the task while this one waited for the lock.
@@ -3428,7 +3961,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       task.request.kind !== 'image' ||
       !['processing', 'completed'].includes(task.status) ||
       task.saved ||
-      !ticket
+      !ticket ||
+      this.taskAccess(id) !== 'ready'
     )
       return;
     const imageTask = task as ImageLocalTask;
@@ -3437,7 +3971,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.runTask(
       imageTask,
       signal =>
-        runRelayTask({ id, ticket, ratio, signal, dispatch: null, accepted: () => this.acceptRelay(id, ticket) }),
+        runRelayTask({
+          id,
+          authorize: this.relayAuthorization(this.taskOwners()[id]),
+          ticket,
+          ratio,
+          signal,
+          dispatch: null,
+          accepted: () => this.acceptRelay(id, ticket)
+        }),
       null
     );
   }
@@ -3481,7 +4023,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const store = this.store;
     if (!store) return;
     const settled = Object.entries(relayTickets((await store.preference('relay-tasks-v1'))?.payload ?? null)).filter(
-      ([id]) => this.settledTask(id)
+      ([id]) => this.settledTask(id) && this.taskAccess(id) === 'ready'
     );
     const released: string[] = [];
     // Bounded by this page's lifetime and 30 seconds; AbortSignal.any is missing from older desktop WebKit.
@@ -3491,7 +4033,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const timer = setTimeout(stop, 30000);
     try {
       for (const [id, ticket] of settled)
-        await deleteRelayTask(id, ticket, controller.signal).then(
+        await deleteRelayTask(id, ticket, controller.signal, this.relayAuthorization(this.taskOwners()[id])).then(
           () => released.push(id),
           // The relay keeps the task until it expires; the ticket stays so a later read can retry.
           () => undefined
@@ -3594,11 +4136,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.resultMimeType.set(null);
   }
   private draftState(): StudioPromptState {
-    const selected = this.selected();
     return {
       ...this.promptState(),
       aspectRatio: this.ratio(),
-      ...(selected ? { templateId: selected.id, templateVersion: this.selectedVersion() } : {})
+      ...(this.draftTemplateId ? { templateId: this.draftTemplateId, templateVersion: this.selectedVersion() } : {})
     };
   }
 }

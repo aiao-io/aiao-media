@@ -43,7 +43,10 @@ GitHub 上显示 `fixed` / `dismissed` 之后，**在下一次同步时删除对
 
 ## 归档
 
-### （暂无）
+| 编号          | 规则                                  | 位置                                                                                                                                                         | 处置                                                                                                                       |
+| :------------ | :------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| 7、8、9       | `js/disabling-certificate-validation` | `deploy/self-sso-hosted/caddy.test.mjs`、`scripts/release/self-hosted-caddy.test.mjs`、`scripts/release/self-hosted-install.test.mjs`                        | 2026-12-24 dismissed（used in tests）。只请求测试自己在 127.0.0.1 上启动的 Caddy，证书是它自签的；产品代码没有关闭证书校验 |
+| 1、22、25、26 | `js/file-system-race`                 | `scripts/dev/prepare-dev.test.mjs`、`apps/api/src/sso-role.spec.ts`、`scripts/dev/prepare-workbench.test.mjs`、`scripts/release/self-hosted-config.test.mjs` | 2026-12-24 dismissed（used in tests）。只在测试自己建的临时目录里先查权限再读内容，没有别的进程会替换文件                  |
 
 ## 当前工作集
 

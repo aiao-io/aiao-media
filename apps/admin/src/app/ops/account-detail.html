@@ -1,0 +1,192 @@
+@if (store.user(); as user) {
+  <header class="flex items-start justify-between gap-2">
+    <h3 class="text-base font-semibold break-all outline-none" #title tabindex="-1">{{ user.email ?? user.id }}</h3>
+    <button
+      class="btn btn-ghost btn-sm"
+      [attr.aria-disabled]="store.busy() || null"
+      (click)="store.close() && closed.emit()"
+      type="button"
+    >
+      关闭详情
+    </button>
+  </header>
+
+  @if (store.notice(); as notice) {
+    <div
+      class="alert alert-soft text-base-content text-sm outline-none"
+      #noticeBox
+      [attr.role]="notice.success ? 'status' : 'alert'"
+      [class.alert-success]="notice.success"
+      [class.alert-warning]="!notice.success"
+      tabindex="-1"
+    >
+      <span>{{ notice.message }}</span>
+      @if (notice.retry; as retry) {
+        <span class="flex gap-2">
+          <button class="btn btn-sm" (click)="retry()" type="button">重试</button>
+          <button class="btn btn-sm" (click)="store.reread()" type="button">重新读取</button>
+        </span>
+      }
+    </div>
+  } @else if (store.busy()) {
+    <p class="text-base-content/70 text-sm" role="status">正在提交…</p>
+  }
+
+  <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+    <dt class="text-base-content/70">名称</dt>
+    <dd>{{ user.displayName || '—' }}</dd>
+    <dt class="text-base-content/70">账号标识</dt>
+    <dd><app-ops-copy-id [value]="user.id" label="账号标识" /></dd>
+    <dt class="text-base-content/70">角色</dt>
+    <dd>{{ user.admin ? '管理员' : '普通用户' }}</dd>
+    <dt class="text-base-content/70">媒体访问</dt>
+    <dd>{{ user.disabled ? '已停用' : '正常' }}</dd>
+    @if (restricted()) {
+      <dt class="text-base-content/70">登录限制</dt>
+      <dd>账号服务限制此账号登录到 {{ time(user.bannedUntil) }}，要在 Supabase 的账号管理里解除。</dd>
+    }
+    <dt class="text-base-content/70">注册时间</dt>
+    <dd>{{ time(user.createdAt) }}</dd>
+    <dt class="text-base-content/70">最近登录</dt>
+    <dd>{{ time(user.lastSignInAt, '从未登录') }}</dd>
+  </dl>
+
+  <section class="flex flex-col gap-3" aria-labelledby="account-credits">
+    <h4 class="font-medium" id="account-credits">积分</h4>
+    @if (store.balance(); as balance) {
+      <dl class="grid grid-cols-3 gap-2 text-center text-sm">
+        <div class="bg-base-200 rounded-box p-2">
+          <dt class="text-base-content/70">余额</dt>
+          <dd class="font-semibold">{{ count(balance.balance) }}</dd>
+        </div>
+        <div class="bg-base-200 rounded-box p-2">
+          <dt class="text-base-content/70">冻结中</dt>
+          <dd class="font-semibold">{{ count(balance.reserved) }}</dd>
+        </div>
+        <div class="bg-base-200 rounded-box p-2">
+          <dt class="text-base-content/70">可用</dt>
+          <dd class="font-semibold">{{ count(balance.available) }}</dd>
+        </div>
+      </dl>
+    }
+    <div class="flex gap-2">
+      <button class="btn btn-sm" [attr.aria-expanded]="form() === 'add'" (click)="toggle('add')" type="button">
+        增加积分
+      </button>
+      <button class="btn btn-sm" [attr.aria-expanded]="form() === 'deduct'" (click)="toggle('deduct')" type="button">
+        扣减积分
+      </button>
+    </div>
+    @if (direction(); as current) {
+      <form class="border-base-300 rounded-box flex flex-col gap-3 border p-3" (ngSubmit)="submitCredits()">
+        <label class="flex flex-col gap-1 text-sm">
+          {{ current === 'add' ? '增加多少积分' : '扣减多少积分' }}
+          <input
+            class="input input-sm w-full"
+            #firstField
+            [(ngModel)]="amount"
+            [attr.aria-invalid]="amountError() ? true : null"
+            aria-describedby="account-credits-preview"
+            inputmode="numeric"
+            min="1"
+            name="amount"
+            required
+            step="1"
+            type="number"
+          />
+        </label>
+        <p class="text-sm" id="account-credits-preview" [class.text-error]="amountError()" role="status">
+          {{ amountError() || preview() }}
+        </p>
+        <ng-container [ngTemplateOutlet]="reasonField" />
+        <button class="btn btn-primary btn-sm" [attr.aria-disabled]="!creditsReady() || null" type="submit">
+          {{ current === 'add' ? '核对并增加' : '核对并扣减' }}
+        </button>
+      </form>
+    }
+  </section>
+
+  <section class="flex flex-col gap-3" aria-labelledby="account-access">
+    <h4 class="font-medium" id="account-access">媒体访问</h4>
+    @if (user.disabled) {
+      <button
+        class="btn btn-sm self-start"
+        [attr.aria-expanded]="form() === 'state'"
+        (click)="toggle('state')"
+        type="button"
+      >
+        恢复媒体访问
+      </button>
+    } @else {
+      <button
+        class="btn btn-sm self-start"
+        [attr.aria-describedby]="store.suspendBlocked() ? 'account-suspend-blocked' : null"
+        [attr.aria-expanded]="form() === 'state'"
+        [disabled]="!!store.suspendBlocked()"
+        (click)="toggle('state')"
+        type="button"
+      >
+        停用媒体访问
+      </button>
+      @if (store.suspendBlocked(); as blocked) {
+        <p class="text-base-content/70 text-sm" id="account-suspend-blocked">{{ blocked }}</p>
+      }
+    }
+    @if (form() === 'state' && (user.disabled || !store.suspendBlocked())) {
+      <form class="border-base-300 rounded-box flex flex-col gap-3 border p-3" (ngSubmit)="submitState(!user.disabled)">
+        <ng-container [ngTemplateOutlet]="reasonField" />
+        <button class="btn btn-primary btn-sm" [attr.aria-disabled]="!reasonReady() || null" type="submit">
+          {{ user.disabled ? '核对并恢复' : '核对并停用' }}
+        </button>
+      </form>
+    }
+  </section>
+
+  <section class="flex flex-col gap-3" aria-labelledby="account-ledger">
+    <h4 class="font-medium" id="account-ledger">积分流水</h4>
+    <app-ops-failure [list]="store.credits" />
+    @if (store.credits.view(); as view) {
+      <ul class="divide-base-300 divide-y text-sm">
+        @for (entry of view.data.rows; track entry.id) {
+          <li class="flex flex-col gap-1 py-2">
+            <span class="flex justify-between gap-2">
+              <strong>{{ delta(entry.delta) }}</strong>
+              <span>余额 {{ count(entry.balance_after) }}</span>
+            </span>
+            <span class="break-words">
+              {{ entry.source === 'admin' ? '后台调整' : '生成消费' }} · {{ entry.reason }}
+            </span>
+            <span class="text-base-content/70">
+              {{ time(entry.created_at) }}
+              @if (entry.source === 'admin') {
+                · {{ person(entry.actor_id, view.data.people) }}
+              }
+            </span>
+          </li>
+        } @empty {
+          <li class="text-base-content/70 py-2">还没有积分流水。</li>
+        }
+      </ul>
+      <app-ops-pager [list]="store.credits" [total]="view.data.total" label="积分流水" />
+    } @else if (store.credits.loading()) {
+      <p class="text-base-content/70 text-sm" role="status">正在读取积分流水…</p>
+    }
+  </section>
+}
+
+<ng-template #reasonField>
+  <label class="flex flex-col gap-1 text-sm">
+    原因（必填）
+    <textarea
+      class="textarea textarea-sm w-full"
+      #reasonInput
+      [(ngModel)]="reason"
+      [attr.maxlength]="maxReason"
+      aria-describedby="account-reason-hint"
+      name="reason"
+      required
+      rows="2"
+    ></textarea>
+  </label>
+  <p class="text-base-content/70 text-xs" id="account-reason-hint">原因会写进操作记录，最多 {{ maxReason }} 个字。</p>
+</ng-template>

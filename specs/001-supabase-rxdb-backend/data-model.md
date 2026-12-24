@@ -17,7 +17,7 @@
 第一阶段实体：
 
 - `MediaPromptTemplate`
-- `MediaProviderPolicy`
+- `MediaProviderPolicy`（已停用，API 和共享包不再读写；表在[实施计划](../../requirements/plans/admin-workbench-20261222.md#阶段-7清理)的清理阶段删除）
 - `MediaPlatformModel`
 - 工作区配置
 - 任务和用量投影

@@ -6,10 +6,11 @@ import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
 
-const devPorts = [
+export const devPorts = [
   ['Web', 4300, 'localhost'],
   ['Admin', 4302, 'localhost'],
-  ['API', 8787, '127.0.0.1']
+  ['API', 8787, '127.0.0.1'],
+  ['Workbench', 8790, '127.0.0.1']
 ];
 
 async function lsof(args) {

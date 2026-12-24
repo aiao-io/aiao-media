@@ -14,15 +14,19 @@ test('隔离账号经本机 Worker 下单、按原价入账、退款和撤权，
   const [actor, member] = await Promise.all([fixtureAccount(db), fixtureAccount(db)]);
   await db.from('media_admin_memberships').insert({ user_id: actor.id }).throwOnError();
   await login(page, actor.credentials, true);
-  await page.goto('/admin/tasks?billing=test');
   const admin = page.getByRole('region', { name: '测试账本' });
+  // 读到的价格会填回表单，等页面画完再填写，否则填好的内容会被覆盖
+  const settled = () => expect(admin.getByText(/正在(读取|提交)…/)).toHaveCount(0);
   const refreshAdmin = async (status = 200) => {
     const [result] = await Promise.all([
       page.waitForResponse('**/api/platform/admin'),
       admin.getByRole('button', { name: '刷新测试账本' }).click()
     ]);
     expect(result.status()).toBe(status);
+    await settled();
   };
+  await Promise.all([page.waitForResponse('**/api/platform/admin'), page.goto('/admin/dev-ledger?billing=test')]);
+  await settled();
   const note = admin.getByLabel('调价或退款原因');
   // 调价和退款由写入请求触发二次读取。确认两次响应后再检查渲染出的快照。
   const change = async (button: Locator, action: 'price' | 'refund') => {
@@ -33,6 +37,7 @@ test('隔离账号经本机 Worker 下单、按原价入账、退款和撤权，
     ]);
     expect(write.status()).toBe(200);
     expect(read.status()).toBe(200);
+    await settled();
   };
   const setPrice = async (amount: string) => {
     await admin.getByLabel('积分数').fill('20');
@@ -74,7 +79,7 @@ test('隔离账号经本机 Worker 下单、按原价入账、退款和撤权，
     const link = dialog.getByRole('link', { name: '前往 Stripe 测试结账' });
     await expect(link).toHaveAttribute('href', 'https://checkout.stripe.com/c/pay/cs_test_fixture');
     await setPrice('600');
-    const order = admin.locator('p').filter({ hasText: orderId + ' · ' + member.id });
+    const order = admin.getByRole('listitem').filter({ hasText: orderId + ' · ' + member.id });
     await expect(order).toContainText('20 积分 · USD 5.00 · 待付款');
 
     const data = JSON.stringify({
@@ -111,8 +116,9 @@ test('隔离账号经本机 Worker 下单、按原价入账、退款和撤权，
     await refreshAdmin();
     await expect(order).toContainText('20 积分 · USD 5.00 · 已支付');
     await note.fill('隔离验收原单全额退款');
-    page.once('dialog', dialog => dialog.accept());
-    await change(order.getByRole('button', { name: '全额退款' }), 'refund');
+    await order.getByRole('button', { name: '全额退款' }).click();
+    const confirmation = page.getByRole('alertdialog', { name: '确认全额退款' });
+    await change(confirmation.getByRole('button', { name: '退款 USD 5.00' }), 'refund');
     await expect(order).toContainText('退款状态 succeeded');
     await expect(admin).toContainText(actor.id + ' · refund_prepare · ' + orderId);
     await expect(admin).toContainText(actor.id + ' · refund_settle · ' + orderId);

@@ -19,6 +19,12 @@ export class ProductApiError extends Error {
     this.status = status;
   }
 }
+/** 数据库里还没有当前服务要用的函数。先发布了服务、后升级数据库时会遇到，这时什么都没有写入。 */
+export class DatabaseOutdatedError extends ProductApiError {
+  constructor() {
+    super(503, '数据库版本低于当前服务，请联系管理员先升级数据库。');
+  }
+}
 /** 判断外部标识是否为受支持的 UUID。 */
 export const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -151,6 +157,7 @@ export function backend(env: WorkerEnv) {
       path: string,
       { method = 'GET', payload, token, privileged = true }: BackendOptions = {}
     ): Promise<T> {
+      if (env.MEDIA_PLATFORM_SSO && privileged) reject(503, '统一登录部署不允许使用项目级权限。');
       const key = privileged ? env.MEDIA_SUPABASE_SERVICE_ROLE_KEY : env.MEDIA_SUPABASE_ANON_KEY;
       if (!key) reject(503, '管理服务未配置。');
       const result = await fetch(`${origin}${path}`, {
@@ -170,6 +177,7 @@ export function backend(env: WorkerEnv) {
         typeof data?.error_code === 'string' ? data.error_code
         : typeof data?.code === 'string' ? data.code
         : '';
+      if (code === 'PGRST202') throw new DatabaseOutdatedError();
       if (code === 'invalid_credentials') reject(401, '邮箱或密码错误，请使用该账号的原密码。');
       if (result.status === 401) reject(401, '账号会话已失效。');
       if (result.status === 403 || code === '42501') reject(403, '没有此操作权限。');
@@ -192,6 +200,10 @@ export async function administrator(request: Request, env: WorkerEnv) {
   const client = backend(env);
   const user = await client.call<{ id: string }>('/auth/v1/user', { token, privileged: false });
   if (!uuid(user?.id)) reject(401, '当前账号无效。');
+  if (env.MEDIA_PLATFORM_SSO) {
+    await verifyMediaPermission(client, token, 'media_admin_authorized');
+    return { client: sessionBackend(client, token), actorId: user.id };
+  }
   const authorized = await client.call('/rest/v1/rpc/media_admin_authorized', {
     method: 'POST',
     payload: { p_actor: user.id }
@@ -208,9 +220,22 @@ export async function member(request: Request, env: WorkerEnv) {
   const client = backend(env);
   const user = await client.call<{ id: string }>('/auth/v1/user', { token, privileged: false });
   if (!uuid(user?.id)) reject(401, '账号无效。');
+  if (env.MEDIA_PLATFORM_SSO) {
+    await verifyMediaPermission(client, token, 'media_sso_member_authorized');
+    return { client: sessionBackend(client, token), userId: user.id };
+  }
   const accounts = await client.call<{ disabled: boolean }[]>(
     `/rest/v1/media_accounts?select=disabled&user_id=eq.${user.id}`
   );
   if (!Array.isArray(accounts) || accounts.some(account => account.disabled)) reject(403, '账号已禁用。');
   return { client, userId: user.id };
+}
+
+function sessionBackend(client: BackendClient, token: string): BackendClient {
+  return { call: (path, options) => client.call(path, { ...options, token, privileged: false }) };
+}
+
+async function verifyMediaPermission(client: BackendClient, token: string, rpc: string) {
+  const allowed = await client.call(`/rest/v1/rpc/${rpc}`, { method: 'POST', payload: {}, privileged: false, token });
+  if (allowed !== true) reject(403, '没有此应用权限。');
 }

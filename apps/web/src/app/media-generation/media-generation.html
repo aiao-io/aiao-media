@@ -232,7 +232,9 @@
         @if (inputMessage()) {
           <p class="media-status" role="status">{{ inputMessage() }}</p>
         }
-        @if (!authReady()) {
+        @if (taskNotice(); as notice) {
+          <p class="media-status" role="status">{{ notice }}</p>
+        } @else if (!authReady()) {
           <p class="media-status">登录平台账号并取得积分后即可生成媒体。</p>
         }
         @if (credits(); as account) {
@@ -255,7 +257,7 @@
         }
         @if (task(); as current) {
           <span class="saved-badge" role="status">{{ statusLabel() }}</span>
-          @if (current.status === 'needs_review' && !current.acknowledged) {
+          @if (current.status === 'needs_review' && !current.acknowledged && !foreignTask()) {
             <button class="secondary" [disabled]="busy()" (click)="acknowledge()" type="button">记录已核查</button>
           }
         }

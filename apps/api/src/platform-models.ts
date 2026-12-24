@@ -2,14 +2,14 @@ import {
   imageGenerationRequest,
   imageMetadata,
   isMiniMaxImageProvider,
+  officialImagePresets,
   validatePlatformModels,
   type ImageResponseProtocol,
   type PlatformModel
 } from '@aiao-media/api-contracts';
-import { officialImagePresets } from './image-presets.ts';
 import { platformConfigurationEnvironment, readPlatformConfiguration } from './platform-config.ts';
-import { runtimePolicy } from './product-content.ts';
 import { body, fields, reject } from './product-http.ts';
+import type { RelayTaskUsage } from './relay-credits.ts';
 import { base, providerAllowlist } from './relay-input.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
@@ -157,31 +157,9 @@ export async function configuredPlatformModels(env: WorkerEnv): Promise<Configur
 
 /** 目录不包含供应商地址、上游模型或凭据名称。 */
 export async function platformCatalog(env: WorkerEnv) {
-  const models = await configuredPlatformModels(env),
-    policy = await runtimePolicy(env);
-  const enabled = models.flatMap(model => {
-    if (!policy) return [model];
-    const provider = policy.providers.find(
-      p => p.baseUrl === model.baseUrl && p.enabled && p.proxy && p.models.includes(model.model)
-    );
-    if (!provider) return [];
-    const sizes = model.sizes.filter(size => provider.sizes.includes(size));
-    const imageOptions = model.imageOptions?.filter(o => provider.sizes.includes(o.outputSize));
-    if (imageOptions?.length)
-      return [
-        {
-          ...model,
-          imageOptions,
-          aspectRatios: [...new Set(imageOptions.map(o => o.aspectRatio))],
-          resolutions: [...new Set(imageOptions.map(o => o.resolution))]
-        }
-      ];
-    return sizes.length ?
-        [{ ...model, sizes, aspectRatios: model.aspectRatios.filter(r => sizes.some(s => ratioForSize(s) === r)) }]
-      : [];
-  });
+  const models = await configuredPlatformModels(env);
   return {
-    models: enabled.map(
+    models: models.map(
       ({
         id,
         name,
@@ -302,16 +280,6 @@ export async function platformImageInput(request: Request, env: WorkerEnv) {
       return reject(400, '参考图片无效或超出大小限制。');
     }
   }
-  const policy = await runtimePolicy(env);
-  const provider = policy?.providers.find(value => value.baseUrl === model.baseUrl);
-  if (
-    policy &&
-    (!provider?.enabled ||
-      !provider.proxy ||
-      !provider.models.includes(model.model) ||
-      !provider.sizes.includes(combo?.outputSize ?? input.size ?? ''))
-  )
-    reject(403, '平台模型或画幅已停用。');
   const prepared = imageGenerationRequest({
     protocol: model.protocol,
     baseUrl: model.baseUrl,
@@ -333,7 +301,12 @@ export async function platformImageInput(request: Request, env: WorkerEnv) {
     protocol: model.protocol,
     authHeader: prepared.authHeader,
     authorization: model.protocol === 'gemini' ? model.credential : `Bearer ${model.credential}`,
-    cost: model.credits
+    cost: model.credits,
+    usage: {
+      operation: referenceImage ? 'reference-image' : 'text-to-image',
+      modelId: model.id,
+      modelLabel: model.name
+    } satisfies RelayTaskUsage
   };
 }
 

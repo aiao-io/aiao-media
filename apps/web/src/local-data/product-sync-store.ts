@@ -172,13 +172,13 @@ export class ProductSyncStore {
     private readonly db: AiaoRx,
     private readonly client: SupabaseClient,
     private readonly types: ReturnType<typeof models>,
-    private readonly profileId: string,
+    private readonly replicaId: string,
     readonly workspaceId: string,
     private readonly lifetime: AbortController
   ) {}
 
   static async open(
-    profileId: string,
+    replicaId: string,
     workspaceId: string,
     authorization: ProductAuthorization,
     signal?: AbortSignal
@@ -206,7 +206,7 @@ export class ProductSyncStore {
     });
     const types = models();
     const db = new AiaoRx({
-      dbName: `ams1-${profileId.replaceAll('-', '')}`,
+      dbName: `ams1-${replicaId.replaceAll('-', '')}`,
       context: { userId: authorization.userId },
       entities: [
         types.Record,
@@ -228,7 +228,7 @@ export class ProductSyncStore {
           rlsCheck: { failureMode: 'throw', tables: [{ schema: 'public', table: 'media_sync_records' }] }
         })
     );
-    const store = new ProductSyncStore(db, client, types, profileId, workspaceId, lifetime);
+    const store = new ProductSyncStore(db, client, types, replicaId, workspaceId, lifetime);
     try {
       const result = await client.auth.setSession({
         access_token: authorization.session.access_token,
@@ -427,7 +427,7 @@ export class ProductSyncStore {
     if (this.closing) return this.closing;
     this.closed = true;
     this.lifetime.abort();
-    this.closing = navigator.locks.request(`aiao-media-sync-${this.profileId}`, async () => {
+    this.closing = navigator.locks.request(`aiao-media-sync-${this.replicaId}`, async () => {
       await this.db.disconnectAll();
       await this.client.removeAllChannels();
       await this.client.auth.stopAutoRefresh();
@@ -778,7 +778,7 @@ export class ProductSyncStore {
     if (this.closed || this.lifetime.signal.aborted) throw new Error('同步已暂停。');
   }
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
-    return navigator.locks.request(`aiao-media-sync-${this.profileId}`, async () => {
+    return navigator.locks.request(`aiao-media-sync-${this.replicaId}`, async () => {
       this.assertActive();
       return operation();
     });

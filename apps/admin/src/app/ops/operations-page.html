@@ -1,0 +1,133 @@
+<app-ops-page description="后台里每一次写入：谁、什么时候、对什么、做了什么。只能查看，不能修改。" heading="操作记录">
+  <form class="flex flex-wrap items-end gap-3" (ngSubmit)="search()" role="search">
+    <label class="flex flex-col gap-1 text-sm">
+      操作
+      <select class="select select-sm" [(ngModel)]="action" name="action">
+        <option value="">全部</option>
+        @for (option of actions; track option.code) {
+          <option [value]="option.code">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <label class="flex flex-col gap-1 text-sm">
+      操作人或对象
+      <input
+        class="input input-sm w-72"
+        [(ngModel)]="text"
+        maxlength="254"
+        name="search"
+        placeholder="邮箱或标识的一部分"
+        type="search"
+      />
+    </label>
+    <label class="flex flex-col gap-1 text-sm">
+      起始时间
+      <input class="input input-sm" [(ngModel)]="from" name="from" type="datetime-local" />
+    </label>
+    <label class="flex flex-col gap-1 text-sm">
+      结束时间（不含）
+      <input class="input input-sm" [(ngModel)]="to" name="to" type="datetime-local" />
+    </label>
+    <button class="btn btn-primary btn-sm" type="submit">查找</button>
+    <button class="btn btn-sm" (click)="list.reload()" type="button">刷新</button>
+    <span class="text-base-content/70 text-xs">时间按 {{ timezone }} 填写和显示</span>
+  </form>
+  @if (invalid(); as message) {
+    <p class="text-error text-sm" role="alert">{{ message }}</p>
+  }
+  <div class="grid items-start gap-4" [class]="selected() ? 'xl:grid-cols-[minmax(0,1fr)_28rem]' : ''">
+    <app-ops-table
+      [columns]="columns"
+      [list]="list"
+      [rows]="rows()"
+      [total]="list.view()?.data?.total ?? 0"
+      (opened)="open($event)"
+      label="操作记录列表"
+    />
+    @if (selected(); as entry) {
+      <section
+        class="border-base-300 rounded-box flex min-w-0 flex-col gap-4 border p-4 text-sm"
+        aria-labelledby="operation-title"
+      >
+        <header class="flex items-start justify-between gap-2">
+          <h3 class="text-base font-semibold outline-none" id="operation-title" #title tabindex="-1">
+            {{ entry.label }}
+          </h3>
+          <button class="btn btn-ghost btn-sm" (click)="close()" type="button">关闭详情</button>
+        </header>
+        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+          <dt class="text-base-content/70">时间</dt>
+          <dd>{{ entry.time }}</dd>
+          <dt class="text-base-content/70">操作代码</dt>
+          <dd>
+            <code>{{ entry.action }}</code>
+          </dd>
+          <dt class="text-base-content/70">操作人</dt>
+          <dd>
+            <p class="break-all">{{ entry.actor }}</p>
+            <app-ops-copy-id [value]="entry.actorId" label="操作人标识" />
+          </dd>
+          <dt class="text-base-content/70">对象</dt>
+          <dd>
+            @if (entry.target !== entry.targetId) {
+              <p class="break-all">{{ entry.target }}</p>
+            }
+            <app-ops-copy-id [value]="entry.targetId" label="对象标识" />
+          </dd>
+          @if (entry.requestId; as requestId) {
+            <dt class="text-base-content/70">请求标识</dt>
+            <dd><app-ops-copy-id [value]="requestId" label="请求标识" /></dd>
+          }
+          <dt class="text-base-content/70">{{ entry.release ? '提交说明' : '原因' }}</dt>
+          <dd class="break-words whitespace-pre-wrap">{{ entry.reason ?? '没有记录' }}</dd>
+        </dl>
+        @if (entry.release; as release) {
+          @for (template of release.templates; track $index) {
+            <h4 class="font-medium break-all">{{ template.operation }} · {{ template.key }}</h4>
+            @if (template.changes.length) {
+              <ng-container
+                [ngTemplateOutlet]="changes"
+                [ngTemplateOutletContext]="{ $implicit: template.changes, name: template.key + ' 的变更' }"
+              />
+            } @else {
+              <p>公开标识、标题、封面和署名均无变化。</p>
+            }
+          }
+        } @else if (entry.action === 'template-commit-release') {
+          <p>此记录未保存发布明细。</p>
+        } @else if (entry.changes.length) {
+          <ng-container
+            [ngTemplateOutlet]="changes"
+            [ngTemplateOutletContext]="{ $implicit: entry.changes, name: '写入前后的变更' }"
+          />
+        } @else {
+          <p>没有记录写入前后的数据。</p>
+        }
+      </section>
+    }
+  </div>
+</app-ops-page>
+
+<ng-template #changes let-name="name" let-rows>
+  <table class="table-xs table table-fixed">
+    <caption class="text-base-content/70 pb-1 text-left">
+      {{ name }}
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">字段</th>
+        <th scope="col">之前</th>
+        <th scope="col">之后</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of rows; track row.label) {
+        <tr>
+          <th class="break-all" scope="row">{{ row.label }}</th>
+          <td class="break-all whitespace-pre-wrap">{{ row.before }}</td>
+          <td class="break-all whitespace-pre-wrap">{{ row.after }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</ng-template>

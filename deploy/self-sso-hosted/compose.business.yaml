@@ -1,0 +1,85 @@
+name: ${COMPOSE_PROJECT_NAME:?Set an isolated compose project name}
+
+services:
+  media:
+    image: node:26.12.0-alpine
+    user: '${MEDIA_API_UID:?}:${MEDIA_API_GID:?}'
+    init: true
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    working_dir: /app
+    command: [node, scripts/start-node.mjs]
+    # 换版本时等正在跑的生成任务做完：上游一次最长 180 秒
+    stop_grace_period: 240s
+    environment:
+      MEDIA_API_UID: ${MEDIA_API_UID:?}
+      MEDIA_API_GID: ${MEDIA_API_GID:?}
+      MEDIA_PUBLIC_ORIGIN: ${MEDIA_PUBLIC_ORIGIN:?}
+      MEDIA_SSO_GATEWAY_URL: ${MEDIA_SSO_GATEWAY_URL:?}
+      MEDIA_SSO_CONFIG: /etc/aiao/sso.json
+      MEDIA_SSO_DATABASE_FILE: /etc/aiao/media-db-url
+      MEDIA_DATA_DIRECTORY: /data
+      PORT: ${MEDIA_API_PORT:?}
+    volumes:
+      - ./api:/app:ro
+      # 写成长格式，漏传这个文件时启动会报错；短格式会悄悄建一个同名的空目录
+      - type: bind
+        source: ./sso.json
+        target: /etc/aiao/sso.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - ${MEDIA_SSO_DATABASE_FILE:?}:/etc/aiao/media-db-url:ro
+      - ${MEDIA_TASK_DIRECTORY:?}:/data
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # 管理端的协作命令，只监听本机。先装好工作台并初始化，再用 --profile workbench 启动；没装好时它拒绝启动并写明缺什么。
+  # 只有公开 key 和受限角色的连接串，没有签名密钥、服务角色密钥和属主连接。
+  workbench:
+    image: node:26.12.0-alpine
+    profiles: [workbench]
+    user: '${MEDIA_API_UID:?}:${MEDIA_API_GID:?}'
+    init: true
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    working_dir: /app
+    command: [node, server.mjs]
+    environment:
+      SUPABASE_URL: ${MEDIA_SSO_GATEWAY_URL:?}
+      SUPABASE_ANON_KEY: ${SUPABASE_PUBLISHABLE_KEY:?}
+      ADMIN_PUBLIC_SUPABASE_URL: ${IDENTITY_PUBLIC_ORIGIN:?}
+      ADMIN_DATABASE_URL_FILE: /etc/aiao/workbench-db-url
+      ADMIN_ALLOWED_ORIGINS: ${MEDIA_PUBLIC_ORIGIN:?}
+      ADMIN_API_HOST: 127.0.0.1
+      ADMIN_API_PORT: ${MEDIA_WORKBENCH_PORT:?}
+    volumes:
+      - ./workbench:/app:ro
+      - ${MEDIA_WORKBENCH_DATABASE_FILE:?}:/etc/aiao/workbench-db-url:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+process.env.ADMIN_API_PORT+'/collaboration-api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped

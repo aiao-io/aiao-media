@@ -1,3 +1,5 @@
+import type { ConsoleRole } from './ops/console-access';
+
 /** 当前管理员可维护的产品资料。 */
 export interface AdminProfile {
   userId: string;
@@ -14,7 +16,15 @@ export interface AdminAccountIdentity {
   email: string | null;
   createdAt: string;
   lastSignInAt: string | null;
+  /** 在工作台的角色，没有时为 null；数据库还没升级到带角色的版本时没有这一项。 */
+  role?: ConsoleRole | null;
+  /** 工作台是否启用。 */
+  workbench?: boolean;
+  /** 图片模型和音视频能力有没有改由工作台发布；数据库还没升级到这一版时没有这一项。 */
+  capabilities?: boolean;
 }
+
+const CONSOLE_ROLES: readonly unknown[] = ['admin', 'merger', 'editor', 'reviewer', 'viewer', 'custom'];
 
 /** 名称限制为 1–40 个 Unicode 字符，不接受控制字符、孤立代理或方向控制符。 */
 export function normalizeDisplayName(value: string): string {
@@ -23,15 +33,6 @@ export function normalizeDisplayName(value: string): string {
   const name = value.trim();
   if (!name || [...name].length > 40) throw new Error('名称需要 1–40 个字符，不能只有空白。');
   return name;
-}
-
-/** 资料缺失时仍提供可识别的身份入口。 */
-export function accountLabel(
-  name: string | null | undefined,
-  email: string | null | undefined,
-  userId: string
-): string {
-  return name || email || userId.slice(0, 8);
 }
 
 /** 校验普通 RPC 的资料回执，禁止串号或不完整值覆盖界面。 */
@@ -69,14 +70,20 @@ export function parseAccountIdentity(value: unknown, userId: string): AdminAccou
     row['userId'] !== userId ||
     !(row['email'] === null || typeof row['email'] === 'string') ||
     !validDate(row['createdAt']) ||
-    !(row['lastSignInAt'] === null || validDate(row['lastSignInAt']))
+    !(row['lastSignInAt'] === null || validDate(row['lastSignInAt'])) ||
+    !(row['role'] === undefined || row['role'] === null || CONSOLE_ROLES.includes(row['role'])) ||
+    !(row['workbench'] === undefined || typeof row['workbench'] === 'boolean') ||
+    !(row['capabilities'] === undefined || typeof row['capabilities'] === 'boolean')
   )
     throw new Error('账号身份回执无效。');
   return {
     userId,
     email: row['email'] as string | null,
     createdAt: row['createdAt'] as string,
-    lastSignInAt: row['lastSignInAt'] as string | null
+    lastSignInAt: row['lastSignInAt'] as string | null,
+    role: row['role'] as ConsoleRole | null | undefined,
+    workbench: row['workbench'],
+    capabilities: row['capabilities']
   };
 }
 

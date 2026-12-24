@@ -36,6 +36,24 @@ export class WorkspaceSession<T> {
     });
   }
 
+  /** `workspace` 是核对过的远端工作区；旧副本没同步过时是 null。 */
+  adopt(
+    profileId: string,
+    old: WorkspaceAccount,
+    identity: WorkspaceAccount,
+    workspace: string | null
+  ): Promise<void | undefined> {
+    return this.run(async generation => {
+      await this.port.checkpoint();
+      if (!this.current(generation)) return;
+      const state =
+        workspace === null ?
+          await this.registry.adoptLocalCopy(profileId, old, identity)
+        : await this.registry.adoptAccount(profileId, old, identity, workspace);
+      await this.activate(state, generation);
+    });
+  }
+
   bind(account: WorkspaceAccount, newCopy: boolean): Promise<WorkspaceBinding | undefined> {
     return this.run(async generation => {
       await this.port.checkpoint();

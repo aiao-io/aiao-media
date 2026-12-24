@@ -1,8 +1,8 @@
 # Supabase Edge Functions
 
-`admin-api` 是 Admin 的特权边界。浏览器只携带 Supabase Auth 的普通 JWT，Edge Function 在函数内部使用 `SUPABASE_SERVICE_ROLE_KEY` 访问 Auth Admin API、封禁用户和需要绕过 RLS 的操作。
+`admin-api` 供 schema 32 之前的旧版 Admin 使用。新版 Admin 的用户、积分、操作记录和账户信息直接调用数据库函数 `media_console_*`（见[迁移 032](../migrations/032-console-functions.sql)），不再调用它；等线上确认没有旧版 Admin 的请求后删除。
 
-普通业务表、受保护 view 和普通 RPC 由 Admin 或后台 AiaoRX 节点直接访问 Supabase，不能把 service role key 放进浏览器或同步节点。
+浏览器只携带 Supabase Auth 的普通 JWT，Edge Function 在函数内部使用 `SUPABASE_SERVICE_ROLE_KEY`。不能把 service role key 放进浏览器或同步节点。
 
 ## 本地启动
 

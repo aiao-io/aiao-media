@@ -1,5 +1,6 @@
 ---
 id: MEDIA-US-XXX
+product: aiao-media
 title: 简短标题
 status: Backlog
 priority: Medium

@@ -31,6 +31,10 @@ const result = await client.rpc('media_trusted_membership', {
   p_revision: current.data?.revision ?? 0,
   p_request_id: requestId
 });
+if (result.error?.code === '42501')
+  throw new Error(
+    '内容工作台已经启用，管理员改由成员表决定，授权没有修改。请在管理端的「成员」里加减；管理员都进不来时运行 workbench reappoint-admin。'
+  );
 if (result.error) throw new Error('可信运维授权未确认；请核对目标账号、版本和最后管理员保护后重试。');
 console.log(
   `本地管理员授权已确认：${userId}，${values.state}，revision=${result.data.revision}，operation=${requestId}。审计的全零操作者表示可信运维入口。`

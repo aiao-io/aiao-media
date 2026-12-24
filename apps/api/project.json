@@ -163,6 +163,14 @@
         "cwd": "apps/api",
         "command": "node scripts/pgmq-poc-drill.mjs"
       }
+    },
+    "sso-business-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/api",
+        "command": "node --test src/sso-business.test.ts"
+      }
     }
   }
 }
