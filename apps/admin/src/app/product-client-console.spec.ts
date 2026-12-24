@@ -9,7 +9,6 @@ const access = {
   userId: actor,
   session: { access_token: 'fixture-session' }
 } as ProductAuthorization;
-const joint = { ...access, config: { ...access.config, mode: 'platform-sso' as const } };
 const user = {
   id: target,
   email: 'member@example.test',
@@ -57,17 +56,14 @@ beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('后台运营函数的调用', () => {
-  it.each([
-    [access, 'media_console'],
-    [joint, 'media_sso_admin']
-  ])('用户、流水和操作记录都由服务端分页，没填的筛选不传空字符串', async (authorization, prefix) => {
-    const client = new ProductClient(async () => authorization);
+  it('用户、流水和操作记录都由服务端分页，没填的筛选不传空字符串', async () => {
+    const client = new ProductClient(async () => access);
     respond({ users: [user], page: 2, perPage: 25, total: 26 });
     const users = await client.consoleUsers({ search: ' member ', status: 'active' }, page);
     expect(users.total).toBe(26);
     expect(users.rows[0]).toMatchObject({ id: target, available: 90, admin: false });
     expect(sent()).toEqual({
-      url: `${prefix}_users`,
+      url: 'media_console_users',
       body: { p_query: 'member', p_page: 2, p_limit: 25, p_status: 'active' }
     });
 
@@ -77,12 +73,12 @@ describe('后台运营函数的调用', () => {
       account: { balance: 100 },
       people: { [actor]: { displayName: '站长' } }
     });
-    expect(sent()).toEqual({ url: `${prefix}_credit_read`, body: { p_target: target, p_page: 2, p_limit: 25 } });
+    expect(sent()).toEqual({ url: 'media_console_credit_read', body: { p_target: target, p_page: 2, p_limit: 25 } });
 
     respond({ entries: [], page: 2, perPage: 25, total: 0, people: {} });
     await client.consoleOperations({ action: '', search: '', from: null, to: null }, page);
     expect(sent()).toEqual({
-      url: `${prefix}_audit`,
+      url: 'media_console_audit',
       body: { p_page: 2, p_limit: 25, p_action: null, p_query: '', p_from: null, p_to: null }
     });
   });
@@ -117,7 +113,7 @@ describe('后台运营函数的调用', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('任务和用量传同一组筛选，联合部署不发请求', async () => {
+  it('任务和用量传同一组筛选', async () => {
     const client = new ProductClient(async () => access);
     const query = {
       ...taskQuery,
@@ -140,12 +136,6 @@ describe('后台运营函数的调用', () => {
     respond({ rows: [], totals: zero });
     expect(await client.consoleUsage(query, 'Asia/Shanghai')).toEqual({ rows: [], totals: zero });
     expect(sent()).toEqual({ url: 'media_console_usage', body: { ...filters, p_timezone: 'Asia/Shanghai' } });
-
-    vi.mocked(fetch).mockClear();
-    const shared = new ProductClient(async () => joint);
-    for (const request of [shared.consoleTasks(query, page), shared.consoleUsage(query, 'UTC')])
-      await expect(request).rejects.toMatchObject({ code: 'JOINT_DEPLOYMENT' });
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([

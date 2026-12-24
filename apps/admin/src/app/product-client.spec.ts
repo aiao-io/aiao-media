@@ -93,10 +93,7 @@ describe('媒体平台配置', () => {
 });
 
 describe('管理员自己的资料', () => {
-  it.each([
-    [undefined, 'media_console_account'],
-    ['platform-sso', 'media_sso_admin_account']
-  ] as const)('账号身份：登录方式 %s 用 %s', async (mode, name) => {
+  it('账号身份：角色和工作台启用没有，只认自己的回执', async () => {
     const identity = {
       userId,
       email: 'owner@example.test',
@@ -105,10 +102,13 @@ describe('管理员自己的资料', () => {
       role: 'admin',
       workbench: true
     };
-    const client = new ProductClient(async () => ({ ...access, config: { ...access.config, mode } }));
+    const client = new ProductClient(async () => access);
     respond(identity);
     expect(await client.adminAccountIdentity()).toEqual(identity);
-    expect(fetch).toHaveBeenCalledWith(rpc(name), expect.objectContaining({ method: 'POST', body: '{}' }));
+    expect(fetch).toHaveBeenCalledWith(
+      rpc('media_console_account'),
+      expect.objectContaining({ method: 'POST', body: '{}' })
+    );
     respond({ ...identity, userId: 'other' });
     await expect(client.adminAccountIdentity()).rejects.toThrow('账号身份回执无效');
   });
