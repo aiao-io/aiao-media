@@ -25,6 +25,9 @@ before(async () => {
     '004-admin-foundation',
     '012-credits',
     '013-relay-credit-abandonment',
+    '017-admin-direct-boundary',
+    '022-admin-account-profile',
+    '035-console-operations',
     '036-task-ledger'
   ])
     await db.exec(await readFile(new URL(`../../infra/supabase/migrations/${name}.sql`, import.meta.url), 'utf8'));

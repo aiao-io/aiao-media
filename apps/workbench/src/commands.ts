@@ -46,7 +46,8 @@ export const commands: Readonly<Record<string, Command>> = {
         name: env['ADMIN_TEAM_NAME'] || '内容工作台',
         environment: required(env, 'MEDIA_WORKBENCH_ENVIRONMENT'),
         adminId: requiredAccount(env, 'ADMIN_INITIAL_USER_ID'),
-        schema: await readSchema(env['ADMIN_SCHEMA_FILE'])
+        schema: await readSchema(env['ADMIN_SCHEMA_FILE']),
+        releaseId: env['ADMIN_RELEASE_ID'] || 'init'
       };
       // 导入要用命令服务的角色，先确认给了，免得建好工作台才发现
       await secret(env, 'ADMIN_DATABASE_URL');

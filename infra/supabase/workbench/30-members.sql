@@ -4,13 +4,14 @@ BEGIN;
 -- 所以把「启用且有 manage」同步过去；工作台启用以后，那张表只由这里写。
 -- 加锁顺序固定：先团队行、成员行，最后才是产品自己的咨询锁，与上游的成员命令和合并一致。
 
--- 还能登录的账号：存在、邮箱已验证、没在媒体停用、没在账号服务封禁。
+-- 还能登录的账号：存在、邮箱已验证、没在媒体停用、没在账号服务封禁，联合部署时平台上还有媒体的管理权限。
 CREATE OR REPLACE FUNCTION media_private.member_account_usable(p_user_id text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT EXISTS (
     SELECT 1 FROM auth.users u WHERE u.id::text = p_user_id AND u.email_confirmed_at IS NOT NULL
       AND (u.banned_until IS NULL OR u.banned_until <= pg_catalog.now())
       AND NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = u.id AND a.disabled)
+      AND media_private.console_admits(u.id)
   );
 $$;
 
@@ -120,6 +121,10 @@ BEGIN
   IF v_account.disabled OR v_account.banned THEN
     RAISE EXCEPTION 'The account is disabled' USING ERRCODE = '23514', DETAIL = 'account_disabled';
   END IF;
+  IF NOT media_private.console_admits(p_target) THEN
+    RAISE EXCEPTION 'The account has no platform permission'
+      USING ERRCODE = '23514', DETAIL = 'platform_permission_missing';
+  END IF;
   -- 移出以后换过邮箱的，成员行里的也跟着换：审计要用它
   INSERT INTO rx_team.members AS m (team_id, user_id, email) VALUES (v_team, p_target::text, v_account.email)
     ON CONFLICT (team_id, user_id) DO UPDATE SET email = excluded.email WHERE NOT m.active;
@@ -168,7 +173,8 @@ BEGIN
   END IF;
   PERFORM 1 FROM rx_team.teams t WHERE t.team_id = v_team FOR NO KEY UPDATE;
   IF NOT media_private.member_account_usable(p_target::text) THEN
-    RAISE EXCEPTION '账号 % 不存在、邮箱没验证或已停用，不能指定为管理员', p_target USING ERRCODE = '23514';
+    RAISE EXCEPTION '账号 % 不存在、邮箱没验证、已停用，或在平台上没有媒体的管理权限，不能指定为管理员', p_target
+      USING ERRCODE = '23514';
   END IF;
   SELECT * INTO v_before FROM public.media_admin_memberships m WHERE m.user_id = p_target;
   PERFORM media_private.deploy_administrator(v_team, p_target::text, p_run_id);

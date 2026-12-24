@@ -26,7 +26,8 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
     ), '[]') ELSE '[]' END
   ) ORDER BY r.fields->>'name', r.id COLLATE "C"), '[]')
   FROM records r LEFT JOIN media_private.provider_credentials c ON c.connection_id = r.id
-    LEFT JOIN auth.users u ON u.id = c.updated_by LEFT JOIN public.media_profiles p ON p.user_id = u.id
+    LEFT JOIN auth.users u ON u.id = c.updated_by AND u.id IN (SELECT a.id FROM media_private.console_accounts() a(id))
+    LEFT JOIN public.media_profiles p ON p.user_id = u.id
   WHERE r.entity = 'ProviderConnection' AND (p_connection IS NULL OR r.id = p_connection);
 $$;
 

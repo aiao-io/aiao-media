@@ -109,6 +109,7 @@ CREATE OR REPLACE FUNCTION media_private.console_task_rows(
   SELECT r.task_id, r.user_id, u.email::text, r.operation, r.model_id, r.model_label,
     r.state, r.cost, r.created_at, r.ended_at
   FROM public.media_credit_reservations r LEFT JOIN auth.users u ON u.id = r.user_id
+    AND u.id IN (SELECT a.id FROM media_private.console_accounts() a(id))
   WHERE (p_from IS NULL OR r.created_at >= p_from) AND (p_to IS NULL OR r.created_at < p_to)
     AND (p_operation IS NULL OR r.operation = p_operation)
     AND (p_model IS NULL OR r.model_id = p_model)

@@ -3,6 +3,16 @@ BEGIN;
 -- 安装之后的核对：有一条不对就报错，命令服务不能启动。每条说明写清楚哪里不对。
 -- 单独执行这个文件也行，不改任何数据：试读试写都在里层事务里做完再退掉。
 
+-- 协作包放在 public 里的表和视图。按名字认，不按前缀：联合部署的库里别的应用也可能有 admin_ 开头的表
+CREATE OR REPLACE FUNCTION media_private.workbench_relations()
+RETURNS text[] LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT ARRAY['admin_audit', 'admin_audit_events', 'admin_candidates', 'admin_changes', 'admin_comments', 'admin_commits',
+    'admin_invitations', 'admin_members', 'admin_notifications', 'admin_prs', 'admin_receipts', 'admin_reviews',
+    'admin_schemas', 'admin_task_comparisons', 'admin_tasks', 'admin_threads', 'admin_workspace_versions',
+    'admin_workspaces', 'rx_team_refs']::text[];
+$$;
+REVOKE ALL ON FUNCTION media_private.workbench_relations() FROM PUBLIC, anon, authenticated, service_role;
+
 -- 光看定义和授权就能查出来的部分。命令服务每次启动都用自己的角色先查一遍，有问题就不启动；
 -- 它没有属主的口令，也不该有，所以这个函数以属主身份执行，只把问题说明交给它。
 -- 放在 admin_private：命令服务的角色本来就能用这个模式，不必再放开 media_private。
@@ -17,11 +27,22 @@ BEGIN
       ('public.rx_caller_can_edit(text,text,jsonb)', 'media_private.owns_workspace('),
       ('public.rx_enable_sync_for_branch(jsonb)', 'media_private.account_enabled()'),
       ('public.rx_change_broadcast()', 'COALESCE(inserted.bucket, ''user:'' || auth.uid()::text)'),
-      ('media_private.console_access()', 'media_private.account_enabled()'),
       ('media_private.console_role()', 'rx_team.members')
     ) AS f(signature, marker)
     WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.signature)
       AND pg_catalog.strpos(p.prosrc, f.marker) > 0);
+  -- 这几个函数在两种部署里各有一版。联合部署漏跑 media-sso.sql 时会停在关闭的默认版本，这里说明缺了哪个
+  RETURN QUERY
+    SELECT f.signature || ' 不是这种部署的版本' FROM (VALUES
+      ('media_private.console_access()', 'media_private.account_enabled()', 'media_private.sso_permission('),
+      ('media_private.console_accounts()', 'auth.users', 'media_private.sso_media_user('),
+      ('media_private.console_admits(uuid)', 'media_private.sso_binding', 'media_private.sso_media_user('),
+      ('media_private.console_administrator(uuid)', 'media_admin_memberships', 'media_private.sso_media_user('),
+      ('public.media_admin_authorized(uuid)', 'media_admin_memberships', 'media_private.workbench')
+    ) AS f(signature, standalone, joint)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.signature)
+      AND pg_catalog.strpos(p.prosrc, CASE WHEN pg_catalog.to_regclass('media_private.sso_binding') IS NULL
+        THEN f.standalone ELSE f.joint END) > 0);
   -- 授权函数用协作包的：平台默认只给个人分区，成员读不到工作台
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.rx_caller_grants()')
       AND pg_catalog.strpos(p.prosrc, 'admin_private.host_admits_caller()') > 0) THEN
@@ -68,7 +89,7 @@ BEGIN
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated']) AS r(role)
     WHERE c.relkind IN ('r', 'v', 'm', 'p') AND (
-      n.nspname IN ('rx_team', 'admin_private') OR n.nspname = 'public' AND c.relname ~ '^(admin_|rx_team_)'
+      n.nspname IN ('rx_team', 'admin_private') OR n.nspname = 'public' AND c.relname = ANY (media_private.workbench_relations())
     ) AND (
       pg_catalog.has_table_privilege(r.role, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
       OR pg_catalog.has_any_column_privilege(r.role, c.oid, 'INSERT, UPDATE')
@@ -235,6 +256,8 @@ DECLARE
   v_team text;
   v_probe uuid;
   v_record record;
+  -- 换成别的角色以后就调不了那个函数了，先取出来
+  v_relations text[] := media_private.workbench_relations();
   v_relation text;
   v_visible text[] := '{}';
   v_scopes text[];
@@ -274,7 +297,7 @@ BEGIN
     v_scopes := ARRAY(SELECT g.scope FROM public.rx_caller_grants() g);
     FOR v_relation IN
       SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
-        AND c.relname ~ '^(admin_|rx_team_)' AND pg_catalog.has_table_privilege(c.oid, 'SELECT') ORDER BY 1
+        AND c.relname = ANY (v_relations) AND pg_catalog.has_table_privilege(c.oid, 'SELECT') ORDER BY 1
     LOOP
       EXECUTE pg_catalog.format('SELECT count(*) FROM (SELECT 1 FROM public.%I LIMIT 1) t', v_relation) INTO v_count;
       IF v_count > 0 THEN
@@ -299,10 +322,12 @@ BEGIN
   END IF;
   RETURN QUERY SELECT '不是成员的账号能用 ' || v.name FROM pg_catalog.unnest(v_visible) AS v(name);
 
-  -- 九、普通账号照常推送自己的记录。拿一条现有的记录原样推一次；还没有人同步过时不试
+  -- 九、普通账号照常推送自己的记录。拿一条现有的记录原样推一次；还没有人同步过时不试。
+  -- 联合部署也不试：这里造的令牌平台不认，一定被拒，由部署验收拿真的令牌查
   SELECT r.id, w.owner_id INTO v_record
     FROM public.media_sync_records r JOIN public.media_workspaces w ON w.id = r."workspaceId"
-    WHERE NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = w.owner_id AND a.disabled)
+    WHERE pg_catalog.to_regclass('media_private.sso_binding') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = w.owner_id AND a.disabled)
       AND NOT EXISTS (SELECT 1 FROM rx_team.members m WHERE m.user_id = w.owner_id::text AND m.active)
     LIMIT 1;
   IF FOUND THEN
@@ -348,8 +373,8 @@ BEGIN
       WHERE media_private.payload_digest(p.payload) IS DISTINCT FROM t.digest;
     RETURN QUERY
       SELECT '供应商连接 ' || c.connection_id || ' 已经不在主干上，密钥还留着' FROM media_private.provider_credentials c
-      WHERE NOT EXISTS (SELECT 1 FROM rx_team.records r WHERE r.team_id = v_workbench.team_id AND r.app_id = v_workbench.app_id
-        AND r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
+      WHERE NOT EXISTS (SELECT 1 FROM rx_team.records r
+        WHERE r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
   END IF;
 
   -- 十一、能力发布启用以后有备份能回去，平台配置就是主干上配好密钥的那些，先后也相同

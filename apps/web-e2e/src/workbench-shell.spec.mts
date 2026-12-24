@@ -214,7 +214,7 @@ test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没�
   const menu = sidebar(admin);
   for (const [group, items] of [
     ['内容', ['提示词模板']],
-    ['能力', ['媒体平台']],
+    ['能力', ['图片模型', '音视频能力', '供应商连接', '媒体平台', '供应商密钥']],
     ['运营', ['用户与积分', '任务与用量', '操作记录']],
     ['协作', ['变更请求', '分支', '协作审计']]
   ] as const)
@@ -413,7 +413,13 @@ test('209 AC8：退出后换一个账号登录，上一个账号的运营页签�
 test('209 AC9：编辑者看不到运营菜单，直接打开地址也看不到数据', async ({ visit }) => {
   const editor = await visit('editor');
   await workbenchReady(editor);
-  await expect(sidebar(editor).getByText(/^(能力|运营)$/)).toHaveCount(0);
+  const menu = sidebar(editor);
+  await expect(menu.getByText('运营', { exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('group').filter({ hasText: '能力' }).getByRole('link')).toHaveText([
+    '图片模型',
+    '音视频能力',
+    '供应商连接'
+  ]);
   for (const [path, name] of [
     ['users', '用户与积分'],
     ['tasks', '任务与用量'],

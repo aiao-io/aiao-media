@@ -65,22 +65,25 @@ test('the command service listens on the checked port and never gets a signing k
 });
 
 test('only accounts that are not members yet are added, so roles changed by hand stay', async () => {
-  const rpc = mock.fn(async name => ({
-    data: name === 'rx_team_members' ? [{ user_id: 'editor-id' }] : {},
-    error: null
-  }));
+  const replies = { media_console_account: { role: 'admin' }, rx_team_members: [{ user_id: 'editor-id' }] };
+  const rpc = mock.fn(async name => ({ data: replies[name] ?? {}, error: null }));
   const accounts = [
     { id: 'editor-id', role: 'editor' },
     { id: 'reviewer-id', role: 'reviewer' }
   ];
-  await addDevelopmentMembers({ client: { rpc } }, 'team', accounts);
+  assert.equal(await addDevelopmentMembers({ client: { rpc } }, 'team', accounts), true);
   assert.deepEqual(
     rpc.mock.calls.map(({ arguments: args }) => args),
     [
+      ['media_console_account', undefined],
       ['rx_team_members', { p_team_id: 'team' }],
       ['media_console_add_member', { p_target: 'reviewer-id', p_permissions: ['read', 'comment', 'review'] }]
     ]
   );
+  // 预置的管理员在界面上被降级或移出以后，启动照常往下走，不再要求他有权限
+  replies.media_console_account = { role: 'member' };
+  assert.equal(await addDevelopmentMembers({ client: { rpc } }, 'team', accounts), false);
+  assert.equal(rpc.mock.callCount(), 4);
   rpc.mock.mockImplementation(async () => ({ data: null, error: new Error('refused') }));
   await assert.rejects(addDevelopmentMembers({ client: { rpc } }, 'team', accounts), /refused/);
 });
@@ -115,23 +118,46 @@ test('capabilities are enabled by themselves on a fresh database only; models se
   try {
     const admin = await account(db, 'admin');
     await initialize(db, admin);
-    assert.equal(await capabilityStep(db), 'enable');
+    assert.equal(await capabilityStep(db, { fresh: true }), 'enable');
 
     // 旧页面已经配过：启用会把它们撤下，只提示命令
     await db.exec(
       `INSERT INTO public.media_platform_configuration (id, revision, models) VALUES ('default', 1, '[{"id":"old"}]')`
     );
-    assert.equal(await capabilityStep(db), 'ask');
+    assert.equal(await capabilityStep(db, { fresh: true }), 'ask');
     await db.exec('DELETE FROM public.media_platform_configuration');
 
     // 主干上有发布不了的：自动启用会失败，本机就启动不了
-    const model = { name: '甲', key: 'a', connectionId: 'missing', visibility: 'public' };
+    const model = {
+      name: '甲',
+      key: 'a',
+      connectionId: 'missing',
+      upstreamModel: 'image-upstream',
+      protocol: 'openai',
+      credits: 3,
+      visibility: 'public'
+    };
     await merge(db, admin, [{ entity: 'ImageModel', id: 'a', fields: model }]);
-    assert.equal(await capabilityStep(db), 'ask');
+    assert.equal(await capabilityStep(db, { fresh: true }), 'ask');
     await merge(db, admin, [{ entity: 'ImageModel', id: 'a', fields: null }]);
+    assert.equal(await capabilityStep(db, { fresh: true }), 'enable');
 
     await value(db, 'SELECT media_private.workbench_enable_capabilities()');
-    assert.equal(await capabilityStep(db), 'done');
+    assert.equal(await capabilityStep(db, { fresh: true }), 'done');
+    // 停用过、主干上还有内容的：下次启动不能自己又打开
+    const connection = { name: '甲', key: 'main' };
+    await merge(db, admin, [
+      { entity: 'ProviderConnection', id: 'main', fields: connection },
+      { entity: 'ImageModel', id: 'a', fields: { ...model, connectionId: 'main' } }
+    ]);
+    await value(db, 'SELECT media_private.workbench_disable_capabilities()');
+    assert.equal(await capabilityStep(db, { fresh: true }), 'ask');
+    // 主干上什么都没有也一样：不是第一次启动，没启用就是有人停用过
+    await merge(db, admin, [
+      { entity: 'ImageModel', id: 'a', fields: null },
+      { entity: 'ProviderConnection', id: 'main', fields: null }
+    ]);
+    assert.equal(await capabilityStep(db, { fresh: false }), 'ask');
   } finally {
     await db.close();
   }

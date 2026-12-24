@@ -30,7 +30,7 @@ tags: [supabase, auth, admin, database-function, rls]
 - 普通 RPC 从 `auth.uid()` 和管理员 membership 判断操作者，不信任浏览器传入的 `userId`、`p_actor` 或角色字段。
 - 用户列表、封禁/解禁、任意账号的积分、任务、用量、操作记录和当前账号的注册信息，由数据库函数 `media_console_*` 提供。函数以定义者身份执行，先核对调用者是有效管理员，再读写允许的字段；不修改 `auth.users`。只有身份函数 `media_console_account` 不要求管理员：启用中的账号都能调，只返回本人的信息和角色。
 - 封禁只停媒体访问，不在账号服务里限制登录，页面照实说明。以前设过的登录限制仍然显示。
-- 联合部署的账号库由多个应用共用，不开放这组函数，用 `media_sso_admin_*`，只限本组织。
+- 联合部署的账号库由多个应用共用：同一组函数只看得到、动得了本组织有媒体权限的账号。`media_sso_admin_*` 留给上一版页面。
 - 变更历史和变更通知按工作区所有者开放，与业务表的 RLS 同一口径。协作工作台的记录按成员权限开放，见 [MEDIA-US-009](../platform/MEDIA-US-009-workbench-service.md)。
 - 「媒体平台」支持按条新增、修改和确认删除。修改积分沿用目标凭据，其余能力及图片配置保持可用。每次只发送目标变更，服务端分配内部标识和修订。批量 JSON 导入保留变更预览。
 - 管理员写操作保留 `request_id` 幂等、revision/CAS 和审计记录。
@@ -58,7 +58,7 @@ tags: [supabase, auth, admin, database-function, rls]
 | 9   | 登录时的令牌已过期；或另一个标签页退出、换了账号           | 继续操作                                                  | 前者用续期后的令牌，不用重新登录或刷新；另一个标签页退出后回到登录页，换了账号后整页重新载入并按新账号核对权限，都不沿用旧身份 | ✅   |
 | 10  | 管理员封禁一个账号                                         | 该账号使用媒体功能；查看用户列表                          | 媒体访问被拒，页面写明此账号仍可登录；以前设过的登录限制照样显示                                                               | ✅   |
 | 11  | 两个账号各有工作区，或管理员已撤权、账号已停用             | 读变更历史、接收变更通知                                  | 只有工作区所有者读得到和收得到；撤权和停用后不再开放                                                                           | ✅   |
-| 12  | 从上一版升级的库、新装的库和联合部署                       | 执行升级包；数据库未升级时打开新版 Admin                  | 升级库与新装库结构一致，可重复执行；联合部署不开放 `media_console_*`；数据库版本过低时后台提示先升级                           | ✅   |
+| 12  | 从上一版升级的库、新装的库和联合部署                       | 执行升级包；数据库未升级时打开新版 Admin                  | 升级库与新装库结构一致，可重复执行；联合部署的 `media_console_*` 只限本组织账号；数据库版本过低时后台提示先升级                | ✅   |
 
 状态符号：⬜ 未开始 / ⚠️ 进行中或有保留 / ✅ 通过。
 
@@ -85,7 +85,7 @@ Admin 已通过 [console-session.ts](../../../apps/admin/src/app/console/console
 - **AC2、AC4、AC8、AC9**。[隔离浏览器用例](../../../apps/web-e2e/src/product-local.spec.mts)的「后台直连与兼容」一组，在一次性 Supabase 上运行生产版 Admin 和旧 Worker：新页面分三页读完同一管理员的 51 条积分流水，内容和顺序与旧入口的两页一致；另一账号的空账本也一致；登录令牌过期后用续期的令牌继续操作，另一个标签页退出后停止。由 `pnpm nx run aiao-media-e2e:capability-supabase-e2e` 执行，在 [2026-12-23 的 CI](https://github.com/aiao-io/aiao-media/actions/runs/51464538975) 里通过。
 - **AC9 换账号**。只有单元测试：[app.spec.ts](../../../apps/admin/src/app/app.spec.ts)「退出后带着当前地址去登录页；换了账号整页重新载入」、[console-session.spec.ts](../../../apps/admin/src/app/console/console-session.spec.ts)「别的标签页退出或换了账号之后不再放行」、[users-page.spec.ts](../../../apps/admin/src/app/ops/users-page.spec.ts)「提交途中换了账号，上一个账号的结果不显示，新账号可以马上操作」。由 `pnpm nx run aiao-media-admin:test` 执行。
 - **AC4、AC5、AC10–12**。[打包测试](../../../scripts/supabase/build-production-supabase-bundle.test.mjs)在 PGlite 里执行真实的安装包和升级包，覆盖越权、重放、并发修订、不能停用自己和其他管理员、账号隔离、升级一致性，以及用平台替身执行 `media-sso.sql`。由 `pnpm nx run aiao-media:production-bundle-test` 执行。
-- **AC12**。数据库升级到 36。打包测试「后台函数没有重载，升级库和新装库的签名与授权一致，旧页面的参数照样能调」「联合部署的 SQL 装在当前版本上：账号之间照样隔离，共用账号库时不开放后台运营函数」；[console-account.spec.ts](../../../apps/admin/src/app/console/console-account.spec.ts)「数据库还没有角色这一项时提示升级，不当成没有权限」，提示先执行 34 → 35。
+- **AC12**。数据库升级到 36。打包测试「后台函数没有重载，升级库和新装库的签名与授权一致，旧页面的参数照样能调」「联合部署的 SQL 装在当前版本上：账号之间照样隔离」「联合部署的后台函数：平台管理员都能用，只看得到、也只动得了本组织有媒体权限的账号」；[console-account.spec.ts](../../../apps/admin/src/app/console/console-account.spec.ts)「数据库还没有角色这一项时提示升级，不当成没有权限」，提示先执行 34 → 35。
 - **AC11**。`pnpm nx run-many -t backend-rx-supabase-e2e sync-management-supabase-e2e -p aiao-media-e2e` 在真实 Realtime 上验证同一账号的其他设备照常收到通知，多设备同步、断线补拉和冲突处理不变。
 - **AC7**。`pnpm nx run aiao-media-admin:bundle-security` 扫描生产静态产物，不含疑似凭据，也不再引用两条旧入口。浏览器用例同时核对所有业务请求都用公开 key 和当前管理员的 authenticated JWT，没有访问旧入口。
 - **用量上限**。旧 Worker 和 Edge 的兼容入口探测是否有第 10,001 条再标记截断，单元测试覆盖两个边界。

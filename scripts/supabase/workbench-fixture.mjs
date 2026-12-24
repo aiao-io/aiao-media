@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildProductionBundle } from './build-production-supabase-bundle.mjs';
+import { mediaSso, platformSchema, useClaims } from './platform-standin.mjs';
 
 const application = resolve(import.meta.dirname, '../..');
 const workbenchSql = join(application, 'infra/supabase/workbench');
@@ -40,6 +41,9 @@ const workbenchSources = async () =>
     .map(name => join(workbenchSql, name));
 /** 平台的同步 SQL，协作包里带着同一份。 */
 export const platformSource = name => join(packageDirectory, 'docker/sql', name);
+/** 协作包写明自己往数据库里放了什么的那份清单。 */
+export const installBaseline = async () =>
+  JSON.parse(await readFile(join(packageDirectory, 'supabase/install-baseline-host.json'), 'utf8'));
 export const workbenchSource = name => join(workbenchSql, name);
 /** 只把授权函数换回平台默认，别的不动。升级平台 SQL 时就会这样。 */
 export async function resetCallerGrants(db) {
@@ -151,6 +155,26 @@ async function restore(name) {
 export const mediaProject = () => restore('media');
 /** 装好了工作台，还没初始化。 */
 export const installedProject = () => restore('installed');
+
+let joint;
+async function buildJoint() {
+  const db = await mediaProject();
+  try {
+    await db.exec(platformSchema);
+    await db.exec(await mediaSso());
+    await install(db);
+    return await db.dumpDataDir('none');
+  } finally {
+    await db.close();
+  }
+}
+/** 联合部署装好了工作台，还没初始化。平台的部分是替身，令牌默认是从媒体登录的，见 `platform-standin.mjs`。 */
+export async function jointProject() {
+  joint ??= buildJoint();
+  const db = await PGlite.create({ loadDataDir: await joint });
+  await useClaims(db);
+  return db;
+}
 
 /** 建一个账号。返回标识。 */
 export async function account(db, name, { verified = true, disabled = false, admin = false } = {}) {

@@ -106,12 +106,8 @@ const CONSOLE_ICONS: Record<string, AdminIcon> = {
   account: UserRound
 };
 
-/** 工作台实体按命名空间分的菜单组：组内是该命名空间注册的实体，各一个工作台的实体页地址。 */
-const ENTITY_GROUPS: readonly {
-  readonly id: string;
-  readonly namespace: string;
-  readonly labelKey: keyof typeof domainZhMessages;
-}[] = [{ id: 'space-media', namespace: 'media', labelKey: 'nav.media' }];
+/** 归在「能力」组的实体，按这个顺序排在供应商密钥前面；其余实体都在「内容」组。 */
+const CAPABILITY_ENTITIES = ['ImageModel', 'MediaCapability', 'ProviderConnection'];
 
 /** 菜单要用到的账号信息。 */
 export interface MenuAccount {
@@ -190,26 +186,29 @@ export function buildSpaceMenu(
   /** 只有工作台的项要过协作包的功能权限表；工作台没启用时整个不出现。 */
   const workbench = (menu: MenuNode<AdminIcon>[]): MenuNode<AdminIcon>[] =>
     account.workbench === false ? [] : filterSpaceMenu(menu, menuGrants(grants, account), SPACE_ACCESS);
-  // 实体组（ADMIN-US-238）：命名空间里注册的实体，各一个工作台的实体页地址；徽标是该实体在当前分支上的未推送条数（ADMIN-US-231）
-  const entityGroups = ENTITY_GROUPS.flatMap(({ id, namespace, labelKey }) =>
-    group(
-      id,
-      domain(labelKey),
-      visibleEntityEntries(ENTITIES)
-        .filter(entry => entry.namespace === namespace)
-        .map(entry => ({
-          id: `${SPACE_ENTITY_MENU_PREFIX}${entry.namespace}/${entry.name}`,
-          label: entry.displayName,
-          icon: ENTITY_ICONS[entry.name] ?? Boxes,
-          route: workbenchPath(`entities/${entry.namespace}/${entry.name}`),
-          testId: 'space-entity-nav-link'
-        }))
-    )
-  );
+  // 实体（ADMIN-US-238）：各一个工作台的实体页地址；徽标是该实体在当前分支上的未推送条数（ADMIN-US-231）
+  const entities = visibleEntityEntries(ENTITIES);
+  const entityItems = (entries: typeof entities): MenuNode<AdminIcon>[] =>
+    workbench(
+      entries.map(entry => ({
+        id: `${SPACE_ENTITY_MENU_PREFIX}${entry.namespace}/${entry.name}`,
+        label: entry.displayName,
+        icon: ENTITY_ICONS[entry.name] ?? Boxes,
+        route: workbenchPath(`entities/${entry.namespace}/${entry.name}`),
+        testId: 'space-entity-nav-link'
+      }))
+    );
   return [
     ...workbench(items('top')),
-    ...workbench(entityGroups),
-    ...group('console-capability', '能力', pages('能力')),
+    ...group(
+      'space-media',
+      domain('nav.media'),
+      entityItems(entities.filter(entry => !CAPABILITY_ENTITIES.includes(entry.name)))
+    ),
+    ...group('console-capability', '能力', [
+      ...entityItems(CAPABILITY_ENTITIES.flatMap(name => entities.filter(entry => entry.name === name))),
+      ...pages('能力')
+    ]),
     ...group('console-operations', '运营', pages('运营')),
     ...group('space-collaboration', label(spaceMenuGroupLabels.collaboration), workbench(items('collaboration'))),
     ...group(SETTINGS_MENU_ID, label(spaceMenuGroupLabels.settings), [

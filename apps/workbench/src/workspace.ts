@@ -30,16 +30,21 @@ export interface InitializeInput {
   /** 首名管理员，只在新建时用。 */
   readonly adminId: string;
   readonly schema: Schema;
+  /** 重新启用时要登记新的数据模式，用它记进操作记录。 */
+  readonly releaseId: string;
 }
 
 /**
  * 建工作台并启用：点名的账号成为首名管理员，旧管理员表里已启用的都加为成员，主干保护是「无需审核」。
  *
- * 可以重复执行。工作台已经建好时，名称、内容、成员和主干保护都不动，回退过的重新启用；
+ * 可以重复执行。工作台已经建好时，名称、内容、成员和主干保护都不动，回退过的重新启用，并登记这一版的数据模式：
+ * 回退期间升过级的，不登记的话新的管理端只能浏览。
  * 这时不看点名的是谁：当初的首名管理员可能已经停用或删掉，管理员以现有成员为准。
+ *
+ * @throws {@link Refusal} 重新启用时主干上有记录不满足新的数据模式。这时工作台已经启用，停在原来的编号
  */
 export async function initialize(db: pg.Pool, input: InitializeInput, log: Log): Promise<ActiveWorkbench> {
-  const { teamId, name, environment, adminId, schema } = input;
+  const { teamId, name, environment, adminId, schema, releaseId } = input;
   if (!environments.includes(environment))
     throw new Refusal(`MEDIA_WORKBENCH_ENVIRONMENT 要填 ${environments.join('、')} 之一`);
   const current = await findWorkbench(db);
@@ -54,13 +59,17 @@ export async function initialize(db: pg.Pool, input: InitializeInput, log: Log):
     admin: await firstAdministrator(db, adminId)
   };
   await new CollaborationRepository(db).initialize({ teamId, appId, schema, protection: 'none', ...workspace });
+  const skipped = await skippedAdministrators(db, teamId);
   const { rows } = await db.query<{ activated: boolean }>(
     'SELECT media_private.workbench_activate($1, $2, $3) AS activated',
     [teamId, appId, environment]
   );
+  if (skipped.length > 0) log(`这些旧管理员在平台上没有媒体的管理权限，没有加为成员：${skipped.join('、')}`);
   if (!rows[0]?.activated) log(`工作台 ${teamId} 早已启用，没有改动`);
-  else if (existing) log(`工作台 ${teamId} 重新启用，内容、成员和名称都是原来的`);
-  else log(`工作台 ${teamId} 已启用，管理员 ${workspace.admin.email}`);
+  else if (existing) {
+    log(`工作台 ${teamId} 重新启用，内容、成员和名称都是原来的`);
+    await registerSchema(db, { schema, releaseId, dryRun: false }, log);
+  } else log(`工作台 ${teamId} 已启用，管理员 ${workspace.admin.email}`);
   if (workspace.admin.id !== adminId)
     log('ADMIN_INITIAL_USER_ID 只在新建工作台时有用，这次没有用上。管理员都进不来时运行 reappoint-admin');
   return { teamId, appId, environment };
@@ -73,13 +82,25 @@ async function firstAdministrator(db: pg.Pool, userId: string) {
   return account;
 }
 
-/** 邮箱已验证、没有停用的账号。直接读账号表，不用账号服务的最高权限密钥。 */
+/** 启用时不会加为成员的旧管理员，只在联合部署里有。已经是成员的不算：平台权限恢复以后他照常能用。 */
+async function skippedAdministrators(db: pg.Pool, teamId: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT o.user_id AS id FROM public.media_admin_memberships o
+     WHERE o.enabled AND NOT media_private.console_admits(o.user_id) AND NOT EXISTS (
+       SELECT 1 FROM rx_team.members m WHERE m.team_id = $1 AND m.user_id = o.user_id::text AND m.active
+     ) ORDER BY 1`,
+    [teamId]
+  );
+  return rows.map(row => row.id);
+}
+
+/** 邮箱已验证、没有停用、部署也认的账号。直接读账号表，不用账号服务的最高权限密钥。 */
 async function usableAccount(db: pg.Pool, userId: string) {
   const account = await confirmedAccount(db, userId);
   const { rows } = await db.query<{ usable: boolean }>('SELECT media_private.member_account_usable($1) AS usable', [
     account.id
   ]);
-  if (!rows[0]?.usable) throw new Refusal(`账号 ${userId} 已停用，不能当管理员`);
+  if (!rows[0]?.usable) throw new Refusal(`账号 ${userId} 已停用，或在平台上没有媒体的管理权限，不能当管理员`);
   return account;
 }
 

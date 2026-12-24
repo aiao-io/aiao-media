@@ -14,7 +14,7 @@ import {
 } from '@rx-admin-template/collaboration/auth';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CONSOLE_ACCESS } from '../ops/console-access';
-import { ProductClient, ProductRequestError, type ProductAuthorization } from '../product-client';
+import { ProductClient, ProductRequestError, unreachable, type ProductAuthorization } from '../product-client';
 import { pageAddress } from '../shell/page-address';
 import { ConsoleAccount } from './console-account';
 import { readInstallation, type Installation } from './installation';
@@ -48,15 +48,6 @@ function hardenedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   });
 }
 
-function memoryStorage() {
-  const memory = new Map<string, string>();
-  return {
-    getItem: (key: string) => memory.get(key) ?? null,
-    setItem: (key: string, value: string) => void memory.set(key, value),
-    removeItem: (key: string) => void memory.delete(key)
-  };
-}
-
 const browserClients: ConsoleClients = {
   async standalone(url, key, options) {
     const { createClient } = await import('@supabase/supabase-js');
@@ -69,12 +60,12 @@ const browserClients: ConsoleClients = {
   async joint(config) {
     const { createPlatformAuth, createPlatformSupabaseClient } = await import('@aiao/platform-auth');
     const redirectUri = mediaSsoRedirect(config, 'admin', new URL(location.href));
-    // 联合部署的登录状态只在内存里，刷新要重新跳转一次；单独存一份到本机是阶段 6 的事
+    // 这个标识只影响本机的存储键和标签页之间的广播：和用户端分开存，两端各自退出、续期、换账号
     const client = createPlatformSupabaseClient(
       config.url,
       config.anonKey,
-      config.appId,
-      memoryStorage(),
+      `${config.appId}-admin`,
+      undefined,
       config.oauthClientId
     );
     return {
@@ -112,6 +103,9 @@ function signInError(error: unknown): Error {
     : '账号服务暂不可用，请重试。'
   );
 }
+
+/** 没有回应时报的错和运营函数一样：断网时联合部署的页面说的、给的，和独立部署一样。 */
+const platformFetch: typeof fetch = (...request) => fetch(...request).catch(unreachable);
 
 /** 平台明确拒绝，而不是一时连不上。`checkMediaPlatformAccess` 只给文字，没有错误码。 */
 const isPlatformRefusal = (error: unknown): error is Error =>
@@ -212,19 +206,12 @@ export class ConsoleSession {
     } catch {
       throw new Error(exchanged ? '平台会话无法验证，请重新登录。' : '登录回调已失效，请重新登录。');
     }
-    const installation = await this.load();
-    // 预发环境不查后台角色，平台授权要在这里核对
-    if (installation.preview)
-      await this.authorization().catch(async (error: unknown) => {
-        await this.session.logout();
-        throw error;
-      });
   }
 
   /**
    * 当前有效的令牌和账号，每次请求都来取：令牌约一小时过期，会话层自己续期。
    *
-   * @throws ProductRequestError 401：没有登录或续不了期；403：平台收回了权限
+   * @throws ProductRequestError 401：没有登录或续不了期；403：平台收回了权限；0：连不上平台
    */
   async authorization(): Promise<ProductAuthorization> {
     const { auth, user } = this.session;
@@ -236,12 +223,12 @@ export class ConsoleSession {
     if (data.session?.user.id !== user.id) throw new ProductRequestError(401, '登录已失效，请重新登录。');
     const token = data.session.access_token;
     if (sso)
-      await checkMediaPlatformAccess(sso, token, 'admin').catch((failure: unknown) => {
+      await checkMediaPlatformAccess(sso, token, 'admin', platformFetch).catch((failure: unknown) => {
         throw isPlatformRefusal(failure) ? new ProductRequestError(403, failure.message) : failure;
       });
     const { supabaseUrl, supabaseKey } = publicConfig(sso ?? status.auth);
     return {
-      config: sso ?? { url: supabaseUrl, anonKey: supabaseKey },
+      config: { url: supabaseUrl, anonKey: supabaseKey },
       session: { access_token: token },
       userId: user.id
     };

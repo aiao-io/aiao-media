@@ -14,12 +14,19 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
-import { storageAcceptanceEnvironment } from '../../../../scripts/supabase/storage-acceptance-environment.mjs';
+import {
+  signToken,
+  storageAcceptanceEnvironment
+} from '../../../../scripts/supabase/storage-acceptance-environment.mjs';
 import api from '../../../api/src/local-first-worker.ts';
 import { openDesk } from './desk.ts';
 
 export const root = resolve(import.meta.dirname, '../../../..');
-const dist = join(root, 'apps/workbench/dist');
+/** 用哪一份部署命令和命令服务。联合部署的验收换成发布包里的那一份。 */
+export const program = {
+  commands: join(root, 'apps/workbench/dist/workbench.mjs'),
+  server: join(root, 'apps/workbench/dist/server.mjs')
+};
 export const teamId = 'aiao-media';
 export const roles = {
   admin: ['read', 'edit', 'comment', 'review', 'merge', 'manage'],
@@ -31,6 +38,8 @@ export const roles = {
 
 const environment = await storageAcceptanceEnvironment('http://127.0.0.1:4302', { storage: false });
 const { env, url } = environment;
+/** 随机的临时目录，权限 0700，跑完一起删掉；和用容器里的 psql 按联合部署的写法执行一段 SQL。 */
+export const { directory, executeSso } = environment;
 /** 网关的地址和各个密钥。只留在本进程，不写进输出。 */
 export const supabase = { url, env };
 export const databaseUrl = (user, password) => `postgresql://${user}:${password}@127.0.0.1:${env.DB_PORT}/postgres`;
@@ -83,7 +92,7 @@ function start(file, args, settings) {
 
 /** 执行一条部署命令，返回退出码和输出。 */
 export async function command(args, settings = {}) {
-  const { exited, output } = start(join(dist, 'workbench.mjs'), args.split(' '), {
+  const { exited, output } = start(program.commands, args.split(' '), {
     ADMIN_OWNER_DATABASE_URL: ownerUrl,
     ...settings
   });
@@ -132,7 +141,7 @@ const serviceSettings = async () => ({
 /** 启动命令服务；没起来时返回它的退出码和输出。 */
 export async function launch(settings = {}) {
   const given = { ...(await serviceSettings()), ...settings };
-  const { child, exited, output } = start(join(dist, 'server.mjs'), [], given);
+  const { child, exited, output } = start(program.server, [], given);
   const base = `http://127.0.0.1:${given.ADMIN_API_PORT}/collaboration-api`;
   let code;
   void exited.then(value => (code = value ?? -1));
@@ -193,6 +202,15 @@ export async function signIn({ client, email, password }) {
   const { data, error } = await client.auth.signInWithPassword({ email, password });
   assert.ifError(error);
   return data.session.access_token;
+}
+/** 同一个账号换一个令牌：内容由调用方定，用这一套环境自己的密钥签。 */
+export function withClaims(person, claims) {
+  const token = signToken(claims, env.JWT_SECRET);
+  return {
+    ...person,
+    token,
+    client: createClient(url, env.ANON_KEY, { ...options, accessToken: async () => token })
+  };
 }
 /** 停用或恢复一个账号对媒体的访问，和运营页改的是同一张表。 */
 export const setDisabled = ({ id }, disabled) =>

@@ -41,17 +41,23 @@ export async function writeServiceSettings(file, settings) {
   await chmod(file, 0o600);
 }
 
-/** 还不是成员的预置账号由管理员加进来；已经是成员的不动，改过的角色保留。 */
+/**
+ * 还不是成员的预置账号由预置管理员加进来；已经是成员的不动，改过的角色保留。
+ *
+ * @returns 预置管理员自己已经不是管理员时返回 false，一个都没加
+ */
 export async function addDevelopmentMembers(admin, teamId, accounts) {
   const call = async (name, args) => {
     const { data, error } = await admin.client.rpc(name, args);
     if (error) throw error;
     return data;
   };
+  if ((await call('media_console_account')).role !== 'admin') return false;
   const members = await call('rx_team_members', { p_team_id: teamId });
   for (const { id, role } of accounts)
     if (!members.some(member => member.user_id === id))
       await call('media_console_add_member', { p_target: id, p_permissions: permissions[role] });
+  return true;
 }
 
 /**
@@ -73,16 +79,17 @@ export async function findWorkbench(owner) {
 }
 
 /**
- * 模型和音视频能力要不要改由合并发布。新库直接启用；旧页面已经配过、或主干上有发布不了的，启用会让本机正在用的
- * 模型消失或者启动不了，留给人决定。
+ * 模型和音视频能力要不要改由合并发布。只有第一次启动的新库自己启用；以后没启用的就是有人停用过，不再替他打开。
+ * 旧页面已经配过、或主干上已经有内容的也留给人决定，启用会改掉本机正在用的模型。
  *
  * @returns `enable` 现在启用，`ask` 提示要执行的命令，`done` 已经启用
  */
-export async function capabilityStep(owner) {
+export async function capabilityStep(owner, { fresh }) {
   const { rows } = await owner.query('SELECT media_private.workbench_capability_state() AS state');
-  const { enabled, current, problems } = rows[0].state;
+  const { enabled, current, trunk, waiting, problems } = rows[0].state;
   if (enabled) return 'done';
-  return current.models + current.capabilities === 0 && problems.length === 0 ? 'enable' : 'ask';
+  const present = current.models + current.capabilities + trunk.models + trunk.capabilities;
+  return fresh && present + waiting.length + problems.length === 0 ? 'enable' : 'ask';
 }
 
 /** 装好工作台，第一次还要初始化；之后只登记新的数据模式、补导模板。可以重复执行。 */
@@ -124,17 +131,19 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
       MEDIA_WORKBENCH_ENVIRONMENT: 'local',
       ...asService
     });
-  // 预置了编辑者和审核者，要审核才看得出两者的分工；之后在界面上改过的不再动
-  if (policyUntouched) await workbench('set-policy review', asService);
-  await addDevelopmentMembers(admin, teamId, members);
-
-  const step = await asOwner(capabilityStep);
+  // 排在改主干保护之前：第一次启动停在中途的，下次还认得出是新库
+  const step = await asOwner(owner => capabilityStep(owner, { fresh: policyUntouched }));
   if (step === 'enable') await workbench('enable-capabilities');
   if (step === 'ask')
     console.log(
-      '本机的模型和音视频能力还是旧页面配的，没有改动。要改成合并后公开：先在工作台里建好、设好密钥，再执行\n' +
+      '本机的模型和音视频能力没有启用合并发布，仍在旧页面改。要启用：先在工作台里建好、设好密钥，再执行\n' +
         '  node apps/workbench/dist/workbench.mjs enable-capabilities --dry-run（连接方法见 deploy/supabase/workbench.md 的「本地开发」）'
     );
+
+  // 预置了编辑者和审核者，要审核才看得出两者的分工；之后在界面上改过的不再动
+  if (policyUntouched) await workbench('set-policy review', asService);
+  if (!(await addDevelopmentMembers(admin, teamId, members)))
+    console.log('预置的管理员账号已经不是管理员，没有补预置的成员。都进不来时执行 workbench.mjs reappoint-admin');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

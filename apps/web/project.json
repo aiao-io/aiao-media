@@ -12,7 +12,15 @@
       "cache": false,
       "options": {
         "cwd": ".",
-        "command": "node --test deploy/self-sso-hosted/config.test.mjs"
+        "command": "node --test deploy/self-sso-hosted/config.test.mjs deploy/self-sso-hosted/identity-paths.test.mjs"
+      }
+    },
+    "self-sso-hosted-caddy-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node --test deploy/self-sso-hosted/caddy.test.mjs"
       }
     },
     "self-sso-hosted-auth-test": {
@@ -26,7 +34,7 @@
     "package-self-sso-hosted": {
       "executor": "nx:run-commands",
       "cache": false,
-      "dependsOn": ["release-check", "aiao-media-api:build-node"],
+      "dependsOn": ["release-check", "aiao-media-api:build-node", "aiao-media-workbench:build"],
       "options": {
         "cwd": ".",
         "command": "node deploy/self-sso-hosted/package.mjs"
@@ -735,7 +743,7 @@
         "cwd": ".",
         "command": "node deploy/self-sso-hosted/verify-database.mjs"
       },
-      "dependsOn": ["aiao-media-api:build-node"]
+      "dependsOn": ["aiao-media-api:build-node", "aiao-media-workbench:build"]
     }
   }
 }

@@ -5,13 +5,15 @@ BEGIN;
 
 -- 启用时旧管理员表里已启用的都要加为成员，邮箱没验证的加不了。初始化命令在建工作区之前也先查一遍，
 -- 免得留下一个启用不了的工作区。
+-- 联合部署里没有平台权限的账号今天就不是管理员：不加为成员，也不挡住启用。
 CREATE OR REPLACE FUNCTION media_private.workbench_check_administrators()
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_blocked text := (
     SELECT pg_catalog.string_agg(u.id::text, ', ')
     FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id
-    WHERE o.enabled AND (u.email_confirmed_at IS NULL OR coalesce(pg_catalog.btrim(u.email), '') = '')
+    WHERE o.enabled AND media_private.console_admits(u.id)
+      AND (u.email_confirmed_at IS NULL OR coalesce(pg_catalog.btrim(u.email), '') = '')
   );
 BEGIN
   IF v_blocked IS NOT NULL THEN
@@ -62,13 +64,15 @@ BEGIN
     RETURN false;
   END IF;
   IF v_first AND NOT media_private.member_account_usable(v_source.initial_admin_id) THEN
-    RAISE EXCEPTION '首名管理员 % 的邮箱没验证或账号已停用', v_source.initial_admin_id USING ERRCODE = '23514';
+    RAISE EXCEPTION '账号 % 的邮箱没验证、已停用，或在平台上没有媒体的管理权限，不能当管理员', v_source.initial_admin_id
+      USING ERRCODE = '23514';
   END IF;
 
-  -- 启用之前以旧管理员表为准：已启用的都加为成员
+  -- 启用之前以旧管理员表为准：已启用、部署也认的都加为成员
   PERFORM media_private.workbench_check_administrators();
   PERFORM media_private.deploy_administrator(p_team_id, o.user_id::text, 'activate')
-    FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id WHERE o.enabled;
+    FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id
+    WHERE o.enabled AND media_private.console_admits(u.id);
   -- 回退期间被撤掉的管理员，重新启用时不能又变回来。首次初始化时点名的那一位除外
   UPDATE rx_team.members m SET permissions = pg_catalog.array_remove(m.permissions, 'manage'), generation = m.generation + 1
     FROM public.media_admin_memberships o
@@ -137,8 +141,10 @@ BEGIN
   END IF;
   PERFORM 1 FROM rx_team.teams t WHERE t.team_id = v.team_id FOR UPDATE;
   PERFORM media_private.workbench_deactivate();
-  -- 密钥按连接的记录标识存，连接没有了就再也对不上
-  DELETE FROM media_private.provider_credentials;
+  -- 密钥按连接的记录标识存，连接没有了就再也对不上。只删这个工作台的，回退过的别的工作台还用得上自己的
+  DELETE FROM media_private.provider_credentials c USING rx_team.records r
+    WHERE r.team_id = v.team_id AND r.app_id = v.app_id AND r.namespace = 'media' AND r.entity = 'ProviderConnection'
+      AND r.entity_id = c.connection_id;
   -- 协作包删工作区时只清理平台的表和附表，指向工作区的这些要先删，子表在前
   FOREACH v_table IN ARRAY ARRAY['admin_private.comments', 'admin_private.threads', 'admin_private.notifications',
     'admin_private.operations', 'admin_private.member_usage', 'admin_private.task_comparisons', 'admin_private.tasks',

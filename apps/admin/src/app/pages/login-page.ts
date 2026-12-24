@@ -10,8 +10,7 @@ import { pageAddress } from '../shell/page-address';
 /**
  * 登录页（后台外壳之外）。协作包自带的是邮箱验证码登录，媒体用邮箱密码或平台统一登录，所以自己写。
  *
- * @remarks 独立部署登录成功后整页载入 `redirect` 指向的后台地址：页面按新账号重新启动，打开它自己的本机库，不沿用登录之前的。
- * 联合部署的登录状态只在内存里，整页载入会丢，只能站内跳转。
+ * @remarks 登录成功后整页载入 `redirect` 指向的后台地址：页面按新账号重新启动，打开它自己的本机库，不沿用登录之前的。
  */
 @Component({
   selector: 'app-login-page',
@@ -128,9 +127,7 @@ export default class LoginPage {
     const { user } = this.console.session;
     if (this.left || !user) return;
     this.left = true;
-    const target = returnTarget(this.returnAddress(), user.id);
-    if (this.console.installation()?.sso) void this.router.navigateByUrl(target, { replaceUrl: true });
-    else pageAddress.open(target);
+    pageAddress.open(returnTarget(this.returnAddress(), user.id));
   }
 
   private returnAddress(): ReturnAddress {

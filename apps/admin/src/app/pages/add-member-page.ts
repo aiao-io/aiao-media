@@ -68,7 +68,13 @@ const ROLES: readonly { readonly id: RoleId; readonly help: string }[] = [
               }
             </label>
           } @empty {
-            <p class="text-sm" role="status">没有找到账号。对方要先在用户端注册并验证邮箱。</p>
+            <p class="text-sm" role="status">
+              {{
+                joint ? '没有找到。只列出本组织里有媒体管理权限的账号。' : (
+                  '没有找到账号。对方要先在用户端注册并验证邮箱。'
+                )
+              }}
+            </p>
           }
         </fieldset>
         @if (accounts.length) {
@@ -94,6 +100,8 @@ const ROLES: readonly { readonly id: RoleId; readonly help: string }[] = [
 export default class AddMemberPage {
   private readonly access = inject(CONSOLE_ACCESS);
   private readonly console = inject(CONSOLE_SESSION);
+  /** 联合部署的账号由平台管，不在用户端注册 */
+  readonly joint = Boolean(this.console.installation()?.sso);
   readonly roles = ROLES;
   readonly label = roleLabel;
   readonly busy = signal(false);

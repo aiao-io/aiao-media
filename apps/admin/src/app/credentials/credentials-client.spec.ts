@@ -8,7 +8,6 @@ const access = {
   userId: actor,
   session: { access_token: 'fixture-session' }
 } as ProductAuthorization;
-const joint = { ...access, config: { ...access.config, mode: 'platform-sso' as const } };
 const connection = {
   id: 'connection-1',
   key: 'relay',
@@ -26,7 +25,7 @@ const sent = () => {
   const [url, init] = vi.mocked(fetch).mock.lastCall!;
   return { url: String(url).split('/rpc/')[1], body: JSON.parse(String(init!.body)) as unknown };
 };
-const client = (authorization = access) => new ProductClient(async () => authorization);
+const client = () => new ProductClient(async () => access);
 
 beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
 afterEach(() => vi.unstubAllGlobals());
@@ -68,11 +67,6 @@ describe('供应商密钥的数据库函数', () => {
     await expect(client().consoleSetCredential('another', 'connection-1', { ...secret, requestId })).rejects.toThrow(
       '当前账号已切换'
     );
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('联合部署没有工作台，不发请求', async () => {
-    await expect(client(joint).consoleCredentials()).rejects.toMatchObject({ code: 'JOINT_DEPLOYMENT' });
     expect(fetch).not.toHaveBeenCalled();
   });
 
