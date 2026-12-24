@@ -317,6 +317,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private profileId = '';
   private epoch = 0;
   private disposed = false;
+  /** 灵感请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
+  private catalogReloadPending = false;
   private dirtyInput = false;
   private readonly subscriptions = new Subscription();
   private library?: WorkLibrarySession;
@@ -421,8 +423,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** loading 还没有结果；online 已读到线上目录；cached 读不到，显示上次的；unavailable 读不到，也没有上次的。 */
   readonly catalogState = signal<'loading' | 'online' | 'cached' | 'unavailable'>('loading');
   readonly catalogBusy = signal(false);
-  /** 请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
-  private catalogReloadPending = false;
   readonly catalogFailed = computed(() => this.catalogState() === 'cached' || this.catalogState() === 'unavailable');
   /** 灵感页的目录说明，状态变化时由读屏播报；目录正常显示时为空。 */
   readonly catalogStatus = computed(() => {
@@ -1055,7 +1055,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   @HostListener('window:focus')
   recheckAuth() {
-    if (this.authStatus() === 'unverified') void this.restoreAuth();
+    const retry = () => {
+      if (this.authStatus() === 'unverified') void this.restoreAuth();
+    };
+    // 正在验证时先等这一次的结果（restore 返回的就是它），没验证成再来一次
+    if (this.authStatus() === 'checking') void this.restoreAuth().then(retry);
+    else retry();
     if (this.imageSyncEnabled()) void this.resumeImageQueue();
   }
   async refreshModels(): Promise<void> {

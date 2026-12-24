@@ -2045,6 +2045,23 @@ describe('account form and credential lifetime', () => {
     expect(r.component.authOpen()).toBe(false);
   });
 
+  it.each([
+    ['unverified', '再验证一次', 2],
+    ['signed-in', '不再验证', 1]
+  ] as const)('正在验证会话时网络恢复：这一次的结果是 %s 就%s', async (result, _outcome, calls) => {
+    const r = authRig();
+    const checking = deferred<undefined>();
+    r.component.authStatus.set('checking');
+    // 已经在验证时，restore() 返回的就是正在进行的那一次
+    r.auth.restore.mockReturnValueOnce(checking.promise);
+    r.component.onOnline();
+    r.component.authStatus.set(result);
+    checking.resolve(undefined);
+    await checking.promise;
+    await Promise.resolve();
+    expect(r.auth.restore).toHaveBeenCalledTimes(calls);
+  });
+
   it('does not open or submit account forms when no account service is configured', async () => {
     const { component } = rig();
     component.openAuth();
