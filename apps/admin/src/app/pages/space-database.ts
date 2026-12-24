@@ -4,7 +4,7 @@ import { DEFAULT_DIALOG_CONFIG, Dialog, DialogConfig, DialogRef } from '@angular
 import type { ComponentType } from '@angular/cdk/portal';
 import { Component, forwardRef, inject, Injectable, input, type TemplateRef } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { attachTemplateChecks, withTemplateForm } from './template-form-dialog';
+import { attachEntityForm, withEntityForm } from './entity-form-dialog';
 
 /**
  * 出口自己的对话框服务：记下经它打开的对话框，出口销毁时（换库、锁定、被移出工作台）关掉它们。
@@ -14,7 +14,7 @@ import { attachTemplateChecks, withTemplateForm } from './template-form-dialog';
  * 实体页随出口卸载了，详情与新建对话框还留在页面上、挡住无权访问页与遮罩之后的界面，表单里未保存的输入也还在。
  * 这里补上（ADMIN-US-250 AC#2、ADMIN-US-233 AC#4）。出口之外（根注入器）打开的对话框不受影响。
  *
- * 提示词模板的表单也从这里接上封面选择、填写说明和检查：实体列表自己打开详情与新建对话框，不给宿主别的入口。
+ * 各实体的表单也从这里接上说明、选项和检查：实体列表自己打开详情与新建对话框，不给宿主别的入口。
  */
 @Injectable()
 export class SpaceDialog extends Dialog {
@@ -25,8 +25,8 @@ export class SpaceDialog extends Dialog {
     component: ComponentType<C> | TemplateRef<C>,
     config?: DialogConfig<D, DialogRef<R, C>>
   ): DialogRef<R, C> {
-    const ref = super.open<R, D, C>(component, withTemplateForm(config));
-    attachTemplateChecks(ref, config?.data);
+    const ref = super.open<R, D, C>(component, withEntityForm(config));
+    attachEntityForm(ref, config?.data);
     const close = () => ref.close();
     this.#opened.add(close);
     ref.closed.subscribe(() => this.#opened.delete(close));
