@@ -403,6 +403,60 @@ test('回退之后旧页面能撤下工作台新建的模板，改成内部的�
     assert.deepEqual(Object.keys(await catalogue(db)), ['vase']);
   }));
 
+test('回退只删工作台公开过又撤下的草稿：之前就有的、回退期间写的，还没启用过的，都留着', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin', { admin: true });
+    const old = (key, action, revision, payload = null) =>
+      as(db, admin, () =>
+        db.query(`SELECT public.media_admin_content_self('template', $1, $2, $3, gen_random_uuid(), $4)`, [
+          key,
+          action,
+          revision,
+          payload && JSON.stringify(payload)
+        ])
+      );
+    /** 只有草稿、没有公开的标识。 */
+    const drafts = async () =>
+      (
+        await rows(
+          db,
+          `SELECT d.key FROM public.media_content_drafts d LEFT JOIN public.media_public_content p USING (kind, key)
+           WHERE p.key IS NULL ORDER BY 1`
+        )
+      ).map(row => row.key);
+    const enable = async () => {
+      await install(db);
+      await initialize(db, admin);
+    };
+
+    // 旧页面里只存过的一条，和撤下的一条
+    await old('idea', 'save', 0, { id: 'idea' });
+    await old('withdrawn', 'save', 0, { id: 'withdrawn' });
+    await old('withdrawn', 'publish', 1);
+    await old('withdrawn', 'withdraw', 1);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'withdrawn']);
+
+    await enable();
+    await merge(db, admin, { one: template('cup'), two: template('lamp') });
+    await merge(db, admin, { two: template('lamp', { visibility: 'internal' }) });
+    assert.deepEqual(await drafts(), ['idea', 'lamp', 'withdrawn']);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'withdrawn']);
+
+    // 回退期间旧页面说了算，再回退一次不能动它写的
+    await old('later', 'save', 0, { id: 'later' });
+    await old('between', 'save', 0, { id: 'between' });
+    await old('between', 'publish', 1);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'later', 'withdrawn']);
+    // 重新启用时公开目录回到主干，回退期间公开的那条被撤下；它从没进过工作台，草稿也留着
+    await enable();
+    assert.deepEqual(Object.keys(await catalogue(db)), ['cup']);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['between', 'idea', 'later', 'withdrawn']);
+  }));
+
 test('不是成员的账号读不到工作台、调不了团队函数，推送自己的作品照常', () =>
   withDatabase(installedProject, async db => {
     const admin = await account(db, 'admin');

@@ -79,13 +79,23 @@ $$;
 -- 停用：发布和成员同步从此什么都不做，旧页面恢复可写。协作数据保留。
 CREATE OR REPLACE FUNCTION media_private.workbench_deactivate()
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v media_private.workbench;
 BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media-platform-configuration', 0));
-  DELETE FROM media_private.workbench;
+  DELETE FROM media_private.workbench RETURNING * INTO v;
   PERFORM media_private.workbench_resume_write();
-  -- 不在公开目录里的模板草稿要删掉：旧页面会把它们当成启用的草稿带出来，整批提交时又公开了
+  -- 工作台公开过又撤下的模板，草稿要删掉：旧页面会把它们当成启用的草稿带出来，整批提交时又公开了。
+  -- 其余没公开的草稿是旧页面自己的，留着：没公开过的只在草稿表里，回退期间公开、重新启用时撤下的从没进过主干。
+  -- 本来就没启用时 v 为空，一条都不删
   DELETE FROM public.media_content_drafts d WHERE d.kind = 'template' AND NOT EXISTS (
     SELECT 1 FROM public.media_public_content p WHERE p.kind = d.kind AND p.key = d.key
+  ) AND EXISTS (
+    SELECT 1 FROM media_private.publish_instances i WHERE i.kind = d.kind AND i.key = d.key
+  ) AND EXISTS (
+    SELECT 1 FROM rx_team.commit_changes c JOIN rx_team.trunk_commits t USING (team_id, app_id, commit_id)
+    WHERE c.team_id = v.team_id AND c.app_id = v.app_id AND t.mainline_seq IS NOT NULL
+      AND c.namespace = 'media' AND c.entity = 'PromptTemplate' AND c.patch->>'key' = d.key
   );
 END;
 $$;
