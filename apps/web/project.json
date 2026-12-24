@@ -702,6 +702,15 @@
         "command": "node scripts/product/test-credits-local.mjs"
       }
     },
+    "self-hosted-install-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-api:build-node", "aiao-media-workbench:build"],
+      "options": {
+        "cwd": "apps/web",
+        "command": "node --test ../../scripts/release/self-hosted-install.test.mjs"
+      }
+    },
     "self-hosted-caddy-test": {
       "executor": "nx:run-commands",
       "cache": false,

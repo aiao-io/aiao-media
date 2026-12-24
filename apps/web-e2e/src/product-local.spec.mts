@@ -1529,7 +1529,9 @@ test('后台直连与兼容：登录令牌过期后用续期的令牌继续操�
   const next = await administrator();
   await submitAdminLogin(other, next);
   await expect(adminMenu(page).getByText(next.email).first()).toBeVisible();
-  await expect(page.getByText(user.email)).toHaveCount(0);
+  // 从首页开始，这里没有工作台，首页就是用户列表：上一个管理员也是其中一个账号。身份和他填过的查找条件不能留下
+  await expect(adminMenu(page).getByText(user.email)).toHaveCount(0);
+  await expect(page.getByLabel('邮箱或账号标识', { exact: true })).toHaveValue('');
   const asked = await findAccount(page, next.email);
   const bearer = asked.request().headers()['authorization'].split('.')[1];
   expect(JSON.parse(Buffer.from(bearer, 'base64url').toString('utf8'))).toMatchObject({ sub: next.id });
@@ -1780,7 +1782,9 @@ test('后台账户：名称保存后刷新和重新登录保持一致，用户�
   await expect(accountMenu(page).locator('summary')).toContainText('新管理员 👩‍💻');
 });
 
-test('后台账户：账号菜单没有名称时显示邮箱，有名称时两样都有，用键盘打开、收起并进入账户详情', async ({ page }) => {
+test('后台账户：账号菜单没有名称时显示邮箱，有名称时两样都有，用键盘打开、收起并进入账户详情，焦点移出时收起', async ({
+  page
+}) => {
   const user = await signInAdmin(page, 'users');
   const menu = accountMenu(page);
   const trigger = menu.locator('summary');
@@ -1807,6 +1811,18 @@ test('后台账户：账号菜单没有名称时显示邮箱，有名称时两�
   await page.keyboard.press('Escape');
   await expect(link).toBeHidden();
   await expect(trigger).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  // 焦点往回走：先回到开关，它还在菜单里；再往前就离开了
+  await page.keyboard.press('Shift+Tab');
+  await expect(trigger).toBeFocused();
+  await expect(link).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(trigger).not.toBeFocused();
+  await expect(link).toBeHidden();
+
+  await trigger.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(link).toBeFocused();

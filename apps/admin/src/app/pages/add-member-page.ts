@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { RoleId } from '@rx-admin-template/collaboration';
+import type { RoleId } from '@rx-admin-template/collaboration/auth';
 import { roleLabel } from '@rx-admin-template/collaboration/auth';
 import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';

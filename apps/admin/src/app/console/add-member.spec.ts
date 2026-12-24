@@ -1,4 +1,4 @@
-import { rolePresets } from '@rx-admin-template/collaboration';
+import { rolePresets } from '@rx-admin-template/collaboration/auth';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProductAuthorization, ProductClient } from '../product-client';
 import { addMember, findCandidates } from './add-member';

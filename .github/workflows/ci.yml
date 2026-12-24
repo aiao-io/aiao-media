@@ -10,6 +10,7 @@ name: CI
 #   isolated-stacks  每次自建、随机凭据的一次性 Docker 栈：capability / 后端 AiaoRx / 同步管理验收、
 #                    图片存储验收、pgmq 队列与 Edge Runtime 演练、管理端工作台的安装与权限验收和浏览器验收、
 #                    自托管入口（Caddy）的转发与缓存规则；
+#   self-hosted      照部署文档从空环境装一套独立部署，再升级、回退、重新启用；
 #   gate             needs 上面全部 job（scripts/ci/workflow-gate.spec.mjs 校验没有漏加）。
 #
 # 手动部署在 aiao-media.yml：它以 workflow_call 复用本文件，全部通过才部署，部署本身不挂在 gate 上。
@@ -258,9 +259,25 @@ jobs:
           path: apps/web-e2e/test-output/playwright/
           if-no-files-found: error
 
+  # 占用主机的 80、443、8000 和 8787，容器用主机网络，所以单独一个 job。镜像和 compose.yaml 与部署时相同。
+  self-hosted:
+    name: Self-hosted installation from scratch
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AIAO_PLAYWRIGHT_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-workspace
+        with:
+          free-disk: 'true'
+      - uses: ./.github/actions/playwright-chromium
+      - name: Install, upgrade, roll back and enable again
+        run: pnpm nx run aiao-media:self-hosted-install-test --output-style=static
+
   gate:
     name: gate
-    needs: [main, e2e, desktop-native, supabase, isolated-stacks]
+    needs: [main, e2e, desktop-native, supabase, isolated-stacks, self-hosted]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -286,6 +303,7 @@ jobs:
           check desktop-native  "${{ needs.desktop-native.result }}"
           check supabase        "${{ needs.supabase.result }}"
           check isolated-stacks "${{ needs.isolated-stacks.result }}"
+          check self-hosted     "${{ needs.self-hosted.result }}"
 
           if [ ${#failed[@]} -gt 0 ]; then
             echo

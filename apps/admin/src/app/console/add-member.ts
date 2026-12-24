@@ -1,4 +1,4 @@
-import type { RoleId } from '@rx-admin-template/collaboration';
+import { rolePresets, type RoleId } from '@rx-admin-template/collaboration/auth';
 import { ProductRequestError, type ProductAuthorization, type ProductClient } from '../product-client';
 import type { ConsoleUser } from '../product-client-console';
 
@@ -18,11 +18,10 @@ export async function findCandidates(client: ProductClient, search: string): Pro
 /**
  * 把已有账号加为成员（数据库函数 `media_console_add_member`，不经命令服务）。
  *
- * @remarks 六项权限按协作包的角色预设给出，用到时才加载。请求不走 `ProductClient`：它不带出 DETAIL，而拒绝的原因全在那里。
+ * @remarks 六项权限按协作包的角色预设给出。请求不走 `ProductClient`：它不带出 DETAIL，而拒绝的原因全在那里。
  * 没有收到回应时不能当成失败，先看成员页再重试；重复提交会得到「已经是成员」，不会加两次。
  */
 export async function addMember(access: ProductAuthorization, target: string, role: RoleId): Promise<void> {
-  const { rolePresets } = await import('@rx-admin-template/collaboration');
   const response = await fetch(`${access.config.url}/rest/v1/rpc/media_console_add_member`, {
     method: 'POST',
     cache: 'no-store',
