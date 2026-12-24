@@ -27,7 +27,7 @@ const types = {
   '.woff2': 'font/woff2'
 };
 // 与 Caddyfile 里同名的几条规则一致
-const hashed = /^\/(media\/)?[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/;
+const hashed = /^\/(media\/)?[^/]+-[A-Za-z0-9_-]{8}\.(?!sql$)[a-z0-9]+$/;
 const code = /\.(js|mjs|css|wasm|map)$/;
 const offline = /^\/(offline-worker\.js|offline-shell\.html|offline-manifest\.json|app-config[^/]*\.js)$/;
 const supabasePaths = /^\/(auth|rest|realtime|storage)\/v1\//;
