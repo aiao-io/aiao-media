@@ -140,6 +140,15 @@ describe('product authorization and response boundaries', () => {
   });
 });
 
+it.each<[string, () => Promise<Response>]>([
+  ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['超时', () => Promise.reject(new DOMException('signal timed out', 'TimeoutError'))],
+  ['回答的不是数据', async () => new Response('<html>', { status: 200 })]
+])('产品服务%s时说中文原因', async (_name, broken) => {
+  vi.mocked(fetch).mockImplementation(broken);
+  await expect(new ProductClient(async () => access).credits()).rejects.toThrow('产品服务暂不可用，原数据保留。');
+});
+
 it('积分查询逐次验证当前会话，只传流水游标并禁止缓存', async () => {
   const authorize = vi.fn(async () => access);
   const client = new ProductClient(authorize);

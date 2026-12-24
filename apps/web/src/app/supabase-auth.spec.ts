@@ -783,6 +783,24 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
     expect(saved()).toBe(old);
   });
 
+  it.each<[string, () => Promise<Response>]>([
+    ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['超时', () => Promise.reject(new DOMException('signal timed out', 'TimeoutError'))],
+    ['回答的不是权限', async () => new Response('<html>', { status: 200 })]
+  ])('账号核对过了，平台权限请求%s：说中文原因，不当成被拒绝', async (_name, broken) => {
+    const client = open({ [old]: () => Response.json(user) });
+    await client.restore();
+    expect(client.state.status).toBe('signed-in');
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes('/rest/v1/rpc/') ? broken() : answer(input, init)
+    );
+    const refused = await client.authorizeProduct().catch((error: unknown) => error);
+    expect(refused).not.toBeInstanceOf(MediaAccessRefused);
+    expect((refused as Error).message).toBe('平台授权服务暂不可用。');
+    expect(client.state.status).toBe('signed-in');
+  });
+
   it('旧会话的核对比重新登录还慢：晚到的拒绝不会删掉新会话', async () => {
     let refuse!: () => void;
     const late = new Promise<void>(resolve => (refuse = resolve));
@@ -806,26 +824,119 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
   });
 });
 
-it('独立部署：旧会话还在核对时提交登录，等它有了结果再登录，晚到的拒绝不会删掉新会话', async () => {
-  const { client, port, emit } = fixture();
-  port.getUser.mockRejectedValueOnce(new Error('offline'));
-  await client.restore();
-  expect(client.state.status).toBe('unverified');
-  let refuse!: () => void;
-  // SDK 核对到会话已撤销时，不看是不是同一个就删掉本机的会话，并通知已退出
-  port.getUser.mockImplementationOnce(async () => {
-    await new Promise<void>(resolve => (refuse = resolve));
-    emit('SIGNED_OUT');
-    return { data: { user: null }, error: { name: 'AuthSessionMissingError', status: 400 } } as never;
+describe('独立部署用真的 SDK：旧会话的结果比重新登录还慢', () => {
+  const key = authStorageKey(config);
+  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+  const token = (name: string) =>
+    [encode({ alg: 'HS256', typ: 'JWT' }), encode({ sub: user.id, exp: session().expires_at, name }), 'c2ln'].join('.');
+  const old = token('old'),
+    next = token('next');
+  const revoked = () => Response.json({ code: 403, error_code: 'session_not_found', msg: 'private' }, { status: 403 });
+  const store = (access_token: string) => localStorage.setItem(key, JSON.stringify({ ...session(), access_token }));
+  const saved = () => (JSON.parse(localStorage.getItem(key) ?? 'null') as Session | null)?.access_token;
+  const ended = { status: 'signed-out', user: null, message: '账号会话已失效，请重新登录。' };
+
+  /** 本机存着旧会话打开页面；用密码登录得到新会话。 */
+  function open(answers: { user?: (token: string) => Response | Promise<Response>; logout?: () => Promise<Response> }) {
+    localStorage.clear();
+    store(old);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname === '/auth/v1/token') return Response.json({ ...session(), access_token: next });
+        if (url.pathname === '/auth/v1/logout')
+          return (await answers.logout?.()) ?? new Response(null, { status: 204 });
+        const bearer = new Headers(init?.headers).get('authorization') ?? '';
+        return answers.user?.(bearer.replace('Bearer ', '')) ?? Response.json(user);
+      })
+    );
+    const client = new SupabaseAuthClient(config);
+    clients.push(client);
+    return client;
+  }
+  function gate() {
+    let release!: () => void;
+    const opened = new Promise<void>(resolve => (release = resolve));
+    return { opened, release };
+  }
+
+  it('会话已撤销：退出，说明要重新登录，本机不再存着它', async () => {
+    const client = open({ user: revoked });
+    await client.restore();
+    await settled();
+    expect([client.state, saved()]).toEqual([ended, undefined]);
   });
-  const checking = client.restore(true);
-  await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledTimes(2));
-  const login = client.signIn('creator@example.com', 'password');
-  await settled();
-  refuse();
-  await Promise.all([checking, login]);
-  await settled();
-  expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id }, message: '' });
+
+  it('开着页面时被撤销，下一次取授权就退出', async () => {
+    let answer = () => Response.json(user);
+    const client = open({ user: () => answer() });
+    await client.restore();
+    expect(client.state.status).toBe('signed-in');
+    answer = revoked;
+    await expect(client.authorizeProduct()).rejects.toBeInstanceOf(MediaAccessRefused);
+    await vi.waitFor(() => expect(client.state).toEqual(ended));
+  });
+
+  it('另一个标签页已经重新登录：晚到的拒绝不删它的会话，这一页也改用新的', async () => {
+    const { opened, release } = gate();
+    const client = open({ user: value => (value === old ? opened.then(revoked) : Response.json(user)) });
+    const checking = client.restore();
+    await settled();
+    store(next);
+    release();
+    await checking;
+    await settled();
+    expect(saved()).toBe(next);
+    expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
+  });
+
+  it.each(['打开页面', '取授权'])('%s的核对还没回来就重新登录：晚到的拒绝不删新会话', async kind => {
+    const { opened, release } = gate();
+    let first = kind === '取授权';
+    const client = open({
+      user: value => {
+        if (value !== old || first) {
+          first = false;
+          return Response.json(user);
+        }
+        return opened.then(revoked);
+      }
+    });
+    if (kind === '取授权') await client.restore();
+    const late = (kind === '取授权' ? client.authorizeProduct() : client.restore()).catch(() => undefined);
+    await settled();
+    if (kind === '取授权') await client.signOut();
+    // 登录不用等旧的核对有结果
+    await client.signIn('creator@example.com', 'password');
+    release();
+    await late;
+    await settled();
+    expect(saved()).toBe(next);
+    expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id }, message: '' });
+  });
+
+  it('退出得慢：另一个标签页这时登录的新会话不会被删掉', async () => {
+    const { opened, release } = gate();
+    const client = open({ logout: () => opened.then(() => new Response(null, { status: 204 })) });
+    await client.restore();
+    const leaving = client.signOut();
+    await vi.waitFor(() => expect(saved()).toBeUndefined());
+    store(next);
+    release();
+    await leaving;
+    expect(saved()).toBe(next);
+  });
+
+  it.each(['存着的会话', '读不出来的内容'])('账号组件加载不了时退出，%s也要删掉', async content => {
+    localStorage.clear();
+    if (content === '存着的会话') store(old);
+    else localStorage.setItem(key, '{');
+    const client = new SupabaseAuthClient(config, async () => Promise.reject(new Error('offline')));
+    clients.push(client);
+    await expect(client.signOut()).rejects.toThrow();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
 });
 
 it('独立部署的会话被拒绝时提示不变', async () => {

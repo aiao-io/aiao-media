@@ -117,6 +117,10 @@ export class ProductClient {
   }
 
   private async request(url: string, options: RequestInit): Promise<unknown> {
+    // 断网、超时或回答的不是数据：浏览器的英文错误不给用户看。调用方自己取消的照原样抛出
+    const unavailable = (cause: unknown) => {
+      throw options.signal?.aborted ? cause : new Error('产品服务暂不可用，原数据保留。', { cause });
+    };
     const result = await fetch(url, {
       ...options,
       cache: 'no-store',
@@ -125,7 +129,7 @@ export class ProductClient {
       referrerPolicy: 'no-referrer',
       signal:
         options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
-    });
+    }).catch(unavailable);
     if (!result.ok)
       throw new Error(
         result.status === 401 || result.status === 403 ? '账号或权限已失效，远程操作已暂停。'
@@ -133,6 +137,6 @@ export class ProductClient {
         : result.status === 409 ? '数据版本已变化，请重新载入。'
         : '产品服务暂不可用，原数据保留。'
       );
-    return result.json() as Promise<unknown>;
+    return result.json().catch(unavailable) as Promise<unknown>;
   }
 }

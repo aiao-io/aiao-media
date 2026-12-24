@@ -98,6 +98,9 @@ async function platformRpc(
   parameters: object,
   send: typeof fetch
 ) {
+  const unavailable = (cause: unknown) => {
+    throw new Error('平台授权服务暂不可用。', { cause });
+  };
   const response = await send(`${config.url}/rest/v1/rpc/${procedure}`, {
     method: 'POST',
     headers: { apikey: config.anonKey, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -107,11 +110,11 @@ async function platformRpc(
     referrerPolicy: 'no-referrer',
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify(parameters)
-  });
+  }).catch(unavailable);
   if (response.status === 401 || response.status === 403)
     throw new MediaAccessRefused('已失去此应用权限，请重新登录。');
-  if (!response.ok) throw new Error('平台授权服务暂不可用。');
-  return (await response.json()) as unknown;
+  if (!response.ok) return unavailable(response.status);
+  return (await response.json().catch(unavailable)) as unknown;
 }
 
 /**
