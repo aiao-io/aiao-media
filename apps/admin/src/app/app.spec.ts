@@ -2,9 +2,10 @@ import { provideAdminShell, type AdminIcon } from '@aiao/rx-admin-angular';
 import { createTestShell, type TestShell } from '@aiao/rx-admin/testing';
 import type { I18n } from '@aiao/rx-i18n';
 import { provideI18n } from '@aiao/rx-i18n-angular';
-import { Component, provideZonelessChangeDetection } from '@angular/core';
+import { Component, inject, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter, Router, type Route } from '@angular/router';
+import { createApplication } from '@angular/platform-browser';
+import { provideRouter, Router, withEnabledBlockingInitialNavigation, type Route } from '@angular/router';
 import { shellLocation, type AccountFollowHandlers } from '@rx-admin-template/collaboration/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
@@ -450,5 +451,43 @@ describe('外壳布局：工作台', () => {
       expect(reload).not.toHaveBeenCalled();
       vi.restoreAllMocks();
     });
+  });
+
+  it('整页打开时守卫把人送去公开页面，那一页只创建一次，外壳不先出来', async () => {
+    const created: string[] = [];
+    @Component({ selector: 'app-refused-page', template: '<b data-testid="refused">没有后台权限</b>' })
+    class RefusedPage {
+      constructor() {
+        created.push(document.querySelector('rx-admin-layout') ? '外壳里' : '外壳外');
+      }
+    }
+    vi.spyOn(pageAddress, 'current').mockReturnValue('/users');
+    const host = document.body.appendChild(document.createElement('app-root'));
+    // 和 main.ts 一样先等守卫判断完再建根组件，TestBed 走不到这个先后
+    const app = await createApplication({
+      providers: [
+        provideAdminShell(shell),
+        provideI18n(runtime),
+        { provide: ConsoleAccount, useValue: parts.account },
+        provideRouter(
+          [
+            { path: 'no-access', component: RefusedPage },
+            { path: '**', component: DummyPage, canActivate: [() => inject(Router).parseUrl('/no-access')] }
+          ],
+          withEnabledBlockingInitialNavigation()
+        ),
+        provideZonelessChangeDetection()
+      ]
+    });
+    try {
+      app.bootstrap(App, host);
+      await vi.waitFor(() => expect(byTestId('refused')).not.toBeNull());
+      await app.whenStable();
+      expect(created).toEqual(['外壳外']);
+    } finally {
+      app.destroy();
+      host.remove();
+      vi.restoreAllMocks();
+    }
   });
 });
