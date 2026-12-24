@@ -271,6 +271,30 @@ async function enableReplica(page: Page, user: { email: string; password: string
   await expect(page.getByRole('button', { name: '立即同步', exact: true })).toBeEnabled();
 }
 
+test('同步管理：配额回执无效或服务不可用时清除旧数字，重试恢复实际统计', async ({ page }) => {
+  const user = await account();
+  await page.goto('/images');
+  await enableReplica(page, user);
+  const sync = page.getByLabel('工作区同步');
+  const check = sync.getByRole('button', { name: '检查远端配额' });
+  const quota = sync.getByText(/远端当前记录 .*正文/);
+  const failed = sync.getByText(/平台同步配额暂不可读/);
+  const pattern = '**/rest/v1/rpc/media_sync_status';
+  for (const status of [200, 503]) {
+    await check.click();
+    await expect(quota).toBeVisible();
+    await expect(failed).toHaveCount(0);
+    await page.route(pattern, route => route.fulfill({ status, json: { records: null } }), { times: 1 });
+    await check.click();
+    await expect(failed).toBeVisible();
+    await expect(quota).toHaveCount(0);
+    await expect(sync).not.toContainText(/NaN|undefined/);
+  }
+  await check.click();
+  await expect(quota).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test('同步管理：导出、配额与逻辑删除保留本机草稿、历史和停止状态', async ({ page }) => {
   const user = await account();
   const storageWrites: string[] = [];

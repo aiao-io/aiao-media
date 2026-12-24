@@ -16,7 +16,7 @@
     "@hono/swagger-ui": "^0.6.3",
     "@hono/zod-openapi": "^1.6.4",
     "@supabase/supabase-js": "^2.120.0",
-    "hono": "^4.13.26",
+    "hono": "^4.13.27",
     "pg": "^8.23.1",
     "rxjs": "^7.8.2",
     "zod": "^4.6.7"

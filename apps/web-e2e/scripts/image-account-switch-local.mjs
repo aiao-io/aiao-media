@@ -36,7 +36,7 @@ async function sessionClient(env, account) {
   return client;
 }
 
-/** 三种拒写均来自一次性服务。重开后只能显式重试，未触发的第二张原图不能丢失。 */
+/** 隔离服务实际拒写三次，另模拟一次磁盘已满。重开后只能显式重试，未触发的第二张原图不能丢失。 */
 export async function verifyImageWriteRecovery(browser, origin, env, admin, images) {
   const account = credentials();
   const created = await admin.auth.admin.createUser({ ...account, email_confirm: true });
@@ -76,6 +76,17 @@ export async function verifyImageWriteRecovery(browser, origin, env, admin, imag
     assert.deepEqual(writes, [405]);
 
     await env.setImageWriteMode('file-limit');
+    // 不实际填满磁盘。仅给下一次文件记录写入注入 PostgREST 的磁盘已满回执。
+    const records = env.url + '/rest/v1/media_file_records*';
+    const diskFull = route =>
+      route.request().method() === 'POST' ? route.fulfill({ status: 503, json: { code: '53100' } }) : route.fallback();
+    await page.route(records, diskFull);
+    await retry.click();
+    await expect(sync).toContainText('远端存储空间不足，图片队列已暂停');
+    await expect(sync).toContainText('成功 0，待传 1，失败 1');
+    assert.deepEqual(writes, [405, 503]);
+    await page.unroute(records, diskFull);
+
     await retry.click();
     await expect(sync).toContainText('超过存储服务的单文件限制');
     await expect(sync).toContainText('成功 0，待传 1，失败 1');
@@ -91,11 +102,11 @@ export async function verifyImageWriteRecovery(browser, origin, env, admin, imag
       await verifyImageDownload(page, card, images[index]);
     }
     await button(page, '我的账号').click();
-    assert.deepEqual(writes, [405, 201, 400]);
+    assert.deepEqual(writes, [405, 503, 201, 400]);
     await retry.click();
     await expect(sync).toContainText('账号或存储权限受限');
     await expect(sync).toContainText('成功 0，待传 1，失败 1');
-    assert.deepEqual(writes, [405, 201, 400, 400]);
+    assert.deepEqual(writes, [405, 503, 201, 400, 400]);
     await env.setImageWriteMode('normal');
     await retry.click();
     await expect(sync).toContainText('已同步 2 张原图', { timeout: 30000 });

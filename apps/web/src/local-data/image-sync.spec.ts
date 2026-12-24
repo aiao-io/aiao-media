@@ -406,28 +406,34 @@ describe('平台 Supabase 图片同步', () => {
   });
 
   it.each([
-    { code: '25006', pauseReason: 'read-only' },
-    { code: 'PGRST101', pauseReason: undefined }
-  ])('仅数据库的只读回执暂停队列，其他 405 保留普通失败：$code', async ({ code, pauseReason }) => {
+    { status: 405, code: '25006', pauseReason: 'read-only' },
+    { status: 405, code: 'PGRST101', pauseReason: undefined },
+    { status: 500, code: '53100', pauseReason: 'quota' },
+    { status: 503, code: '53100', pauseReason: 'quota' },
+    { status: 503, code: '08006', pauseReason: undefined }
+  ])('按数据库回执区分只读、磁盘已满和其他错误：$status / $code', async ({ status, code, pauseReason }) => {
     const { calls, request } = remote(call =>
-      call.method === 'POST' ? Response.json({ code }, { status: 405 }) : Response.json([])
+      call.method === 'POST' ? Response.json({ code }, { status }) : Response.json([])
     );
     await expect(
       new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
-    ).rejects.toMatchObject({ status: 405, pauseReason });
+    ).rejects.toMatchObject({ status, pauseReason });
     expect(calls.every(isRecords)).toBe(true);
   });
 
-  it('原字节已确认但关联提交遇到只读时停止写入，避免再发一次待核对更新', async () => {
+  it.each([
+    { status: 405, code: '25006', pauseReason: 'read-only' },
+    { status: 503, code: '53100', pauseReason: 'quota' }
+  ])('原字节已确认但关联提交遇到 $code 时停止写入，避免再发一次待核对更新', async ({ status, code, pauseReason }) => {
     const pending = await fileRecord();
     const { calls, request } = remote(call => {
       if (!isRecords(call)) return new Response(png);
-      if (call.method === 'PATCH') return Response.json({ code: '25006' }, { status: 405 });
+      if (call.method === 'PATCH') return Response.json({ code }, { status });
       return Response.json([pending]);
     });
     await expect(
       new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
-    ).rejects.toMatchObject({ status: 405, pauseReason: 'read-only' });
+    ).rejects.toMatchObject({ status, pauseReason });
     expect(calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
   });
 
@@ -443,6 +449,17 @@ describe('平台 Supabase 图片同步', () => {
       new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
     ).rejects.toMatchObject({ status: 400, pauseReason });
     expect(calls.filter(call => !isRecords(call)).map(call => call.method)).toEqual(['POST']);
+    expect(calls.at(-1)?.body).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('存储桶空间不足时暂停，数据库仍可写入待核对标记', async () => {
+    const pending = await fileRecord();
+    const { calls, request } = remote(call =>
+      isRecords(call) ? Response.json([pending]) : new Response(null, { status: 507 })
+    );
+    await expect(
+      new ImageSyncController(pngStore() as never, access, workspaceId, request).upload(jobId)
+    ).rejects.toMatchObject({ status: 507, pauseReason: 'quota' });
     expect(calls.at(-1)?.body).toMatchObject({ status: 'needs_review' });
   });
 

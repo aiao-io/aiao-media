@@ -51,7 +51,7 @@
     "@tiptap/pm": "3.35.2",
     "ai": "7.1.5",
     "daisyui": "^5.8.3",
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "glob": "^14.0.9",
     "intl-messageformat": "^12.2.1",
     "ms": "^2.1.3",

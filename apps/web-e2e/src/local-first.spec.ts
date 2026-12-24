@@ -97,7 +97,9 @@ test('首页只有图片瀑布流：多列错落排开，点开详情完整显�
   await expect(dialog).toBeVisible();
   const image = dialog.locator('.media-stage img');
   await expect(image).toBeVisible();
-  expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth > 0)).toBe(true);
+  // 详情图按宽高比预留了空间，图片解码前占位就已经可见。
+  await image.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   expect(await image.evaluate(element => getComputedStyle(element).objectFit)).toBe('contain');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -107,10 +109,11 @@ test('首页只有图片瀑布流：多列错落排开，点开详情完整显�
 test('首页图片从点击位置过渡到弹窗，关闭时平滑回到卡片', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/');
-  await page.addStyleTag({
-    content:
-      ':root::view-transition-group(template-image) { animation-duration: 2s !important; } .feed-cover img { transition: none !important; }'
-  });
+  // 这里测量可见卡片的来回动画。切换工作区时主区会隐藏，关闭与切换重叠的场景另有锁竞争测试。
+  await expect(page.getByRole('button', { name: '我的账号', exact: true })).toBeVisible();
+  await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
+  await pauseViewTransitions(page);
+  await page.addStyleTag({ content: '.feed-cover img { transition: none !important; }' });
   const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
   const cover = card.locator('img');
   await cover.evaluate((image: HTMLImageElement) => image.decode());
@@ -156,6 +159,88 @@ test('首页图片从点击位置过渡到弹窗，关闭时平滑回到卡片',
   await expect(page.locator('[style*="view-transition-name"]')).toHaveCount(0);
 });
 
+for (const viewport of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 }
+]) {
+  test(`灵感详情慢网加载图片时标题和图片位置保持不变（${viewport.width}px）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    let release!: () => void;
+    const imageGate = new Promise<void>(resolve => (release = resolve));
+    await page.route('**/image-examples/coffee.jpg', async route => {
+      await imageGate;
+      await route.fallback();
+    });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const image = dialog.locator('.media-stage img');
+    const title = dialog.getByRole('heading');
+    await expect(title).toBeVisible();
+    const before = { title: await title.boundingBox(), image: await image.boundingBox() };
+    release();
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    expect(await title.boundingBox()).toEqual(before.title);
+    expect(await image.boundingBox()).toEqual(before.image);
+  });
+}
+
+test('灵感详情打开期间从桌面缩到手机宽度，按 Esc 后仍能聚焦同一模板', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/');
+  const columns = page.locator('.feed-column');
+  const card = columns.nth(2).getByRole('button').first();
+  const name = await card.getAttribute('aria-label');
+  await card.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(columns).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: name!, exact: true })).toBeFocused();
+});
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`切换本机工作区时按 Esc 关闭灵感详情，切换完成后焦点回到原卡片（${reducedMotion}）`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    let finishLogin!: () => void;
+    const login = new Promise<void>(resolve => (finishLogin = resolve));
+    await page.route('**/auth/v1/user', async route => {
+      await login;
+      await route.fallback();
+    });
+    await page.goto('/');
+    await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
+    const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
+    await card.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
+    // 模拟另一标签页持有工作区锁，等弹窗关闭后才允许账号切换完成。
+    await page.evaluate(
+      () =>
+        new Promise<void>(locked => {
+          void navigator.locks.request(
+            'aiao-local-profile-v1',
+            () =>
+              new Promise<void>(release => {
+                document.addEventListener('release-profile', () => release(), { once: true });
+                locked();
+              })
+          );
+        })
+    );
+    finishLogin();
+    await expect(page.getByText('正在切换本机工作区…')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
+    await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
+    await expect(card).toBeVisible();
+    await expect(card).toBeFocused();
+  });
+}
+
 test('首页图片过渡结束后弹窗不重播入场动画，图片位置保持不变', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   // 示例大图扣到弹窗打开之后才放行：慢网络下图片晚于弹窗到达是常态（CI 曾因此在两次测量之间换了布局）。
@@ -179,7 +264,7 @@ test('首页图片过渡结束后弹窗不重播入场动画，图片位置保�
   const image = dialog.locator('.media-stage img');
   await expect(dialog).toBeVisible();
   release();
-  // 以图片解码完成后的布局为基准；还没有尺寸的占位与最终位置本来就不同，不属于过渡造成的位移。
+  // 另有慢网测试覆盖解码前的占位，这里只验证动画结束时的布局。
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   const before = (await image.boundingBox())!;
   await expect

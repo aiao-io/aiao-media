@@ -138,7 +138,7 @@ try {
     png(1, 1, Buffer.from([0, 0, 255, 0]))
   ]);
   evidence.checks.push(
-    'read-only records, bucket file limit and access denial pause the queue; local downloads survive reload and explicit retry restores both private objects byte-for-byte'
+    'read-only records, injected disk-full response, bucket file limit and access denial pause the queue; local downloads survive reload and explicit retry restores both private objects byte-for-byte'
   );
   const sourceId = randomUUID();
   const first = await page.evaluate(input => globalThis.imageStorageAcceptance(input), {
@@ -177,6 +177,51 @@ try {
   assert.deepEqual(resumed.saved, { jobId: sourceId, digest: hash, bytes: large.length, width: 1536, height: 1536 });
   evidence.checks.push(
     'page reload and Storage restart resume the same TUS session at 6 MiB; downloaded PNG SHA-256 matches'
+  );
+  // 仅终止本次在隔离桶新建、已接收首片的测试会话，让下一次 PATCH 得到真实的失效回执。
+  const tus = environment.url + '/storage/v1/upload/resumable/';
+  const expiredSource = randomUUID();
+  let terminated;
+  const expire = async route => {
+    const request = route.request();
+    if (terminated || request.method() !== 'PATCH' || request.headers()['upload-offset'] !== '6291456')
+      return route.continue();
+    const target = new URL(request.url());
+    assert.equal(target.hostname, '127.0.0.1');
+    assert.ok(target.href.startsWith(tus));
+    const result = await fetch(target, {
+      method: 'DELETE',
+      redirect: 'error',
+      headers: {
+        apikey: settings.anonKey,
+        authorization: `Bearer ${settings.session.access_token}`,
+        'tus-resumable': '1.0.0'
+      }
+    });
+    terminated = result.status;
+    await route.continue();
+  };
+  await page.route(tus + '**', expire);
+  const restarted = await page.evaluate(input => globalThis.imageStorageAcceptance(input), {
+    ...settings,
+    sourceId: expiredSource,
+    fixture: 'large.png'
+  });
+  await page.unroute(tus + '**', expire);
+  assert.equal(terminated, 204);
+  assert.equal(restarted.error, undefined);
+  const patches = restarted.calls.filter(call => call.method === 'PATCH' && call.path.includes('/upload/resumable/'));
+  assert.deepEqual(
+    patches.map(call => call.offset),
+    ['0', '6291456', '0', '6291456']
+  );
+  assert.ok([404, 410].includes(patches[1].status));
+  assert.notEqual(patches[0].path, patches[2].path);
+  assert.equal(restarted.record.status, 'uploaded');
+  assert.equal(restarted.saved.digest, hash);
+  assert.equal(restarted.saved.jobId, expiredSource);
+  evidence.checks.push(
+    `terminated TUS session returned ${patches[1].status} after 6 MiB; one restart preserved the PNG SHA-256`
   );
   const jpg = await page.evaluate(input => globalThis.imageStorageAcceptance(input), {
     ...settings,

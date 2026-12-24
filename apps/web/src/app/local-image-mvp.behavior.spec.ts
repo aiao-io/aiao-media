@@ -187,6 +187,42 @@ function rig() {
 }
 
 describe('sync interaction boundaries', () => {
+  const quota = {
+    records: 7,
+    active: 5,
+    bytes: 8,
+    recordLimit: 20000,
+    byteLimit: 67108864,
+    metadataOnly: true,
+    retention: 'manual-with-tombstones'
+  };
+  it.each([{ active: 8 }, { records: -1 }, { bytes: 2.5 }, { byteLimit: null }, { metadataOnly: false }])(
+    '配额回执异常时移除旧统计且不覆盖账号提示 %j',
+    async invalid => {
+      const { component } = rig();
+      component.authMessage.set('已登录');
+      vi.spyOn(component.adminApi, 'manageSync')
+        .mockResolvedValueOnce(quota)
+        .mockResolvedValueOnce({ ...quota, ...invalid });
+      await component.inspectRemoteQuota();
+      expect(component.remoteQuota()).toContain('7/20000');
+      await component.inspectRemoteQuota();
+      expect(component.remoteQuota()).toMatch(/^平台同步配额暂不可读/);
+      expect(component.authMessage()).toBe('已登录');
+    }
+  );
+  it.each(['成功', '失败'])('重新检查配额后，较早的请求迟到%s也不能替换最新回执', async result => {
+    const { component } = rig();
+    const first = deferred<unknown>();
+    vi.spyOn(component.adminApi, 'manageSync').mockReturnValueOnce(first.promise).mockResolvedValueOnce(quota);
+    const pending = component.inspectRemoteQuota();
+    await component.inspectRemoteQuota();
+    if (result === '成功') first.resolve({ ...quota, records: 3, active: 2 });
+    else first.reject(new Error('旧请求失败'));
+    await pending;
+    expect(component.remoteQuota()).toContain('7/20000');
+  });
+
   it('停止同步后丢弃迟到的远端配额并清除旧范围的统计', async () => {
     const { component } = rig();
     const response = deferred<unknown>();
@@ -194,7 +230,7 @@ describe('sync interaction boundaries', () => {
     component.remoteQuota.set('旧范围');
     const pending = component.inspectRemoteQuota();
     component.stopSync();
-    response.resolve({ records: 7, active: 7, bytes: 8, recordLimit: 20000, byteLimit: 67108864 });
+    response.resolve(quota);
     await pending;
     expect(component.remoteQuota()).toBe('');
   });

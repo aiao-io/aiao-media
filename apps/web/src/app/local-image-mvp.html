@@ -253,7 +253,12 @@
             <div class="feed-column">
               @for (t of column; track t.id) {
                 <article class="feed-card">
-                  <button class="feed-link" [attr.aria-label]="'查看' + t.title" (click)="openTemplate(t, $event)">
+                  <button
+                    class="feed-link"
+                    [attr.aria-label]="'查看' + t.title"
+                    [id]="'template-card-' + t.id"
+                    (click)="openTemplate(t, $event)"
+                  >
                     <span class="feed-cover" [style.--cover-ratio]="coverRatio(t.image)">
                       @if (failedTemplateImages().has(t.id)) {
                         <span class="feed-broken">示例图暂时无法加载，可继续查看提示词</span>
@@ -1531,7 +1536,12 @@
             <p>示例图暂时无法加载，提示词仍可使用</p>
           </div>
         } @else {
-          <img [alt]="t.alt" [src]="t.image" (error)="templateImageFailed(t.id)" />
+          <img
+            [alt]="t.alt"
+            [src]="t.image"
+            [style.--cover-ratio]="coverRatio(t.image)"
+            (error)="templateImageFailed(t.id)"
+          />
         }
       </div>
       <div class="template-copy">
@@ -1705,7 +1715,7 @@
             </button>
           </div>
           @if (remoteQuota()) {
-            <p>{{ remoteQuota() }}</p>
+            <p role="status">{{ remoteQuota() }}</p>
           }
           <p class="sync-state" [attr.data-state]="sync().status" role="status">{{ syncLabel() }} · 平台账号</p>
           @if (lastSyncedAt()) {
