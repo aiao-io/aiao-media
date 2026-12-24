@@ -280,6 +280,28 @@ test('每种角色都认得出来；没有角色、停用、邮箱没验证的�
     });
   }));
 
+test('是不是管理员只看有没有「管理」：自定义的一组带着它，后台角色、旧管理员表和运营函数都认', () =>
+  withWorkbench(async (db, admin) => {
+    const custom = [
+      ['read', 'merge'],
+      ['read', 'manage'],
+      ['read', 'edit', 'review', 'merge', 'manage']
+    ];
+    for (const permissions of [...Object.values(roles), ...custom]) {
+      const user = await account(db, permissions.join('-'));
+      await addMember(db, user, roles.viewer);
+      await as(db, admin, () => setPermissions(db, user, permissions));
+      const manages = permissions.includes('manage');
+      await as(db, user, async () => {
+        const { role } = await value(db, 'SELECT public.media_console_account()');
+        assert.equal(role === 'admin', manages, `${permissions}：${role}`);
+        if (manages) await adjustCredits(db, user);
+        else await assert.rejects(adjustCredits(db, user), denied);
+      });
+      assert.equal((await oldAdmin(db, user)) ?? false, manages, `${permissions}`);
+    }
+  }));
+
 test('应急指定管理员：只有数据库属主能执行，两边都留下操作记录', () =>
   withWorkbench(async (db, admin) => {
     const viewer = await account(db, 'viewer');

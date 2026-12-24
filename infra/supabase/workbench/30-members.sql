@@ -77,6 +77,8 @@ END;
 $$;
 
 -- 当前账号在后台的角色。工作台启用后读成员表；没启用时和 034 那一版一样，只有管理员。
+-- 有「管理」就是管理员，自定义的一组权限也一样，和上面同步到旧管理员表的规则相同：
+-- 不然运营函数放行，后台却按 custom 不给他看运营页。
 CREATE OR REPLACE FUNCTION media_private.console_role()
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT CASE
@@ -84,7 +86,7 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     WHEN NOT EXISTS (SELECT 1 FROM media_private.workbench) THEN
       CASE WHEN public.media_admin_authorized() THEN 'admin' END
     ELSE (
-      SELECT admin_private.role_of(m.permissions)
+      SELECT CASE WHEN 'manage' = ANY (m.permissions) THEN 'admin' ELSE admin_private.role_of(m.permissions) END
       FROM rx_team.members m JOIN media_private.workbench w ON w.team_id = m.team_id
       WHERE m.user_id = auth.uid()::text AND m.can_read AND admin_private.caller_verified()
     )
