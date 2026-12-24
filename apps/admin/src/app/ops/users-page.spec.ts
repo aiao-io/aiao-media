@@ -373,12 +373,15 @@ describe('用户与积分', () => {
   });
 
   it.each([401, 403])('写入得到 %i 时整页清空，可以重新检查', async status => {
+    const check = vi.spyOn(access, 'check');
     const page = await openCredits('增加积分', '20', '活动补发');
     adjust.mockRejectedValueOnce(new ProductRequestError(status, '账号或权限已失效，远程操作已暂停。'));
     await page.click('核对并增加');
     await page.click('增加 20 积分');
     expect(page.text()).not.toContain('member@example.test');
     expect(page.text('[role="alert"]')).toContain('页面上的内容已经清空');
+    // 角色也要重新核对，不然菜单和别的页面还当他是管理员
+    expect(check).toHaveBeenCalledOnce();
     await page.click('重新检查');
     expect(page.rows()).toHaveLength(3);
     expect(page.root.querySelector('app-ops-account-detail')).toBeNull();

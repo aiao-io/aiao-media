@@ -1642,7 +1642,8 @@ test('后台直连与兼容：自己和其他管理员不能停用，权限被�
   const revoked = await admin.from('media_admin_memberships').update({ enabled: false }).eq('user_id', actor.id);
   expect(revoked.error).toBeNull();
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('alert').filter({ hasText: '页面上的内容已经清空。' })).toBeVisible();
+  // 页面先清空自己，外壳重新核对角色之后换成没有权限的说明
+  await expect(page.getByRole('alert').filter({ hasText: '没有权限打开「用户与积分」' })).toBeVisible();
   await expect(page.getByText(colleague.email)).toHaveCount(0);
 });
 
