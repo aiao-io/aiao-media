@@ -10,6 +10,7 @@ import {
   anonymous,
   check,
   freePort,
+  initSettings,
   isAdministrator,
   launch,
   owner,
@@ -22,7 +23,6 @@ import {
   rows,
   rpc,
   run,
-  serviceDatabase,
   servicePassword,
   setDisabled,
   setPermissions,
@@ -34,13 +34,6 @@ import { syncWork } from './sync.mjs';
 
 /** 后面的检查要用的账号。 */
 export const people = {};
-export const initSettings = (admin, settings = {}) => ({
-  ADMIN_TEAM_ID: teamId,
-  ADMIN_INITIAL_USER_ID: admin.id,
-  MEDIA_WORKBENCH_ENVIRONMENT: 'test',
-  ADMIN_DATABASE_URL: serviceDatabase,
-  ...settings
-});
 
 /** 工作台之前就在线上的一条模板，由旧页面发布。 */
 const existing = { ...starterTemplates[0], id: 'before-workbench', title: '工作台之前的模板' };
