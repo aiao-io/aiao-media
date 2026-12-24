@@ -11,6 +11,8 @@ export interface EntityFormContext {
   readonly usedTabs: readonly string[];
   /** 只看不改 */
   readonly view?: boolean;
+  /** 在还没保存的记录里新建：存在那条记录名下，等它一起保存，现在还不能有自己的子记录 */
+  readonly nested?: boolean;
 }
 
 /**
@@ -33,6 +35,8 @@ export interface EntityForm {
   unusedTabs?(data: EntityFormData): readonly string[];
   /** 表单自己多出来的字段，按记录里的值填上 */
   derived?(data: EntityFormData): Readonly<Record<string, unknown>>;
+  /** 反过来：改了表单自己多出来的字段，真正的字段跟着改成什么 */
+  stored?(field: string, value: unknown): Readonly<Record<string, unknown>>;
 }
 
 /** 这个字段有没有填过。 */

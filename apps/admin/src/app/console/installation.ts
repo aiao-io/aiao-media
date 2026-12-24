@@ -7,6 +7,8 @@ export interface Installation {
   readonly sso: MediaPlatformSso | null;
   /** 联合部署的登录预发环境：只验证平台身份，不开放后台。 */
   readonly preview: boolean;
+  /** 连不上，用的是上次存下的那份：部署可能已经变了，恢复联网要重新读 */
+  readonly remembered?: boolean;
 }
 
 /** 上次读到的安装状态，断网时靠它启动。里面只有公开配置；用户端另存一份，两边互不读写。 */
@@ -61,7 +63,7 @@ function installationOf(status: InstallationStatus): Installation {
 function lastInstallation(): Installation | null {
   try {
     const status = JSON.parse(localStorage.getItem(INSTALLATION_KEY) ?? 'null') as InstallationStatus | null;
-    if (status?.initialized && status.auth) return installationOf(status);
+    if (status?.initialized && status.auth) return { ...installationOf(status), remembered: true };
   } catch {
     // 坏了和没有一样，下面删掉
   }
@@ -69,12 +71,21 @@ function lastInstallation(): Installation | null {
   return null;
 }
 
+/** 存下来给断网时用。存不下（本机存储满了）只是断网时打不开，不影响现在；旧的那份不能留，断网时会拿它启动。 */
+function remember(status: InstallationStatus): void {
+  try {
+    localStorage.setItem(INSTALLATION_KEY, JSON.stringify(status));
+  } catch {
+    localStorage.removeItem(INSTALLATION_KEY);
+  }
+}
+
 /** 部署的安装状态。连不上时用这台设备上次读到的，没有才算失败。 */
 export async function readInstallation(): Promise<Installation> {
   try {
     const status = await requestInstallation<InstallationStatus>();
     const installation = installationOf(status);
-    if (status.initialized) localStorage.setItem(INSTALLATION_KEY, JSON.stringify(status));
+    if (status.initialized) remember(status);
     else localStorage.removeItem(INSTALLATION_KEY);
     return installation;
   } catch (error) {

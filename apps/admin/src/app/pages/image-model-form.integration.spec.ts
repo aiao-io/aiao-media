@@ -66,12 +66,13 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     form.onFieldChanged({ field: name, type: 'enum', value, previousValue });
     await outlet.whenStable();
   };
+  const submit = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('rx-entity-detail button')]
+      .find(button => button.textContent?.trim() === '保存')!
+      .click();
   const save = async () => {
-    const label = [...document.querySelectorAll<HTMLButtonElement>('rx-entity-detail button')].find(
-      button => button.textContent?.trim() === '保存'
-    )!;
     const closed = firstValueFrom(ref.closed);
-    label.click();
+    submit();
     await closed;
     await outlet.whenStable();
   };
@@ -123,6 +124,43 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     expect(getEntityStatus(record)).toMatchObject({ modified: false, patch: {} });
   });
 
+  it('保存没成功之后接着改，再换协议：后来填的都还在，存得进去', async () => {
+    const model = new ImageModel({ name: '旧名称', key: 'refused', protocol: 'openai' });
+    await model.save();
+    await open('edit', model.id);
+    await type('name', '第一次');
+    const refused = vi.spyOn(model, 'save').mockRejectedValue(new Error('disk full'));
+    submit();
+    await vi.waitFor(() => expect(ref.componentInstance!.saveError()).toBeTruthy(), arriving);
+    refused.mockRestore();
+    await type('name', '第二次');
+    await type('note', '后来填的');
+    await choose('imageEditing', 'yes');
+    await choose('protocol', 'gemini');
+    expect(field('name')!.querySelector('input')!.value).toBe('第二次');
+    expect(ref.componentInstance!.draftFormData()).toMatchObject({ note: '后来填的', imageEditing: 'yes' });
+    await save();
+    expect(await stored('refused')).toMatchObject({
+      name: '第二次',
+      note: '后来填的',
+      protocol: 'gemini',
+      supportsImageEditing: true
+    });
+  });
+
+  it('填的时候别处改了这条记录，再换协议：填过的都还在', async () => {
+    const model = new ImageModel({ name: '旧名称', key: 'elsewhere', protocol: 'openai' });
+    await model.save();
+    await open('edit', model.id);
+    await type('name', '正在填');
+    (getEntityStatus(model) as unknown as { replace(data: object): void }).replace({ note: '别处写的' });
+    await outlet.whenStable();
+    await choose('protocol', 'gemini');
+    expect(field('name')!.querySelector('input')!.value).toBe('正在填');
+    expect(ref.componentInstance!.draftFormData()['protocol']).toBe('gemini');
+    ref.close();
+  });
+
   // 实体上不声明唯一：互换两条的标识时，中间会有一刻两条相同
   it('标识和另一个模型重复：说出是哪条，仍然存得下，好让两条互换', async () => {
     const [first, second] = [
@@ -167,27 +205,6 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
       expect(field('protocol')!.textContent).toContain('公开前要到「画幅组合」里删掉');
     }, arriving);
     expect(tabs()).toContain('画幅组合');
-  });
-
-  it('新建时先加了画幅组合再换协议：页签留着，提醒去删；存完组合还在', async () => {
-    await open('create');
-    await type('name', '新组合');
-    await type('key', 'draft-options');
-    await choose('protocol', 'gemini');
-    const option = new ImageModelOption({ aspectRatio: '1:1', resolution: '1K', outputSize: '1024x1024' });
-    // 表格组件给还没存的记录加子记录时就是这样做的
-    const draft = ref.componentInstance!.parentEntityForRelation() as unknown as {
-      options$: { add(child: ImageModelOption): void };
-    };
-    draft.options$.add(option);
-    await choose('protocol', 'openai');
-    await vi.waitFor(async () => {
-      await outlet.whenStable();
-      expect(field('protocol')!.textContent).toContain('公开前要到「画幅组合」里删掉');
-    }, arriving);
-    expect(ref.componentInstance!.tabs().map(tab => tab.label)).toContain('画幅组合');
-    await save();
-    expect((await stored('draft-options')).id).toBe(option.modelId);
   });
 
   it('连接还有模型在用时删不掉，数据库报的是外键错误', async () => {

@@ -110,8 +110,13 @@ describe('图片模型的表单', () => {
     expect(choice({}).options?.['preset'].label).toBe('不填（等于不支持）');
     const fields = shown('ImageModel');
     const raw = fields.findIndex(field => field.field === 'supportsImageEditing');
-    expect(fields[raw]).toMatchObject({ hidden: true, readonly: true });
+    // 存进记录的是真正的字段，写成只读就填不进去
+    expect(fields[raw]).toMatchObject({ hidden: true });
+    expect(fields[raw].readonly).toBeFalsy();
     expect(fields[raw + 1].field).toBe('imageEditing');
+    const stored = ['preset', 'yes', 'no'].map(value => form('ImageModel').stored?.('imageEditing', value));
+    expect(stored.map(item => item?.['supportsImageEditing'])).toEqual([null, true, false]);
+    expect(form('ImageModel').stored?.('protocol', 'yes')).toEqual({});
     expect([null, undefined, true, 1, false, 0].map(imageEditingChoice)).toEqual([
       'preset',
       'preset',

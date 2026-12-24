@@ -15,6 +15,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CONSOLE_ACCESS } from '../ops/console-access';
 import { ProductClient, ProductRequestError, unreachable, type ProductAuthorization } from '../product-client';
+import { pageAddress } from '../shell/page-address';
 import { ConsoleAccount } from './console-account';
 import { readInstallation, type Installation } from './installation';
 import { followNetwork } from './reconnect';
@@ -118,6 +119,10 @@ const platformFetch: typeof fetch = (...request) => fetch(...request).catch(unre
 const isPlatformRefusal = (error: unknown): error is Error =>
   error instanceof Error && /应用权限|有效组织/.test(error.message);
 
+/** 登录设置一样不一样。重新装过、还没初始化的部署没有账号可登录，也算变了。 */
+const sameLogin = ({ status: a }: Installation, { status: b }: Installation): boolean =>
+  a.initialized === b.initialized && JSON.stringify(a.auth) === JSON.stringify(b.auth);
+
 /**
  * 后台的登录：安装状态、协作包的会话和登录方式接在一起。
  *
@@ -126,6 +131,7 @@ const isPlatformRefusal = (error: unknown): error is Error =>
  */
 export class ConsoleSession {
   private loading: Promise<Installation> | null = null;
+  private confirming: Promise<void> | null = null;
   private platform: PlatformAuth | null = null;
   readonly session: AuthSession;
   readonly installation = signal<Installation | null>(null);
@@ -147,9 +153,15 @@ export class ConsoleSession {
         return client;
       }
     });
+    // 登录页、运营页（followNetwork）和工作台的控制器恢复联网时都调它，所以在这里接一次就够
+    const reconnect = this.session.reconnect.bind(this.session);
+    this.session.reconnect = async () => {
+      await (this.confirming ??= this.confirmInstallation().finally(() => (this.confirming = null)));
+      await reconnect();
+    };
   }
 
-  /** 安装状态，成功一次之后不再读，断网时用的是上次存下的；失败不缓存，下一次重新读。 */
+  /** 安装状态，成功一次之后不再读；断网时用的是上次存下的，恢复联网时再读一次；失败不缓存，下一次重新读。 */
   load(): Promise<Installation> {
     this.loading ??= readInstallation().then(
       installation => {
@@ -164,7 +176,7 @@ export class ConsoleSession {
     return this.loading;
   }
 
-  /** 首次安装提交之后重新读。 */
+  /** 首次安装提交、或者恢复联网之后重新读。 */
   reload(): Promise<Installation> {
     this.loading = null;
     return this.load();
@@ -232,6 +244,20 @@ export class ConsoleSession {
       session: { access_token: token },
       userId: user.id
     };
+  }
+
+  /**
+   * 断网打开的页面用的是上次存下的安装状态，恢复联网时先重新读一次，再去续期登录。
+   *
+   * @remarks 登录设置变了就整页重来：会话是按旧设置建好的，拿它续期会被拒绝，本机还有效的登录也跟着清掉。
+   * 这时不再返回，等着续期结果的地方都不往下走。
+   */
+  private async confirmInstallation(): Promise<void> {
+    const used = this.installation();
+    if (!used?.remembered || !navigator.onLine) return;
+    if (sameLogin(used, await this.reload())) return;
+    pageAddress.reload();
+    await new Promise<never>(() => undefined);
   }
 }
 

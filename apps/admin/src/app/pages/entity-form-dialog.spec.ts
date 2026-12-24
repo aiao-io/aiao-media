@@ -2,7 +2,7 @@ import { AiaoRx, getEntityMetadata } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import { buildFormFields, type FormFieldConfig, type FormValidationResult } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
-import { Component, input, provideZonelessChangeDetection, signal, type ComponentRef } from '@angular/core';
+import { Component, input, output, provideZonelessChangeDetection, signal, type ComponentRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
 import { describe, expect, it } from 'vitest';
@@ -25,10 +25,12 @@ class FormProbe {
   readonly draftFormData = signal<Record<string, unknown>>({});
   readonly formErrors = signal<FormValidationResult | null>(null);
   readonly options$ = new BehaviorSubject<unknown[]>([]);
-  readonly parentEntityForRelation = signal({ options$: this.options$ });
+  readonly parentEntityForRelation = signal({ id: 'record', options$: this.options$ });
   readonly draftEntitySignal = signal(null);
-  readonly activeTabKey = signal('');
+  readonly tabs = signal([]);
+  readonly fieldChanged = output<{ field: string; value: unknown }>();
   readonly detailForm = () => ({
+    snapshot: { data: this.draftFormData(), errors: [] },
     setField: (field: string, value: unknown) => this.draftFormData.update(data => ({ ...data, [field]: value }))
   });
 }
@@ -153,6 +155,15 @@ describe('实体表单的对话框', () => {
     expect(form.draftFormData()['imageEditing']).toBe('yes');
   });
 
+  it('选了支持参考图，真正的字段马上跟着变；改别的字段不动它', async () => {
+    const { form, change } = await setup(imageData());
+    await change({ protocol: 'openai' });
+    form.fieldChanged.emit({ field: 'imageEditing', value: 'no' });
+    expect(form.draftFormData()['supportsImageEditing']).toBe(false);
+    form.fieldChanged.emit({ field: 'protocol', value: 'gemini' });
+    expect(form.draftFormData()['supportsImageEditing']).toBe(false);
+  });
+
   it('只看不改时不补字段', async () => {
     const { form, change, field } = await setup(imageData('view'));
     await change({ supportsImageEditing: true });
@@ -176,5 +187,16 @@ describe('实体表单的对话框', () => {
     form.options$.next([]);
     await stable();
     expect(form.creationChain()).toEqual(['media:ProviderConnection', 'media:ImageModelOption']);
+  });
+
+  it('在还没保存的记录里新建：选什么协议都不给子记录的页签，说明保存之后再加', async () => {
+    const nested = { ...imageData(), creationChain: ['media:ProviderConnection'], delegateSave: true };
+    const { form, change, field } = await setup(nested);
+    await change({ protocol: 'gemini' });
+    expect(form.creationChain()).toEqual(['media:ProviderConnection', 'media:ImageModelOption']);
+    expect(field('protocol')?.helpText).toContain('保存连接之后，再打开这个模型来加');
+    await change({ protocol: 'openai' });
+    expect(form.creationChain()).toEqual(['media:ProviderConnection', 'media:ImageModelOption']);
+    expect(field('protocol')?.helpText).not.toContain('保存连接之后');
   });
 });

@@ -140,6 +140,15 @@ async function save(form: Locator): Promise<void> {
   await form.getByRole('button', { name: '保存', exact: true }).click();
   await expect(form).toHaveCount(0);
 }
+/** 在打开着的表单里切到一个页签，点列表的「新增」。 */
+async function createIn(form: Locator, tab: string): Promise<Locator> {
+  await form.getByRole('tab', { name: tab }).click();
+  const forms = form.page().locator('rx-entity-detail');
+  const before = await forms.count();
+  await form.getByRole('button', { name: /新增/ }).click();
+  await expect(forms).toHaveCount(before + 1);
+  return forms.nth(before);
+}
 
 /** 这个浏览器在本站留下的全部内容里有没有 `text`：两种网页存储、IndexedDB 和 OPFS 里的文件。 */
 async function stored(context: BrowserContext, text: string): Promise<boolean> {
@@ -197,15 +206,19 @@ test('310 AC2、AC11：公开之后先提示缺密钥，设好密钥用户端才
 
   const link = await create(page, '供应商连接');
   await fillForm(link, { name: item.fields.name, key: item.fields.key });
-  await save(link);
-  const image = await create(page, '图片模型');
-  await fillForm(image, { name: `画图 ${run}`, key: model, protocol: 'OpenAI 兼容', visibility: '公开' });
-  await expect(formField(image, 'connectionId')).toContainText('供应商连接');
-  await fillForm(image, { connectionId: item.fields.name, upstreamModel: 'image-upstream', credits: '3' });
+  // 图片模型直接在新连接里建，和连接一起存
+  const image = await createIn(link, '图片模型');
+  await fillForm(image, { name: `画图 ${run}`, key: model, protocol: 'Gemini' });
+  await expect(formField(image, 'protocol')).toContainText('保存连接之后，再打开这个模型来加');
+  await expect(image.getByRole('tab', { name: '画幅组合' })).toHaveCount(0);
+  await fillForm(image, { protocol: 'OpenAI 兼容', imageEditing: '支持', visibility: '公开' });
+  await fillForm(image, { upstreamModel: 'image-upstream', credits: '3' });
   await expect(image.getByRole('alert')).toHaveCount(0);
   await save(image);
+  await save(link);
   const voice = await create(page, '音视频能力');
   await fillForm(voice, { name: `朗读 ${run}`, modelKey: speech, operation: '文字转语音', protocol: 'MiniMax' });
+  await expect(formField(voice, 'connectionId')).toContainText('供应商连接');
   await fillForm(voice, {
     connectionId: item.fields.name,
     upstreamModel: 'speech-upstream',
@@ -217,12 +230,9 @@ test('310 AC2、AC11：公开之后先提示缺密钥，设好密钥用户端才
     speeds: '1',
     visibility: '公开'
   });
-  await voice.getByRole('tab', { name: '音色' }).click();
-  await voice.getByRole('button', { name: /新增/ }).click();
-  const child = page.locator('rx-entity-detail').last();
+  const child = await createIn(voice, '音色');
   await fillForm(child, { name: '女声', voiceKey: 'female' });
-  await child.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.locator('rx-entity-detail')).toHaveCount(1);
+  await save(child);
   await save(voice);
 
   const before = await offered();
@@ -240,6 +250,8 @@ test('310 AC2、AC11：公开之后先提示缺密钥，设好密钥用户端才
   await expect(target).toContainText(`${site.accounts.admin.email} 于 `);
   await expect(target.getByRole('listitem')).toHaveCount(0);
   expect((await offered()).sort()).toEqual([...before, model, speech].sort());
+  const { models } = (await (await fetch(`${site.origin}/api/models`)).json()) as { models: { id: string }[] };
+  expect(models.find(({ id }) => id === model)).toMatchObject({ supportsImageEditing: true });
 
   const visitor = await (await device()).newPage();
   await visitor.goto('/images');
