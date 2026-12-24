@@ -1,10 +1,10 @@
-import { getEntityMetadata } from '@aiao/rx';
+import { AiaoRx, getEntityMetadata } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import { buildFormFields, type FormFieldConfig, type FormValidationResult } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
 import { Component, input, provideZonelessChangeDetection, signal, type ComponentRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { ENTITIES } from '../entities/workbench-entities';
 import { attachEntityForm, withEntityForm } from './entity-form-dialog';
@@ -33,8 +33,20 @@ class FormProbe {
   });
 }
 
+/** 本机库的替身：按标识查，查到的都是同一条。 */
+const database = {
+  entityManager: {
+    getRepository: () => ({
+      find: ({ where }: { where: { rules: readonly { value: unknown }[] } }) =>
+        of(where.rules[0].value === 'taken' ? [{ id: 'other', name: '已有的' }] : [])
+    })
+  }
+};
+
 async function setup(dialogData: unknown = data) {
-  TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+  TestBed.configureTestingModule({
+    providers: [provideZonelessChangeDetection(), { provide: AiaoRx, useValue: database }]
+  });
   const fixture = TestBed.createComponent(FormProbe);
   const form = fixture.componentInstance;
   attachEntityForm(
@@ -90,6 +102,17 @@ describe('实体表单的对话框', () => {
     expect(await change(wrong, required)).toEqual(['key', 'tags']);
     expect(form.formErrors()?.errors[0].message).toBe('必填');
     expect((await change(wrong, null)).sort()).toEqual(['key', 'tags']);
+  });
+
+  it('标识和另一条记录重复时说出是哪条，改掉就消失；修改自己时不算', async () => {
+    const { form, change } = await setup();
+    const typed = { name: '一只陶杯', key: 'taken', visibility: 'internal' };
+    expect(await change(typed)).toEqual(['key']);
+    expect(form.formErrors()?.errors[0].message).toBe('和「已有的」的标识重复，合并前要改成不同的');
+    expect(await change({ ...typed, key: 'free' })).toEqual([]);
+    TestBed.resetTestingModule();
+    const own = await setup({ ...data, formMode: 'edit', entityId: 'other' });
+    expect(await own.change(typed)).toEqual([]);
   });
 
   it('没有专门表单的实体不检查', async () => {

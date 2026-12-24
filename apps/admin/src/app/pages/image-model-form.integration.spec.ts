@@ -132,6 +132,27 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     expect(getEntityStatus(record)).toMatchObject({ modified: false, patch: {} });
   });
 
+  // 实体上不声明唯一：互换两条的标识时，中间会有一刻两条相同
+  it('标识和另一个模型重复：说出是哪条，仍然存得下，好让两条互换', async () => {
+    const [first, second] = [
+      new ImageModel({ name: '甲', key: 'swap-a', protocol: 'minimax' }),
+      new ImageModel({ name: '乙', key: 'swap-b', protocol: 'minimax' })
+    ];
+    await first.save();
+    await second.save();
+    await open('edit', first.id);
+    await type('key', 'swap-b');
+    await vi.waitFor(async () => {
+      await outlet.whenStable();
+      expect(field('key')!.textContent).toContain('和「乙」的标识重复');
+    });
+    await save();
+    await open('edit', second.id);
+    await type('key', 'swap-a');
+    await save();
+    expect([(await stored('swap-a')).name, (await stored('swap-b')).name]).toEqual(['乙', '甲']);
+  });
+
   it('打开之后什么都没改就保存：照常关掉，记录不变', async () => {
     const model = new ImageModel({ name: '不改', key: 'same', protocol: 'minimax' });
     await model.save();

@@ -67,7 +67,7 @@ export const WORKBENCH_SCHEMA_VERSION = 1;
     const registered = JSON.parse(await readFile(defaultPaths.lock, 'utf8')).versions;
     // 指纹按整份清单算，显示名、约束和选项变了都对不上
     assert.deepEqual(lock.versions[0], registered[0]);
-    assert.equal(registered[0].fingerprint, 'sha256:f8a8dd72c932be1ff638a613d68ddec52e8c5fcb16f6febed6ff23c4c74ac1b2');
+    assert.equal(registered[0].fingerprint, 'sha256:5e973096fa7986aef153a12769645276d69273e3f712eebfaccc19207e3c8036');
     const current = JSON.parse(await readFile(defaultPaths.manifest, 'utf8'));
     assert.deepEqual(current.entities[0], manifest.entities[0]);
   });

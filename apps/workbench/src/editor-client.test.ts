@@ -143,13 +143,13 @@ test('无需审核时直接合并：标识互换对得上，重复标识被拒�
     const before = await admin.latest();
     const duplicate = admin.client.branch('重复', before);
     await admin.client.push(duplicate, change(duplicate.records, 'one', { key: 'cup' }), '重复');
-    await assert.rejects(
-      admin.client.mergeBranch(duplicate, '重复'),
-      refusedWith('blocked', {
-        findings: [{ namespace: 'media', entity: 'PromptTemplate', entityId: 'one', problem: 'unique', field: 'key' }]
-      })
-    );
     // 整份目录才看得出来的问题由发布函数拦下，说明原样交给用户
+    await assert.rejects(admin.client.mergeBranch(duplicate, '重复'), (error: unknown) => {
+      assert.ok(error instanceof CommandRefused);
+      assert.match(error.message, /标识和另一条模板重复/);
+      assert.equal(error.details['reason'], 'duplicate-key');
+      return true;
+    });
     const many = admin.client.branch('太多', before);
     await admin.client.push(
       many,

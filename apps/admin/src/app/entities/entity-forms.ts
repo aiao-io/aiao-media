@@ -8,7 +8,8 @@ import { templateFormErrors, templateFormFields } from './template-form';
 const FORMS: Readonly<Record<string, EntityForm>> = {
   'media/PromptTemplate': {
     fields: (fields, data) => templateFormFields(fields, data['image']),
-    errors: templateFormErrors
+    errors: templateFormErrors,
+    uniqueField: 'key'
   },
   'media/ProviderConnection': connectionForm,
   'media/ImageModel': imageModelForm,

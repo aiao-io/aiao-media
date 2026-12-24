@@ -125,14 +125,11 @@ describe('工作台实体', () => {
         .map(item => item.name),
       mandatory: ownFields(entity)
         .filter(item => !item.nullable)
-        .map(item => item.name),
-      unique: ownFields(entity)
-        .filter(item => item.unique)
         .map(item => item.name)
     });
-    const required = (fields: string[], unique: string[] = []) => ({ required: fields, mandatory: fields, unique });
-    expect(rules(ProviderConnection)).toEqual(required(['name', 'key'], ['key']));
-    expect(rules(ImageModel)).toEqual(required(['name', 'key', 'visibility'], ['key']));
+    const required = (fields: string[]) => ({ required: fields, mandatory: fields });
+    expect(rules(ProviderConnection)).toEqual(required(['name', 'key']));
+    expect(rules(ImageModel)).toEqual(required(['name', 'key', 'visibility']));
     expect(rules(ImageModelOption)).toEqual(required(['aspectRatio', 'resolution', 'outputSize']));
     expect(rules(MediaCapability)).toEqual(required(['name', 'modelKey', 'operation', 'visibility']));
     expect(rules(CapabilityVoice)).toEqual(required(['name', 'voiceKey']));
@@ -159,11 +156,20 @@ describe('工作台实体', () => {
     expect(property('supportsImageEditing', ImageModel).default).toBeUndefined();
   });
 
-  it('提示词模板只有标题、标识和可见范围必填，标识唯一，可见范围默认内部', () => {
+  // 本机库逐条重放提交，唯一索引会让互换标识的那次合并谁也拉不下来；重复由发布函数在合并时拒绝
+  it('业务字段都不声明唯一', () => {
+    for (const entity of ENTITIES)
+      expect(
+        ownFields(entity)
+          .filter(item => item.unique)
+          .map(item => `${entity.name}.${item.name}`)
+      ).toEqual([]);
+  });
+
+  it('提示词模板只有标题、标识和可见范围必填，可见范围默认内部', () => {
     const fields = Object.keys(TEMPLATE_FIELD_LABELS);
     expect(fields.filter(name => property(name).required)).toEqual(['name', 'key', 'visibility']);
     expect(fields.filter(name => !property(name).nullable)).toEqual(['name', 'key', 'visibility']);
-    expect(fields.filter(name => property(name).unique)).toEqual(['key']);
     expect(property('visibility')).toMatchObject({ enum: ['internal', 'public'], default: 'internal' });
   });
 

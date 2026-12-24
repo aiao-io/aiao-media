@@ -161,6 +161,7 @@ export const imageModelForm: EntityForm = {
       error => (error.field === 'supportsImageEditing' ? { ...error, field: 'imageEditing' } : error)
     );
   },
+  uniqueField: 'key',
   unused: unusedFields,
   blank: { imageEditing: 'preset' },
   unusedTabs: data => (protocolOf(data) === 'gemini' ? [] : [OPTIONS_TAB]),

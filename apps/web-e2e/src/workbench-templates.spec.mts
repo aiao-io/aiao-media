@@ -111,9 +111,6 @@ test('309 AC3：没填完的内部模板能合并，访客看不到', async ({ v
 });
 
 test('309 AC4：一次合并里互换两条公开模板的标识，访客看到的内容跟着标识换', async ({ visit }) => {
-  // 标识在实体上声明了 unique，浏览器的本机库逐条重放提交时会撞上唯一索引：互换推不上去，分两次推上去合并之后，
-  // 别的浏览器再也打不开工作台。去掉这个声明（发布时数据库照样拒绝重复）之后删掉这一行。
-  test.fixme(true, 'packages/domain 的 PromptTemplate.key 不能声明 unique');
   const [left, right] = [publicTemplate({ prompt: '左边的内容' }), publicTemplate({ prompt: '右边的内容' })];
   const editor = await desk('admin');
   await editor.client.mergeBranch(await editor.edit('两条模板', { [left.key]: left, [right.key]: right }), '两条模板');

@@ -31,7 +31,7 @@ import {
   displayName: '图片模型',
   properties: [
     { name: 'name', type: PropertyType.string, required: true, searchable: true, displayName: labels.name },
-    { name: 'key', type: PropertyType.string, unique: true, required: true, searchable: true, displayName: labels.key },
+    { name: 'key', type: PropertyType.string, required: true, searchable: true, displayName: labels.key },
     {
       name: 'upstreamModel',
       type: PropertyType.string,

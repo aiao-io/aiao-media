@@ -24,5 +24,6 @@ export const connectionForm: EntityForm = {
       helpText: HELP[field.field as ConnectionField] ?? field.helpText
     })),
   errors: data =>
-    formErrors(connectionProblems(data as RecordFields), data, { required: ['name', 'key'], whole: 'name' })
+    formErrors(connectionProblems(data as RecordFields), data, { required: ['name', 'key'], whole: 'name' }),
+  uniqueField: 'key'
 };

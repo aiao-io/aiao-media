@@ -110,11 +110,8 @@ check('309 AC5：撤下再公开时修订号接着加，没动过的条目修订
 check('309 AC6：标识重复、公开超过 200 条时合并失败，说出是哪条、什么原因，主干和目录不变', async () => {
   const [before, head] = [await publicTemplates(), await trunkHead()];
   await assert.rejects(publish('重复', { 'role-one': { key: 'role-four' } }), error => {
-    assert.equal(error.code, 'blocked');
-    assert.deepEqual(
-      error.details.findings.map(({ problem, field }) => [problem, field]),
-      [['unique', 'key']]
-    );
+    assert.match(error.message, /（role-four）不能合并：标识和另一条模板重复/);
+    assert.equal(error.details.reason, 'duplicate-key');
     return true;
   });
   const many = Array.from({ length: 201 - Object.keys(before).length }, (_, index) => `many-${index}`);

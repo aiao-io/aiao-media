@@ -2,7 +2,7 @@
   "versions": [
     {
       "schemaVersion": 1,
-      "fingerprint": "sha256:f8a8dd72c932be1ff638a613d68ddec52e8c5fcb16f6febed6ff23c4c74ac1b2",
+      "fingerprint": "sha256:5e973096fa7986aef153a12769645276d69273e3f712eebfaccc19207e3c8036",
       "entities": {
         "media/PromptTemplate": {
           "name": "string",
@@ -26,7 +26,7 @@
     },
     {
       "schemaVersion": 2,
-      "fingerprint": "sha256:4b9d92c1bead3abfcf8995ddf6bdeda6ff63ea865a29ff850d3d14bfff159a8b",
+      "fingerprint": "sha256:a001ad325f7cee0311cb2d82931e230250eb114b2d9cb74cf253191ac7b1b100",
       "entities": {
         "media/PromptTemplate": {
           "name": "string",

@@ -1,4 +1,4 @@
-import { getEntityStatus } from '@aiao/rx';
+import { AiaoRx, getEntityMetadata, getEntityStatus } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import type {
   EntityFormController,
@@ -7,10 +7,11 @@ import type {
   FormFieldValidationError
 } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
-import { effect, signal, untracked } from '@angular/core';
+import { computed, effect, signal, untracked, type Injector } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { isFilled, type EntityForm, type EntityFormContext } from '../entities/entity-form';
 import { entityFormOf } from '../entities/entity-forms';
+import { ENTITIES } from '../entities/workbench-entities';
 
 function formOf(data: unknown): EntityForm | undefined {
   const metadata = (data as Partial<EntityDetailDialogData> | null | undefined)?.metadata;
@@ -83,9 +84,40 @@ export function attachEntityForm<R, C>(ref: DialogRef<R, C>, data: unknown): voi
   };
   const { injector } = component;
   const usedTabs = signal<readonly string[]>([]);
+  const duplicate = signal<FormFieldValidationError | null>(null);
   effect(onCleanup => watchTabs(open, usedTabs.set, onCleanup), { injector });
+  effect(duplicateEffect(open, injector, duplicate.set), { injector });
   effect(fieldsEffect(open, usedTabs), { injector });
-  effect(checksEffect(open), { injector });
+  effect(checksEffect(open, duplicate), { injector });
+}
+
+/**
+ * 另一条记录已经用了这个标识时，说出是哪条。
+ *
+ * @remarks 只看得到本机打开的这条分支；两条分支各写一条相同的，要到合并时由数据库拒绝。
+ */
+function duplicateEffect(
+  { form, detail, data }: OpenForm,
+  injector: Injector,
+  update: (problem: FormFieldValidationError | null) => void
+): (onCleanup: (stop: () => void) => void) => void {
+  const { uniqueField: field } = form;
+  const entity = ENTITIES.find(item => getEntityMetadata(item) === data.metadata);
+  const typed = computed(() => field && detail.draftFormData()[field]);
+  return onCleanup => {
+    const value = typed();
+    update(null);
+    if (!field || !entity || typeof value !== 'string' || !value || data.formMode === 'view') return;
+    const others = injector
+      .get(AiaoRx)
+      .entityManager.getRepository(entity)
+      .find({ where: { combinator: 'and', rules: [{ field, operator: '=', value }] } })
+      .subscribe((rows: readonly { readonly id: unknown; readonly name?: string }[]) => {
+        const other = rows.find(row => row.id !== data.entityId);
+        update(other ? { field, message: `和「${other.name}」的标识重复，合并前要改成不同的` } : null);
+      });
+    onCleanup(() => others.unsubscribe());
+  };
 }
 
 /** 有子记录的页签。没用到、但已经有子记录的页签不能藏，否则那些记录看不到也删不掉。 */
@@ -167,13 +199,16 @@ function fillDerived(form: EntityForm, detail: EntityDetailComponent, draft: Ent
  * @remarks 只提醒，不拦保存：草稿允许没填完，把关在送审和合并时。表单自己的校验结果（必填、格式）保留，
  * 同一个字段不再重复报。
  */
-function checksEffect({ form, detail }: OpenForm): () => void {
+function checksEffect({ form, detail }: OpenForm, duplicate: () => FormFieldValidationError | null): () => void {
   let shown: readonly FormFieldValidationError[] = [];
   return () => {
     const current = detail.formErrors()?.errors ?? [];
     const own = current.filter(error => !shown.includes(error));
     const taken = new Set(own.map(error => error.field));
-    const next = form.errors(detail.draftFormData()).filter(error => !taken.has(error.field));
+    const problems = form.errors(detail.draftFormData());
+    const repeated = duplicate();
+    if (repeated && !problems.some(({ field }) => field === repeated.field)) problems.push(repeated);
+    const next = problems.filter(error => !taken.has(error.field));
     const visible = current.filter(error => shown.includes(error));
     if (same(next, visible)) return;
     shown = next;
