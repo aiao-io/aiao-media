@@ -1528,6 +1528,53 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([taskId, false]);
   });
 
+  it('先后两个都没取到，新提交的存好以后：前一个存不进本机，也照样去取后一个', async () => {
+    const r = await openPage({ owner: accountA });
+    const thirdId = '10000000-0000-4000-8000-000000000012';
+    const submissions = [taskId, nextId, thirdId].map(id => ({ key: id, idempotencyKey: id, firstSentAt: 'now' }));
+    const unavailable = new relayApi.RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。');
+    r.run.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
+    vi.mocked(r.store.saveMediaResult).mockImplementation(async job => {
+      if (job.id === nextId) throw new Error('空间不足');
+      return undefined as never;
+    });
+    await r.signIn(accountA);
+    for (const id of [nextId, thirdId]) {
+      fill(r, id);
+      vi.mocked(r.store.mediaSubmissions).mockResolvedValue(submissions as never);
+      r.page.text.set(`第 ${id} 段`);
+      await r.page.submit();
+      await settle();
+    }
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId, thirdId, nextId, taskId]);
+    const rows = (await r.read('tasks-v1')) as { id: string; saved?: boolean }[];
+    expect(
+      rows
+        .filter(row => row.saved)
+        .map(row => row.id)
+        .sort()
+    ).toEqual([taskId, thirdId]);
+    expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([nextId, false]);
+  });
+
+  it('同意换掉没保存成的结果，新的那个后来才取到、也存不进本机：显示新的，能下载', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValue(new Error('空间不足'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    r.run.mockRejectedValueOnce(new relayApi.RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。'));
+    await r.page.submit();
+    expect([r.page.task()?.id, r.page.resultTask()?.id]).toEqual([nextId, taskId]);
+    // 再点一次「生成媒体」就是接着取它
+    await r.page.submit();
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId, nextId]);
+    expect([r.page.resultTask()?.id, r.page.task()?.id, r.page.error()]).toEqual([nextId, nextId, '空间不足']);
+    expect(r.page.downloadUrl()).not.toBeNull();
+  });
+
   it('结果一直没存成，过了 24 小时才重试：文件存好就算存好，不会一直说没有确认', async () => {
     const r = await openPage({ owner: accountA });
     vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
@@ -1731,7 +1778,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       expect(r.page.statusLabel()).toBe('等待取回结果');
       expect((await anotherTab(r)).saved()).toBe(true);
       await visit(r, 'text-to-music', 'text-to-speech');
-      expect(r.page.statusLabel()).toBe('已保存到本机');
+      expect([r.page.statusLabel(), r.page.error()]).toEqual(['已保存到本机', '']);
       fill(r, nextId);
       r.page.text.set((r.page.task()!.request as { text: string }).text);
       await r.page.submit();
@@ -2045,16 +2092,37 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       ['没有记下任务', async () => false, request.input.id, '已上传 录音.wav'],
       ['拒绝以后断了网，不知道有没有记下任务', () => Promise.reject(new TypeError('network error')), null, used]
     ])('提交被拒，平台%s：记下过任务的，音频已经跟着删了，请人重新上传', async (_name, removed, left, message) => {
+      await refuse(removed, left, message);
+    });
+
+    it('提交被拒，外层页面看到「失败」也会去删平台上的任务：先问平台再写，不当成没记下过', async () => {
+      const failed = async (r: Awaited<ReturnType<typeof openPage>>) =>
+        ((await r.read('tasks-v1')) as { id: string; status: string }[]).some(
+          row => row.id === nextId && row.status === 'failed'
+        );
+      const r = await refuse(async page => !(await failed(page)), null, used);
+      expect(await failed(r)).toBe(true);
+      expect(r.remove.mock.calls.filter(([id]) => id === nextId)).toHaveLength(1);
+      expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
+    });
+
+    /** 转写提交被平台拒绝，`removed` 是平台上有没有这个任务可删。 */
+    async function refuse(
+      removed: (r: Awaited<ReturnType<typeof openPage>>) => Promise<boolean>,
+      left: string | null,
+      message: string
+    ) {
       const r = await openAsr({}, { status: 'failed', failure: { category: 'invalid_request', retryable: false } });
       await r.signIn(accountA);
       fill(r, nextId);
       r.page.capabilities.set(asrCatalog);
       r.page.language.set('');
-      r.remove.mockImplementation(removed);
+      r.remove.mockImplementation(() => removed(r));
       r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', true));
       await r.page.submit();
       expect([uploaded(r)()?.id ?? null, r.page.inputMessage()]).toEqual([left, message]);
-    });
+      return r;
+    }
 
     it('上传的说明只在转写页显示', async () => {
       const r = await openAsr({});
