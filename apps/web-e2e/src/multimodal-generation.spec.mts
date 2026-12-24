@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { installMediaFixture } from './multimodal-fixture.ts';
+import { asrWav, chooseAudio, installMediaFixture } from './multimodal-fixture.ts';
 import { holdAccountCheck } from './platform-fixture.ts';
 
 for (const width of [1280, 390]) {
@@ -38,6 +38,22 @@ test('账号还在核对时先不能提交媒体任务，写的字留着，核�
   await check.finish();
   await expect(submit).toBeEnabled();
   await expect(text).toHaveValue('核对期间写的配音');
+});
+
+test('账号还在核对时先不能选音频，核对完就能选，选好就能提交', async ({ page }) => {
+  await installMediaFixture(page);
+  const check = await holdAccountCheck(page);
+  await page.goto('/asr');
+  await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
+  await check.start();
+  const input = page.locator('#media-audio-file');
+  await expect(page.getByText('正在核对本机工作区，核对完就能提交。', { exact: true })).toBeVisible();
+  await expect(input).toBeDisabled();
+  await check.finish();
+  await expect(input).toBeEnabled();
+  await chooseAudio(page, 'short.wav', asrWav());
+  await expect(page.getByText('short.wav', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '生成媒体', exact: true })).toBeEnabled();
 });
 
 test.describe('aiao-media 图片工作台', () => {

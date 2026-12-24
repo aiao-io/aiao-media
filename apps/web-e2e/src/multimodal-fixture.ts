@@ -210,6 +210,14 @@ export function defaultMediaAnswer(request: Request): MediaFixtureAnswer {
   };
 }
 
+/**
+ * 点文件框选一段音频。`setInputFiles` 不看文件框能不能用，账号还在核对时也会塞进去；真的去点，会等到能选为止。
+ */
+export async function chooseAudio(page: Page, name: string, buffer: Buffer) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#media-audio-file').click()]);
+  await chooser.setFiles({ name, mimeType: 'audio/wav', buffer });
+}
+
 export async function installMediaFixture(
   target: Page | BrowserContext,
   produce: (request: Request) => MediaFixtureAnswer | Promise<MediaFixtureAnswer> = defaultMediaAnswer

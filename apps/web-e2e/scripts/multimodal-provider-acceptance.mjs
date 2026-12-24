@@ -174,9 +174,10 @@ async function inputFor(panel, operation, settings) {
     return prompt;
   }
   const wav = settings.asrFile ? await readFile(settings.asrFile) : wavFixture().bytes;
-  await panel
-    .locator('#media-audio-file')
-    .setInputFiles({ name: 'acceptance.wav', mimeType: 'audio/wav', buffer: wav });
+  const input = panel.locator('#media-audio-file');
+  // setInputFiles 不看文件框能不能用，账号还在核对时会被拒绝
+  await expect(input).toBeEnabled();
+  await input.setInputFiles({ name: 'acceptance.wav', mimeType: 'audio/wav', buffer: wav });
   await expect(panel.getByText('acceptance.wav', { exact: true })).toBeVisible();
   return '语音转写';
 }
