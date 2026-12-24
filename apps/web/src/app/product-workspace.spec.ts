@@ -115,6 +115,25 @@ describe('explicit workspace sync activation', () => {
     expect((await r.registry.read()).profiles[0].binding?.state).toBe('pending');
     expect(r.controller.state.status).toBe('failed');
   });
+  it('换副本时本机输入存不进去：说明没启用成，不当作什么都没发生', async () => {
+    const r = await rig(false);
+    await r.controller.requestEnable();
+    r.port.checkpoint.mockRejectedValueOnce(new Error('当前输入尚未保存，请先处理草稿冲突或重试保存。'));
+    await r.controller.confirmEnable();
+    expect(r.controller.state).toMatchObject({ status: 'failed', busy: false });
+    expect(r.controller.state.message).toContain('同步操作未确认');
+    expect(r.api.ensureWorkspace).not.toHaveBeenCalled();
+  });
+  it('换副本失败时同步已经又被暂停过，不改后来的状态', async () => {
+    const r = await rig(false);
+    await r.controller.requestEnable();
+    r.port.checkpoint.mockImplementationOnce(async () => {
+      r.controller.pause();
+      throw new Error('disk full');
+    });
+    await r.controller.confirmEnable();
+    expect(r.controller.state).toMatchObject({ status: 'local', message: '' });
+  });
   it('身份暂停后丢弃迟到的首次绑定预览，不创建远端工作区', async () => {
     const r = await rig(false);
     let release!: () => void;

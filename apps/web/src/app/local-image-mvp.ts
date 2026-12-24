@@ -400,6 +400,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 页面上「没有接入」说的是哪一份旧副本。 */
   private leftCopy: string | null = null;
   private identitySelection: string | null = null;
+  /** 登录状态刚变，还没定下来该用哪一份副本。核对可能要先等别的操作做完才开始。 */
+  private readonly identitySettling = signal(false);
   /** 切换到账号的本机副本没有走完；`version` 是哪一次核对。 */
   private readonly identityFailure = signal<{ error: Error; version: number } | null>(null);
   /** 平台明确不让用的原因。 */
@@ -484,6 +486,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 确定要换成另一份副本，页面先收起来。 */
   readonly workspaceSwitching = signal(false);
   readonly identityBlocked = signal(false);
+  /** 主区收着的时候说明在做什么。打开着的是别人的副本时，核对还没开始主区就收起来了。 */
+  readonly switchNotice = computed(
+    () => this.workspaceSwitching() || (this.identityBlocked() && (this.workspaceChecking() || !this.storageMessage()))
+  );
+  /** 媒体任务先不能提交：可能要换副本，任务会留在换走的那份里。 */
+  readonly mediaPaused = computed(
+    () =>
+      this.workspaceChecking() ||
+      this.identityBlocked() ||
+      // 本机数据没能完整打开时不会再核对，也就不会换副本
+      (this.identitySettling() && this.localStatus() !== 'unavailable')
+  );
   readonly sync = signal<ProductWorkspaceState>({
     status: 'local',
     busy: false,
@@ -774,7 +788,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.dataBusy() ||
       this.sync().busy
   );
-  readonly inFlight = computed(() => this.taskBusy() || this.workspaceChecking() || this.identityBlocked());
+  /** 不能换掉正在写的内容：有任务在跑，或者页面收着。只是在核对该用哪一份副本时可以。 */
+  readonly editingBlocked = computed(() => this.taskBusy() || this.workspaceSwitching() || this.identityBlocked());
+  readonly inFlight = computed(() => this.editingBlocked() || this.workspaceChecking());
   readonly settingsBusy = computed(() => this.operationBusy() || this.identityBlocked());
   /** 账号还没核对完时也能导出旧副本：打开着的可能就是那一份，导出只读它。 */
   readonly copyBusy = computed(() => this.operationBusy() || this.adoptingWorkspace());
@@ -1605,6 +1621,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    const waiting = '正在核对本机工作区，请稍后再选择图片。';
+    if (this.workspaceChecking()) {
+      this.error.set(waiting);
+      return;
+    }
+    const epoch = this.epoch;
     if (
       !model?.supportsImageEditing ||
       this.inFlight() ||
@@ -1630,7 +1652,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } finally {
       decoded.close();
     }
-    if (model !== this.selectedModel() || this.inFlight() || this.disposed) return;
+    if (epoch !== this.epoch || model !== this.selectedModel() || this.disposed) return;
+    if (this.workspaceChecking()) {
+      this.error.set(waiting);
+      return;
+    }
+    if (this.inFlight()) return;
     this.clearReferenceImage();
     this.referenceImage.set(file);
     this.referencePreviewUrl.set(URL.createObjectURL(file));
@@ -1678,10 +1705,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.failedTemplateImages.update(ids => new Set([...ids, id]));
   }
   async newImage() {
-    if (this.inFlight()) {
-      this.navigate('studio');
-      return;
-    }
+    if (this.keepsPrompt()) return;
     if (this.serialized().text.trim() && !(await this.confirm('开始新的创作并清空当前输入？'))) return;
     this.job.set(null);
     this.revokeResult();
@@ -1779,10 +1803,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if ((event.target as HTMLDetailsElement).open) await this.fetchWorkInfo(work, true);
   }
   async reuseWork(work: Work) {
-    if (this.inFlight()) {
-      this.navigate('studio');
-      return;
-    }
+    if (this.keepsPrompt()) return;
     if (this.serialized().text.trim() && !(await this.confirm('用这张图片的提示词替换当前输入？'))) return;
     this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
@@ -3068,6 +3089,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.authMessage.set(state.message);
       this.product?.pause();
       this.identitySelection = null;
+      this.identitySettling.set(state.status === 'signed-in');
       this.refreshProfiles();
       void this.reconcileIdentity();
       this.retryAccount();
@@ -3130,6 +3152,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       identity = this.backupIdentity(),
       epoch = this.epoch,
       target = this.targetKind(),
+      blocked = this.editingBlocked(),
       inFlight = this.inFlight();
     this.confirmationPending = true;
     try {
@@ -3140,7 +3163,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         identity !== this.backupIdentity() ||
         epoch !== this.epoch ||
         target !== this.targetKind() ||
-        inFlight !== this.inFlight()
+        blocked !== this.editingBlocked() ||
+        // 问之前就在核对、现在核对完了，还是同一份：不算变化
+        (!inFlight && this.inFlight())
       ) {
         if (accepted) this.notify('当前状态已变化，请重新确认。');
         return null;
@@ -3152,6 +3177,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } finally {
       this.confirmationPending = false;
     }
+  }
+  /** 现在不能换掉正在写的内容时说明原因。 */
+  private keepsPrompt(): boolean {
+    if (this.workspaceSwitching()) this.notify('正在切换本机工作区，请稍后再试。');
+    else if (this.editingBlocked()) this.navigate('studio');
+    // 存着的草稿读出来以前，看不出会不会盖掉它
+    else if (this.localStatus() === 'opening') this.notify('正在读取本机草稿，请稍后再试。');
+    else return false;
+    return true;
   }
   private notify(text: string) {
     this.toast.set(text);
@@ -3207,7 +3241,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         transition: active => {
           this.transitionCount += active ? 1 : -1;
           this.workspaceChecking.set(this.transitionCount > 0);
-          if (!this.transitionCount) this.workspaceSwitching.set(false);
+          if (!this.transitionCount && this.workspaceSwitching()) void this.showWorkspace();
         },
         leave: () => this.leaveWorkspace(),
         canActivate: profile => this.canActivate(profile)
@@ -3221,11 +3255,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             this.refreshProfiles();
           },
           ready: () => this.attachment,
-          checkpoint: () => {
-            // 同步时输入框停用了，停用那一刻输入法可能还没选完字
-            this.promptInput()?.commitFields();
-            return this.checkpoint();
-          },
+          checkpoint: () => this.checkpoint(),
           busy: () => this.sending() || this.dataBusy() || this.modelBusy() || this.workspaceChecking(),
           counts: async () => {
             await this.checkpoint();
@@ -3355,6 +3385,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.uncertain.set(false);
     this.error.set('');
     if (!initial) {
+      this.promptInput()?.forgetFocus();
       this.dirtyInput = false;
       this.promptState.set(plainPrompt(''));
       this.ratio.set('square');
@@ -3448,10 +3479,21 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 要换成另一份副本：收起页面，把刚写的存回现在这份。存不进去就抛错，留在现在这份。 */
   private async leaveWorkspace(): Promise<void> {
     this.promptInput()?.finishTyping();
+    // 查看器在主区外面，不关掉还能从里面改输入
+    this.closeViewer();
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.id.startsWith('template-card-'))
+      this.pendingTemplateFocus.set(focused);
     this.workspaceSwitching.set(true);
     // 立刻画出来，等到下一帧的话这中间还能打字
     this.application.tick();
     await this.studio?.checkpoint();
+  }
+  /** 换好了，或者没换成：新的那份读完草稿再让人写，不然刚打的几个字会盖掉存着的草稿。 */
+  private async showWorkspace(): Promise<void> {
+    // 没读成的原因由等它的核对去说明
+    await this.attachment?.catch(() => undefined);
+    if (!this.transitionCount) this.workspaceSwitching.set(false);
   }
   /** 自动保存要等一会儿才写，关库前先把最后的输入写完。 */
   private async closeStore(): Promise<void> {
@@ -3693,6 +3735,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const identityKey = identity();
     if (identityKey === this.identitySelection) return null;
     const version = ++this.identityVersion;
+    this.identitySettling.set(true);
     // 会话失效时不会再核对，也不能照原来的账号做完：重新通过验证后会再来一次
     const stale = () => version !== this.identityVersion || this.disposed || identity() !== identityKey;
     try {
@@ -3713,6 +3756,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       await this.attachment;
       if (stale()) return adoption;
       this.identitySelection = identityKey;
+      this.identitySettling.set(false);
       this.clearIdentityFailure();
       this.refreshProfiles();
       if ((adoption === 'declined' || adoption === 'unmatched') && !chosen && user && config && previousOrigin)
@@ -3728,6 +3772,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       return adoption;
     } catch (error) {
       if (version === this.identityVersion) {
+        this.identitySettling.set(false);
         const failure = error instanceof Error ? error : new Error('账号工作区切换未完成，本机输入保留。');
         this.storageMessage.set(failure.message);
         if (this.usesPlatformSso()) this.identityFailure.set({ error: failure, version });

@@ -80,7 +80,7 @@
             <span>{{ inputLabel() }}</span>
             <input
               id="media-audio-file"
-              [disabled]="!speechToTextCapability() || capabilityBusy() || inputBusy() || busy()"
+              [disabled]="!speechToTextCapability() || capabilityBusy() || inputBusy() || busy() || paused()"
               (change)="selectFile($event)"
               accept=".wav,audio/wav,audio/x-wav"
               name="media-audio-file"
@@ -236,6 +236,8 @@
           <p class="media-status" role="status">{{ notice }}</p>
         } @else if (!authReady()) {
           <p class="media-status">登录平台账号并取得积分后即可生成媒体。</p>
+        } @else if (paused()) {
+          <p class="media-status">正在核对本机工作区，核对完就能提交。</p>
         }
         @if (credits(); as account) {
           <p class="media-status" role="status">可用积分 {{ account.available }} · 预占 {{ account.reserved }}</p>

@@ -90,6 +90,8 @@ interface Problem {
 }
 /** 上传的音频平台只留这么久，和 `apps/api/src/media-input-api.ts` 一致。 */
 const inputLifetime = 10 * 60 * 1000;
+const submitPaused = '正在核对本机工作区，请稍后再提交；本次未扣积分。';
+const uploadPaused = '正在核对本机工作区，请稍后再选择音频。';
 const operationLabels: Record<MediaOperation, string> = {
   'text-to-speech': 'TTS 配音',
   'speech-to-text': 'ASR 转写',
@@ -154,6 +156,8 @@ export class MediaGeneration implements OnDestroy {
   readonly appSessionRequired = input(false);
   readonly store = input<LocalMediaStore | null>(null);
   readonly authReady = input(false);
+  /** 正在核对该用哪一份副本：可以接着写，先不能提交，不然任务会留在换走的那份里。 */
+  readonly paused = input(false);
   /** 已经核对完、可以继续任务的账号；联合部署才需要。 */
   readonly relayAccount = input<string | null>(null);
   /** 账号还不能继续任务的原因，没有就用这里的说明。 */
@@ -243,7 +247,7 @@ export class MediaGeneration implements OnDestroy {
   });
   readonly canSubmit = computed(() => {
     const capability = this.selectedCapability();
-    if (!capability || !this.authReady() || !this.store() || this.busy()) return false;
+    if (!capability || !this.authReady() || this.paused() || !this.store() || this.busy()) return false;
     if (this.operation() === 'speech-to-text') return !this.inputBusy() && this.inputReference() !== null;
     const maxLength = this.textMaxLength();
     return maxLength !== null && this.text().trim().length > 0 && this.text().trim().length <= maxLength;
@@ -401,6 +405,10 @@ export class MediaGeneration implements OnDestroy {
     const file = input.files?.[0] ?? null;
     input.value = '';
     if (!file || this.inputBusy()) return;
+    if (this.paused()) {
+      this.fail(uploadPaused, 'speech-to-text');
+      return;
+    }
     this.inputBusy.set(true);
     this.inputMessage.set('');
     this.problem.set(null);
@@ -414,6 +422,7 @@ export class MediaGeneration implements OnDestroy {
       if (durationMs > capability.input.maxDurationMs)
         throw new Error(`音频超过 ${capability.input.maxDurationMs / 1000} 秒限制，请剪短后重新上传。`);
       const access = await this.client().authorization();
+      if (this.paused()) throw new Error(uploadPaused);
       const response = await fetch(apiEndpoint('/api/media/inputs'), {
         method: 'POST',
         cache: 'no-store',
@@ -459,6 +468,10 @@ export class MediaGeneration implements OnDestroy {
       ))
     )
       return;
+    if (this.paused()) {
+      this.fail(submitPaused);
+      return;
+    }
     if (!this.canSubmit() || this.submissionInFlight) return;
     const input = this.operation() === 'speech-to-text' ? this.inputReference() : null;
     // 不和 `expiresAt` 比：那是服务器的时间，这台设备的可能不准
@@ -482,6 +495,7 @@ export class MediaGeneration implements OnDestroy {
       if (balance.account.available < capability.credits)
         throw new Error(`可用积分不足，本次需要 ${capability.credits} 积分。`);
       signal.throwIfAborted();
+      if (this.paused()) throw new Error(submitPaused);
       const submission = await store.createMediaSubmission(request);
       submitted = submission.idempotencyKey;
       this.submitted.set(submitted);

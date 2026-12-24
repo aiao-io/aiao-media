@@ -319,9 +319,11 @@ describe('prompt editor behavior', () => {
     input.dispatchEvent(new Event('compositionstart'));
     input.value = '燕麦拿铁';
     input.dispatchEvent(new Event('input'));
-    r.component.commitFields();
+    r.component.finishTyping();
     expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
     expect(input.value).toBe('燕麦拿铁');
+    // 有的浏览器过一会儿才通知选字结束，这时可能已经换了副本
+    input.value = '晚到的字';
     input.dispatchEvent(new Event('compositionend'));
     expect(r.changed).toHaveBeenCalledOnce();
   });
@@ -331,13 +333,103 @@ describe('prompt editor behavior', () => {
     const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
     input.dispatchEvent(new Event('compositionstart'));
     input.value = 'yanmai';
-    r.fixture.componentRef.setInput('state', structuredClone(fields));
+    r.fixture.componentRef.setInput('state', { ...structuredClone(fields), values: { subject: '狗' } });
     r.fixture.detectChanges();
     expect(r.changed).not.toHaveBeenCalled();
     expect(input.value).toBe('yanmai');
+    input.dispatchEvent(new Event('compositionend'));
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: 'yanmai' } }));
   });
 
-  it('输入法选字时被停用，恢复后参数框里显示的就是要保存的', async () => {
+  it.each(['正文', '参数框'])('要换副本却没换成时，焦点回到原来的%s', async where => {
+    const r = await rig(fields);
+    document.body.append(r.element);
+    const runFrames = captureFrames();
+    const target = where === '正文' ? r.editor.view.dom : r.element.querySelector<HTMLElement>('.prompt-field input')!;
+    target.focus();
+    expect(document.activeElement).toBe(target);
+    r.component.finishTyping();
+    expect(document.activeElement).toBe(document.body);
+    r.fixture.componentRef.setInput('disabled', true);
+    r.fixture.detectChanges();
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    runFrames();
+    expect(document.activeElement).toBe(target);
+  });
+
+  it.each(['正文', '参数框'])('真的换了副本以后，焦点不再回到%s，接着打的字不会进新的那份', async where => {
+    const r = await rig(fields);
+    document.body.append(r.element);
+    const runFrames = captureFrames();
+    const target = where === '正文' ? r.editor.view.dom : r.element.querySelector<HTMLElement>('.prompt-field input')!;
+    target.focus();
+    r.component.finishTyping();
+    r.fixture.componentRef.setInput('disabled', true);
+    r.fixture.detectChanges();
+    r.component.forgetFocus();
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    runFrames();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('选字途中被停用，浏览器没通知选字结束，恢复后把字交出来，接着打的也算', async () => {
+    const r = await rig(fields);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.dispatchEvent(new Event('compositionstart'));
+    input.value = '燕麦';
+    input.dispatchEvent(new Event('input'));
+    for (const disabled of [true, false]) {
+      r.fixture.componentRef.setInput('disabled', disabled);
+      r.fixture.detectChanges();
+    }
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦' } }));
+    input.value = '燕麦拿铁';
+    input.dispatchEvent(new Event('input'));
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
+  });
+
+  it.each(['正文', '参数框'])('焦点还没放回%s又被停用，这期间用了别的控件就不再抢', async where => {
+    const r = await rig(fields);
+    const other = document.createElement('button');
+    document.body.append(r.element, other);
+    const runFrames = captureFrames();
+    const target = where === '正文' ? r.editor.view.dom : r.element.querySelector<HTMLElement>('.prompt-field input')!;
+    target.focus();
+    r.component.finishTyping();
+    for (const disabled of [true, false, true]) {
+      r.fixture.componentRef.setInput('disabled', disabled);
+      r.fixture.detectChanges();
+    }
+    runFrames();
+    other.focus();
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    runFrames();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('参数框的焦点还没放回去又被停用，下次恢复时再放', async () => {
+    const r = await rig(fields);
+    document.body.append(r.element);
+    const runFrames = captureFrames();
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    input.focus();
+    r.component.finishTyping();
+    for (const disabled of [true, false, true]) {
+      r.fixture.componentRef.setInput('disabled', disabled);
+      r.fixture.detectChanges();
+    }
+    runFrames();
+    expect(document.activeElement).toBe(document.body);
+    r.fixture.componentRef.setInput('disabled', false);
+    r.fixture.detectChanges();
+    runFrames();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('输入法选字时被停用，选到一半的字也交出来，不等恢复', async () => {
     const r = await rig(fields);
     const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
     input.dispatchEvent(new Event('compositionstart'));
@@ -345,9 +437,6 @@ describe('prompt editor behavior', () => {
     r.fixture.componentRef.setInput('disabled', true);
     r.fixture.detectChanges();
     input.dispatchEvent(new Event('compositionend'));
-    expect(r.changed).not.toHaveBeenCalled();
-    r.fixture.componentRef.setInput('disabled', false);
-    r.fixture.detectChanges();
     expect(input.value).toBe('燕麦拿铁');
     expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
   });

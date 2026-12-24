@@ -186,7 +186,11 @@ export class ProductWorkspaceController {
         });
         return;
       }
-      const binding = await this.session.bind(plan.account, newCopy);
+      const binding = await this.session.bind(plan.account, newCopy).catch((error: unknown) => {
+        // 换副本一开始就暂停过一次同步。后来没有别的操作，才由这里说明没启用成
+        if (this.generation === generation + 1) generation++;
+        throw error;
+      });
       if (!binding || this.generation !== generation + 1) return;
       generation++;
       this.publish({ busy: true, status: 'syncing', confirmation: null, message: '正在确认同步工作区…' });

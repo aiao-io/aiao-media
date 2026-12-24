@@ -182,7 +182,7 @@
     </details>
   </div>
 </header>
-@if (workspaceSwitching()) {
+@if (switchNotice()) {
   <p class="notice" role="status">正在切换本机工作区…</p>
 } @else if (identityBlocked() && storageMessage()) {
   <!-- 主区这时藏着，里面的说明看不到 -->
@@ -689,6 +689,7 @@
         [client]="adminApi"
         [credits]="creditAccount()"
         [initialOperation]="mediaOperation()"
+        [paused]="mediaPaused()"
         [relayAccount]="relayAccount()"
         [showOperationTabs]="false"
         [store]="mediaStore()"

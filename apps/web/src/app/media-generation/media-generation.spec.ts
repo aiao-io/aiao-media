@@ -791,6 +791,75 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   const nextId = '10000000-0000-4000-8000-000000000011';
   const taken = (r: Awaited<ReturnType<typeof openPage>>) => r.run.mock.calls.map(([options]) => options.id);
 
+  it('正在核对该用哪一份副本时不提交，写的字留着，核对完就能提交', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    fill(r, nextId);
+    r.set('paused', true);
+    expect(r.page.canSubmit()).toBe(false);
+    await r.page.submit();
+    expect(r.store.createMediaSubmission).not.toHaveBeenCalled();
+    expect(r.page.text()).toBe(`任务 ${nextId} 的文本`);
+    r.set('paused', false);
+    await r.page.submit();
+    expect(taken(r)).toEqual([taskId, nextId]);
+  });
+
+  it('选文件的窗口开着时开始核对，选好了也先不上传，说明原因', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    const upload = vi.spyOn(globalThis, 'fetch');
+    r.set('paused', true);
+    const file = new NodeFile([new Uint8Array(76)], '录音.wav', { type: 'audio/wav' });
+    await r.page.selectFile({ target: { files: [file], value: '' } } as unknown as Event);
+    expect(upload).not.toHaveBeenCalled();
+    expect(r.page.error()).toContain('正在核对本机工作区，请稍后再选择音频。');
+    expect(r.page.inputBusy()).toBe(false);
+  });
+
+  it('确认窗口开着时开始核对，答了要提交也先不提交，说明原因', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      r.set('paused', true);
+      return true;
+    });
+    await r.page.submit();
+    expect(r.store.createMediaSubmission).not.toHaveBeenCalled();
+    expect(r.page.error()).toBe('正在核对本机工作区，请稍后再提交；本次未扣积分。');
+  });
+
+  it('点了提交、还在查积分时开始核对：不提交，说明原因', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    fill(r, nextId);
+    Object.assign(r.page.client(), {
+      credits: vi.fn(async () => {
+        r.set('paused', true);
+        return { account: { available: 10 } };
+      })
+    });
+    await r.page.submit();
+    expect(r.store.createMediaSubmission).not.toHaveBeenCalled();
+    expect(taken(r)).toEqual([taskId]);
+    expect(r.page.error()).toBe('正在核对本机工作区，请稍后再提交；本次未扣积分。');
+    expect(r.page.busy()).toBe(false);
+  });
+
+  it('不能提交是因为在核对时，按钮旁边说明', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    fill(r, nextId);
+    r.set('paused', true);
+    await r.signIn(accountA);
+    expect(r.text()).toContain('正在核对本机工作区，核对完就能提交。');
+    r.set('paused', false);
+    await r.signIn(accountA);
+    expect(r.text()).not.toContain('正在核对本机工作区');
+  });
+
   it('上一次的结果还在页面上，第二个任务等登录时要说明，登录后接着取', async () => {
     const r = await openPage({ owner: accountA });
     await r.signIn(accountA);
@@ -2157,6 +2226,23 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
         '',
         false
       ]);
+    });
+
+    it('选好音频、还没开始上传时开始核对：不上传，说明原因', async () => {
+      const r = await openAsr({}, { status: 'processing' });
+      await r.signIn(accountA);
+      r.page.capabilities.set(asrCatalog);
+      Object.assign(r.page, {
+        wavDurationMs: vi.fn(async () => {
+          r.set('paused', true);
+          return 1000;
+        })
+      });
+      vi.mocked(fetch).mockClear();
+      const file = new NodeFile([new Uint8Array(76)], '录音.wav', { type: 'audio/wav' });
+      await r.page.selectFile({ target: { files: [file], value: '' } } as unknown as Event);
+      expect(fetch).not.toHaveBeenCalled();
+      expect([r.page.error(), r.page.inputBusy()]).toEqual(['正在核对本机工作区，请稍后再选择音频。', false]);
     });
 
     it('上传以后放过期了：不提交，请人重新上传；按过了多久算，不看这台设备的时间准不准', async () => {
