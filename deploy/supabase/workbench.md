@@ -106,7 +106,7 @@ docker compose run --rm workbench-install import-templates
    docker compose up -d --force-recreate caddy
    ```
 
-已有的内容和成员都保留，模板不会再导入一次。
+已有的内容和成员都保留，模板不会再导入一次。后台开着的旧页面会继续用旧版，关掉重新打开才是新版，见[断网打开与换版](../installation.md#断网打开与换版)。
 
 改实体时**不要给已经登记的实体加字段**，可以为空的也不行：打开过旧版的浏览器补不上新列，那台设备上这种记录会既改不了也拉不下来。能做的是新增实体，或者只改约束。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
 
@@ -117,7 +117,7 @@ docker compose stop workbench
 docker compose run --rm workbench-install rollback
 ```
 
-然后把静态文件换回上一版。
+然后把静态文件换回上一版。浏览器里后台的离线缓存会跟着换，不用另外清。
 
 - 旧页面恢复可写，能撤下工作台发布的模板；工作台里标为「内部」的模板不会重新公开。旧页面自己存过的草稿都还在。
 - 协作数据和成员都留在库里，用户端的云同步照常。
