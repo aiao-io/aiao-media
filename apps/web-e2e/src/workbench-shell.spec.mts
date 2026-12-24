@@ -413,7 +413,13 @@ test('209 AC8：退出后换一个账号登录，上一个账号的运营页签�
 test('209 AC9：编辑者看不到运营菜单，直接打开地址也看不到数据', async ({ visit }) => {
   const editor = await visit('editor');
   await workbenchReady(editor);
-  await expect(sidebar(editor).getByText(/^(能力|运营)$/)).toHaveCount(0);
+  const menu = sidebar(editor);
+  await expect(menu.getByText('运营', { exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('group').filter({ hasText: '能力' }).getByRole('link')).toHaveText([
+    '图片模型',
+    '音视频能力',
+    '供应商连接'
+  ]);
   for (const [path, name] of [
     ['users', '用户与积分'],
     ['tasks', '任务与用量'],
