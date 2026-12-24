@@ -1,3 +1,4 @@
+import { PromptTemplate } from '@aiao-media/domain/workbench/entities';
 import { connectionForm } from './connection-form';
 import type { EntityForm } from './entity-form';
 import { imageModelForm, imageOptionForm } from './image-model-form';
@@ -9,7 +10,7 @@ const FORMS: Readonly<Record<string, EntityForm>> = {
   'media/PromptTemplate': {
     fields: (fields, data) => templateFormFields(fields, data['image']),
     errors: templateFormErrors,
-    uniqueField: 'key'
+    keyed: PromptTemplate
   },
   'media/ProviderConnection': connectionForm,
   'media/ImageModel': imageModelForm,

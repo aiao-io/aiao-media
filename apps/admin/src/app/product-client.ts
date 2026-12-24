@@ -36,7 +36,7 @@ import {
 } from './product-client-console';
 
 export interface ProductAuthorization {
-  config: { url: string; anonKey: string; mode?: 'platform-sso' };
+  config: { url: string; anonKey: string };
   session: { access_token: string };
   userId: string;
 }
@@ -96,26 +96,36 @@ export class ProductClient {
   /** 注册和登录时间在账号服务的私有表里，由数据库函数只返回本人的几个字段。 */
   async adminAccountIdentity(): Promise<AdminAccountIdentity> {
     const access = await this.authorize();
-    return parseAccountIdentity(await this.rpc(access, `${consoleFunctions(access)}_account`, {}), access.userId);
+    return parseAccountIdentity(await this.rpc(access, 'media_console_account', {}), access.userId);
   }
 
   consoleUsers(query: ConsoleUserQuery, page: ConsolePageRequest): Promise<ConsolePage<ConsoleUser>> {
     return this.console(
-      'users',
-      { p_query: query.search.trim(), ...pageParams(page), p_status: query.status || null },
+      'media_console_users',
+      {
+        p_query: query.search.trim(),
+        ...pageParams(page),
+        p_status: query.status || null,
+        ...(query.candidates && { p_candidates: true })
+      },
       parseUsers,
       page.signal
     );
   }
 
   consoleCredits(target: string, page: ConsolePageRequest): Promise<ConsoleCredits> {
-    return this.console('credit_read', { p_target: target, ...pageParams(page) }, parseCredits, page.signal);
+    return this.console(
+      'media_console_credit_read',
+      { p_target: target, ...pageParams(page) },
+      parseCredits,
+      page.signal
+    );
   }
 
   /** 同一次调整重试时沿用请求标识，数据库据此返回原来的结果，不会重复入账。 */
   consoleAdjustCredits(actor: string, target: string, change: ConsoleCreditChange): Promise<CreditEntry> {
     return this.console(
-      'credit_adjust',
+      'media_console_credit_adjust',
       { p_target: target, p_delta: change.delta, p_reason: change.reason, p_request_id: change.requestId },
       value => parseCreditEntry(isRecordValue(value) ? value['entry'] : null),
       undefined,
@@ -129,7 +139,7 @@ export class ProductClient {
     change: ConsoleAccountChange
   ): Promise<{ disabled: boolean; revision: number }> {
     return this.console(
-      'set_account',
+      'media_console_set_account',
       {
         p_target: target,
         p_disabled: change.disabled,
@@ -154,7 +164,7 @@ export class ProductClient {
 
   consoleOperations(query: ConsoleOperationQuery, page: ConsolePageRequest): Promise<ConsoleOperations> {
     return this.console(
-      'audit',
+      'media_console_audit',
       {
         ...pageParams(page),
         p_action: query.action || null,
@@ -168,22 +178,22 @@ export class ProductClient {
   }
 
   consoleTasks(query: ConsoleTaskQuery, page: ConsolePageRequest): Promise<ConsolePage<ConsoleTask>> {
-    return this.console('tasks', { ...taskParams(query), ...pageParams(page) }, parseTasks, page.signal);
+    return this.console('media_console_tasks', { ...taskParams(query), ...pageParams(page) }, parseTasks, page.signal);
   }
 
   /** 按天归组要知道浏览器所在的时区，数据库自己的时区是 UTC。 */
   consoleUsage(query: ConsoleTaskQuery, timezone: string, signal?: AbortSignal): Promise<ConsoleUsage> {
-    return this.console('usage', { ...taskParams(query), p_timezone: timezone }, parseUsage, signal);
+    return this.console('media_console_usage', { ...taskParams(query), p_timezone: timezone }, parseUsage, signal);
   }
 
   consoleCredentials(signal?: AbortSignal): Promise<ConsoleCredentials> {
-    return this.console('credentials', {}, parseCredentials, signal);
+    return this.console('media_console_credentials', {}, parseCredentials, signal);
   }
 
   /** 设置或更换一个连接的地址和密钥，两样一起给。失败的说明里不出现它们。 */
   consoleSetCredential(actor: string, connection: string, change: ConsoleCredentialChange): Promise<ConsoleConnection> {
     return this.console(
-      'set_credential',
+      'media_console_set_credential',
       {
         p_connection: connection,
         p_base_url: change.baseUrl,
@@ -198,7 +208,7 @@ export class ProductClient {
 
   consoleClearCredential(actor: string, connection: string, requestId: string): Promise<ConsoleConnection> {
     return this.console(
-      'clear_credential',
+      'media_console_clear_credential',
       { p_connection: connection, p_request_id: requestId },
       parseConnection,
       undefined,
@@ -244,10 +254,11 @@ export class ProductClient {
   /**
    * 运营页面的数据库函数。
    *
+   * @param name 函数的全名，不拼接：联合部署的入口只放行源码里写着的函数，拼出来的名字查不到。
    * @param actor 写入时传入确认那一刻的账号，换了账号就不再发出。
    */
   private async console<T>(
-    action: string,
+    name: string,
     params: object,
     parse: (value: unknown) => T,
     signal?: AbortSignal,
@@ -255,9 +266,7 @@ export class ProductClient {
   ): Promise<T> {
     const access = await this.authorize();
     if (actor !== undefined && access.userId !== actor) throw new Error('当前账号已切换，请重新确认。');
-    if (isJoint(access) && STANDALONE_ONLY.has(action))
-      throw new ProductRequestError(501, '联合部署暂不提供。', JOINT_DEPLOYMENT);
-    const value = await this.rpc(access, `${consoleFunctions(access)}_${action}`, params, signal);
+    const value = await this.rpc(access, name, params, signal);
     try {
       return parse(value);
     } catch (error) {
@@ -314,16 +323,6 @@ export class ProductClient {
   }
 }
 
-/** 联合部署没有任务与用量的数据，也没有工作台；页面据此显示说明而不是报错。 */
-export const JOINT_DEPLOYMENT = 'JOINT_DEPLOYMENT';
-const STANDALONE_ONLY: ReadonlySet<string> = new Set([
-  'tasks',
-  'usage',
-  'credentials',
-  'set_credential',
-  'clear_credential'
-]);
-
 /** 设置供应商密钥被拒绝的原因；填写时页面自己先查一遍，用同样的说法。 */
 export const CREDENTIAL_REASONS = {
   base_url_invalid: '地址要以 https:// 开头，不能带账号、空格、问号和井号。',
@@ -339,10 +338,6 @@ function explainCredential(error: unknown): never {
   throw new ProductRequestError(error.status, message, error.code, error.reason);
 }
 
-const isJoint = (access: ProductAuthorization) => access.config.mode === 'platform-sso';
-/** 联合部署与其他应用共用账号库，用只限本组织的另一组函数。 */
-const consoleFunctions = (access: ProductAuthorization) => (isJoint(access) ? 'media_sso_admin' : 'media_console');
-
 const pageParams = ({ page, limit }: ConsolePageRequest) => ({ p_page: page, p_limit: limit });
 const taskParams = (query: ConsoleTaskQuery) => ({
   p_from: query.from,
@@ -354,7 +349,7 @@ const taskParams = (query: ConsoleTaskQuery) => ({
 });
 
 /** 请求没有得到回应。状态记为 0：写入可能已经生效，调用方不能当成失败。 */
-function unreachable(error: unknown): never {
+export function unreachable(error: unknown): never {
   const name = isRecordValue(error) ? error['name'] : undefined;
   if (name === 'AbortError') throw error;
   throw new ProductRequestError(

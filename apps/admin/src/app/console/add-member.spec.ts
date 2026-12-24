@@ -33,6 +33,7 @@ describe('添加成员', () => {
     [409, 'email_unverified', '邮箱还没有验证'],
     [409, 'account_disabled', '已经停用'],
     [409, 'workbench_inactive', '还没有启用'],
+    [409, 'platform_permission_missing', '在平台上没有媒体的管理权限'],
     [403, null, '只有管理员可以'],
     [404, null, '不存在'],
     [500, 'something_else', '没有添加成功']
@@ -49,12 +50,12 @@ describe('添加成员', () => {
     await expect(addMember(access, target, 'viewer')).rejects.toThrow('可能已经添加');
   });
 
-  it('按邮箱找账号，和用户页读的是同一个函数，停用的也列出来', async () => {
+  it('按邮箱找账号，和用户页读的是同一个函数，只要可以当成员的，停用的也列出来', async () => {
     const rows = [{ id: target, disabled: true }];
     const consoleUsers = vi.fn(async () => ({ rows, total: 1 }));
     expect(await findCandidates({ consoleUsers } as unknown as ProductClient, 'a+b@example.test')).toBe(rows);
     expect(consoleUsers).toHaveBeenCalledExactlyOnceWith(
-      { search: 'a+b@example.test', status: '' },
+      { search: 'a+b@example.test', status: '', candidates: true },
       { page: 1, limit: 10 }
     );
   });

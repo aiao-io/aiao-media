@@ -152,16 +152,4 @@ describe('任务与用量', () => {
     expect(page.text(section)).toContain('2026-12-02');
     expect(tasks).toHaveBeenCalledTimes(1);
   });
-
-  it('联合部署说明暂不提供，不显示筛选和错误', async () => {
-    vi.restoreAllMocks();
-    access = fakeAccess('platform-sso');
-    vi.stubGlobal('fetch', vi.fn());
-    const page = await mount();
-    expect(page.text()).toContain('联合部署暂不提供');
-    expect(page.root.querySelector('form')).toBeNull();
-    expect(page.root.querySelector('[role="alert"]')).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
-  });
 });
