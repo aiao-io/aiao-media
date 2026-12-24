@@ -1244,6 +1244,11 @@ async function submitAdminLogin(page: Page, user: { email: string; password: str
   await page.waitForURL(url => url.pathname.startsWith('/admin/') && url.pathname !== '/admin/login');
 }
 
+/** 菜单淡入到一半时颜色比实际的浅，量对比度要等它停下。 */
+async function animationsFinished(page: Page): Promise<void> {
+  await page.evaluate(() => Promise.all(document.getAnimations().map(item => item.finished.catch(() => undefined))));
+}
+
 /** 顶栏和侧栏各有一个账号菜单，用看得见的那个。 */
 function accountMenu(page: Page) {
   return page.getByTestId('account-menu').filter({ visible: true }).first();
@@ -1775,6 +1780,7 @@ test('后台账户：名称保存后刷新和重新登录保持一致，用户�
   await name.fill('新管理员 👩‍💻');
   await page.getByRole('button', { name: '保存名称', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '名称已保存。' })).toBeVisible();
+  await animationsFinished(page);
   const accessibility = await new AxeBuilder({ page })
     .include('app-admin-account')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
@@ -1826,6 +1832,7 @@ test('后台账户：账号菜单没有名称时显示邮箱，有名称时两�
   await expect(link).toBeVisible();
   await expect(menu.getByText(user.email, { exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: '退出账号', exact: true })).toBeVisible();
+  await animationsFinished(page);
   const accessibility = await new AxeBuilder({ page })
     .include('[data-testid="account-menu"][open]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
