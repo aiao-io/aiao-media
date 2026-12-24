@@ -158,6 +158,36 @@ describe('独立部署的登录', () => {
   });
 });
 
+describe('断网打开后台', () => {
+  const offline = () => vi.stubGlobal('navigator', { ...navigator, onLine: false });
+
+  it('上次联网确认过、还没到期的登录直接恢复，不问服务器', async () => {
+    const first = setup({ session: stored });
+    await first.console.session.initialize();
+    const { console, auth, requests } = setup({ session: stored });
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    offline();
+    await console.load();
+    await console.session.initialize();
+    expect(console.session.user?.id).toBe(user.id);
+    expect(console.session.online).toBe(false);
+    expect(auth.getUser).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  it('退出过的不恢复', async () => {
+    const first = setup({ session: stored });
+    await first.console.session.initialize();
+    await first.console.session.logout();
+    const { console } = setup();
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    offline();
+    await console.load();
+    await console.session.initialize();
+    expect(console.session.user).toBeNull();
+  });
+});
+
 describe('每次请求取的授权', () => {
   async function signedIn() {
     const parts = setup();

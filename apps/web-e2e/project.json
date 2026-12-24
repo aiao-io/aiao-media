@@ -189,6 +189,15 @@
         "cwd": "apps/web-e2e"
       }
     },
+    "admin-offline-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["aiao-media:package-admin"],
+      "options": {
+        "command": "pnpm exec playwright test -c apps/web-e2e/admin-offline.config.ts",
+        "cwd": "."
+      }
+    },
     "offline-update-e2e": {
       "executor": "nx:run-commands",
       "cache": false,

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readInstallation, requestInstallation } from './installation';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { INSTALLATION_KEY, InstallationUnreachable, readInstallation, requestInstallation } from './installation';
 
 const answer = (body: unknown, init: ResponseInit & { type?: string } = {}) => {
   const fetchMock = vi.fn<typeof fetch>(
@@ -49,5 +49,55 @@ describe('安装状态', () => {
   ])('%s时说明哪里出了问题', async (_case, body, init, message) => {
     answer(body, init);
     await expect(readInstallation()).rejects.toThrow(message);
+  });
+
+  describe('断网', () => {
+    const offline = (error: Error = new TypeError('Failed to fetch')) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Promise.reject(error))
+      );
+    beforeEach(() => localStorage.clear());
+
+    it.each([
+      ['断网', new TypeError('Failed to fetch')],
+      ['超时', new DOMException('timed out', 'TimeoutError')]
+    ])('%s时用上次读到的那一份，登录方式一样推出来', async (_case, error) => {
+      answer(ready);
+      const online = await readInstallation();
+      offline(error);
+      expect(await readInstallation()).toEqual(online);
+    });
+
+    it('没读到过时说明连不上，不给英文原文', async () => {
+      offline();
+      await expect(readInstallation()).rejects.toThrow(InstallationUnreachable);
+      await expect(readInstallation()).rejects.toThrow('连接不上服务，请检查网络后重试。');
+    });
+
+    it('服务器答复了错误时照实说，不拿旧的顶上', async () => {
+      answer(ready);
+      await readInstallation();
+      answer({ error: '服务正在维护' }, { status: 503 });
+      await expect(readInstallation()).rejects.toThrow('服务正在维护');
+    });
+
+    it('只存装好的部署；重新装过、还没初始化时把旧的删掉', async () => {
+      answer(ready);
+      await readInstallation();
+      expect(JSON.parse(localStorage.getItem(INSTALLATION_KEY)!)).toEqual(ready);
+      answer({ ...ready, initialized: false, bootstrapRequired: true });
+      await readInstallation();
+      expect(localStorage.length).toBe(0);
+      offline();
+      await expect(readInstallation()).rejects.toThrow(InstallationUnreachable);
+    });
+
+    it.each(['{', 'null', '{"initialized":true}'])('存的那份坏了就当没有：%s', async broken => {
+      localStorage.setItem(INSTALLATION_KEY, broken);
+      offline();
+      await expect(readInstallation()).rejects.toThrow(InstallationUnreachable);
+      expect(localStorage.getItem(INSTALLATION_KEY)).toBeNull();
+    });
   });
 });

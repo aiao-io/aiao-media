@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { buildOfflineWorker } from '../../apps/admin/scripts/build-offline-worker.mjs';
 import { buildProductionUpgrade, productionUpgrades } from '../supabase/build-production-supabase-bundle.mjs';
 import { writeTemplateSeed } from '../supabase/build-template-seed.mjs';
 
@@ -10,15 +11,20 @@ export function requireAdminBase(html) {
     throw new Error('后台构建产物缺少 <base href="/admin/">，请检查 apps/admin/project.json 的 baseHref。');
 }
 
-async function packageAdmin() {
-  const root = resolve(import.meta.dirname, '../..');
-  const source = resolve(root, 'dist/apps/admin/browser');
-  const target = resolve(root, 'apps/web/dist/browser/admin');
+const root = resolve(import.meta.dirname, '../..');
+
+/** 把后台的构建产物放到用户端产物的 `admin/` 下，生成离线脚本，再放入安装和升级要用的 SQL。 */
+export async function packageAdmin({
+  source = resolve(root, 'dist/apps/admin/browser'),
+  target = resolve(root, 'apps/web/dist/browser/admin'),
+  bundle = resolve(root, 'tmp/production-supabase-bundle.sql')
+} = {}) {
   requireAdminBase(await readFile(resolve(source, 'index.html'), 'utf8'));
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   await cp(source, target, { recursive: true });
-  await cp(resolve(root, 'tmp/production-supabase-bundle.sql'), resolve(target, 'new-project.sql'));
+  await buildOfflineWorker(target);
+  await cp(bundle, resolve(target, 'new-project.sql'));
   for (const { name } of productionUpgrades) {
     const { sql } = await buildProductionUpgrade(name);
     await writeFile(resolve(target, `upgrade-${name}.sql`), sql);

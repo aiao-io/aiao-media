@@ -98,6 +98,9 @@ jobs:
       - name: Offline updates and rollback
         id: offline
         run: pnpm nx run aiao-media-e2e:offline-update-e2e --output-style=static
+      - name: Admin offline shell, updates and rollback
+        id: admin-offline
+        run: pnpm nx run aiao-media-e2e:admin-offline-e2e --output-style=static
       # 模拟供应商下的配音、转写、音乐、视频生成与结算。
       - name: Multimodal generation with simulated providers
         id: multimodal
@@ -109,7 +112,7 @@ jobs:
         run: pnpm nx run-many -t bundle-security installation-browser-test -p aiao-media-admin aiao-media-workbench aiao-media --parallel=1 --output-style=static
       # 只在跑 Playwright 的步骤失败时上传：那时对应 outputDir 一定有 error-context，找不到文件说明路径脱节。
       - name: Upload Playwright output
-        if: ${{ failure() && (steps.e2e.outcome == 'failure' || steps.offline.outcome == 'failure' || steps.multimodal.outcome == 'failure') }}
+        if: ${{ failure() && (steps.e2e.outcome == 'failure' || steps.offline.outcome == 'failure' || steps.admin-offline.outcome == 'failure' || steps.multimodal.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-output-e2e

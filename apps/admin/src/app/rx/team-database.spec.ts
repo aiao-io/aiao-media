@@ -14,10 +14,13 @@ import {
   type TeamScope
 } from '@rx-admin-template/collaboration';
 import { firstValueFrom } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig } from '../app-config';
 import { ENTITIES } from '../entities/workbench-entities';
 import { createTeamDatabase } from './team-database';
+
+/** 构建产出的名字，相对后台根地址。 */
+vi.mock('@subframe7536/sqlite-wasm/wasm-async', () => ({ default: './media/wa-sqlite-async-B1B1B1B1.wasm' }));
 
 /** 一个团队任务场景的作用域：用户是 UUID，团队与应用是不含冒号的短标识。 */
 const scope: TeamScope = { userId: '0191b2c4-7f3a-7c1e-9d4b-2a6f8e1c5b30', teamId: 'team-north', appId: 'assets' };
@@ -138,10 +141,12 @@ describe('团队库工厂', () => {
   });
 
   it('适配器是主线程 + IndexedDB（sqlite-wasm，FTS5 可用），取得适配器不会提前连接空库', async () => {
+    const base = document.head.appendChild(Object.assign(document.createElement('base'), { href: '/admin/' }));
     const team = create();
     const teamAdapter = await team.getAdapter('sqlite-wasm');
     expect(teamAdapter.options.vfs).toBe('idb');
-    expect(teamAdapter.options.wasmUrl).toBe(new URL('sqlite-wasm/wa-sqlite-async.wasm', document.baseURI).href);
+    base.remove();
+    expect(teamAdapter.options.wasmUrl).toBe(`${location.origin}/admin/media/wa-sqlite-async-B1B1B1B1.wasm`);
     expect(teamAdapter.options.worker).not.toBe(true);
     expect(teamAdapter.options.sharedWorker).not.toBe(true);
     expect(await firstValueFrom(team.adapterConnected$(teamAdapter.name))).toBe(false);

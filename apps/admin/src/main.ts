@@ -9,6 +9,7 @@ import { App } from './app/app';
 import { routes } from './app/app.routes';
 import { provideConsole } from './app/console/console-session';
 import { bindWorkbenchDescription } from './app/i18n/workbench-i18n';
+import { prepareOffline } from './app/shell/offline-shell';
 import { workbenchShell } from './app/shell/workbench-shell';
 
 const stopDescription = bindWorkbenchDescription(workbenchShell.i18n, document);
@@ -31,5 +32,6 @@ void bootstrapApplication(App, {
       stopDescription();
       workbenchShell.destroy();
     });
+    return prepareOffline();
   })
   .catch(error => console.error(error));
