@@ -292,6 +292,8 @@ test('最后一名管理员：平台权限被收回的不算数，也不能重�
         });
     });
     const appoint = user => db.query('SELECT media_private.workbench_appoint_admin($1)', [user]);
+    for (const role of ['authenticated', 'service_role'])
+      await as(db, owner, () => assert.rejects(appoint(owner), denied), role);
     for (const user of [peer, member])
       await assert.rejects(appoint(user), {
         code: '23514',
@@ -385,12 +387,19 @@ test('回退以后又由平台权限决定谁是管理员，不用重跑 media-s
         ]);
       });
 
-    await revoke(db, peer, 'admin');
+    // 手册要求先在平台上收回编辑者的管理权限，否则回退会让他变成管理员
+    for (const user of [peer, editor]) {
+      await revoke(db, user, 'admin');
+      await as(db, user, async () => {
+        await assert.rejects(call(db, 'account'), denied);
+        await assert.rejects(emails(db), denied);
+      });
+    }
     await install(db);
     assert.equal(await initialize(db, owner), true);
     await assertShutOut(db, peer);
     assert.deepEqual(await problems(db), []);
-    await grant(db, peer, 'admin');
+    for (const user of [peer, editor]) await grant(db, user, 'admin');
     await as(db, peer, async () => assert.equal((await call(db, 'account')).role, 'admin'));
     await as(db, editor, () => assert.rejects(emails(db), denied));
   }));
