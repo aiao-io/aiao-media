@@ -237,6 +237,13 @@ test('210 AC15：只有一名管理员时，从主干保护页走到「添加成
     await expect(page.getByText(/邀请/)).toHaveCount(0);
     const newcomer = await visit(account);
     await workbenchReady(newcomer);
+    // 第一次加进来，审计不能写成重新启用
+    await page.goto('/admin/audit');
+    const added = page
+      .getByRole('main')
+      .getByText(/加为成员，角色为/)
+      .filter({ hasText: account.email });
+    await expect(added.first()).toContainText('审核者', landing);
   } finally {
     for (const member of alone.filter(item => others.some(({ id }) => id === item.user_id)))
       await caller

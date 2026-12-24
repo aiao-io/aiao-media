@@ -21,13 +21,9 @@ import {
  * 已经查明、不在本仓库里的问题。每条写明是哪条规则、哪个元素；协作包修好之后删掉。
  *
  * - 铃铛的名字是「通知（1 条未读）」，看得见的文字是「1」：axe 去掉全角括号后把「通知1」当成一个词，误报。
- * - 评论框输入 @ 时出候选人：协作包在普通的多行输入框上写了 `aria-expanded`，要先有 `role="combobox"`。
- * - 历史和改动详情里能左右滚动的表格：协作包没有让它能用键盘聚焦。
  */
 const known: readonly (readonly [rule: string, element: RegExp])[] = [
-  ['label-content-name-mismatch', /data-testid="shell-notifications"/],
-  ['aria-allowed-attr', /^<textarea /],
-  ['scrollable-region-focusable', /^<div class="overflow-x-auto rounded-box/]
+  ['label-content-name-mismatch', /data-testid="shell-notifications"/]
 ];
 
 /** 扫描整页。每条问题写成一行：规则、影响、元素和原因，失败时直接看得出改哪里。 */
