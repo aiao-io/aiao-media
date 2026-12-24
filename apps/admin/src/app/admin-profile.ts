@@ -33,15 +33,6 @@ export function normalizeDisplayName(value: string): string {
   return name;
 }
 
-/** 资料缺失时仍提供可识别的身份入口。 */
-export function accountLabel(
-  name: string | null | undefined,
-  email: string | null | undefined,
-  userId: string
-): string {
-  return name || email || userId.slice(0, 8);
-}
-
 /** 校验普通 RPC 的资料回执，禁止串号或不完整值覆盖界面。 */
 export function parseAdminProfile(value: unknown, userId: string): AdminProfile {
   if (!value || typeof value !== 'object') throw new Error('账户资料回执无效。');
