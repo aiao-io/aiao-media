@@ -110,6 +110,8 @@ export class SupabaseAuthClient {
   private disposed = false;
   private mutating = false;
   private restoring: Promise<void> | null = null;
+  /** 正在核对的会话令牌；还没读出会话时是 null。 */
+  private checkingToken: string | null = null;
   private verifiedSession: Pick<Session, 'access_token' | 'expires_at'> | null = null;
   /** 上一次核对是被明确拒绝的，不是连不上。 */
   private refusal: MediaAccessRefused | null = null;
@@ -136,6 +138,7 @@ export class SupabaseAuthClient {
     const generation = this.generation;
     if (this.current.status !== 'signed-in' || (this.verifiedSession?.expires_at ?? 0) <= Date.now() / 1000)
       this.publish({ status: 'checking', user: null, message: '' });
+    this.checkingToken = null;
     const pending = this.verify(generation).finally(() => {
       if (this.restoring === pending) this.restoring = null;
     });
@@ -159,11 +162,11 @@ export class SupabaseAuthClient {
     if (callback.pathname !== mediaSsoCallbacks[0] || this.config.mode !== 'platform-sso')
       throw new Error('平台登录回调无效。');
     await this.restoring;
-    const platform = (await this.port()).platform;
-    if (!platform) throw new Error('平台统一登录未配置。');
-    const result = await platform.completeLogin(callback);
+    const port = await this.port();
+    if (!port.platform) throw new Error('平台统一登录未配置。');
+    const result = await port.platform.completeLogin(callback);
     if (!result.ok) throw new Error(mediaSsoExchangeFailure(result.error));
-    await this.restore();
+    await this.restoreChanged((await port.getSession()).data.session?.access_token);
   }
   /**
    * 每次操作都向服务端重新核对当前会话。
@@ -194,10 +197,14 @@ export class SupabaseAuthClient {
       this.stale(generation) ||
       this.current.status !== 'signed-in' ||
       this.current.user?.id !== userId ||
-      this.verifiedSession?.access_token !== data.session.access_token ||
       !this.validSession(data.session)
     )
       throw new Error('当前账号尚未通过服务端验证。');
+    if (this.verifiedSession?.access_token !== data.session.access_token) {
+      // 续期的通知可能没收到，不再核对一次就一直对不上
+      if (this.config.mode === 'platform-sso') void this.restore();
+      throw new Error('当前账号尚未通过服务端验证。');
+    }
     if (this.config.mode === 'platform-sso')
       await checkMediaPlatformAccess(this.config, data.session.access_token, 'use');
     if (this.stale(generation)) throw new Error('账号会话已变化，远程操作未执行。');
@@ -251,7 +258,7 @@ export class SupabaseAuthClient {
           await port.stopAutoRefresh();
           throw new Error('账号会话已关闭。');
         }
-        this.subscription = port.onAuthStateChange((event: AuthChangeEvent) => {
+        this.subscription = port.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
           if (this.disposed) return;
           if (event === 'SIGNED_OUT') {
             ++this.generation;
@@ -260,7 +267,7 @@ export class SupabaseAuthClient {
           } else if (!this.mutating && ['SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
             // Supabase invokes callbacks while coordinating its session; do async work after it releases that lock.
             queueMicrotask(() => {
-              if (!this.disposed) void this.restore();
+              if (!this.disposed) void this.restoreChanged(session?.access_token);
             });
           }
         }).data.subscription;
@@ -271,6 +278,14 @@ export class SupabaseAuthClient {
         throw error;
       });
     return this.client;
+  }
+  /** 会话可能换过。联合部署里正在核对的若是换掉之前的会话，那次的结论作废，马上核对新的。 */
+  private restoreChanged(token: string | undefined): Promise<void> {
+    if (this.config.mode === 'platform-sso' && this.restoring && this.checkingToken && token !== this.checkingToken) {
+      ++this.generation;
+      this.restoring = null;
+    }
+    return this.restore();
   }
   private async verify(generation: number): Promise<void> {
     try {
@@ -286,6 +301,7 @@ export class SupabaseAuthClient {
       }
       // A locally cached user or an expired token is not evidence of a valid server session.
       if (!this.validSession(session)) throw new Error('expired');
+      this.checkingToken = session.access_token;
       const result = await port.getUser(session.access_token);
       if (this.stale(generation)) return;
       if (result.error ? sessionRefused(result.error) : result.data.user?.id !== session.user.id)

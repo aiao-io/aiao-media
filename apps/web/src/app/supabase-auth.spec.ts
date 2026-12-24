@@ -48,7 +48,7 @@ function setup(target: SupabaseAuthConfig = config) {
     port,
     client,
     unsubscribe,
-    emit: (event: AuthChangeEvent) => notify(event, event === 'SIGNED_OUT' ? null : session())
+    emit: (event: AuthChangeEvent, value = session()) => notify(event, event === 'SIGNED_OUT' ? null : value)
   };
 }
 const clients: SupabaseAuthClient[] = [];
@@ -559,6 +559,80 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     change(r);
     await r.client.restore();
     expect(r.client.state).toEqual({ status: 'unverified', user: null, message });
+  });
+
+  describe('旧会话还没核对完就换了新会话', () => {
+    const next = (change: Partial<Session> = {}): Session => ({ ...session(), access_token: 'next', ...change });
+    const valid = { data: { user }, error: null };
+
+    /** 旧会话的核对停在半路，`answer` 让它有结果；`replace` 换掉本机保存的会话。 */
+    function slow() {
+      const r = joint();
+      let current = session();
+      let answer!: (value: typeof valid) => void;
+      r.port.getSession.mockImplementation(async () => ({ data: { session: current }, error: null }));
+      r.port.getUser.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+      return { ...r, answer, replace: (value: Session) => (current = value) };
+    }
+
+    it.each([
+      ['旧会话还有效', valid, true],
+      ['旧会话已经被拒绝', failed(400), true],
+      ['SDK 没有通知会话变了', valid, false]
+    ])('从统一登录回来：以新会话为准，马上能取授权（%s）', async (_name, old, notified) => {
+      const { client, port, emit, answer, replace } = slow();
+      const completeLogin = vi.fn(async () => {
+        // SDK 启动时先通知本机存着的旧会话
+        emit('SIGNED_IN');
+        await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+        replace(next());
+        if (notified) emit('SIGNED_IN', next());
+        return { ok: true };
+      });
+      Object.assign(port, { platform: { completeLogin } });
+      const login = client.completePlatformLogin(new URL('https://media.example.test/auth/callback'));
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledWith('next'));
+      answer(old);
+      await login;
+      expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
+      expect(await failure(client)).toBeNull();
+    });
+
+    it('在另一个标签页换了账号：不会先登录成旧账号', async () => {
+      const { client, port, emit, answer, replace } = slow();
+      const other = { ...user, id: 'account-b' };
+      const seen: (string | undefined)[] = [];
+      client.subscribe(state => seen.push(state.user?.id));
+      const restoring = client.restore();
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+      port.getUser.mockResolvedValue({ data: { user: other }, error: null });
+      replace(next({ user: other }));
+      emit('SIGNED_IN', next({ user: other }));
+      await vi.waitFor(() => expect(client.state.user?.id).toBe('account-b'));
+      answer(valid);
+      await restoring;
+      expect(client.state.user?.id).toBe('account-b');
+      expect(seen).not.toContain(user.id);
+    });
+
+    it('通知的还是正在核对的会话时不重复核对', async () => {
+      const { client, port, emit, answer } = slow();
+      const restoring = client.restore();
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+      emit('SIGNED_IN');
+      answer(valid);
+      await restoring;
+      expect(client.state.status).toBe('signed-in');
+      expect(port.getUser).toHaveBeenCalledOnce();
+    });
+
+    it('续期的通知没收到时，取授权会补一次核对，不会一直取不到', async () => {
+      const { client, port } = joint();
+      await client.restore();
+      port.getSession.mockResolvedValue({ data: { session: next() }, error: null });
+      expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+      await vi.waitFor(async () => expect(await failure(client)).toBeNull());
+    });
   });
 
   it.each([
