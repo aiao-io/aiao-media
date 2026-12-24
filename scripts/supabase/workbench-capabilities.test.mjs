@@ -495,7 +495,7 @@ const legacyModel = {
   baseUrl: 'https://legacy.example.test/v1',
   apiKey: 'sk-legacy',
   credits: 1,
-  apiProtocol: 'openai'
+  protocol: 'openai'
 };
 const legacyWrite = (db, admin, revision, models) =>
   as(db, admin, () =>

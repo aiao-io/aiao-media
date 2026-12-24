@@ -24,7 +24,15 @@ const model = (id: string, name: string, connectionId: string) => ({
   }
 });
 const legacy = JSON.stringify([
-  { id: 'legacy', name: '旧模型', model: 'x', baseUrl: 'https://legacy.example.test', apiKey: 'sk-legacy', credits: 1 }
+  {
+    id: 'legacy',
+    name: '旧模型',
+    model: 'x',
+    baseUrl: 'https://legacy.example.test',
+    apiKey: 'sk-legacy',
+    credits: 1,
+    protocol: 'openai'
+  }
 ]);
 
 interface Bench extends TestDatabase {
