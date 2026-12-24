@@ -4,7 +4,11 @@ import { webcrypto } from 'node:crypto';
 import { BehaviorSubject, NEVER, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { LocalMediaStore } from '../local-data/index';
-import type { WorkspaceProfile, WorkspaceRegistryState } from '../local-data/workspace-registry';
+import {
+  WorkspaceRegistry,
+  type WorkspaceProfile,
+  type WorkspaceRegistryState
+} from '../local-data/workspace-registry';
 import { WorkspaceRegistryStore } from '../local-data/workspace-registry-store';
 import { LocalImageMvp } from './local-image-mvp';
 import { ProductClient } from './product-client';
@@ -54,10 +58,14 @@ const task = {
 const png = () => new Blob(['png'], { type: 'image/png' });
 const checking: SupabaseAuthState = { status: 'checking', user: null, message: '' };
 const signedOut: SupabaseAuthState = { status: 'signed-out', user: null, message: '' };
+const offline: SupabaseAuthState = { status: 'unverified', user: null, message: '账号会话尚未验证，请联网后重试。' };
+const noAccess = '没有此应用权限，请联系平台管理员。';
+const refused: SupabaseAuthState = { status: 'unverified', user: null, message: noAccess, refused: true };
 const signedIn = (id: string): SupabaseAuthState => ({ status: 'signed-in', user: { id, email: null }, message: '' });
 /** 等已经排队的异步步骤跑完，用来确认「没有再发生什么」。 */
 const settle = async () => {
-  for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setTimeout(resolve));
+  for (let turn = 0; turn < 5; turn++)
+    await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise(resolve => setTimeout(resolve)));
 };
 
 function deferred<T>() {
@@ -147,7 +155,7 @@ async function open({ state = checking, profiles = [unbound(local)], config = de
   prepare?.(memory, other);
   let current = state;
   let listener: (state: SupabaseAuthState) => void = () => undefined;
-  vi.spyOn(SupabaseAuthClient.prototype, 'restore').mockResolvedValue();
+  const restore = vi.spyOn(SupabaseAuthClient.prototype, 'restore').mockResolvedValue();
   vi.spyOn(SupabaseAuthClient.prototype, 'subscribe').mockImplementation(next => {
     listener = next;
     next(current);
@@ -188,6 +196,7 @@ async function open({ state = checking, profiles = [unbound(local)], config = de
     memory,
     other,
     authorize,
+    restore,
     registry: () => JSON.parse(row.payload) as WorkspaceRegistryState,
     publish: async (next: SupabaseAuthState) => {
       current = next;
@@ -231,6 +240,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   TestBed.resetTestingModule();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -277,12 +287,76 @@ describe('联合部署：账号核对完再接着取结果', () => {
 
   it('核对没通过时说明在等什么，通过后接着取', async () => {
     const r = await open({ prepare: memory => waitingTask(memory, accountA) });
-    await r.publish({ status: 'unverified', user: null, message: '账号会话尚未验证' });
+    await r.publish(offline);
     expect(run).not.toHaveBeenCalled();
     expect(r.component.relayNotice()).toBe('账号还没有通过验证，验证后会接着取回结果。');
     await r.publish(checking);
     await r.publish(signedIn(accountA));
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('平台不让用时直接说原因，不说会接着取回结果', async () => {
+    const r = await open({ prepare: memory => waitingTask(memory, accountA) });
+    await r.publish(refused);
+    expect(r.component.relayNotice()).toBe(noAccess);
+    r.component.authMessage.set('');
+    expect(r.component.relayNotice()).toBe(noAccess);
+    await r.publish(signedOut);
+    expect(r.component.relayNotice()).toBe('请登录后继续这个任务。');
+  });
+
+  it('平台一时连不上时隔一会儿自己再核对，恢复后接着取，然后不再核对', async () => {
+    const r = await open({ prepare: memory => waitingTask(memory, accountA) });
+    vi.useFakeTimers();
+    r.restore.mockClear();
+    await r.publish(offline);
+    expect(r.restore).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.restore).toHaveBeenCalledOnce();
+    // 自己重试时提示不闪
+    await r.publish(checking);
+    expect(r.component.relayNotice()).toBe('账号还没有通过验证，验证后会接着取回结果。');
+    await r.publish(offline);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.restore).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.restore).toHaveBeenCalledTimes(2);
+    await r.publish(signedIn(accountA));
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(r.restore).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['图片', {}],
+    ['媒体', { request: { kind: 'audio', operation: 'text-to-speech' } }]
+  ])('账号先核对失败、本机数据后打开，有%s任务在等也会自己再核对', async (_name, change) => {
+    vi.useFakeTimers();
+    const r = await open({ state: offline, prepare: memory => waitingTask(memory, accountA, change) });
+    r.restore.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.restore).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, SupabaseAuthState | null, Page]>([
+    ['平台明确拒绝', refused, { prepare: memory => waitingTask(memory, accountA) }],
+    ['已经退出', signedOut, { prepare: memory => waitingTask(memory, accountA) }],
+    ['没有在等的任务', null, {}],
+    ['页面关掉了', null, { prepare: memory => waitingTask(memory, accountA) }],
+    [
+      '独立部署',
+      null,
+      { config: { url: origin, anonKey: 'sb_publishable_fixture' }, prepare: memory => waitingTask(memory, accountA) }
+    ]
+  ])('%s时不会自己反复核对', async (name, next, page) => {
+    const r = await open(page);
+    vi.useFakeTimers();
+    r.restore.mockClear();
+    await r.publish(offline);
+    if (next) await r.publish(next);
+    if (name === '页面关掉了') TestBed.resetTestingModule();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(r.restore).not.toHaveBeenCalled();
   });
 
   it('登录后要切到这个账号的副本时，先切换再续接那里的任务', async () => {
@@ -514,6 +588,89 @@ describe('联合部署：旧平台的本机副本', () => {
     r.component.targetKind.set('platform');
     await r.publish(signedIn(accountA));
     expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('核对时断了一次网：说明在等什么，过一会儿自己再核对，然后接着取结果', async () => {
+    confirm.mockReturnValue(true);
+    remote.mockRejectedValueOnce(new Error('产品服务暂不可用，原数据保留。'));
+    const r = await open({ config, profiles: old(), prepare: memory => waitingTask(memory, accountA) });
+    vi.useFakeTimers();
+    await r.publish(signedIn(accountA));
+    expect(r.component.relayNotice()).toBe('这个账号的本机副本还没有核对完，核对后会接着取回结果。');
+    expect(r.component.storageMessage()).toBe('产品服务暂不可用，原数据保留。');
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
+    expect([r.component.relayNotice(), r.component.storageMessage()]).toEqual(['', '']);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(remote).toHaveBeenCalledTimes(2);
+  });
+
+  it('核对时断了网，窗口重新获得焦点或网络恢复就马上再核对', async () => {
+    remote.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    const r = await open({ config, profiles: old() });
+    vi.useFakeTimers();
+    await r.publish(signedIn(accountA));
+    r.component.recheckAuth();
+    await settle();
+    expect(remote).toHaveBeenCalledTimes(2);
+    r.component.onOnline();
+    await settle();
+    expect(remote).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledOnce();
+    r.component.recheckAuth();
+    await settle();
+    expect(remote).toHaveBeenCalledTimes(3);
+  });
+
+  it('核对时平台明确拒绝：说原因，不自己反复核对，窗口重新获得焦点再试', async () => {
+    confirm.mockReturnValue(true);
+    const r = await open({ config, profiles: old(), prepare: memory => waitingTask(memory, accountA) });
+    vi.useFakeTimers();
+    const allowed = r.authorize.getMockImplementation()!;
+    r.authorize.mockRejectedValue(new MediaAccessRefused(noAccess));
+    await r.publish(signedIn(accountA));
+    expect(r.component.relayNotice()).toBe(noAccess);
+    const asked = r.authorize.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(r.authorize).toHaveBeenCalledTimes(asked);
+    r.authorize.mockImplementation(allowed);
+    r.component.recheckAuth();
+    await settle();
+    expect(run).toHaveBeenCalledOnce();
+    expect(r.component.relayNotice()).toBe('');
+  });
+
+  it('再次核对时询问窗口还开着，窗口重新获得焦点不会打断这次接入', async () => {
+    remote.mockRejectedValueOnce(new Error('offline'));
+    const r = await open({ config, profiles: old() });
+    vi.useFakeTimers();
+    await r.publish(signedIn(accountA));
+    confirm.mockReturnValue(true).mockImplementationOnce(() => {
+      r.component.recheckAuth();
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(r.component.currentProfileId()).toBe(local);
+    expect(r.component.syncPaused()).toBe(true);
+  });
+
+  it('答应接入以后本机没接成：不会自己反复询问', async () => {
+    confirm.mockReturnValue(true);
+    vi.spyOn(WorkspaceRegistry.prototype, 'adoptAccount').mockRejectedValue(new Error('旧工作区不匹配'));
+    const r = await open({ config, profiles: old() });
+    vi.useFakeTimers();
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toBe('旧工作区不匹配');
+    r.component.recheckAuth();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(confirm).toHaveBeenCalledOnce();
   });
 
   it('一个账号拒绝了，不影响另一个账号', async () => {

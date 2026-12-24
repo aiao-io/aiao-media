@@ -111,6 +111,8 @@ export class MediaGeneration implements OnDestroy {
   readonly authReady = input(false);
   /** 已经核对完、可以继续任务的账号；联合部署才需要。 */
   readonly relayAccount = input<string | null>(null);
+  /** 账号还不能继续任务的原因，没有就用这里的说明。 */
+  readonly accountNotice = input('');
   readonly workspaceKey = input('');
   readonly credits = input<CreditAccount | null>(null);
   readonly initialOperation = input<MediaOperation>('text-to-speech');
@@ -195,7 +197,7 @@ export class MediaGeneration implements OnDestroy {
     if (!task || this.result() || task.saved || task.acknowledged || task.status === 'failed') return '';
     if (this.foreignTask()) return foreignTaskMessage;
     return task.status !== 'needs_review' && this.taskAccess(task.id) === 'waiting' ?
-        '登录并通过验证后，会接着取回这个任务的结果。'
+        this.accountNotice() || '登录并通过验证后，会接着取回这个任务的结果。'
       : '';
   });
   readonly statusLabel = computed(() => {

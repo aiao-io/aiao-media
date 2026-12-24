@@ -678,6 +678,7 @@
     </section>
     @defer (when mediaPageVisible()) {
       <app-media-generation
+        [accountNotice]="accountNotice()"
         [appSessionRequired]="usesPlatformSso()"
         [authReady]="authStatus() === 'signed-in' && targetKind() === 'platform'"
         [client]="adminApi"

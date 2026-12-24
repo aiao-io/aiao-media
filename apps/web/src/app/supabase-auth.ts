@@ -20,6 +20,8 @@ export interface SupabaseAuthState {
   status: 'signed-out' | 'checking' | 'signed-in' | 'unverified';
   user: SupabaseAuthUser | null;
   message: string;
+  /** 平台明确不让用，`message` 是原因；没有这一项的 unverified 只是一时没连上。 */
+  refused?: true;
 }
 export interface ProductAuthorization {
   config: InstallationAuth;
@@ -247,7 +249,7 @@ export class SupabaseAuthClient {
     if (this.disposed) return;
     this.refusal = refusal;
     if (state.status !== 'signed-in') this.verifiedSession = null;
-    this.current = state;
+    this.current = refusal ? { ...state, refused: true } : state;
     for (const listener of this.listeners) listener(this.state);
   }
   private async port(): Promise<SupabaseAuthPort> {

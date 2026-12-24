@@ -540,25 +540,32 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     expect(fetch).toHaveBeenCalledTimes(before);
   });
 
-  it.each<[string, (r: Joint) => unknown, string]>([
-    ['没有权限', ({ access }) => (access.allowed = false), '没有此应用权限，请联系平台管理员。'],
+  it.each<[string, (r: Joint) => unknown, string, boolean]>([
+    ['没有权限', ({ access }) => (access.allowed = false), '没有此应用权限，请联系平台管理员。', true],
     [
       '没有有效组织',
       () => vi.mocked(fetch).mockImplementation(async () => Response.json({ tenant_id: null })),
-      '请先在平台选择有效组织。'
+      '请先在平台选择有效组织。',
+      true
     ],
-    ['会话已被撤销', ({ port }) => port.getUser.mockResolvedValue(failed(400)), '账号会话已失效，请重新登录。'],
-    ['平台连不上', ({ access }) => (access.online = false), '账号会话尚未验证，请联网后重试。本机创作仍可继续。'],
+    ['会话已被撤销', ({ port }) => port.getUser.mockResolvedValue(failed(400)), '账号会话已失效，请重新登录。', true],
+    [
+      '平台连不上',
+      ({ access }) => (access.online = false),
+      '账号会话尚未验证，请联网后重试。本机创作仍可继续。',
+      false
+    ],
     [
       '账号服务报 500',
       ({ port }) => port.getUser.mockResolvedValue(failed(500)),
-      '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
+      '账号会话尚未验证，请联网后重试。本机创作仍可继续。',
+      false
     ]
-  ])('核对没通过时说明原因：%s', async (_name, change, message) => {
+  ])('核对没通过时说明原因，也说明是不是被拒绝：%s', async (_name, change, message, refused) => {
     const r = joint();
     change(r);
     await r.client.restore();
-    expect(r.client.state).toEqual({ status: 'unverified', user: null, message });
+    expect(r.client.state).toEqual({ status: 'unverified', user: null, message, ...(refused && { refused }) });
   });
 
   describe('旧会话还没核对完就换了新会话', () => {

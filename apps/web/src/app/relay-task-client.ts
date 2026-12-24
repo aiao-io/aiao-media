@@ -46,6 +46,8 @@ export class RelayContinuationFailure extends ProviderFailure {
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const backoff = [1000, 2000, 4000, 8000, 15000];
+/** 连不上时第几次重试前要等多久。 */
+export const retryDelay = (attempt: number): number => backoff[Math.min(attempt, backoff.length - 1)];
 const sealedLimit = 24 * 1024 * 1024 + 28;
 
 /** 严格读取两种设备记录，不凭空修复损坏数据或重新发起生成。 */
@@ -142,7 +144,7 @@ async function settled(send: () => Promise<Response>, signal: AbortSignal): Prom
     });
     if (response && (response.status < 500 || response.status === 503)) return response;
     await response?.body?.cancel();
-    await pause(backoff[Math.min(attempt, backoff.length - 1)], signal);
+    await pause(retryDelay(attempt), signal);
   }
 }
 function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

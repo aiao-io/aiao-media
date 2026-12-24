@@ -545,6 +545,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       outcome,
       run,
       remove,
+      set,
       signIn
     };
   }
@@ -560,6 +561,14 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect(r.page.saved()).toBe(true);
     await r.signIn(accountA);
     expect(r.run).toHaveBeenCalledOnce();
+  });
+
+  it('账号还不能继续任务的原因和创作页说的一样', async () => {
+    const r = await openPage({ owner: accountA });
+    r.set('accountNotice', '没有此应用权限，请联系平台管理员。');
+    await r.signIn(null);
+    expect(r.text()).toContain('没有此应用权限，请联系平台管理员。');
+    expect(r.text()).not.toContain('会接着取回这个任务的结果');
   });
 
   it('打开时账号已经核对完，只取一次', async () => {
