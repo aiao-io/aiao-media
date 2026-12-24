@@ -29,7 +29,7 @@ interface Write<T> {
  * 用户列表、选中账号的详情和写入，由用户页提供。
  *
  * @remarks
- * 请求标识按写入内容保存，直到确认成功为止。没收到答复时重试、关掉详情再填同样的内容，
+ * 请求标识按写入内容保存，直到确认成功，或者在流水里看到它已经入账。没收到答复时重试、关掉详情再填同样的内容，
  * 都沿用同一个标识，数据库返回第一次的结果，不会重复入账。
  */
 @Injectable()
@@ -74,6 +74,10 @@ export class UsersStore {
         this.writing.set(null);
         this.show(null);
       });
+    });
+    effect(() => {
+      const view = this.credits.view();
+      if (view) untracked(() => this.forgetBooked(view.data.rows.map(row => row.request_id)));
     });
   }
 
@@ -206,7 +210,18 @@ export class UsersStore {
     this.unanswered = null;
     this.notice.set(null);
     this.user.set(user);
-    void this.credits.search(user?.id ?? null);
+    // 列表换条件时会留着上一次的内容，这里先清空：那是另一个账号的余额和流水
+    void this.credits.search(null);
+    if (user) void this.credits.search(user.id);
+  }
+
+  /**
+   * 操作者已经在流水里看到上次没有答复的那一笔，再填同样的内容就是新的一笔，不能再沿用旧标识。
+   * 提交途中和还等着重试的时候不清：那时同样的内容仍是同一次操作。
+   */
+  private forgetBooked(ids: readonly string[]): void {
+    if (this.busy() || this.unanswered) return;
+    for (const [intent, id] of this.requests) if (ids.includes(id)) this.requests.delete(intent);
   }
 
   private finish(intent: string, message: string): void {
@@ -216,10 +231,12 @@ export class UsersStore {
     this.completed.update(count => count + 1);
   }
 
-  private async write<T>(write: Write<T>): Promise<void> {
+  private async write<T>(
+    write: Write<T>,
+    requestId = this.requests.get(write.intent) ?? crypto.randomUUID()
+  ): Promise<void> {
     const owner = this.session.owner();
     if (this.busy() || !owner) return;
-    const requestId = this.requests.get(write.intent) ?? crypto.randomUUID();
     this.requests.set(write.intent, requestId);
     const mine = Symbol();
     this.writing.set(mine);
@@ -238,7 +255,7 @@ export class UsersStore {
         this.notice.set({
           success: false,
           message: `${failure.message}这次操作可能已经生效：重试不会重复执行，也可以先重新读取再核对。`,
-          retry: () => this.write(write)
+          retry: () => this.write(write, requestId)
         });
         return;
       }
