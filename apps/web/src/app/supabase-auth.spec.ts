@@ -689,7 +689,7 @@ it('会话不是在这一页退出的：说明要重新登录；自己退出不�
   expect(client.state.message).toBe('');
 });
 
-it.each(['核对', '撤销后的退出'])(
+it.each(['读本机会话', '核对', '撤销后的退出'])(
   '独立部署的%s还没回来，别的窗口退出又重新登录：马上核对新的，旧的回来也不影响',
   async waiting => {
     localStorage.clear();
@@ -698,7 +698,10 @@ it.each(['核对', '撤销后的退出'])(
     const opened = new Promise<void>(resolve => (release = resolve));
     const revoked = { data: { user: null }, error: { name: 'AuthError', code: 'session_not_found', status: 403 } };
     const next = { ...session(), access_token: 'next-access' };
-    if (waiting === '核对') port.getUser.mockReturnValueOnce(opened.then(() => revoked) as never);
+    // 令牌快过期时 SDK 先去续期，网络不好能等半分钟
+    if (waiting === '读本机会话')
+      port.getSession.mockReturnValueOnce(opened.then(() => ({ data: { session: session() }, error: null })) as never);
+    else if (waiting === '核对') port.getUser.mockReturnValueOnce(opened.then(() => revoked) as never);
     else {
       port.getUser.mockResolvedValueOnce(revoked as never);
       port.signOut.mockImplementationOnce(async () => {
@@ -709,7 +712,7 @@ it.each(['核对', '撤销后的退出'])(
     }
     const checking = client.restore();
     await settled();
-    if (waiting === '核对') emit('SIGNED_OUT');
+    if (waiting !== '撤销后的退出') emit('SIGNED_OUT');
     expect(client.state.status).toBe('signed-out');
     port.getSession.mockResolvedValue({ data: { session: next }, error: null });
     emit('SIGNED_IN', next);

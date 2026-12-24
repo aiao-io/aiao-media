@@ -304,13 +304,21 @@ const adoptionMessages: Record<Adoption, string> = {
   declined: '没有接入，旧副本仍留在这台设备上。',
   unmatched: '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。需要里面的内容，可以导出旧副本。'
 };
-const declinedNotice =
-  '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。';
-/** 换了账号、新旧来源或另一份旧副本，都要重新问、重新说明。 */
-const adoptionSubject = (userId: string, origin: string, previousOrigin: string, id: string): string =>
-  `${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${id}`;
-const unmatchedNotice =
-  '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。';
+/** 自动核对没有接入时的说明。打开的是这个账号自己的副本，不说的话旧作品就像不见了。 */
+const leftNotices = {
+  declined: '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。',
+  unmatched:
+    '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。'
+};
+/** 换了账号、新旧来源或另一份旧副本，都要重新问、重新说明。记的是 `'1'` 就是说明过了。 */
+const adoptionKey = (
+  kind: keyof typeof leftNotices,
+  userId: string,
+  origin: string,
+  previousOrigin: string,
+  id: string
+): string =>
+  `aiao-media-adoption-${kind}-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${id}`;
 function copyResult(count: number, skipped: number): string {
   const missing = skipped ? `有 ${skipped} 个作品的文件已损坏，没有导出。` : '';
   if (!count) return missing || '旧副本里没有可以导出的内容。';
@@ -1154,11 +1162,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (adoption) message = adoptionMessages[adoption];
       if (adoption === 'moved' && syncing)
         message += '原来在同步的那份已经暂停，内容还在，可以在「本机副本」里切换回去。';
-      const outdated =
-        adoption === 'adopted' ? [declinedNotice, unmatchedNotice]
-        : adoption === 'moved' ? [declinedNotice]
-        : [];
-      if (outdated.includes(this.storageMessage())) this.storageMessage.set('');
     } catch (error) {
       if (error instanceof MediaAccessRefused) message = error.message;
     }
@@ -1243,7 +1246,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!this.auth || this.authBusy()) return;
     this.authBusy.set(true);
     this.clearAuthPassword();
-    this.mediaText.set('');
+    this.leaveAccount();
     this.lastAccount = null;
     try {
       await this.auth.signOut();
@@ -3045,7 +3048,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.syncReady.set(false);
       if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
       this.clearIdentityFailure();
-      if (state.user) this.mediaTextFor(state.user.id);
+      if (state.user) this.enterAccount(state.user.id);
       this.authUser.set(state.user);
       this.authStatus.set(state.status);
       this.authRefusal.set(state.refused ? state.message : '');
@@ -3060,10 +3063,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     });
     if (restore) void this.restoreAuth();
   }
-  /** 换了个人登录，上一个人没提交的文字不给看；没登录时写的、自己重新登录的都留着。 */
-  private mediaTextFor(account: string): void {
-    if (this.lastAccount && this.lastAccount !== account) this.mediaText.set('');
+  /** 没登录时写的、自己重新登录的都留着。 */
+  private enterAccount(account: string): void {
+    if (this.lastAccount && this.lastAccount !== account) this.leaveAccount();
     this.lastAccount = account;
+  }
+  /** 换了个人登录，上一个人没提交的文字、他的旧副本说明都不给看。 */
+  private leaveAccount(): void {
+    this.mediaText.set('');
+    this.dropNotices('declined', 'unmatched');
+  }
+  private dropNotices(...kinds: (keyof typeof leftNotices)[]): void {
+    if (kinds.some(kind => leftNotices[kind] === this.storageMessage())) this.storageMessage.set('');
   }
   private acceptCatalog(entries: CatalogEntry[]): void {
     // 读到之后「重试」按钮会消失；焦点还在它上面时交给标题，键盘和读屏用户不会掉回页首。
@@ -3494,15 +3505,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const copies = this.copiesOf(userId, origin, previousOrigin);
     return copies.find(copy => copy.synced) ?? copies.at(-1);
   }
-  /** 打开的是这个账号自己的空副本，要说明旧作品去哪了。每次登录都会核对，每份只说一次。 */
-  private explainUnmatched(userId: string, origin: string, previousOrigin: string): void {
+  /** 每次登录都会核对，每份只说一次。换好副本再说：没换成时说的是没换成的原因，会把它盖掉。 */
+  private explainLeft(kind: keyof typeof leftNotices, userId: string, origin: string, previousOrigin: string): void {
     const copy = this.copyToOffer(userId, origin, previousOrigin);
     if (!copy) return;
-    const key = `aiao-media-adoption-unmatched-v1:${adoptionSubject(userId, origin, previousOrigin, copy.id)}`;
+    const key = adoptionKey(kind, userId, origin, previousOrigin, copy.id);
     if (localStorage.getItem(key) === '1') return;
     localStorage.setItem(key, '1');
-    this.notify(unmatchedNotice);
-    this.storageMessage.set(unmatchedNotice);
+    this.notify(leftNotices[kind]);
+    this.storageMessage.set(leftNotices[kind]);
   }
   /** 逐个下载一份副本打包出来的文件，返回给用户看的结果。 */
   private async downloadCopy(id: string, current: () => boolean): Promise<string> {
@@ -3550,8 +3561,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const previous = this.registryState?.profiles.find(profile => profile.id === copy?.id);
     if (!this.workspaceSession || !copy || !previous?.account) return null;
     const remoteId = copy.synced ? (previous.binding?.remoteWorkspaceId ?? null) : null;
-    const declinedKey = `aiao-media-adoption-declined-v1:${adoptionSubject(userId, origin, previousOrigin, previous.id)}`;
-    if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
+    const declinedKey = adoptionKey('declined', userId, origin, previousOrigin, previous.id);
+    if (!askAgain && localStorage.getItem(declinedKey)) return 'declined';
     const assertForeground = () => {
       if (!askAgain && !document.hasFocus()) throw new PageInBackground();
     };
@@ -3569,12 +3580,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     );
     if (answer === null) return null;
     if (!answer) {
-      localStorage.setItem(declinedKey, '1');
-      // 浏览器没弹出确认框时得到的也是「否」，不能让旧作品悄悄不见
-      if (!askAgain) {
-        this.notify(declinedNotice);
-        this.storageMessage.set(declinedNotice);
-      }
+      // 浏览器没弹出确认框时得到的也是「否」，自动问的还要说明；自己来接入的，账号窗口里会说
+      localStorage.setItem(declinedKey, askAgain ? '1' : 'asked');
       return 'declined';
     }
     if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
@@ -3620,8 +3627,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.identitySelection = identityKey;
       this.clearIdentityFailure();
       this.refreshProfiles();
-      if (adoption === 'unmatched' && !chosen && user && config && previousOrigin)
-        this.explainUnmatched(user.id, config.url, previousOrigin);
+      if (adoption === 'adopted') this.dropNotices('declined', 'unmatched');
+      else if (adoption === 'moved') this.dropNotices('declined');
+      else if (adoption && !chosen && user && config && previousOrigin)
+        this.explainLeft(adoption, user.id, config.url, previousOrigin);
       if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');

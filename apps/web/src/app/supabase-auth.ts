@@ -322,6 +322,8 @@ export class SupabaseAuthClient {
             // 正在登录或退出时由那次操作给出结果：旧会话这时才续期失败，不能让刚登录的作废
             if (this.mutating) return;
             ++this.generation;
+            // 正在核对的是退出之前的会话：放掉它，马上重新登录时才会核对新的
+            this.restoring = null;
             this.clearExpiry();
             // 没有账号时不用说；平台结束了会话、续期被拒绝，或者在别的标签页退出，都要说明
             const { status, message } = this.current;

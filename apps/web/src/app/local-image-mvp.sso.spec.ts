@@ -924,6 +924,55 @@ describe('联合部署：旧平台的本机副本', () => {
     expect(other.component.storageMessage()).toBe('');
   });
 
+  it('说了不接入，但换副本没换成：说明不算说过，下次登录不再问，只说明', async () => {
+    const r = await open({ config, profiles: old() });
+    vi.spyOn(WorkspaceSession.prototype, 'select').mockRejectedValueOnce(new Error('草稿存在冲突。'));
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toBe('草稿存在冲突。');
+    await r.publish(signedIn(accountA));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(r.component.storageMessage()).toContain('「接入旧副本」');
+    const again = await open({ config, profiles: r.registry().profiles, state: signedIn(accountA) });
+    expect([confirm.mock.calls.length, again.component.storageMessage()]).toEqual([1, '']);
+  });
+
+  it('说明过以后，记下的和以前的版本一样：那时说过不接入的不会再说一遍', async () => {
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    const [declined] = Object.keys(localStorage).filter(key => key.startsWith('aiao-media-adoption-declined'));
+    expect(localStorage.getItem(declined)).toBe('1');
+  });
+
+  it.each(['在别的标签页换了账号', '自己退出再换账号'])('%s：不再显示上一个账号的旧副本说明', async way => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('可以在账号窗口里导出');
+    if (way === '自己退出再换账号') await r.component.signOut();
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountB));
+    expect(r.component.storageMessage()).toBe('');
+  });
+
+  it('同一个账号重新核对：只说一次的说明还留着', async () => {
+    remote.mockResolvedValue({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('可以在账号窗口里导出');
+  });
+
+  it('后来自动核对对上了、接入了旧副本：不再说它没有接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    confirm.mockReturnValue(true);
+    await r.publish(signedIn(accountA));
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+  });
+
   it.each(['换副本没换成', '核对时退出了'])('%s：对不上的说明不算说过，下次登录再说', async moment => {
     const mismatch = { id: second, owner_id: accountA };
     remote.mockResolvedValue(mismatch);
