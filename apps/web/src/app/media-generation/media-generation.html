@@ -242,6 +242,9 @@
         }
         @if (error()) {
           <p class="media-error" role="alert">{{ error() }}</p>
+          @if (reviewTask(); as asked) {
+            <button class="secondary" [disabled]="busy()" (click)="acknowledge(asked)" type="button">记录已核查</button>
+          }
         }
         @if (message()) {
           <p class="media-status" role="status">{{ message() }}</p>
@@ -270,7 +273,7 @@
           <p class="media-result-kicker">输出结果</p>
           <h2>
             {{
-              result() ? '已生成结果'
+              result() ? resultTitle()
               : busy() ? '任务处理中'
               : '结果会显示在这里'
             }}
@@ -282,7 +285,11 @@
       </div>
       @if (busy()) {
         <div class="media-progress" role="status">
-          <span>正在处理，请保持页面打开或稍后回来查看。</span>
+          @if (busyElsewhere(); as other) {
+            <span>「{{ other }}」的任务还在处理，处理完才能提交新的。</span>
+          } @else {
+            <span>正在处理，请保持页面打开或稍后回来查看。</span>
+          }
           <span class="media-progress-bar" aria-hidden="true"></span>
         </div>
       } @else if (result(); as value) {

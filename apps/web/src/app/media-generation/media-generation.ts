@@ -80,7 +80,20 @@ type MediaTask =
   | (VideoGenerationJobSummary & MediaTaskState);
 type MediaResult = AudioGenerationJobSummary['result'] | VideoResultMetadata | TranscriptResult;
 type MediaSettlement = Pick<MediaRelayResult, 'confirm' | 'discard'>;
-const otherTask = '另一个任务：';
+/** 页面上的错误。`task` 是它说的那个任务，没有就是说这次操作；`operation` 是它属于哪一页。 */
+interface Problem {
+  readonly text: string;
+  readonly operation: MediaOperation;
+  readonly task: MediaTask | null;
+}
+/** 上传的音频平台只留这么久，和 `apps/api/src/media-input-api.ts` 一致。 */
+const inputLifetime = 10 * 60 * 1000;
+const operationLabels: Record<MediaOperation, string> = {
+  'text-to-speech': 'TTS 配音',
+  'speech-to-text': 'ASR 转写',
+  'text-to-music': '生成音乐',
+  'text-to-video': '生成视频'
+};
 const mediaTicket = (ticket: RelayTicket | undefined): ticket is MediaRelayTicket => ticket?.kind === 'media';
 const isAudioResult = (value: MediaResult | null): value is AudioResultMetadata =>
   !!value && 'mediaType' in value && value.mediaType === 'audio/wav';
@@ -97,6 +110,9 @@ const isTranscriptResult = (value: MediaResult | null): value is TranscriptResul
 })
 export class MediaGeneration implements OnDestroy {
   private readonly inputReference = signal<AudioInputReference | null>(null);
+  /** 音频是什么时候传完的，按这台设备的时间。 */
+  private inputUploadedAt = Infinity;
+  private readonly problem = signal<Problem | null>(null);
   private tickets: Record<string, RelayTicket> = {};
   private readonly taskOwners = signal<Record<string, string>>({});
   /** 忙的时候账号核对完了，忙完再看有没有等它的任务。 */
@@ -155,7 +171,15 @@ export class MediaGeneration implements OnDestroy {
   readonly downloadUrl = signal<string | null>(null);
   readonly saved = signal(false);
   readonly busy = signal(false);
-  readonly error = signal('');
+  /** 说的不是这一页、这个任务时要写明，不然会看成现在这个的。 */
+  readonly error = computed(() => {
+    const problem = this.problem();
+    if (!problem) return '';
+    const { text, operation, task } = problem;
+    if (operation !== this.operation()) return `「${operationLabels[operation]}」：${text}`;
+    const current = this.pageTask();
+    return task && current && current.id !== task.id ? `另一个任务：${text}` : text;
+  });
   readonly message = signal('');
   readonly copied = signal(false);
 
@@ -206,6 +230,21 @@ export class MediaGeneration implements OnDestroy {
     const task = this.task();
     return task?.request.operation === this.operation() ? task : null;
   });
+  /** 上面的错误要人核对的任务，不是页面上那个：在错误旁边核对。 */
+  readonly reviewTask = computed(() => {
+    const task = this.problem()?.task;
+    const aside = task?.status === 'needs_review' && task.id !== this.pageTask()?.id;
+    return aside && this.taskAccess(task.id) !== 'foreign' ? task : null;
+  });
+  /** 在忙的是另一个媒体页的任务。 */
+  readonly busyElsewhere = computed(() => {
+    const task = this.task();
+    return this.busy() && task && !this.pageTask() ? operationLabels[task.request.operation] : '';
+  });
+  readonly resultTitle = computed(() => {
+    const operation = this.resultTask()?.request.operation ?? this.operation();
+    return operation === this.operation() ? '已生成结果' : `「${operationLabels[operation]}」的结果`;
+  });
   /** 是另一个账号提交的任务。 */
   readonly foreignTask = computed(() => {
     const task = this.task();
@@ -223,7 +262,7 @@ export class MediaGeneration implements OnDestroy {
   readonly statusLabel = computed(() => {
     const task = this.pageTask();
     if (!task) return '等待输入';
-    if (task.status === 'processing' || task.status === 'queued') return '正在生成';
+    if (task.status === 'processing' || task.status === 'queued') return this.busy() ? '正在生成' : '等待取回结果';
     if (task.saved) return '已保存到本机';
     if (task.status === 'completed') return '结果待保存';
     if (task.status === 'needs_review') return '待核查平台任务';
@@ -239,15 +278,7 @@ export class MediaGeneration implements OnDestroy {
       : `audio-${id}.wav`
     );
   });
-  readonly operationLabel = computed(
-    () =>
-      ({
-        'text-to-speech': 'TTS 配音',
-        'speech-to-text': 'ASR 转写',
-        'text-to-music': '生成音乐',
-        'text-to-video': '生成视频'
-      })[this.operation()]
-  );
+  readonly operationLabel = computed(() => operationLabels[this.operation()]);
   readonly inputLabel = computed(
     () =>
       ({
@@ -277,6 +308,8 @@ export class MediaGeneration implements OnDestroy {
         this.capabilities()?.capabilities.find(item => item.operation === initialOperation) ?? null
       );
       this.clearResult();
+      // 说的不是任务，是上一页这次操作的，换页就过去了
+      if (!untracked(this.problem)?.task) this.problem.set(null);
       untracked(() => this.openOperation());
     });
     effect(() => {
@@ -327,7 +360,7 @@ export class MediaGeneration implements OnDestroy {
   clearText(): void {
     if (this.busy() || this.inputBusy() || this.operation() === 'speech-to-text') return;
     this.text.set('');
-    this.error.set('');
+    this.problem.set(null);
     this.message.set('');
     this.clearResult();
   }
@@ -339,7 +372,7 @@ export class MediaGeneration implements OnDestroy {
     if (!file || this.inputBusy()) return;
     this.inputBusy.set(true);
     this.inputMessage.set('');
-    this.error.set('');
+    this.problem.set(null);
     try {
       const capability = this.capabilities()?.capabilities.find(item => item.operation === 'speech-to-text');
       if (!capability || capability.operation !== 'speech-to-text') throw new Error('ASR 能力目录不可用。');
@@ -361,12 +394,13 @@ export class MediaGeneration implements OnDestroy {
       if (!response.ok) throw new Error('音频上传失败，请检查格式后重试。');
       const reference = validateAudioInputReference(await response.json());
       this.inputReference.set(reference);
+      this.inputUploadedAt = Date.now();
       this.inputName.set(file.name);
       this.inputMessage.set(`已上传 ${file.name}，${Math.round(reference.durationMs / 1000)} 秒`);
     } catch (error) {
       this.inputReference.set(null);
       this.inputName.set('');
-      this.error.set(error instanceof Error ? error.message : '音频上传失败，请重试。');
+      this.fail(error instanceof Error ? error.message : '音频上传失败，请重试。', 'speech-to-text');
     } finally {
       this.inputBusy.set(false);
     }
@@ -378,11 +412,11 @@ export class MediaGeneration implements OnDestroy {
     if (!store || !capability || !this.canSubmit() || this.submissionInFlight) return;
     const unsaved = this.result() && !this.saved() ? this.resultTask() : null;
     if (unsaved && this.requested(unsaved, capability)) {
-      this.error.set('同样的内容已经有结果，只是还没有保存到本机，请点「重试保存到本机」。');
+      this.fail('同样的内容已经有结果，只是还没有保存到本机，请点「重试保存到本机」。');
       return;
     }
-    const previous = this.task();
-    if (previous && this.requested(previous, capability) && this.repeated(previous)) return;
+    const previous = [this.task(), this.reviewTask()].find(task => task && this.requested(task, capability));
+    if (previous && this.repeated(previous)) return;
     if (
       unsaved &&
       !(await confirmAction(
@@ -392,39 +426,46 @@ export class MediaGeneration implements OnDestroy {
       return;
     if (!this.canSubmit() || this.submissionInFlight) return;
     const input = this.operation() === 'speech-to-text' ? this.inputReference() : null;
-    if (input && Date.parse(input.expiresAt) <= Date.now()) {
+    // 不和 `expiresAt` 比：那是服务器的时间，这台设备的可能不准
+    if (input && Date.now() - this.inputUploadedAt >= inputLifetime) {
       this.forgetInput(input.id);
-      this.error.set('上传的音频已过期，请重新上传。');
+      this.fail('上传的音频已过期，请重新上传。');
       return;
     }
     this.submissionInFlight = true;
     this.busy.set(true);
-    this.error.set('');
+    this.problem.set(null);
     this.message.set('');
     const { signal } = this.copyLifetime;
+    const { operation } = capability;
+    let submitted = '';
     try {
+      // 核对账号和积分时还能改字、换页，提交的是点的时候那份
+      const request = this.buildRequest(capability);
       const access = await this.client().authorization();
       const balance = await this.client().credits();
       if (balance.account.available < capability.credits)
         throw new Error(`可用积分不足，本次需要 ${capability.credits} 积分。`);
-      const request = this.buildRequest(capability);
+      signal.throwIfAborted();
       const submission = await store.createMediaSubmission(request);
-      const refused = await this.exclusively(submission.idempotencyKey, signal, () =>
+      submitted = submission.idempotencyKey;
+      const refused = await this.exclusively(submitted, signal, () =>
         this.generate(store, request, submission, access, signal)
       );
       const replaced = refused && store === this.store() ? await this.adoptUpdatedCapability(capability) : null;
       if (!replaced || store !== this.store()) return;
-      this.error.set(
+      this.fail(
         replaced.length ?
           `这项能力刚刚更新过，已经换成最新的。原来选的没有了，${replaced.join('、')}，请核对后再提交；本次未扣积分。`
-        : '这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。'
+        : '这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。',
+        operation
       );
     } catch (error) {
       if (signal.aborted || store !== this.store()) return;
-      this.error.set(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。');
+      this.fail(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。', operation);
     } finally {
       this.submissionInFlight = false;
-      this.finish();
+      this.finish(submitted);
     }
   }
 
@@ -435,7 +476,7 @@ export class MediaGeneration implements OnDestroy {
     const blob = this.resultBlob;
     if (!blob) return;
     this.busy.set(true);
-    this.error.set('');
+    this.problem.set(null);
     try {
       await this.exclusively(task.id, this.copyLifetime.signal, async () => {
         const stored = await this.readTasks(store);
@@ -447,26 +488,27 @@ export class MediaGeneration implements OnDestroy {
       });
     } catch (error) {
       if (store === this.store())
-        this.error.set(error instanceof Error ? error.message : '本机保存失败，请释放空间后重试。');
+        this.fail(error instanceof Error ? error.message : '本机保存失败，请释放空间后重试。', task);
     } finally {
       this.finish(task.id);
     }
   }
 
-  async acknowledge(): Promise<void> {
+  async acknowledge(task = this.task()): Promise<void> {
     const store = this.store();
-    const task = this.task();
-    if (!store || !task || task.status !== 'needs_review' || task.acknowledged || this.foreignTask()) return;
+    if (!store || task?.status !== 'needs_review' || task.acknowledged || this.taskAccess(task.id) === 'foreign')
+      return;
     try {
       const acknowledged = { ...task, acknowledged: true, updatedAt: new Date().toISOString() } as MediaTask;
       await this.writeTask(store, acknowledged, this.tickets[task.id]);
       await store.markMediaSubmissionHandled(task.id);
       if (store !== this.store()) return;
-      this.task.set(acknowledged);
+      if (this.task()?.id === task.id) this.task.set(acknowledged);
+      if (this.problem()?.task?.id === task.id) this.problem.set(null);
       await this.releaseTicket(store, task.id);
       if (store === this.store()) this.message.set('已记录待核查结果，不会自动重新生成。');
     } catch {
-      if (store === this.store()) this.error.set('核对记录保存失败，请重试。');
+      if (store === this.store()) this.fail('核对记录保存失败，请重试。', task);
     }
   }
 
@@ -478,13 +520,18 @@ export class MediaGeneration implements OnDestroy {
       this.copied.set(true);
       setTimeout(() => this.copied.set(false), 1200);
     } catch {
-      this.error.set('复制失败，请手动选择文本。');
+      this.fail('复制失败，请手动选择文本。');
     }
   }
 
   transcriptDownload(): Blob | null {
     const result = this.result();
     return isTranscriptResult(result) ? transcriptDownload(result) : null;
+  }
+
+  private fail(text: string, about: MediaTask | MediaOperation = this.operation()): void {
+    const task = typeof about === 'string' ? null : about;
+    this.problem.set({ text, operation: task?.request.operation ?? (about as MediaOperation), task });
   }
 
   /** 先记下任务和令牌，再记发送时间，最后发请求。返回平台是不是明确拒绝了。 */
@@ -500,7 +547,8 @@ export class MediaGeneration implements OnDestroy {
     try {
       await this.writeTask(store, task, ticket, this.appSessionRequired() ? access.userId : undefined);
     } catch (error) {
-      await store.discardUnsentMediaSubmission(submission.key);
+      // 撤不掉也不要紧：没发出去的不挡住下一次提交
+      await store.discardUnsentMediaSubmission(submission.key).catch(() => undefined);
       throw error;
     }
     if (store !== this.store()) return false;
@@ -545,8 +593,6 @@ export class MediaGeneration implements OnDestroy {
       if (!current) return;
       this.task.set(current);
       if (current.status === 'needs_review') return;
-      // 上一个没取到的原因留着，要说明不是接下来这个的
-      if (resumable && this.error() && !this.error().startsWith(otherTask)) this.error.update(text => otherTask + text);
       void this.resume(current, generation, resumable);
     } catch (error) {
       if (generation === this.generation)
@@ -599,8 +645,11 @@ export class MediaGeneration implements OnDestroy {
       return;
     }
     const store = this.store();
-    // 任务还没读出来时不用管，读的时候会自己看账号；它的结果已经在页面上就不再取
-    if (store && this.task() && !this.resultReady()) void this.loadWorkspace(store, this.generation);
+    // 任务还没读出来时不用管，读的时候会自己看账号
+    if (!store || !this.task()) return;
+    // 它的结果已经在页面上就不再取；也存好了，就看还有没有别的在等
+    if (!this.resultReady()) void this.loadWorkspace(store, this.generation);
+    else if (this.saved()) void this.loadWorkspace(store, this.generation, true);
   }
 
   /**
@@ -630,7 +679,8 @@ export class MediaGeneration implements OnDestroy {
   }
 
   /** `continuing` 是接在上一个任务后面取，上一个没取到的原因要留着。 */
-  private async resume({ id }: MediaTask, generation: number, continuing: boolean): Promise<void> {
+  private async resume(task: MediaTask, generation: number, continuing: boolean): Promise<void> {
+    const { id } = task;
     const store = this.store();
     if (!store || generation !== this.generation || this.taskAccess(id) !== 'ready') return;
     if (this.busy()) {
@@ -638,14 +688,16 @@ export class MediaGeneration implements OnDestroy {
       return;
     }
     this.busy.set(true);
-    if (this.appSessionRequired() && !continuing) this.error.set('');
+    const problem = this.problem();
+    const elsewhere = problem && (problem.operation !== this.operation() || (problem.task && problem.task.id !== id));
+    if (!continuing && !elsewhere) this.problem.set(null);
     const { signal } = this.copyLifetime;
     let closed = false;
     try {
       closed = await this.exclusively(id, signal, () => this.continueStored(store, id, signal));
     } catch (error) {
       if (signal.aborted || store !== this.store()) return;
-      this.error.set(error instanceof Error ? error.message : '原媒体任务续接失败，请刷新重试。');
+      this.fail(error instanceof Error ? error.message : '原媒体任务续接失败，请刷新重试。', task);
     } finally {
       this.finish(id, closed);
     }
@@ -716,17 +768,18 @@ export class MediaGeneration implements OnDestroy {
   /** 平台给了说法的记下来；断网、登录失效和本机出错的保持原状，令牌还在，以后接着取。返回有没有记下来。 */
   private async settleFailure(store: LocalMediaStore, task: MediaTask, error: unknown): Promise<boolean> {
     const answered = error instanceof ProviderFailure && !(error instanceof RelayContinuationFailure);
-    const recorded = answered && (await this.recordFailure(store, task, error.rejected));
-    if (store !== this.store()) return recorded;
+    const recorded = answered ? await this.recordFailure(store, task, error.rejected) : null;
+    if (store !== this.store()) return !!recorded;
     const interrupted = error instanceof TypeError || error instanceof DOMException;
-    this.error.set(
-      error instanceof Error && !interrupted ? error.message : '结果还没有取完，刷新页面后会接着取回，不会重复扣积分。'
+    this.fail(
+      error instanceof Error && !interrupted ? error.message : '结果还没有取完，刷新页面后会接着取回，不会重复扣积分。',
+      recorded ?? task
     );
-    return recorded;
+    return !!recorded;
   }
 
-  /** 平台没给出结果时记下来：明确拒绝的算失败，同样的内容可以再提交；说不准的等人核对。返回写没写成。 */
-  private async recordFailure(store: LocalMediaStore, task: MediaTask, rejected: boolean): Promise<boolean> {
+  /** 平台没给出结果时记下来：明确拒绝的算失败，同样的内容可以再提交；说不准的等人核对。返回记下的任务，没写成是 null。 */
+  private async recordFailure(store: LocalMediaStore, task: MediaTask, rejected: boolean): Promise<MediaTask | null> {
     const failed = {
       ...task,
       status: rejected ? ('failed' as const) : ('needs_review' as const),
@@ -750,14 +803,13 @@ export class MediaGeneration implements OnDestroy {
       }
       await this.writeTask(store, failed, this.tickets[task.id]);
       if (store === this.store()) this.task.set(failed);
-      if (!rejected) return true;
       if (inputUsed && task.request.operation === 'speech-to-text')
         this.forgetInput(task.request.input.id, '上传的音频已经用掉，请重新上传后再提交。');
-      await this.releaseTicket(store, task.id);
-      return true;
+      if (rejected) await this.releaseTicket(store, task.id);
+      return failed;
     } catch {
       if (store === this.store()) this.message.set('任务状态未能写回本机，请保留当前页面并刷新核对。');
-      return false;
+      return null;
     }
   }
 
@@ -766,7 +818,7 @@ export class MediaGeneration implements OnDestroy {
       await this.saveAndSettle(store, task, result.blob);
     } catch (error) {
       if (store === this.store())
-        this.error.set(error instanceof Error ? error.message : '媒体结果已收到，但本机保存未完成。');
+        this.fail(error instanceof Error ? error.message : '媒体结果已收到，但本机保存未完成。', task);
     }
   }
 
@@ -936,15 +988,16 @@ export class MediaGeneration implements OnDestroy {
   /** 又提交了和 `task` 一样的内容，要不要拦下；拦下时说明原因，结果还没存好的接着取。 */
   private repeated(task: MediaTask): boolean {
     if (task.status === 'needs_review')
-      this.error.set(
+      this.fail(
         task.acknowledged ?
           '同样的内容上次没有确认到结果，已经记录核查。要重新生成，请改一下内容再提交。'
-        : '同样的内容已经提交过，还不知道有没有结果，请先核对原来的任务。'
+        : '同样的内容已经提交过，还不知道有没有结果，请先核对原来的任务。',
+        task
       );
-    else if (task.status !== 'completed') return false;
-    else if (task.saved) this.error.set('同样的内容已经生成并保存到本机。要再生成一次，请改一下内容或选项。');
+    else if (task.saved) this.fail('同样的内容已经生成并保存到本机。要再生成一次，请改一下内容或选项。', task);
+    else if (!this.retrievable(task, this.tickets[task.id])) return false;
     else {
-      this.error.set('');
+      this.problem.set(null);
       this.continueTask();
     }
     return true;
@@ -1155,7 +1208,7 @@ export class MediaGeneration implements OnDestroy {
     this.copyLifetime = new AbortController();
     this.clearResult();
     this.task.set(null);
-    this.error.set('');
+    this.problem.set(null);
     this.message.set('');
     this.inputReference.set(null);
     this.inputName.set('');
