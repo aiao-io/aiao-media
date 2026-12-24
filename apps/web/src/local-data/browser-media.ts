@@ -97,6 +97,7 @@ import type {
 import {
   confirmMediaSubmission,
   createMediaSubmission,
+  discardUnsentMediaSubmission,
   markMediaSubmissionHandled,
   markMediaSubmissionSent,
   migrateLegacyMediaSubmission,
@@ -682,6 +683,9 @@ export class LocalMediaStore {
   }
   markMediaSubmissionHandled(jobId: string) {
     return this.mediaSubmissionOperation(book => markMediaSubmissionHandled(book, jobId));
+  }
+  discardUnsentMediaSubmission(key: string) {
+    return this.mediaSubmissionOperation(book => discardUnsentMediaSubmission(book, key));
   }
   async mediaSubmission(key: string): Promise<LocalMediaSubmission | null> {
     const submissions = await this.mediaSubmissions();

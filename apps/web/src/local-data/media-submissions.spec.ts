@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createMediaSubmission,
+  discardUnsentMediaSubmission,
   markMediaSubmissionHandled,
   markMediaSubmissionSent,
   validateMediaSubmissionBook,
@@ -45,6 +46,17 @@ describe('媒体统一提交日志', () => {
       true,
       false
     ]);
+  });
+
+  it('没发出去的可以撤掉，同样的内容能再提交；平台给过说法的不能撤', () => {
+    const book: MediaSubmissionBook = { version: 1, submissions: [] };
+    const submission = createMediaSubmission(book, request);
+    discardUnsentMediaSubmission(book, submission.key);
+    expect(book.submissions).toEqual([]);
+    const again = createMediaSubmission(book, request);
+    again.jobId = '10000000-0000-4000-8000-000000000010';
+    expect(() => discardUnsentMediaSubmission(book, again.key)).toThrow();
+    expect(book.submissions).toEqual([again]);
   });
 
   it('发送和本机处理只更新日志，不覆盖请求快照', () => {

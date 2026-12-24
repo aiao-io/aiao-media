@@ -255,7 +255,7 @@
         @if (operation() !== 'speech-to-text' && text()) {
           <button class="secondary" [disabled]="busy()" (click)="clearText()" type="button">清空</button>
         }
-        @if (task(); as current) {
+        @if (pageTask(); as current) {
           <span class="saved-badge" role="status">{{ statusLabel() }}</span>
           @if (current.status === 'needs_review' && !current.acknowledged && !foreignTask()) {
             <button class="secondary" [disabled]="busy()" (click)="acknowledge()" type="button">记录已核查</button>
@@ -276,7 +276,7 @@
             }}
           </h2>
         </div>
-        @if (task(); as current) {
+        @if (pageTask(); as current) {
           <span class="media-cost">{{ statusLabel() }}</span>
         }
       </div>

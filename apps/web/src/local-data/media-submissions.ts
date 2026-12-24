@@ -217,6 +217,13 @@ export function markMediaSubmissionHandled(book: MediaSubmissionBook, jobId: str
   return submission;
 }
 
+/** 请求还没有发出去就停下了：撤掉这条，不然同样的内容再也不能提交。 */
+export function discardUnsentMediaSubmission(book: MediaSubmissionBook, key: string): void {
+  const index = book.submissions.findIndex(item => item.key === key && item.jobId === null);
+  if (index < 0) throw new MediaSubmissionError('媒体意图已变化；请重新读取日志。');
+  book.submissions.splice(index, 1);
+}
+
 export function migrateLegacyMediaSubmission(value: unknown): LocalMediaSubmission | null {
   if (!value) return null;
   const input = object(value);
