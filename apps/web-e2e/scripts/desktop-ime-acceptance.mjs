@@ -442,6 +442,8 @@ async function bodyUndo(context) {
 async function applyTemplate(page) {
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page.getByRole('button', { name: TEMPLATE, exact: true }).click();
+  // 前一项留下了改过的正文，套用前会先确认
+  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: '用这个灵感创作' }).click();
   await page.getByRole('textbox', { name: '模板参数：产品' }).waitFor();
   await openPreview(page);

@@ -1564,7 +1564,9 @@
           <br />
           示例用于展示灵感，不是本产品生成结果。
         </small>
-        <button class="primary" [disabled]="inFlight()" (click)="applyTemplate(t)">用这个灵感创作</button>
+        <button class="primary" [disabled]="inFlight() || localStatus() === 'opening'" (click)="applyTemplate(t)">
+          {{ localStatus() === 'opening' ? '正在读取本机草稿…' : '用这个灵感创作' }}
+        </button>
       </div>
     </div>
   </dialog>

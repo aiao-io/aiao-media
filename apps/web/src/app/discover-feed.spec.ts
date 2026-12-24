@@ -158,9 +158,11 @@ describe('发现灵感首页', () => {
     expect(source.href).toBe('https://github.com/YouMind-OpenLab/awesome-gpt-image-2');
     expect(source.target).toBe('_blank');
     expect(source.rel).toBe('noopener noreferrer');
-    expect([...dialog.querySelectorAll('button')].some(button => button.textContent?.trim() === '用这个灵感创作')).toBe(
-      true
-    );
+    const apply = dialog.querySelector<HTMLButtonElement>('button.primary')!;
+    expect([apply.textContent?.trim(), apply.disabled]).toEqual(['用这个灵感创作', false]);
+    r.component.localStatus.set('opening');
+    r.settle();
+    expect([apply.textContent?.trim(), apply.disabled]).toEqual(['正在读取本机草稿…', true]);
     r.component.onEscape();
     r.settle();
     expect(dialog.open).toBe(false);

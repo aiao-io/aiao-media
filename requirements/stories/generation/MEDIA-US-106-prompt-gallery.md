@@ -60,7 +60,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 
 状态符号：⬜ 未开始 / ⚠️ 进行中或有保留 / ✅ 通过。
 
-AC2 按 [D-23](../../decisions.md) 实现：正文或字段改过，套用前先问；输入是空的，或上一个模板套用后没动过，直接替换。模板已不在目录里、看不出改没改过的草稿也会问。取消后详情仍然开着，正文、字段、画幅和来源都不变；确认后只换草稿，不发请求。生成中和校验不通过时不问，直接说明原因。用例见 [local-image-mvp.behavior.spec.ts](../../../apps/web/src/app/local-image-mvp.behavior.spec.ts)「asks before a template replaces edited text and keeps everything when cancelled」等五条，浏览器里的键盘操作、取消和确认见 [local-reliability.spec.ts](../../../apps/web-e2e/src/local-reliability.spec.ts)「模板字段可撤销重做，刷新恢复画幅，换模板前先确认，换完撤销不串回旧内容」。确认框沿用产品里其他确认的做法：网页用浏览器自带的，桌面版用系统对话框；桌面版没有单独实测这一步。
+AC2 按 [D-23](../../decisions.md) 实现：正文或字段改过，套用前先问；输入是空的，或上一个模板套用后没动过，直接替换。模板已撤下或换了新版、看不出改没改过的草稿也会问；存着的草稿还没读出来时，套用按钮先不能点。取消后详情仍然开着，正文、字段、画幅和来源都不变；确认后只换草稿，不发请求。生成中和校验不通过时不问，直接说明原因。用例见 [local-image-mvp.behavior.spec.ts](../../../apps/web/src/app/local-image-mvp.behavior.spec.ts)「asks before a template replaces edited text and keeps everything when cancelled」等七条，浏览器里的键盘操作、取消和确认见 [local-reliability.spec.ts](../../../apps/web-e2e/src/local-reliability.spec.ts)「模板字段可撤销重做，刷新恢复画幅，换模板前先确认，换完撤销不串回旧内容」。确认框沿用产品里其他确认的做法：网页用浏览器自带的，桌面版用系统对话框；桌面版没有单独实测这一步。
 
 AC1 的作者和来源链接见 [discover-feed.spec.ts](../../../apps/web/src/app/discover-feed.spec.ts)「点开卡片显示完整媒体、提示词和套用入口，Esc 关闭」；AC9 的手机宽度见 [local-first.spec.ts](../../../apps/web-e2e/src/local-first.spec.ts)「手机宽度的首页只有图片卡片，点开能看到整张图，Esc 关闭回到卡片」。
 

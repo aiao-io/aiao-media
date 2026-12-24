@@ -1472,6 +1472,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.notify('请先等待当前图片任务完成。');
       return;
     }
+    // 存着的草稿读出来以前，看不出会不会盖掉改过的内容
+    if (this.localStatus() === 'opening') {
+      this.notify('正在读取本机草稿，请稍后再套用。');
+      return;
+    }
     const issue = applyIssue(template, false);
     if (issue) {
       this.notify(issue);
@@ -2857,11 +2862,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** 换掉当前输入会不会丢东西：空的、或者套用以后没动过的模板不会。 */
   private promptEdited(): boolean {
-    const { fields, values } = this.promptState();
-    if (fields.some(field => values[field.id] !== field.defaultValue)) return true;
+    const { document, fields, values } = this.promptState();
+    const nodes = (document.content ?? []).flatMap(paragraph => paragraph.content ?? []);
+    // 只看正文里还在的参数：全部删掉以后，参数的值还留在状态里
+    const used = new Set(nodes.map(node => node.attrs?.fieldId));
+    if (fields.some(field => used.has(field.id) && values[field.id] !== field.defaultValue)) return true;
+    if (!nodes.some(node => (node.attrs ? values[node.attrs.fieldId] : node.text)?.trim())) return false;
     const template = this.selected();
-    const text = this.serialized().text;
-    return !!text.trim() && (!template || text !== serializePrompt(templateState(template)).text);
+    return !template || this.serialized().text !== serializePrompt(templateState(template)).text;
   }
   private useTemplate(template: PromptTemplate | null): void {
     this.draftTemplateId = template?.id ?? null;

@@ -1812,6 +1812,38 @@ describe('drafts and browsing', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('does not apply a template before the stored draft has loaded', async () => {
+    const { component } = rig();
+    component.promptState.set(plainPrompt(''));
+    component.localStatus.set('opening');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const [template] = component.templates();
+    await component.applyTemplate(template);
+    expect(component.selected()).toBeNull();
+    expect(component.toast()).toBe('正在读取本机草稿，请稍后再套用。');
+
+    component.promptState.set(plainPrompt('存着的草稿'));
+    component.localStatus.set('ready');
+    confirm.mockReturnValue(false);
+    await component.applyTemplate(template);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(component.serialized().text).toBe('存着的草稿');
+  });
+
+  it('does not ask when everything was deleted, including a changed template field', async () => {
+    const { component } = rig();
+    component.onPromptChanged({
+      document: { type: 'doc', content: [{ type: 'paragraph', content: [] }] },
+      fields: [{ id: 'subject', label: '主体', defaultValue: '猫', required: true }],
+      values: { subject: '狗' }
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const [template] = component.templates();
+    await component.applyTemplate(template);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(component.selected()).toBe(template);
+  });
+
   it('asks before a template replaces a restored draft', async () => {
     const { component } = rig();
     const original = plainPrompt('刷新后恢复的草稿');
