@@ -236,11 +236,15 @@ const fingerprint = 'a'.repeat(64);
 /**
  * 模拟一次压缩合并，按协作引擎的写入顺序（分支提交 → 合并提交 → 主干内容 → 主干登记 → 引用），在一个事务里。
  *
- * @param changes 记录标识到字段；值为 null 表示删除
+ * @param changes 提示词模板的记录标识到字段，值为 null 表示删除；别的实体写成 `{ entity, id, fields }` 的列表
  * @param role 执行写入的角色，默认就是命令服务用的那个
  */
 export async function merge(db, author, changes, { teamId = team, role = 'admin_collaboration' } = {}) {
   const scope = [teamId, app];
+  const list =
+    Array.isArray(changes) ? changes : (
+      Object.entries(changes).map(([id, fields]) => ({ entity: 'PromptTemplate', id, fields }))
+    );
   const [branch, commit] = [randomUUID(), randomUUID()];
   const insertCommit = (id, parent) =>
     db.query(
@@ -250,11 +254,11 @@ export async function merge(db, author, changes, { teamId = team, role = 'admin_
       [...scope, id, parent, author, fingerprint]
     );
   const insertChanges = async id => {
-    for (const [index, [record, fields]] of Object.entries(changes).entries())
+    for (const [index, { entity, id: record, fields }] of list.entries())
       await db.query(
         `INSERT INTO rx_team.commit_changes
            (team_id, app_id, commit_id, sequence, unit_id, namespace, entity, entity_id, operation, patch, inverse_patch, origin)
-         VALUES ($1, $2, $3, $4, $5, 'media', 'PromptTemplate', $6, $7, $8, $9, 'local')`,
+         VALUES ($1, $2, $3, $4, $5, 'media', $10, $6, $7, $8, $9, 'local')`,
         [
           ...scope,
           id,
@@ -263,7 +267,8 @@ export async function merge(db, author, changes, { teamId = team, role = 'admin_
           record,
           fields ? 'insert' : 'delete',
           fields && JSON.stringify(fields),
-          fields ? null : '{}'
+          fields ? null : '{}',
+          entity
         ]
       );
   };
@@ -279,13 +284,13 @@ export async function merge(db, author, changes, { teamId = team, role = 'admin_
     await insertChanges(branch);
     await insertCommit(commit, head);
     await insertChanges(commit);
-    for (const [record, fields] of Object.entries(changes))
+    for (const { entity, id: record, fields } of list)
       if (fields)
         await db.query(
           `INSERT INTO rx_team.records (team_id, app_id, namespace, entity, entity_id, fields)
-           VALUES ($1, $2, 'media', 'PromptTemplate', $3, $4)
+           VALUES ($1, $2, 'media', $5, $3, $4)
            ON CONFLICT (team_id, app_id, namespace, entity, entity_id) DO UPDATE SET fields = excluded.fields`,
-          [...scope, record, JSON.stringify(fields)]
+          [...scope, record, JSON.stringify(fields), entity]
         );
       else
         await db.query(`DELETE FROM rx_team.records WHERE team_id = $1 AND app_id = $2 AND entity_id = $3`, [
