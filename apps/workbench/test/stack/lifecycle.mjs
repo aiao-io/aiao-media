@@ -128,7 +128,11 @@ check(
 
     // 重新启用：公开目录回到主干上的内容
     await run('install');
-    await run('init', initSettings(admin));
+    assert.match(
+      await refusedRun('init', initSettings(admin, { MEDIA_WORKBENCH_ENVIRONMENT: 'production' })),
+      /第一次启用时的环境是 test/
+    );
+    assert.match(await run('init', initSettings(admin)), /重新启用/);
     assert.deepEqual(Object.keys(await publicTemplates()), Object.keys(before));
     await restart();
   }
