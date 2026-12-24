@@ -330,6 +330,10 @@ export const template = (key, fields = {}) => ({
   visibility: 'public',
   ...fields
 });
+/** 媒体平台页里填过的一份配置：一个模型、一项能力。表是空的就看不出有没有被动过。 */
+export const platformConfiguration = `
+  INSERT INTO public.media_platform_configuration (id, revision, models, capabilities)
+  VALUES ('default', 3, '[{"id":"poster-model","name":"海报模型"}]', '[{"id":"poster-video","kind":"video"}]');`;
 /** 公开目录：标识到 `{ revision, ...payload }`。 */
 export const catalogue = async db =>
   Object.fromEntries(
