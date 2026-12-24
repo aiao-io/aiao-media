@@ -12,19 +12,21 @@ const member = {
   aud: 'authenticated',
   email_confirmed_at: '2026-12-01T00:00:00Z'
 };
+const other = { ...member, id: '00000000-0000-4000-8000-000000000002', email: 'other@example.test' };
 type Surface = 'web' | 'admin';
 const payload = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-/** 平台给两端各发一个会话，令牌里写着是哪一端的。 */
-function tokens(surface: Surface) {
+/** 平台给两端各发一个会话，令牌里写着是哪一端、哪个账号的。 */
+function tokens(surface: Surface, account: typeof member) {
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  const claims = payload({ sub: member.id, exp, session_id: surface });
+  const claims = payload({ sub: account.id, exp, session_id: surface });
   return {
     access_token: `${payload({ alg: 'HS256', typ: 'JWT' })}.${claims}.Zml4dHVyZQ`,
-    refresh_token: `fixture-${surface}-refresh-token`
+    refresh_token: `${surface}.${account.id}`
   };
 }
-const surfaceOf = (authorization: string) =>
-  (JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url').toString()) as { session_id: Surface }).session_id;
+const accountOf = (id: string) => (id === other.id ? other : member);
+const claimsOf = (authorization: string) =>
+  JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url').toString()) as { sub: string; session_id: Surface };
 const usersPage = { total: 0, users: [] };
 const adminAccount = {
   userId: member.id,
@@ -52,9 +54,11 @@ async function environment(context: BrowserContext, name: string, { admin = true
   const redirects = ['/auth/callback', '/admin/auth/callback'].map(path => media + path);
   const start = new Map<string, string>();
   const completed: string[] = [];
-  /** 向账号服务注销过的是哪一端的会话。 */
+  /** 在账号服务注销过、续过期的是哪一端的会话。 */
   const signedOut: Surface[] = [];
-  const state = { admin, online: true };
+  const renewed: Surface[] = [];
+  /** `account` 是平台上现在登录着的账号。 */
+  const state = { admin, online: true, account: member };
   const cors = {
     'access-control-allow-origin': media,
     'access-control-allow-headers': '*',
@@ -103,7 +107,9 @@ async function environment(context: BrowserContext, name: string, { admin = true
     expect(redirects).toContain(redirect);
     expect(url.searchParams.get('app_id')).toBe(appId);
     start.set(redirect, String(url.searchParams.get('code_challenge')));
-    return route.fulfill({ status: 303, headers: { location: `${redirect}?${new URLSearchParams({ code, state })}` } });
+    const target = JSON.stringify(`${redirect}?${new URLSearchParams({ code, state })}`);
+    // 由登录页自己跳回去：用 303 回答的话，跳转之后的请求 Playwright 不一定拦得住
+    return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${target})</script>` });
   });
   await context.route(`${api}/**`, route => {
     const request = route.request();
@@ -119,23 +125,28 @@ async function environment(context: BrowserContext, name: string, { admin = true
     expect(body.code).toBe(code);
     expect(createHash('sha256').update(body.code_verifier).digest('base64url')).toBe(start.get(body.redirect_uri));
     completed.push(body.redirect_uri);
-    return route.fulfill({ headers: cors, json: tokens(body.redirect_uri === redirects[0] ? 'web' : 'admin') });
+    const surface = body.redirect_uri === redirects[0] ? 'web' : 'admin';
+    return route.fulfill({ headers: cors, json: tokens(surface, state.account) });
   });
   await context.route(`${identity}/**`, route => {
     if (!state.online) return route.abort('internetdisconnected');
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const path = new URL(request.url()).pathname;
-    if (path === '/auth/v1/user') return route.fulfill({ headers: cors, json: member });
+    if (path === '/auth/v1/user')
+      return route.fulfill({ headers: cors, json: accountOf(claimsOf(request.headers()['authorization']).sub) });
     if (path === '/auth/v1/oauth/token') {
-      const surface = new URLSearchParams(request.postData() ?? '').get('refresh_token')?.split('-')[1] as Surface;
+      const token = String(new URLSearchParams(request.postData() ?? '').get('refresh_token'));
+      const [surface, id] = token.split('.') as [Surface, string];
+      renewed.push(surface);
+      const user = accountOf(id);
       return route.fulfill({
         headers: cors,
-        json: { ...tokens(surface), token_type: 'bearer', expires_in: 3600, user: member }
+        json: { ...tokens(surface, user), token_type: 'bearer', expires_in: 3600, user }
       });
     }
     if (path === '/auth/v1/logout') {
-      signedOut.push(surfaceOf(request.headers()['authorization']));
+      signedOut.push(claimsOf(request.headers()['authorization']).session_id);
       return route.fulfill({ status: 204, headers: cors });
     }
     if (path === '/rest/v1/rpc/platform_get_tenant_context')
@@ -153,6 +164,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
     redirects,
     completed,
     signedOut,
+    renewed,
     state,
     keys: {
       web: `aiao.auth.${new URL(identity).host}.${appId}.session`,
@@ -173,6 +185,16 @@ const stored = (page: Page) =>
       .filter(key => key.startsWith('aiao.auth.'))
       .sort()
   );
+
+const session = (page: Page, key: string) => page.evaluate(name => localStorage.getItem(name), key);
+/** 令牌到期：把本机存的到期时间改到过去，重新打开时就要续期。 */
+async function expire(page: Page, key: string) {
+  await page.evaluate(name => {
+    const value = JSON.parse(String(localStorage.getItem(name))) as object;
+    localStorage.setItem(name, JSON.stringify({ ...value, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+  }, key);
+  await page.reload();
+}
 
 async function signInWeb(page: Page, media: string) {
   await page.goto(media);
@@ -227,9 +249,10 @@ test('平台收回权限以后刷新后台：退出，回登录页说明原因�
   expect(signedOut).toEqual(['admin']);
 });
 
-test('后台在一个标签页退出，用户端在另一个标签页还登录着', async ({ context, page: web }) => {
-  const { media, keys, signedOut, completed } = await environment(context, 'admin-leaves');
+test('后台在一个标签页退出再换账号登录，另一个标签页的用户端还是原来的账号', async ({ context, page: web }) => {
+  const { media, keys, signedOut, state } = await environment(context, 'admin-leaves');
   await signInWeb(web, media);
+  const before = await session(web, keys.web);
   const admin = await context.newPage();
   await signInAdmin(admin, media);
   await admin.getByRole('button', { name: '退出后台会话' }).click();
@@ -237,23 +260,52 @@ test('后台在一个标签页退出，用户端在另一个标签页还登录�
   await expect.poll(() => signedOut).toEqual(['admin']);
   expect(await stored(web)).toEqual([keys.web]);
   await expect(web.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+
+  state.account = other;
+  await signInAdmin(admin, media);
+  await expect(admin.getByText(other.email)).toBeVisible();
+  expect(await session(web, keys.web)).toBe(before);
   await web.reload();
   await expect(web.getByRole('button', { name: '我的账号', exact: true })).toBeVisible();
-  expect(completed).toHaveLength(2);
 });
 
-test('用户端在一个标签页退出，后台在另一个标签页还登录着', async ({ context, page: web }) => {
-  const { media, keys, signedOut, completed } = await environment(context, 'web-leaves');
+test('用户端在一个标签页退出再换账号登录，另一个标签页的后台还是原来的账号', async ({ context, page: web }) => {
+  const { media, keys, signedOut, state } = await environment(context, 'web-leaves');
   await signInWeb(web, media);
   const admin = await context.newPage();
   await signInAdmin(admin, media);
+  const before = await session(admin, keys.admin);
   await web.getByRole('button', { name: '退出账号', exact: true }).click();
   await expect(web.getByRole('button', { name: '登录账号', exact: true })).toBeVisible();
   await expect.poll(() => signedOut).toEqual(['web']);
   expect(await stored(admin)).toEqual([keys.admin]);
   await expect(verified(admin)).toBeVisible();
+
+  state.account = other;
+  await signInWeb(web, media);
+  expect(await session(web, keys.web)).toContain(other.email);
+  expect(await session(admin, keys.admin)).toBe(before);
   await admin.reload();
   await expect(verified(admin)).toBeVisible();
+  await expect(admin.getByText(member.email)).toBeVisible();
+});
+
+test('令牌到期后各自续期，不动另一端的登录，也不用再去平台', async ({ context, page: web }) => {
+  const { media, keys, renewed, completed } = await environment(context, 'renewal');
+  await signInWeb(web, media);
+  const admin = await context.newPage();
+  await signInAdmin(admin, media);
+  const first = await session(web, keys.web);
+  await expire(admin, keys.admin);
+  await expect(verified(admin)).toBeVisible();
+  expect(renewed).toEqual(['admin']);
+  expect(await session(web, keys.web)).toBe(first);
+
+  const second = await session(admin, keys.admin);
+  await expire(web, keys.web);
+  await expect(web.getByRole('button', { name: '我的账号', exact: true })).toBeVisible();
+  await expect.poll(() => renewed).toEqual(['admin', 'web']);
+  expect(await session(admin, keys.admin)).toBe(second);
   expect(completed).toHaveLength(2);
 });
 
