@@ -169,8 +169,19 @@ BEGIN
     SELECT r.role || ' 能执行 ' || p.oid::regprocedure::text
     FROM pg_catalog.pg_proc p CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role', 'admin_collaboration']) AS r(role)
     WHERE p.pronamespace = 'media_private'::regnamespace
-      AND p.proname ~ '^(workbench_|publish_|sync_|set_administrator$|deploy_administrator$|console_|trunk_templates$|public_template$)'
+      AND p.proname ~ '^(workbench_|publish_|sync_|set_administrator$|deploy_administrator$|console_|trunk_|public_template$|provider_)'
       AND pg_catalog.has_function_privilege(r.role, p.oid, 'EXECUTE');
+  -- 供应商密钥和存着密钥的备份，只有属主读得到，也不对外同步
+  RETURN QUERY
+    SELECT r.role || ' 能访问 media_private.' || t.name
+    FROM pg_catalog.unnest(ARRAY['provider_credentials', 'platform_configuration_backup']) AS t(name)
+      CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role', 'admin_collaboration']) AS r(role)
+    WHERE pg_catalog.has_table_privilege(r.role, 'media_private.' || t.name, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+      OR pg_catalog.has_any_column_privilege(r.role, 'media_private.' || t.name, 'SELECT, INSERT, UPDATE')
+    UNION ALL
+    SELECT 'media_private.' || p.tablename || ' 在同步的发布里：' || p.pubname
+    FROM pg_catalog.pg_publication_tables p
+    WHERE p.schemaname = 'media_private' AND p.tablename IN ('provider_credentials', 'platform_configuration_backup');
 
   IF NOT EXISTS (SELECT 1 FROM media_private.workbench) THEN
     RETURN;
@@ -193,6 +204,22 @@ BEGIN
       CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
     WHERE pg_catalog.has_table_privilege(r.role, t.name, 'INSERT, UPDATE, DELETE, TRUNCATE')
       OR pg_catalog.has_any_column_privilege(r.role, t.name, 'INSERT, UPDATE');
+  IF NOT EXISTS (SELECT 1 FROM media_private.workbench w WHERE 'platform-configuration' = ANY (w.kinds)) THEN
+    RETURN;
+  END IF;
+  RETURN QUERY
+    SELECT r.role || ' 还能执行 ' || f.signature
+    FROM (VALUES
+      ('public.media_admin_platform_configuration_self_write(bigint,uuid,jsonb,jsonb)', ARRAY['anon', 'authenticated']),
+      ('public.media_admin_platform_configuration_self_write(bigint,uuid,jsonb)', ARRAY['anon', 'authenticated']),
+      ('public.media_admin_platform_configuration(uuid,bigint,uuid,jsonb,jsonb)', ARRAY['anon', 'authenticated', 'service_role'])
+    ) AS f(signature, roles) CROSS JOIN LATERAL pg_catalog.unnest(f.roles) AS r(role)
+    WHERE pg_catalog.has_function_privilege(r.role, f.signature, 'EXECUTE')
+    UNION ALL
+    SELECT r.role || ' 还能写 public.media_platform_configuration'
+    FROM pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
+    WHERE pg_catalog.has_table_privilege(r.role, 'public.media_platform_configuration', 'INSERT, UPDATE, DELETE, TRUNCATE')
+      OR pg_catalog.has_any_column_privilege(r.role, 'public.media_platform_configuration', 'INSERT, UPDATE');
 END;
 $$;
 REVOKE ALL ON FUNCTION admin_private.media_startup_problems() FROM PUBLIC, anon, authenticated, service_role;
@@ -319,6 +346,33 @@ BEGIN
       FROM (SELECT * FROM media_private.trunk_templates(v_workbench.team_id, v_workbench.app_id) WHERE payload IS NOT NULL) t
         FULL JOIN (SELECT * FROM public.media_public_content WHERE kind = 'template') p ON p.key = t.key
       WHERE media_private.payload_digest(p.payload) IS DISTINCT FROM t.digest;
+    RETURN QUERY
+      SELECT '供应商连接 ' || c.connection_id || ' 已经不在主干上，密钥还留着' FROM media_private.provider_credentials c
+      WHERE NOT EXISTS (SELECT 1 FROM rx_team.records r WHERE r.team_id = v_workbench.team_id AND r.app_id = v_workbench.app_id
+        AND r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
+  END IF;
+
+  -- 十一、能力发布启用以后有备份能回去，平台配置就是主干上配好密钥的那些，先后也相同
+  IF 'platform-configuration' = ANY (v_workbench.kinds) <> EXISTS (SELECT 1 FROM media_private.platform_configuration_backup) THEN
+    RETURN NEXT '能力发布的开关和启用前的备份对不上';
+  END IF;
+  IF 'platform-configuration' = ANY (v_workbench.kinds) THEN
+    RETURN QUERY
+      WITH expected AS (
+        SELECT e.kind, coalesce(pg_catalog.jsonb_agg(e.entry || pg_catalog.jsonb_build_object('baseUrl', c.base_url, 'apiKey', c.api_key)
+          ORDER BY e.place), '[]') AS items
+        FROM media_private.trunk_entries(v_workbench.team_id, v_workbench.app_id) e
+          JOIN media_private.provider_credentials c ON c.connection_id = e.connection_id
+        WHERE e.code IS NULL GROUP BY e.kind
+      ), published(kind, label, items) AS (
+        SELECT v.* FROM (SELECT 1) one LEFT JOIN public.media_platform_configuration p ON p.id = 'default' CROSS JOIN LATERAL (VALUES
+          ('image-model', '图片模型', coalesce(p.models, '[]')),
+          ('media-capability', '音视频能力', (SELECT coalesce(pg_catalog.jsonb_agg(t.item - 'providerInstanceId' - 'providerRevision'
+            ORDER BY t.n), '[]') FROM pg_catalog.jsonb_array_elements(coalesce(p.capabilities, '[]')) WITH ORDINALITY t(item, n)))
+        ) v
+      )
+      SELECT '平台配置里的' || p.label || '与主干不一致' FROM published p LEFT JOIN expected e USING (kind)
+      WHERE p.items <> coalesce(e.items, '[]');
   END IF;
 END;
 $$;
