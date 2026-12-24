@@ -213,7 +213,8 @@ jobs:
     name: Isolated Docker acceptance stacks
     runs-on: ubuntu-latest
     # 实测约 12.5 分钟（三套 capability 验收各自起停一次 Supabase 共 5 分钟、存储验收 1.5 分钟、pgmq 演练 5 分钟），
-    # 加上工作台验收（本机 1.5 分钟）和它的浏览器验收（本机连构建 7 到 9 分钟），约 2 倍余量，覆盖镜像冷拉取。
+    # 加上工作台验收（三套环境，本机负载很高时一共 19 分钟，联合部署那套占 6 分钟）和它的浏览器验收
+    # （本机连构建 7 到 9 分钟），剩下的留给镜像冷拉取。
     timeout-minutes: 55
     env:
       AIAO_PLAYWRIGHT_CHANNEL: chromium
