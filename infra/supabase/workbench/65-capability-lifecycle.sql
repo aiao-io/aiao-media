@@ -46,8 +46,13 @@ BEGIN
         FROM entries e WHERE NOT e.configured AND e.code IS NULL
       ),
       'problems', (
-        SELECT coalesce(pg_catalog.jsonb_agg(e.message ORDER BY e.kind, e.problem_rank, e.place), '[]')
-        FROM entries e WHERE e.code IS NOT NULL
+        SELECT coalesce(pg_catalog.jsonb_agg(p.message ORDER BY p.part, p.kind, p.problem_rank, p.place), '[]') FROM (
+          SELECT 1 AS part, e.kind, e.problem_rank, e.place, e.message FROM entries e WHERE e.code IS NOT NULL
+          UNION ALL
+          SELECT 2, NULL, NULL, d.place, d.message
+          FROM media_private.trunk_duplicate_keys(v_workbench.team_id, v_workbench.app_id)
+            WITH ORDINALITY AS d(record_id, message, place)
+        ) p
       )
     )
   );
@@ -73,7 +78,7 @@ BEGIN
     ) USING ERRCODE = '55000';
   END IF;
   IF v_state->'problems' <> '[]' THEN
-    RAISE EXCEPTION '主干上有公开的条目发布不了：%', v_state->'problems'->>0 USING ERRCODE = '55000';
+    RAISE EXCEPTION '主干上有发布不了的内容：%', v_state->'problems'->>0 USING ERRCODE = '55000';
   END IF;
   IF NOT p_allow_empty AND v_state->'trunk' = '{"models": 0, "capabilities": 0}'
     AND v_state->'current' <> '{"models": 0, "capabilities": 0}' THEN

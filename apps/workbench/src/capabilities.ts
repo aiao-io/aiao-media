@@ -47,7 +47,7 @@ export async function enableCapabilities(
   if (enabled) return log('模型和音视频能力早已启用，没有改动');
   if (missingEntities.length > 0)
     throw new Refusal(`工作台还没有登记这些实体，先运行 register-schema：${missingEntities.join('、')}`);
-  if (problems.length > 0) throw new Refusal('主干上有公开的条目发布不了，改好、合并以后再启用：', problems);
+  if (problems.length > 0) throw new Refusal('主干上有发布不了的内容，改好、合并以后再启用：', problems);
 
   log(`现在公开的是 ${counted(current)}`);
   log(`启用后是 ${counted(trunk)}`);

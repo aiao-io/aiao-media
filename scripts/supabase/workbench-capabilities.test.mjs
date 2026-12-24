@@ -358,6 +358,44 @@ test('AC6 AC7：超过 20 个和 200 个、缺协议、标识重复都拒绝，�
     assert.equal((await config(db)).models.length, 20);
   }));
 
+test('连接和图片模型的标识在整份主干上不能重复，内部的也算；互换可以，音视频能力的模型标识可以相同', () =>
+  withWorkbench(async (db, admin) => {
+    await merge(db, admin, [
+      connection('main'),
+      connection('spare'),
+      model('live'),
+      model('draft', { visibility: 'internal' }),
+      speech('s1', { modelKey: 'same' }),
+      voice('v1', 's1'),
+      speech('s2', { modelKey: 'same' }),
+      voice('v2', 's2')
+    ]);
+    const before = await everything(db);
+    for (const [items, message] of [
+      [[connection('third', { key: 'main' })], '供应商连接「连接 third」的标识和「连接 main」重复'],
+      [[model('other', { key: 'draft', visibility: 'internal' })], '图片模型「模型 other」的标识和「模型 draft」重复'],
+      // 公开的和内部的重复，指出的是内部的那条：线上的不用改
+      [[model('a', { key: 'live', visibility: 'internal' })], '图片模型「模型 a」的标识和「模型 live」重复']
+    ])
+      await assert.rejects(merge(db, admin, items), refused(message, 'duplicate-key'));
+    assert.equal(await everything(db), before);
+    // 一次合并里互换，结果没有重复
+    await merge(db, admin, [connection('main', { key: 'spare' }), connection('spare', { key: 'main' })]);
+    assert.notEqual(await everything(db), before);
+  }));
+
+test('启用之前标识重复不拦合并，演练里列出来，启用被拒', () =>
+  withWorkbench(
+    async (db, admin) => {
+      const message = '供应商连接「连接 third」的标识和「连接 main」重复';
+      await merge(db, admin, [connection('main'), connection('third', { key: 'main' })]);
+      const state = await value(db, 'SELECT media_private.workbench_capability_state()');
+      assert.deepEqual(state.problems, [message]);
+      await assert.rejects(enable(db, true), { code: '55000', message: `主干上有发布不了的内容：${message}` });
+    },
+    { enabled: false }
+  ));
+
 test('AC8：地址和密钥不合格时拒绝，原来的密钥和目录不变，报错里没有收到的内容', () =>
   withWorkbench(async (db, admin) => {
     await merge(db, admin, [connection('main'), model('a')]);

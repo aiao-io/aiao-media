@@ -65,6 +65,21 @@ LANGUAGE sql STABLE SET search_path = '' AS $$
     ) p;
 $$;
 
+-- 连接和图片模型的标识在整份主干上只能用一次，内部的也算；音视频能力的模型标识可以相同。
+-- 两个都公开的由 trunk_entries 报，这里只报不公开的那条，和公开的重复时线上那条不用改。
+-- 两条分支各建一条、先后合并时，每边看自己都没有重复，只有这里看得到整份主干。
+CREATE OR REPLACE FUNCTION media_private.trunk_duplicate_keys(p_team_id text, p_app_id text)
+RETURNS TABLE (record_id text, message text) LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT d.id, d.label || '「' || d.name || '」的标识和「' || d.first_name || '」重复' FROM (
+    SELECT r.entity_id AS id, k.label, r.fields->>'name' AS name, r.fields->'visibility' = '"public"' AS public,
+      pg_catalog.row_number() OVER same_key AS copy, pg_catalog.first_value(r.fields->>'name') OVER same_key AS first_name
+    FROM (VALUES ('ProviderConnection', '供应商连接'), ('ImageModel', '图片模型')) AS k(entity, label)
+      JOIN rx_team.records r ON r.team_id = p_team_id AND r.app_id = p_app_id AND r.namespace = 'media' AND r.entity = k.entity
+    WINDOW same_key AS (PARTITION BY r.entity, r.fields->>'key'
+      ORDER BY (r.fields->'visibility' = '"public"') IS TRUE DESC, r.entity_id COLLATE "C")
+  ) d WHERE d.copy > 1 AND d.public IS NOT TRUE ORDER BY d.label, d.id COLLATE "C";
+$$;
+
 -- 整份目录重算一遍，和现在的配置比对，变了才写。缺密钥的条目不出现，不影响其余的。
 -- 修订号：条目有任何变化就加一，换密钥、下线后再上线也算；公开标识第一次发布时生成，以后不变。
 CREATE OR REPLACE FUNCTION media_private.publish_capabilities(p_team_id text, p_app_id text)
@@ -77,7 +92,12 @@ DECLARE
   v_models jsonb := '[]';
   v_capabilities jsonb := '[]';
   v_waiting integer := 0;
+  v_duplicate text;
 BEGIN
+  SELECT d.message INTO v_duplicate FROM media_private.trunk_duplicate_keys(p_team_id, p_app_id) d LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION '%', v_duplicate USING ERRCODE = 'ZA001', DETAIL = 'duplicate-key';
+  END IF;
   SELECT * INTO v_current FROM public.media_platform_configuration c WHERE c.id = 'default' FOR UPDATE;
   FOR v_row IN
     SELECT e.*, k.key AS instance_key, i.public_id, i.revision, c.connection_id IS NOT NULL AS configured, c.base_url, c.api_key
@@ -149,7 +169,7 @@ RETURNS void LANGUAGE sql SET search_path = '' AS $$
     FROM dropped d;
 $$;
 
-REVOKE ALL ON FUNCTION media_private.trunk_entries(text, text), media_private.publish_capabilities(text, text),
-  media_private.sync_credentials(text, text, text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION media_private.trunk_entries(text, text), media_private.trunk_duplicate_keys(text, text),
+  media_private.publish_capabilities(text, text), media_private.sync_credentials(text, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
 COMMIT;
