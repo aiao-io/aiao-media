@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ProductRequestError } from '../product-client';
 import { fakeConsole } from './console.testing';
 
@@ -72,5 +72,39 @@ describe('后台角色', () => {
     session.become(null);
     await late;
     expect([account.identity(), account.role(), account.workbench()]).toEqual([null, undefined, undefined]);
+  });
+
+  it('管理员的名称在核对角色之后读，没有名称时为空', async () => {
+    const { account, signInAs, nameIs } = fakeConsole();
+    await signInAs('admin');
+    expect(account.displayName()).toBeNull();
+    nameIs('小明');
+    await signInAs('admin', true, 'bob');
+    await vi.waitFor(() => expect(account.displayName()).toBe('小明'));
+  });
+
+  it('名称读不出来不影响角色；不是管理员就不去读', async () => {
+    const { account, signInAs, nameIs } = fakeConsole();
+    nameIs(new Error('服务暂不可用，请重试。'));
+    await signInAs('admin');
+    expect([account.role(), account.failure(), account.displayName()]).toEqual(['admin', '', null]);
+    nameIs('小明');
+    await signInAs('editor', true, 'bob');
+    await new Promise(resolve => setTimeout(resolve));
+    expect(account.displayName()).toBeNull();
+  });
+
+  it('换账号时清掉名称，上一个账号晚到的名称丢掉', async () => {
+    const { account, session, signInAs, nameIs } = fakeConsole();
+    nameIs('小明');
+    await signInAs('admin');
+    await vi.waitFor(() => expect(account.displayName()).toBe('小明'));
+    session.become('bob');
+    expect(account.displayName()).toBeNull();
+    const late = account.ready();
+    session.become(null);
+    await late;
+    await new Promise(resolve => setTimeout(resolve));
+    expect(account.displayName()).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountLabel, normalizeDisplayName, parseAccountIdentity, parseAdminProfile } from './admin-profile';
+import { normalizeDisplayName, parseAccountIdentity, parseAdminProfile } from './admin-profile';
 
 const profile = {
   userId: 'owner',
@@ -22,12 +22,6 @@ describe('管理员资料契约', () => {
       expect(() => normalizeDisplayName(name)).toThrow();
     }
   );
-
-  it('缺少名称时依次显示邮箱和短账号 ID', () => {
-    expect(accountLabel('小明', 'a@example.test', '123456789012')).toBe('小明');
-    expect(accountLabel(null, 'a@example.test', '123456789012')).toBe('a@example.test');
-    expect(accountLabel(null, null, '123456789012')).toBe('12345678');
-  });
 
   it('允许旧账号缺少资料，拒绝串号和不完整回执', () => {
     expect(parseAdminProfile(profile, 'owner')).toEqual(profile);

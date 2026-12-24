@@ -13,6 +13,8 @@ export class ConsoleAccount {
   readonly identity = signal<{ readonly id: string; readonly email: string } | null>(null);
   /** 正在核对或没核对成时为 undefined，没有后台角色时为 null。 */
   readonly role = signal<ConsoleRole | null | undefined>(undefined);
+  /** 管理员给自己填的名称。没填、读不出来或不是管理员时为空，显示名称的地方改用邮箱。 */
+  readonly displayName = signal<string | null>(null);
   /** 工作台是否启用；还不知道时为 undefined。 */
   readonly workbench = signal<boolean | undefined>(undefined);
   /**
@@ -27,7 +29,7 @@ export class ConsoleAccount {
 
   constructor(
     private readonly session: AuthSession,
-    private readonly client: Pick<ProductClient, 'adminAccountIdentity'>
+    private readonly client: Pick<ProductClient, 'adminAccountIdentity' | 'adminProfile'>
   ) {
     this.follow();
     session.addEventListener('identity', () => this.follow());
@@ -58,10 +60,17 @@ export class ConsoleAccount {
       this.role.set(account.role);
       this.workbench.set(account.workbench === true);
       this.capabilities.set(account.capabilities === true);
+      if (account.role === 'admin') void this.readName(userId);
     } catch (error) {
       if (this.identity()?.id !== userId) return;
       this.fail(error);
     }
+  }
+
+  /** 名称只用来显示：读不出来不算失败，也不挡住页面。 */
+  private async readName(userId: string): Promise<void> {
+    const profile = await this.client.adminProfile().catch(() => null);
+    if (profile && this.identity()?.id === userId) this.displayName.set(profile.displayName);
   }
 
   private fail(error: unknown): void {
@@ -78,6 +87,7 @@ export class ConsoleAccount {
     if (user?.id === this.identity()?.id) return;
     this.identity.set(user && { id: user.id, email: user.email });
     this.role.set(undefined);
+    this.displayName.set(null);
     this.workbench.set(undefined);
     this.capabilities.set(undefined);
     this.failure.set('');
