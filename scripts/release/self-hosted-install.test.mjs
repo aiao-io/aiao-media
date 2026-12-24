@@ -123,7 +123,7 @@ after(async () => {
   if (parent) await rm(parent, { recursive: true, force: true });
 });
 
-/** 一步接一步，前一步没过后面的都没有意义。失败时写出各容器的状态和最近的日志。 */
+/** 一步接一步，前一步没过后面的都没有意义。失败时写出各容器的状态、最近的日志和占着入口端口的程序。 */
 let broken = false;
 const step = (name, body) =>
   test(name, async t => {
@@ -137,6 +137,10 @@ const step = (name, body) =>
         ['logs', '--no-color', '--tail', '40']
       ])
         console.error(await compose(args).catch(({ message }) => message));
+      // 容器用主机网络，端口被主机上别的程序占着时入口起不来，容器日志里只有「地址已被占用」
+      console.error(
+        await run('sudo', ['-n', 'ss', '-tanp', '( sport = :80 or sport = :443 )']).catch(({ message }) => message)
+      );
       throw error;
     }
   });
