@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -137,6 +137,10 @@ test('命令服务要单独启用，只从只读文件拿自己的连接串，�
 
   const { media, workbench } = await compose(['--profile', 'workbench']);
   assert.equal(media.volumes.find(({ target }) => target === '/etc/aiao/sso.json').bind.create_host_path, false);
+  // 停下时等正在跑的生成任务做完，时长和独立部署一样；Docker 默认 10 秒就强制结束
+  const standalone = await readFile(join(import.meta.dirname, '../self-hosted/compose.yaml'), 'utf8');
+  assert.equal(media.stop_grace_period, '4m0s');
+  assert.match(standalone, /\n {4}stop_grace_period: 240s\n/);
   assert.deepEqual(workbench.profiles, ['workbench']);
   assert.equal(workbench.image, media.image);
   assert.equal(workbench.user, '1234:1235');
@@ -169,4 +173,14 @@ test('业务身份网关只公开明确的媒体资源和同步协议，不开�
   assert.match(routes, /\/realtime\/v1\/websocket/);
   assert.doesNotMatch(routes, /\/rest\/v1\/\*|\/auth\/v1\/admin|service_role|media_admin_adjust_credits/);
   assert.throws(() => mediaProductIngress({ IDENTITY_GATEWAY_PORT: '18329', MEDIA_API_PORT: '18329' }), /distinct/);
+});
+
+test('sso.json 是给浏览器的公开配置，生成时谁都能读；其余生成的文件只有自己能读', async () => {
+  await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'prepare.mjs')], {
+    env: { PATH: process.env.PATH, ...env, ...business }
+  });
+  const root = join(import.meta.dirname, '../../tmp/self-sso-hosted');
+  const mode = async name => ((await stat(join(root, name))).mode & 0o777).toString(8);
+  assert.equal(await mode('sso.json'), '644');
+  for (const name of ['deployment.json', 'Caddyfile', 'media-identity.caddy']) assert.equal(await mode(name), '600');
 });

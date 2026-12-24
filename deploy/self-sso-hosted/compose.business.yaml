@@ -11,6 +11,8 @@ services:
     security_opt: [no-new-privileges:true]
     working_dir: /app
     command: [node, scripts/start-node.mjs]
+    # 换版本时等正在跑的生成任务做完：上游一次最长 180 秒
+    stop_grace_period: 240s
     environment:
       MEDIA_API_UID: ${MEDIA_API_UID:?}
       MEDIA_API_GID: ${MEDIA_API_GID:?}

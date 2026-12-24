@@ -230,6 +230,23 @@ test('准备脚本：命令服务的数据库口令随机生成；旧部署补�
     assert.equal(services['workbench-install'].environment.ADMIN_SERVICE_PASSWORD, added);
   }));
 
+test('准备脚本：.env 末尾没有换行时，补上的设置另起一行，不接在发件地址后面', () =>
+  withPrepared(async (directory, prepare) => {
+    const { MEDIA_PUBLIC_HOSTS: hosts, MEDIA_WORKBENCH_DB_PASSWORD: password, ...old } = await readEnv(directory);
+    assert.ok(password);
+    const written = { ...old, SMTP_ADMIN_EMAIL: fixtures.SMTP_ADMIN_EMAIL };
+    await writeFile(
+      join(directory, '.env'),
+      Object.entries(written)
+        .map(([name, value]) => `${name}=${value}`)
+        .join('\n')
+    );
+    await prepare();
+    const { MEDIA_WORKBENCH_DB_PASSWORD: added, ...kept } = await readEnv(directory);
+    assert.deepEqual(kept, { ...written, MEDIA_PUBLIC_HOSTS: hosts });
+    assert.match(added, /^[0-9a-f]{48}$/);
+  }));
+
 test('准备脚本：重跑时没写别名就沿用已有的，写了空的才去掉', () =>
   withPrepared(async (directory, prepare) => {
     const hosts = async () => (await readEnv(directory)).MEDIA_PUBLIC_HOSTS;
