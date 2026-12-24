@@ -239,15 +239,7 @@ export class MediaGeneration implements OnDestroy {
     this.capabilityBusy.set(true);
     this.capabilityMessage.set('');
     try {
-      const response = await fetch(apiEndpoint('/api/media/capabilities'), {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: this.lifetime.signal
-      });
-      if (!response.ok) throw new Error();
-      const catalog = validateMediaCapabilityCatalog(await response.json());
-      this.capabilities.set(catalog);
+      this.capabilities.set(await this.readCapabilities());
       this.resetOperationDefaults(this.selectedCapability());
     } catch {
       if (this.lifetime.signal.aborted) return;
@@ -402,7 +394,10 @@ export class MediaGeneration implements OnDestroy {
           this.message.set('任务状态未能写回本机，请保留当前页面并刷新核对。');
         }
       }
-      this.error.set(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。');
+      const refused = error instanceof ProviderFailure && error.rejected;
+      if (refused && (await this.adoptUpdatedCapability(capability)))
+        this.error.set('这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。');
+      else this.error.set(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。');
     } finally {
       this.submissionInFlight = false;
       this.busy.set(false);
@@ -725,6 +720,35 @@ export class MediaGeneration implements OnDestroy {
         resolution: this.videoResolution()
       }
     });
+  }
+
+  private async readCapabilities() {
+    const response = await fetch(apiEndpoint('/api/media/capabilities'), {
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: this.lifetime.signal
+    });
+    if (!response.ok) throw new Error();
+    return validateMediaCapabilityCatalog(await response.json());
+  }
+
+  /**
+   * 提交被拒以后核对这项能力是不是换过：管理员改了它或者换了密钥，修订号就会变，页面还拿着旧的。换过就用上最新的，填好的内容不动。
+   *
+   * @returns 换过没有；目录读不到也算没有，照原来的原因提示
+   */
+  private async adoptUpdatedCapability(used: MediaCapability): Promise<boolean> {
+    const catalog = await this.readCapabilities().catch(() => null);
+    const latest = catalog?.capabilities.find(
+      item =>
+        item.providerInstanceId === used.providerInstanceId &&
+        item.modelId === used.modelId &&
+        item.operation === used.operation
+    );
+    if (!latest || latest.providerRevision === used.providerRevision) return false;
+    this.capabilities.set(catalog);
+    return true;
   }
 
   private resetOperationDefaults(capability: MediaCapability | null): void {
