@@ -51,6 +51,28 @@ describe('操作记录', () => {
     expect(future).toContain('future-action 运维命令');
   });
 
+  it('翻到第二页时按页码再读一次，显示那一页的记录，打开着的详情关掉', async () => {
+    operations.mockImplementation(async (_query, { page }) => ({
+      rows:
+        page === 2 ?
+          [operation({ id: 51, after: { disabled: false, revision: 5, reason: '申诉通过' } })]
+        : [operation({})],
+      total: 51,
+      people
+    }));
+    const page = await mount();
+    await page.view(0);
+    expect(page.text('app-ops-pager')).toContain('第 1 页 / 共 2 页，共 51 条');
+    await page.click('下一页');
+    expect(operations.mock.lastCall![1]).toMatchObject({ page: 2, limit: 50 });
+    expect(page.text('app-ops-pager')).toContain('第 2 页');
+    expect(page.rows()).toHaveLength(1);
+    expect(page.rows()[0]).toContain('恢复媒体访问');
+    expect(page.rows()[0]).toContain('申诉通过');
+    expect(page.root.querySelector('[aria-labelledby="operation-title"]')).toBeNull();
+    expect(page.button('下一页').getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('详情列出可复制的标识、原因和写入前后的字段', async () => {
     const page = await mount();
     await page.view(0);
