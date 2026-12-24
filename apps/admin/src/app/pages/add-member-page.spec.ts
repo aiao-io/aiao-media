@@ -6,6 +6,7 @@ import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { fakeConsole } from '../console/console.testing';
 import { CONSOLE_ACCESS } from '../ops/console-access';
+import { ProductRequestError } from '../product-client';
 import type { ConsoleUser } from '../product-client-console';
 import AddMemberPage from './add-member-page';
 
@@ -27,6 +28,8 @@ const bob: ConsoleUser = {
 };
 const eve: ConsoleUser = { ...bob, id: 'eve', email: 'eve@example.test', displayName: null, disabled: true };
 
+const check = vi.fn(async () => undefined);
+
 async function setup() {
   const { gate } = fakeConsole();
   Object.assign(gate, { authorization: async () => ({ userId: 'alice' }) });
@@ -35,7 +38,7 @@ async function setup() {
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: CONSOLE_SESSION, useValue: gate },
-      { provide: CONSOLE_ACCESS, useValue: { client: {}, identity: signal(null), role: signal('admin') } }
+      { provide: CONSOLE_ACCESS, useValue: { client: {}, identity: signal(null), role: signal('admin'), check } }
     ]
   });
   const fixture = TestBed.createComponent(AddMemberPage);
@@ -66,6 +69,7 @@ describe('添加成员页', () => {
   beforeEach(() => {
     vi.mocked(findCandidates).mockReset().mockResolvedValue([bob, eve]);
     vi.mocked(addMember).mockReset().mockResolvedValue(undefined);
+    check.mockClear();
   });
 
   it('找到账号，选角色，加入；默认是编辑者，页面不提邀请', async () => {
@@ -103,5 +107,16 @@ describe('添加成员页', () => {
     await submit();
     expect(element.querySelector('[role="alert"]')?.textContent).toContain('已经是成员');
     expect(radio('bob@example.test').checked).toBe(true);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('因为没有权限被拒绝时，让外壳重新核对角色', async () => {
+    vi.mocked(addMember).mockRejectedValue(new ProductRequestError(403, '没有权限添加成员，只有管理员可以。'));
+    const { element, search, radio, submit } = await setup();
+    await search();
+    radio('bob@example.test').click();
+    await submit();
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain('没有权限添加成员');
+    expect(check).toHaveBeenCalledOnce();
   });
 });

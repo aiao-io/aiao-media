@@ -162,6 +162,36 @@ test('准备脚本：命令服务和一次性安装包分开放，离开仓库�
     assert.ok(!(await readdir(join(installer, 'sql'))).includes('old'));
   }));
 
+test('准备脚本：部署的人改过的 compose.yaml 和 Caddyfile 不覆盖，新版写在旁边；没改过的不留多余文件', () =>
+  withPrepared(async (directory, prepare) => {
+    const names = ['compose.yaml', 'Caddyfile'];
+    const read = name => readFile(join(directory, name), 'utf8');
+    const current = name => readFile(new URL(name, source), 'utf8');
+    const leftovers = async () => (await readdir(directory)).filter(name => name.endsWith('.new'));
+    await prepare();
+    assert.deepEqual(await leftovers(), []);
+
+    for (const name of names) await appendFile(join(directory, name), '# 本机的改动\n');
+    const { stdout } = await prepare();
+    for (const name of names) {
+      assert.equal(await read(name), `${await current(name)}# 本机的改动\n`);
+      assert.equal(await read(`${name}.new`), await current(name));
+      assert.ok(stdout.includes(`${name}.new`), stdout);
+    }
+
+    // 合并完就和新版一样了，旁边那份跟着清掉
+    for (const name of names) await copyFile(join(directory, `${name}.new`), join(directory, name));
+    await prepare();
+    assert.deepEqual(await leftovers(), []);
+  }));
+
+test('命令服务的类型检查不往构建目录里写文件，安装包里只有部署要用的', async () => {
+  const workbench = new URL('../../apps/workbench/', import.meta.url);
+  const { compilerOptions } = JSON.parse(await readFile(new URL('tsconfig.json', workbench), 'utf8'));
+  for (const option of ['outDir', 'tsBuildInfoFile'])
+    assert.doesNotMatch(compilerOptions[option], /^(\.\/)?dist\b/, option);
+});
+
 test('准备脚本：命令服务的数据库口令随机生成；旧部署补上这一项，其余的值不变', () =>
   withPrepared(async (directory, prepare) => {
     const file = join(directory, '.env');

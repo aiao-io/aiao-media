@@ -23,11 +23,12 @@ const upstream = `${name}-upstream`;
 let directory;
 let port;
 
-/** 静态文件：一份首页、一个带哈希的脚本、一个名字碰巧像带哈希的脚本。 */
+/** 静态文件：一份首页、一个带哈希的脚本，还有名字碰巧像带哈希的一个脚本和一份升级 SQL。 */
 const files = {
   'web/admin/index.html': '<!doctype html><title>admin</title>',
   'web/admin/main-AbCd1234.js': 'export const page = 1;',
   'web/admin/vendor/worker-promiser.mjs': 'export const copied = 1;',
+  'web/admin/upgrade-supabase-first-admin-rx.sql': 'SELECT 1;',
   'web/index.html': '<!doctype html><title>web</title>',
   // 替身把收到的请求体整个读完再原样返回，超出上限时才会在转发途中断开
   Upstream: ':8790 {\n\theader X-Upstream reached\n\trespond "{http.request.body}"\n}\n'
@@ -139,5 +140,8 @@ test('009 AC16：带哈希的文件长期缓存，首页不缓存；不存在的
     assert.deepEqual([missing.status, missing.headers['cache-control'], missing.text], [404, 'no-store', ''], path);
   }
   // 原样复制进来的文件没有内容哈希，不能长期缓存
-  assert.equal((await fetchPage('/admin/vendor/worker-promiser.mjs')).headers['cache-control'], 'no-store');
+  for (const path of ['/admin/vendor/worker-promiser.mjs', '/admin/upgrade-supabase-first-admin-rx.sql']) {
+    const copied = await fetchPage(path);
+    assert.deepEqual([copied.status, copied.headers['cache-control']], [200, 'no-store'], path);
+  }
 });

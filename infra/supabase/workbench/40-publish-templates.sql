@@ -151,7 +151,23 @@ DECLARE
   v_keys text[] := '{}';
   v_changed integer := 0;
   v_withdrawn integer;
+  v_missing integer;
 BEGIN
+  -- 第一次合并要把线上的模板全带上，正常由导入来做。导入没做完就有人先合并了别的，下面会把没带上的都撤下，
+  -- 而主干有了内容以后，再导入也认不出它们原来在线上
+  IF p_commit_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = p_team_id AND t.app_id = p_app_id
+      AND t.mainline_seq IS NOT NULL AND t.commit_id <> p_commit_id
+  ) THEN
+    SELECT pg_catalog.count(*) INTO v_missing FROM public.media_public_content p WHERE p.kind = 'template' AND NOT EXISTS (
+      SELECT 1 FROM media_private.trunk_templates(p_team_id, p_app_id) t WHERE t.key = p.key
+    );
+    IF v_missing > 0 THEN
+      RAISE EXCEPTION '线上还有 % 条模板没有导入工作台，现在合并会把它们撤下。请部署的人先运行 import-templates', v_missing
+        USING ERRCODE = 'ZA001', DETAIL = 'catalogue-not-imported';
+    END IF;
+  END IF;
+
   -- 先指出这次合并改过的、还没公开过的那条，别让人去翻一条没动过的
   SELECT t.reason, t.code,
       -- 协作包把这句话原样显示给合并的人，所以要说清是哪一条；标题可能很长，截短
@@ -226,7 +242,7 @@ END;
 $$;
 
 -- 发布当前工作台已登记的内容种类；没启用时返回 NULL。主干上还没有合并时也什么都不做：
--- 刚初始化的工作台是空的，这时发布会把现有目录清空。
+-- 刚初始化的工作台是空的，这时发布会把现有目录清空。第一次合并由各个种类自己确认线上的内容都带上了。
 CREATE OR REPLACE FUNCTION media_private.publish_workbench(p_commit_id text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE

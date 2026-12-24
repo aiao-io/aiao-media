@@ -106,9 +106,11 @@ test('安装、再安装、回退、再安装都成功，回退后产品的函�
       [
         'media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)',
         'media_admin_content_self(text,text,text,bigint,uuid,jsonb)',
+        'media_admin_memberships',
         'media_content_drafts',
         'media_private.console_role()',
         'media_public_content',
+        'media_trusted_membership(uuid,boolean,bigint,uuid)',
         'release_media_template_commit(uuid)'
       ]
     );
@@ -242,6 +244,16 @@ const breakages = [
     '服务角色又能写',
     'GRANT UPDATE ON public.media_public_content TO service_role',
     /service_role 还能写 public.media_public_content/
+  ],
+  [
+    '服务角色又能授管理员',
+    'GRANT EXECUTE ON FUNCTION public.media_trusted_membership(uuid, boolean, bigint, uuid) TO service_role',
+    /service_role 还能执行 public.media_trusted_membership/
+  ],
+  [
+    '服务角色又能写旧管理员表',
+    'GRANT UPDATE ON public.media_admin_memberships TO service_role',
+    /service_role 还能写 public.media_admin_memberships/
   ],
   [
     '目录被改动',
@@ -380,6 +392,46 @@ test('启用之后，旧函数和直接写表都改不了公开模板；没启�
     );
   }));
 
+test('启用之后，服务角色不能再绕过成员表加减管理员；回退以后照常', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin', { admin: true });
+    const second = await account(db, 'second', { admin: true });
+    const outsider = await account(db, 'outsider');
+    const state = () =>
+      rows(db, 'SELECT user_id, enabled, revision FROM public.media_admin_memberships ORDER BY user_id');
+    const service = (sql, params) => as(db, null, () => db.query(sql, params), 'service_role');
+    const setMembership = async (user, enabled) =>
+      service('SELECT public.media_trusted_membership($1, $2, $3, gen_random_uuid())', [
+        user,
+        enabled,
+        (await value(db, 'SELECT revision FROM public.media_admin_memberships WHERE user_id = $1', [user])) ?? 0
+      ]);
+    // 装好了但没初始化：首个管理员还是这样授权
+    await setMembership(outsider, true);
+    await setMembership(outsider, false);
+
+    await initialize(db, admin);
+    const before = await state();
+    const denied = { code: '42501' };
+    await assert.rejects(setMembership(second, false), denied);
+    await assert.rejects(setMembership(outsider, true), denied);
+    for (const write of [
+      'UPDATE public.media_admin_memberships SET enabled = NOT enabled',
+      'DELETE FROM public.media_admin_memberships',
+      `INSERT INTO public.media_admin_memberships (user_id) VALUES ('${await account(db, 'another')}')`
+    ])
+      await assert.rejects(service(write), denied);
+    assert.deepEqual(await state(), before);
+    // 读取不受影响，安装向导要用；加减管理员走成员表
+    assert.equal((await service('SELECT * FROM public.media_admin_memberships')).rows.length, before.length);
+    await as(db, admin, () => setPermissions(db, second, roles.editor));
+    assert.equal((await state()).find(row => row.user_id === second).enabled, false);
+
+    await rollback(db);
+    await setMembership(second, true);
+    assert.equal((await state()).find(row => row.user_id === second).enabled, true);
+  }));
+
 test('回退之后旧页面能撤下工作台新建的模板，改成内部的不会重新公开', () =>
   withDatabase(installedProject, async db => {
     const admin = await account(db, 'admin');
@@ -401,6 +453,60 @@ test('回退之后旧页面能撤下工作台新建的模板，改成内部的�
     // 停掉以后合并不再改公开目录
     await merge(db, admin, { four: template('plate') });
     assert.deepEqual(Object.keys(await catalogue(db)), ['vase']);
+  }));
+
+test('回退只删工作台公开过又撤下的草稿：之前就有的、回退期间写的，还没启用过的，都留着', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin', { admin: true });
+    const old = (key, action, revision, payload = null) =>
+      as(db, admin, () =>
+        db.query(`SELECT public.media_admin_content_self('template', $1, $2, $3, gen_random_uuid(), $4)`, [
+          key,
+          action,
+          revision,
+          payload && JSON.stringify(payload)
+        ])
+      );
+    /** 只有草稿、没有公开的标识。 */
+    const drafts = async () =>
+      (
+        await rows(
+          db,
+          `SELECT d.key FROM public.media_content_drafts d LEFT JOIN public.media_public_content p USING (kind, key)
+           WHERE p.key IS NULL ORDER BY 1`
+        )
+      ).map(row => row.key);
+    const enable = async () => {
+      await install(db);
+      await initialize(db, admin);
+    };
+
+    // 旧页面里只存过的一条，和撤下的一条
+    await old('idea', 'save', 0, { id: 'idea' });
+    await old('withdrawn', 'save', 0, { id: 'withdrawn' });
+    await old('withdrawn', 'publish', 1);
+    await old('withdrawn', 'withdraw', 1);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'withdrawn']);
+
+    await enable();
+    await merge(db, admin, { one: template('cup'), two: template('lamp') });
+    await merge(db, admin, { two: template('lamp', { visibility: 'internal' }) });
+    assert.deepEqual(await drafts(), ['idea', 'lamp', 'withdrawn']);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'withdrawn']);
+
+    // 回退期间旧页面说了算，再回退一次不能动它写的
+    await old('later', 'save', 0, { id: 'later' });
+    await old('between', 'save', 0, { id: 'between' });
+    await old('between', 'publish', 1);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['idea', 'later', 'withdrawn']);
+    // 重新启用时公开目录回到主干，回退期间公开的那条被撤下；它从没进过工作台，草稿也留着
+    await enable();
+    assert.deepEqual(Object.keys(await catalogue(db)), ['cup']);
+    await rollback(db);
+    assert.deepEqual(await drafts(), ['between', 'idea', 'later', 'withdrawn']);
   }));
 
 test('不是成员的账号读不到工作台、调不了团队函数，推送自己的作品照常', () =>
@@ -493,7 +599,8 @@ test('只有本地和测试环境能清空；清空后公开目录和管理员�
         'rx_team.commits',
         'admin_private.workspaces',
         'public.admin_audit',
-        'media_private.workbench'
+        'media_private.workbench',
+        'media_private.workbench_environments'
       ])
         assert.deepEqual(await rows(db, `SELECT * FROM ${table}`), [], table);
       assert.equal(
@@ -524,6 +631,16 @@ test('已经启用了一个工作台，不能再启用另一个；没建好的�
       code: '55000',
       message: `已经启用了工作台 ${team}/media（test），先回退或清空它`
     });
+    // 环境第一次启用时就定了，回退也不改
+    const environment = {
+      code: '55000',
+      message: `工作台 ${team}/media 第一次启用时的环境是 test，不能改成 local`
+    };
+    await assert.rejects(initialize(db, admin, { environment: 'local' }), environment);
+    await rollback(db);
+    await install(db);
+    await assert.rejects(initialize(db, admin, { environment: 'local' }), environment);
+    assert.equal(await initialize(db, admin), true);
     await assert.rejects(initialize(db, admin, { environment: 'production' }), { code: '55000' });
   }));
 

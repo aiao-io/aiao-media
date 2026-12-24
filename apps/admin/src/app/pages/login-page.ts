@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { redirectTarget } from '@rx-admin-template/collaboration/auth';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { PublicPage, submit } from '../console/public-page';
+import { keepReturnAddress } from '../console/return-address';
 import { pageAddress } from '../shell/page-address';
 
 /**
@@ -103,7 +104,13 @@ export default class LoginPage {
   }
 
   startPlatformLogin(): Promise<void> {
-    return submit(this, async () => pageAddress.leave(await this.console.startPlatformLogin()));
+    return submit(this, async () => {
+      const address = await this.console.startPlatformLogin();
+      // 平台只认登记过的回调地址，带不了要去的页面
+      const { leftBy } = (this.location.getState() ?? {}) as { leftBy?: string };
+      keepReturnAddress({ path: this.route.snapshot.queryParamMap.get('redirect'), leftBy });
+      pageAddress.leave(address);
+    });
   }
 
   private leaveWhenSignedIn(): void {

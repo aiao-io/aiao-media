@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { PublicPage } from '../console/public-page';
@@ -22,19 +22,25 @@ export default class PreviewPage {
   readonly email = signal('');
 
   constructor() {
+    const { session } = this.console;
+    // 会话在别的标签页退出或换了账号时，外壳不管公开页面，这里自己跟着变
+    const follow = () => void this.open();
+    session.addEventListener('identity', follow);
+    inject(DestroyRef).onDestroy(() => session.removeEventListener('identity', follow));
     void this.open();
   }
 
-  async logout(): Promise<void> {
-    await this.console.session.logout();
-    await this.router.navigateByUrl('/login');
+  /** 退出之后去登录页由 {@link PreviewPage.open} 处理，和在别的标签页退出一样。 */
+  logout(): Promise<void> {
+    return this.console.session.logout();
   }
 
   private async open(): Promise<void> {
     const { session } = this.console;
     const installation = await this.console.load().catch(() => null);
     await session.initialize().catch(() => undefined);
-    if (installation?.preview && session.user) this.email.set(session.user.email);
-    else await this.router.navigateByUrl(installation && !installation.preview ? '/' : '/login', { replaceUrl: true });
+    this.email.set((installation?.preview && session.user?.email) || '');
+    if (!this.email())
+      await this.router.navigateByUrl(installation && !installation.preview ? '/' : '/login', { replaceUrl: true });
   }
 }

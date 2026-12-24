@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { parseEnv } from 'node:util';
+import { account, initialize, install, installedProject, rollback, team } from '../supabase/workbench-fixture.mjs';
 import { devPorts } from './check-ports.mjs';
-import { addDevelopmentMembers, serviceSettings, writeServiceSettings } from './prepare-workbench.mjs';
+import { addDevelopmentMembers, findWorkbench, serviceSettings, writeServiceSettings } from './prepare-workbench.mjs';
 import proxy from './proxy.conf.mjs';
 
 const local = {
@@ -67,4 +68,29 @@ test('only accounts that are not members yet are added, so roles changed by hand
   );
   rpc.mock.mockImplementation(async () => ({ data: null, error: new Error('refused') }));
   await assert.rejects(addDevelopmentMembers({ client: { rpc } }, 'team', accounts), /refused/);
+});
+
+test('review protection is still pending when an earlier start stopped before setting it, and never touched afterwards', async () => {
+  const db = await installedProject();
+  try {
+    const fresh = await findWorkbench(db);
+    assert.match(fresh.teamId, /^local-[0-9a-f]{8}$/);
+    assert.deepEqual([fresh.active, fresh.policyUntouched], [false, true]);
+
+    // 上一次在初始化之后、改主干保护之前停下
+    const admin = await account(db, 'admin');
+    await initialize(db, admin);
+    assert.deepEqual(await findWorkbench(db), { teamId: team, active: true, policyUntouched: true });
+    // 命令和界面改主干保护都记这一条，改成什么都算
+    await db.query(
+      `INSERT INTO public.admin_audit (team_id, app_id, id, actor_id, action, details, created_at)
+       SELECT team_id, app_id, gen_random_uuid(), actor_id, 'policy', details, now() FROM public.admin_audit LIMIT 1`
+    );
+    assert.deepEqual(await findWorkbench(db), { teamId: team, active: true, policyUntouched: false });
+    await rollback(db);
+    await install(db);
+    assert.deepEqual(await findWorkbench(db), { teamId: team, active: false, policyUntouched: false });
+  } finally {
+    await db.close();
+  }
 });

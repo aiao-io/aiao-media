@@ -94,11 +94,18 @@ await chmod(resolve(directory, 'kong.yml'), 0o644);
 await chmod(resolve(directory, '../data/relay'), 0o700);
 for (const name of ['roles.sql', 'realtime.sql'])
   await copyFile(resolve(root, 'infra/supabase/init', name), resolve(directory, 'init', name));
-for (const [source, destination] of [
-  ['compose.yaml', 'compose.yaml'],
-  ['Caddyfile', 'Caddyfile']
-])
-  await copyFile(resolve(root, 'deploy/self-hosted', source), resolve(directory, destination));
+// 这两个文件部署的人会按自己的机器改。已经有一份、又和新版不同时不覆盖，新版写在旁边由他合并
+for (const name of ['compose.yaml', 'Caddyfile']) {
+  const source = resolve(root, 'deploy/self-hosted', name);
+  const target = resolve(directory, name);
+  const current = await readFile(target, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const kept = current !== undefined && current !== (await readFile(source, 'utf8'));
+  await rm(`${target}.new`, { force: true });
+  await copyFile(source, kept ? `${target}.new` : target);
+  if (kept) console.log(`${name} 和新版不同，没有覆盖。新版在 ${name}.new，合并以后再启动。`);
+}
 for (const [source, destination] of [
   ['apps/api/scripts/start-node.mjs', 'api/scripts/start-node.mjs'],
   ['apps/api/dist-node/server.mjs', 'api/dist-node/server.mjs']
@@ -111,10 +118,8 @@ for (const name of ['workbench', 'workbench-install'])
   await rm(resolve(directory, name), { recursive: true, force: true });
 await mkdir(resolve(directory, 'workbench'));
 await copyFile(resolve(workbench, 'server.mjs'), resolve(directory, 'workbench/server.mjs'));
-await cp(workbench, resolve(directory, 'workbench-install'), {
-  recursive: true,
-  filter: path => path !== resolve(workbench, 'server.mjs')
-});
+for (const name of ['workbench.mjs', 'collaboration-schema.json', 'sql'])
+  await cp(resolve(workbench, name), resolve(directory, 'workbench-install', name), { recursive: true });
 await writeFile(
   resolve(directory, 'public.env'),
   `AIAO_SUPABASE_URL=${origin.origin}\nAIAO_SUPABASE_ANON_KEY=${env.ANON_KEY}\nAIAO_SUPABASE_STORAGE_URL=${origin.origin}\n`,
