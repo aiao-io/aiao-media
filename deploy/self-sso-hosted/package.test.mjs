@@ -8,7 +8,14 @@ import { packageSelfSsoHosted } from './package.mjs';
 
 const api = ['start-node', 'start-sso-preview'].map(name => `api/scripts/${name}.mjs`);
 const dist = ['server', 'sso-preview', 'sso-role'].map(name => `api/dist-node/${name}.mjs`);
-const web = ['index.html', 'main.js', 'admin/index.html', 'admin/main.js'];
+const web = [
+  'index.html',
+  'main.js',
+  'offline-worker.js',
+  'admin/index.html',
+  'admin/main.js',
+  'admin/offline-worker.js'
+];
 
 async function build(t) {
   const root = await mkdtemp(join(tmpdir(), 'aiao-media-sso-package-'));
@@ -27,7 +34,7 @@ async function build(t) {
   return { source: join(root, 'browser'), api: join(root, 'api'), parent: join(root, 'tmp') };
 }
 
-test('直接打包就带着模板种子，用户端目录里没有 SQL', async t => {
+test('直接打包就带着模板种子和两端的离线脚本，用户端目录里没有 SQL', async t => {
   const options = await build(t);
   const output = await packageSelfSsoHosted(options);
   assert.equal(output, join(options.parent, 'media-self-sso-hosted'));
