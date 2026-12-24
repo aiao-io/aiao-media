@@ -7,8 +7,8 @@ import { AdminPlatformConfigComponent } from './admin-platform-config';
   selector: 'app-platforms-page',
   imports: [AdminPlatformConfigComponent],
   host: { class: 'page-host overflow-auto' },
-  template: `<app-admin-platform-config [client]="client" />`
+  template: `<app-admin-platform-config [client]="access.client" (denied)="access.check()" />`
 })
 export default class PlatformsPage {
-  readonly client = inject(CONSOLE_ACCESS).client;
+  readonly access = inject(CONSOLE_ACCESS);
 }

@@ -374,3 +374,47 @@ it('MiniMax 转写接口路径带末尾斜杠时照样限制 500 秒，并按去
   expect(entries).toHaveLength(1);
   expect(entries[0]['path']).toBe('/speech_to_text');
 });
+
+it.each([
+  ['重新读取', 401],
+  ['重新读取', 403],
+  ['删除', 401],
+  ['删除', 403],
+  ['整份保存', 403],
+  ['保存之后的重新读取', 403]
+])('%s得到 %i 时清空目录和编辑入口，并通知外壳重新核对角色', async (way, status) => {
+  const refused = () => Promise.reject(new ProductRequestError(status, '账号或权限已失效，远程操作已暂停。'));
+  const capability = { providerInstanceId: 'demo', providerRevision: 1, modelId: 'voice', operation: 'text-to-speech' };
+  const platformConfiguration = vi.fn<() => Promise<unknown>>(async () => ({
+    revision: 7,
+    models: [{ id: 'image-model' }],
+    capabilities: [capability]
+  }));
+  const saved = async () => ({ revision: 8 });
+  const { fixture, root, button, enter } = await render({
+    platformConfiguration,
+    savePlatformCapability: way === '删除' ? refused : saved,
+    savePlatformCatalog: way === '整份保存' ? refused : saved
+  });
+  const denied = vi.fn();
+  fixture.componentInstance.denied.subscribe(denied);
+  expect(root.querySelector('table')?.textContent).toContain('voice');
+  if (way !== '删除' && way !== '整份保存') platformConfiguration.mockImplementation(refused);
+  if (way === '重新读取') button('重新读取').click();
+  else if (way === '整份保存') {
+    enter('modelsJson', '[]');
+    button('预览变更').click();
+    await fixture.whenStable();
+    button('确认保存并启用').click();
+  } else {
+    button('删除').click();
+    await fixture.whenStable();
+    button('确认删除').click();
+  }
+  await fixture.whenStable();
+  expect(root.querySelector('table')).toBeNull();
+  expect(root.querySelector('[aria-label="目录变更预览"]')).toBeNull();
+  expect(button('新增能力').disabled).toBe(true);
+  expect(root.textContent).toContain(way === '保存之后的重新读取' ? '更改已保存' : '账号或权限已失效');
+  expect(denied).toHaveBeenCalledOnce();
+});

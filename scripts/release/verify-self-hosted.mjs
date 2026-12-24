@@ -78,12 +78,20 @@ if (phase === 'before-restart') {
   assert.equal(admin.origin, origin);
   const adminToken = await login(admin);
   const memberships = await data(`/rest/v1/media_admin_memberships?user_id=eq.${admin.id}`, { token: service });
-  if (!memberships.length)
-    await data('/rest/v1/rpc/media_trusted_membership', {
+  if (!memberships.length) {
+    const granted = await call('/rest/v1/rpc/media_trusted_membership', {
       token: service,
       method: 'POST',
       json: { p_target: admin.id, p_enabled: true, p_revision: 0, p_request_id: randomUUID() }
     });
+    // 工作台启用以后管理员由成员表决定，服务角色加不了。账号已经建好，加进去以后重跑会接着用它
+    assert.notEqual(
+      granted.status,
+      403,
+      `内容工作台已经启用，请先在管理端的「成员」里把 ${admin.email} 加为管理员，再重跑。`
+    );
+    assert.ok(granted.ok, `media_trusted_membership: HTTP ${granted.status}`);
+  }
   assert.equal((await call('/api/admin/users', { token: adminToken })).status, 200);
   console.log('PASS initial administrator login and protected API');
   state = { origin, users: [], files: [] };

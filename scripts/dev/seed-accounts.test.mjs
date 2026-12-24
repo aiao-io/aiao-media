@@ -73,6 +73,18 @@ test('development accounts are confirmed, reusable and grant only the designated
   assert.equal(accounts[0].password, developmentAccounts[0].password);
 });
 
+test('an active workbench manages administrators itself, so a demoted development administrator stays demoted', async () => {
+  const { client, accounts } = fixture();
+  const refuse = code => async () => ({ data: null, error: Object.assign(new Error('refused'), { code }) });
+  client.rpc.mock.mockImplementation(refuse('42501'));
+  await seedDevelopmentAccounts(local, client);
+  assert.equal(client.rpc.mock.callCount(), 1);
+  assert.equal(accounts.length, developmentAccounts.length);
+  // 别的失败照常停下
+  client.rpc.mock.mockImplementation(refuse('PT409'));
+  await assert.rejects(seedDevelopmentAccounts(local, client), /refused/);
+});
+
 test('existing accounts beyond the first Auth page keep their identities', async () => {
   const users = Array.from({ length: 1000 }, (_, index) => ({
     id: `existing-${index}`,

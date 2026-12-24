@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
+import { clearPlatformConfiguration, fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
 import { downloadBackup, pngFixture, verifyImageDownload } from './local-first.helpers';
 
 test('GPT Image 编辑与文生图、Gemini 宽屏图经真实任务交付；参考图只随当前请求传输', async ({ page }) => {
@@ -50,7 +50,8 @@ test('GPT Image 编辑与文生图、Gemini 宽屏图经真实任务交付；参
       supportsImageEditing: false
     }
   ];
-  expect((await db.from('media_platform_configuration').upsert({ id: 'default', models })).error).toBeNull();
+  await clearPlatformConfiguration(db);
+  expect((await db.from('media_platform_configuration').insert({ id: 'default', models })).error).toBeNull();
   await login(page, member.credentials, false);
   const charges = async () => {
     const rows = await db

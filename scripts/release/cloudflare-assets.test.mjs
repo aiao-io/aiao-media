@@ -100,7 +100,7 @@ test('发布配置上传的是换过管理端的那一份，其余设置与 wran
   const { file, assets } = await prepareCloudflareDeployment(webRoot);
   const { main, ...config } = JSON.parse(await readFile(file, 'utf8'));
   const origin = JSON.parse(await readFile(new URL('../../apps/api/wrangler.json', import.meta.url), 'utf8'));
-  assert.equal(assets, join(webRoot, '.wrangler/local-first/browser'));
+  assert.equal(assets, join(webRoot, 'tmp/local-first/browser'));
   assert.deepEqual(config, { ...without(origin, 'main'), assets: { ...origin.assets, directory: assets } });
   assert.match(main, /apps\/api\/src\/local-first-worker\.ts$/);
   assert.match(await readFile(join(assets, 'admin/index.html'), 'utf8'), /这里暂时没有管理端/);

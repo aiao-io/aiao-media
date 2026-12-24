@@ -32,6 +32,7 @@ import { closeTabsAt } from './console/console-tabs';
 import { AccountMenu } from './shell/account-menu';
 import { isPublicPage, loginUrl } from './shell/auth-gate';
 import { BasePathLinks } from './shell/base-path-links';
+import { NewTabClicks } from './shell/new-tab-clicks';
 import { pageAddress } from './shell/page-address';
 import { PushableBadge } from './shell/pushable-badge';
 import { SyncSlot } from './shell/sync-slot';
@@ -60,6 +61,7 @@ import {
     BasePathLinks,
     RouterOutlet,
     LucideDynamicIcon,
+    NewTabClicks,
     NgTemplateOutlet,
     AccountMenu,
     SyncSlot,
@@ -116,6 +118,7 @@ import {
         [sidebarStart]="settingsOpen() ? back : undefined"
         [url]="layoutUrl()"
         appBasePathLinks
+        appNewTabClicks
       >
         <svg [lucideIcon]="Clapperboard" [size]="18" aria-hidden="true" brandIcon></svg>
         <ng-template #menuExtra let-node>
@@ -246,14 +249,23 @@ export class App {
     // 退出账号或会话失效：带着当前地址回到登录页。会话换成了另一个账号（别的页面登录了别人）：本页的工作台副本还是原账号的，
     // 重新载入，换到那个账号自己的副本（ADMIN-US-222 AC#4）。公开页面自己处理登录之后去哪里，这里不插手
     const onPublicPage = () => isPublicPage(this.router.url);
-    const stopFollow = followSessionAccount(authSession(), {
+    const session = authSession();
+    // 会话清空之后就不知道刚才是谁了，所以一直记着
+    let leftBy = session.user?.id;
+    const remember = () => {
+      leftBy = session.user?.id ?? leftBy;
+    };
+    session.addEventListener('identity', remember);
+    inject(DestroyRef).onDestroy(() => session.removeEventListener('identity', remember));
+    const stopFollow = followSessionAccount(session, {
       closeTabs: () => {
         closeSpaceTabs(workbenchShell.tabs);
         // 协作包只关工作台的页签；运营、账户这些页面的页签也不能留给下一个账号
         closeTabsAt(workbenchShell.tabs, CONSOLE_SEGMENTS);
       },
       signedOut: () => {
-        if (!onPublicPage()) void this.router.navigateByUrl(loginUrl(pageAddress.current()));
+        // 登录页据此判断回来的是不是同一个人，不是就从首页开始
+        if (!onPublicPage()) void this.router.navigateByUrl(loginUrl(pageAddress.current()), { state: { leftBy } });
       },
       switched: () => {
         if (!onPublicPage()) pageAddress.reload();

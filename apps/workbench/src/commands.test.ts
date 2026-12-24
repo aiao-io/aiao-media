@@ -53,6 +53,18 @@ const titles = ({ exclusive }: TestDatabase) =>
   );
 const count = ({ exclusive }: TestDatabase, table: string) =>
   exclusive(async db => Number(await fixture.value(db, `SELECT count(*) FROM ${table}`)));
+/** 旧页面发布过的一条模板。`draft` 是之后又存下、还没公开的修改。 */
+async function publish(db: PGlite, id: string, changes: object = {}, draft?: object): Promise<void> {
+  const payload = { ...starterTemplates[0], id, title: `线上的 ${id}`, ...changes };
+  await db.query(
+    "INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', $1, $2, $3)",
+    [id, JSON.stringify({ ...payload, ...draft }), draft ? 5 : 4]
+  );
+  await db.query(
+    "INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', $1, $2, 4)",
+    [id, JSON.stringify(payload)]
+  );
+}
 const starterTitles = Object.fromEntries(starterTemplates.map(({ id, title }) => [id, title]));
 
 test('安装、再安装、回退、再安装；没装时别的命令都说清楚要先装', () =>
@@ -131,19 +143,9 @@ test('初始化只收邮箱已验证、没停用的账号；被拒时什么都�
 test('初始化：旧管理员都成为成员，线上已有的和打包的模板一次合并导入，重跑不改任何东西', () =>
   withBench(openInstalled, async bench => {
     const { admin, colleague, former } = await bench.exclusive(async db => {
-      const publish = async (id: string, changes: object = {}) => {
-        await db.query(
-          "INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', $1, '{}', 4)",
-          [id]
-        );
-        await db.query(
-          `INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', $1, $2, 4)`,
-          [id, JSON.stringify({ ...starterTemplates[0], id, title: `线上的 ${id}`, ...changes })]
-        );
-      };
-      await publish('own');
-      await publish('with-fields', { fields: [{ id: 'who' }] });
-      await publish('ceramic');
+      await publish(db, 'own');
+      await publish(db, 'with-fields', { fields: [{ id: 'who' }] });
+      await publish(db, 'ceramic');
       const former = await fixture.account(db, 'former', { admin: true });
       await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [former]);
       return {
@@ -190,6 +192,111 @@ test('初始化：旧管理员都成为成员，线上已有的和打包的模�
     assert.match(await bench.refuse('init', { ...env, ADMIN_TEAM_ID: 'other' }), /已经启用了工作台 aiao-media/);
     assert.equal(await count(bench, 'rx_team.teams'), 1);
     assert.match(await bench.run('verify'), /核对全部通过/);
+  }));
+
+test('初始化停在导入之前：这时合并别的会被拒，线上的模板还在；补导以后一条不少', () =>
+  withBench(fixture.installedProject, async bench => {
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own');
+      return fixture.account(db, 'admin');
+    });
+    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: admin }), /service-password/);
+    const before = await titles(bench);
+    const merge = () => bench.exclusive(db => fixture.merge(db, admin, { new: fixture.template('new') }));
+    await assert.rejects(merge(), { code: 'ZA001', message: /线上还有 1 条模板没有导入工作台.*import-templates/ });
+    assert.deepEqual(await titles(bench), before);
+
+    await bench.run('service-password', { ADMIN_SERVICE_PASSWORD: 'correct-horse' });
+    assert.match(await bench.run('import-templates'), /导入了 12 条模板/);
+    await merge();
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '线上的 own', new: '模板 new' });
+  }));
+
+test('线上有不合格的模板：说清怎么改，照着做就能导入', () =>
+  withBench(openInstalled, async bench => {
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own', { alt: '' });
+      return fixture.account(db, 'admin', { admin: true });
+    });
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    assert.match(
+      await bench.refuse('init', env),
+      /一条都没有导入。先运行 rollback，在旧页面改好，再运行 install 和 init：[\s\S]*「线上的 own」（own）：公开前要填写封面替代文本/
+    );
+    await bench.run('rollback');
+    await bench.exclusive(db =>
+      fixture.as(db, admin, async () => {
+        const edit = (action: string, revision: number, payload: object | null) =>
+          db.query("SELECT public.media_admin_content_self('template', 'own', $1, $2, gen_random_uuid(), $3)", [
+            action,
+            revision,
+            payload && JSON.stringify(payload)
+          ]);
+        await edit('save', 4, { ...starterTemplates[0], id: 'own', title: '改好了' });
+        await edit('publish', 5, null);
+      })
+    );
+    await bench.run('install');
+    assert.match(await bench.run('init', env), /导入了 12 条模板/);
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '改好了' });
+  }));
+
+test('撤下过的打包模板导入以后仍不公开，操作的人看得到说明', () =>
+  withBench(openInstalled, async bench => {
+    const [withdrawn, hidden, kept] = [starterTemplates[0]!, starterTemplates[1]!, starterTemplates[2]!];
+    const admin = await bench.exclusive(async db => {
+      for (const starter of [withdrawn, kept]) await publish(db, starter.id, starter);
+      // 在旧页面撤下：草稿还在，公开的那份没有了
+      await db.query('DELETE FROM public.media_public_content WHERE key = $1', [withdrawn.id]);
+      return fixture.account(db, 'admin');
+    });
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    const without = (...templates: { id: string }[]) =>
+      Object.fromEntries(Object.entries(starterTitles).filter(([id]) => !templates.some(item => item.id === id)));
+    const notice = ({ id, title }: { id: string; title: string }) =>
+      `「${title}」（${id}）在线上没有公开，导入后也只在工作台里能看到`;
+
+    const output = await bench.run('init', env);
+    assert.match(output, /导入了 11 条模板/);
+    assert.ok(output.includes(notice(withdrawn)), output);
+    assert.ok(!output.includes(notice(kept)));
+    assert.deepEqual(await titles(bench), without(withdrawn));
+
+    // 在工作台里改成内部的也一样：回退以后换一个团队重建，不会又公开
+    await bench.exclusive(async db => {
+      const [record] = await fixture.rows(
+        db,
+        "SELECT entity_id AS id, fields FROM rx_team.records WHERE fields ->> 'key' = $1",
+        [hidden.id]
+      );
+      await fixture.merge(db, admin, {
+        [String(record!['id'])]: { ...Object(record!['fields']), visibility: 'internal' }
+      });
+    });
+    await bench.run('rollback');
+    await bench.run('install');
+    const again = await bench.run('init', { ...env, ADMIN_TEAM_ID: 'aiao-media-2' });
+    for (const template of [withdrawn, hidden]) assert.ok(again.includes(notice(template)), again);
+    assert.deepEqual(await titles(bench), without(withdrawn, hidden));
+  }));
+
+test('线上的模板存过没公开的修改：导入的是线上的版本，并说明那份修改没有带上', () =>
+  withBench(openInstalled, async bench => {
+    const starter = starterTemplates[0]!;
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own', {}, { title: '没公开的修改' });
+      await publish(db, starter.id, starter, { title: '没公开的修改' });
+      await publish(db, 'plain');
+      return fixture.account(db, 'admin');
+    });
+    const output = await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
+    for (const [id, title] of [
+      ['own', '线上的 own'],
+      [starter.id, starter.title]
+    ])
+      assert.ok(output.includes(`「${title}」（${id}）存过还没公开的修改，没有导入`), output);
+    assert.doesNotMatch(output, /（plain）/);
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '线上的 own', plain: '线上的 plain' });
   }));
 
 test('需要审核时不导入，并说明怎么办；主干保护能来回改', () =>
@@ -310,6 +417,86 @@ test('只有本地和测试环境能清空，清空后换一个团队能重建�
     assert.deepEqual(await titles(bench), starterTitles);
     await bench.run('init', { ADMIN_INITIAL_USER_ID: admin, ADMIN_TEAM_ID: 'aiao-media-2' });
     assert.deepEqual(await titles(bench), starterTitles);
+  }));
+
+test('生产环境的工作台回退以后，不能换成测试环境启用再清空', () =>
+  withBench(openInstalled, async bench => {
+    const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    const production = { ...env, MEDIA_WORKBENCH_ENVIRONMENT: 'production' };
+    await bench.run('init', production);
+    // 启用着也改不了，而且不让人先去回退：回退以后同样改不了
+    const refusal = /第一次启用时的环境是 production，不能改成 test/;
+    const refused = await bench.refuse('init', env);
+    assert.match(refused, refusal);
+    assert.doesNotMatch(refused, /先回退/);
+
+    await bench.run('rollback');
+    await bench.run('install');
+    assert.match(await bench.refuse('init', env), refusal);
+    assert.match(await bench.refuse('wipe'), /aiao-media 没有启用|先运行 init/);
+    assert.match(await bench.run('init', production), /重新启用/);
+    assert.match(await bench.refuse('wipe'), /只有本地和测试环境能清空/);
+    assert.equal(await count(bench, 'rx_team.records'), 11);
+  }));
+
+test('回退以后首名管理员停用或删掉了，换一个账号也能重新启用；成员和名称都是原来的', () =>
+  withBench(openInstalled, async bench => {
+    const people = await bench.exclusive(async db => ({
+      first: await fixture.account(db, 'first'),
+      second: await fixture.account(db, 'second', { admin: true }),
+      outsider: await fixture.account(db, 'outsider')
+    }));
+    const members = () =>
+      bench.exclusive(db =>
+        fixture.rows(db, 'SELECT user_id, permissions FROM rx_team.members WHERE active ORDER BY user_id')
+      );
+    await bench.run('init', { ADMIN_INITIAL_USER_ID: people.first, ADMIN_TEAM_NAME: '原来的名称' });
+    const before = await members();
+    const enable = async () => {
+      await bench.run('rollback');
+      await bench.run('install');
+      return bench.run('init', { ADMIN_INITIAL_USER_ID: people.outsider });
+    };
+
+    await bench.exclusive(db =>
+      db.query('INSERT INTO public.media_accounts (user_id, disabled) VALUES ($1, true)', [people.first])
+    );
+    const output = await enable();
+    assert.match(output, /工作台 aiao-media 重新启用，内容、成员和名称都是原来的/);
+    assert.match(output, /ADMIN_INITIAL_USER_ID 只在新建工作台时有用[\s\S]*reappoint-admin/);
+    assert.deepEqual(await members(), before);
+    assert.equal(
+      await bench.exclusive(db => fixture.value(db, 'SELECT name FROM media_private.workbench')),
+      '原来的名称'
+    );
+    // 命令由还能登录的那名管理员执行
+    assert.match(await bench.run('set-policy review'), /需要审核/);
+
+    await bench.exclusive(async db => {
+      await db.query('DELETE FROM public.media_workspaces WHERE owner_id = $1', [people.first]);
+      await db.query('DELETE FROM auth.users WHERE id = $1', [people.first]);
+    });
+    assert.match(await enable(), /重新启用/);
+    assert.match(await bench.run('set-policy none'), /无需审核/);
+  }));
+
+test('旧管理员里有邮箱没验证的：初始化被拒，什么都没建，处理好以后可以换一个首名管理员', () =>
+  withBench(openInstalled, async bench => {
+    const { first, second, blocked } = await bench.exclusive(async db => ({
+      first: await fixture.account(db, 'first'),
+      second: await fixture.account(db, 'second'),
+      blocked: await fixture.account(db, 'blocked', { verified: false, admin: true })
+    }));
+    const refusal = await bench.refuse('init', { ADMIN_INITIAL_USER_ID: first });
+    assert.match(refusal, /邮箱没验证，不能加为成员/);
+    assert.ok(refusal.includes(blocked));
+    assert.equal(await count(bench, 'rx_team.teams'), 0);
+
+    await bench.exclusive(db =>
+      db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [blocked])
+    );
+    assert.match(await bench.run('init', { ADMIN_INITIAL_USER_ID: second }), /已启用，管理员 second@example\.test/);
   }));
 
 test('不认识的命令和多余的参数都拒绝，报错里不重复写过的内容', async () => {

@@ -248,6 +248,9 @@ export function provideConsole(session = new ConsoleSession()): EnvironmentProvi
   return makeEnvironmentProviders([
     { provide: CONSOLE_SESSION, useValue: session },
     { provide: ConsoleAccount, useValue: account },
-    { provide: CONSOLE_ACCESS, useValue: { client, identity: account.identity, role: account.role } }
+    {
+      provide: CONSOLE_ACCESS,
+      useValue: { client, identity: account.identity, role: account.role, check: () => account.check() }
+    }
   ]);
 }

@@ -1,9 +1,10 @@
+import { Location } from '@angular/common';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { redirectTarget } from '@rx-admin-template/collaboration/auth';
 import { CONSOLE_SESSION } from '../console/console-session';
 import { PublicPage, submit } from '../console/public-page';
+import { keepReturnAddress, returnTarget, type ReturnAddress } from '../console/return-address';
 import { pageAddress } from '../shell/page-address';
 
 /**
@@ -60,6 +61,7 @@ import { pageAddress } from '../shell/page-address';
 export default class LoginPage {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly location = inject(Location);
   private left = false;
   readonly console = inject(CONSOLE_SESSION);
   readonly busy = signal(false);
@@ -101,14 +103,25 @@ export default class LoginPage {
   }
 
   startPlatformLogin(): Promise<void> {
-    return submit(this, async () => pageAddress.leave(await this.console.startPlatformLogin()));
+    return submit(this, async () => {
+      const address = await this.console.startPlatformLogin();
+      // 平台只认登记过的回调地址，带不了要去的页面
+      keepReturnAddress(this.returnAddress());
+      pageAddress.leave(address);
+    });
   }
 
   private leaveWhenSignedIn(): void {
-    if (this.left || !this.console.session.user) return;
+    const { user } = this.console.session;
+    if (this.left || !user) return;
     this.left = true;
-    const target = redirectTarget(this.route.snapshot.queryParamMap.get('redirect'));
+    const target = returnTarget(this.returnAddress(), user.id);
     if (this.console.installation()?.sso) void this.router.navigateByUrl(target, { replaceUrl: true });
     else pageAddress.open(target);
+  }
+
+  private returnAddress(): ReturnAddress {
+    const { leftBy } = (this.location.getState() ?? {}) as { leftBy?: string };
+    return { path: this.route.snapshot.queryParamMap.get('redirect'), leftBy };
   }
 }

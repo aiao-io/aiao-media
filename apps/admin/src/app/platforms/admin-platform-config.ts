@@ -1,7 +1,8 @@
 import { AUDIO_TEXT_MAX_LENGTH, validateMediaCapabilityCatalog } from '@aiao-media/api-contracts';
 import { structuralEqual } from '@aiao/rx-model/headless';
-import { Component, effect, input, signal, untracked } from '@angular/core';
+import { Component, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { isDenied } from '../ops/console-access';
 import { ProductRequestError, type ProductClient } from '../product-client';
 import { AdminCapabilityEditorComponent, type CapabilityCommand } from './admin-capability-editor';
 import { capabilityTarget, type CapabilitySummary } from './admin-capability-fields';
@@ -221,7 +222,7 @@ const capabilityExample = JSON.stringify(
                       </td>
                       <td>{{ capability['kind'] }} · {{ capability['credits'] }} 积分</td>
                       <td>{{ capability['credentialsConfigured'] ? '密钥已配置' : '未配置' }}</td>
-                      <td>
+                      <td class="whitespace-nowrap">
                         <button
                           class="btn btn-ghost btn-sm"
                           [disabled]="!catalogLoaded() || savingItem()"
@@ -456,6 +457,8 @@ const capabilityExample = JSON.stringify(
 export class AdminPlatformConfigComponent {
   private pendingItem: { command: CapabilityCommand; requestId: string } | null = null;
   readonly client = input.required<ProductClient>();
+  /** 登录失效或权限被撤，目录已经清空；角色要由外壳重新核对 */
+  readonly denied = output();
   readonly loading = signal(false);
   readonly message = signal<string | null>(null);
   readonly error = signal<string | null>(null);
@@ -489,6 +492,7 @@ export class AdminPlatformConfigComponent {
     try {
       this.apply(await this.read(client));
     } catch (error) {
+      this.withdraw(error);
       this.error.set(error instanceof Error ? error.message : '平台配置读取失败。');
     } finally {
       this.loading.set(false);
@@ -552,10 +556,12 @@ export class AdminPlatformConfigComponent {
       try {
         this.apply(await this.read(this.client()));
         this.message.set(command.action === 'delete' ? '能力已删除。' : '能力已保存。');
-      } catch {
+      } catch (error) {
+        this.withdraw(error);
         this.message.set('更改已保存，但目录刷新失败，请点击“重新读取”。');
       }
     } catch (error) {
+      this.withdraw(error);
       if (error instanceof ProductRequestError && error.status === 409) {
         this.catalogLoaded.set(false);
         this.closeItem();
@@ -627,11 +633,13 @@ export class AdminPlatformConfigComponent {
         this.apply(await this.read(this.client()));
         this.message.set('平台配置已保存，新的目录已生效。');
       } catch (error) {
+        this.withdraw(error);
         this.message.set('平台配置已保存，但目录刷新失败，请点击“重新读取”。');
         this.error.set(error instanceof Error ? error.message : '平台配置目录刷新失败。');
       }
     } catch (error) {
       this.preview.set(null);
+      this.withdraw(error);
       if (error instanceof ProductRequestError && error.status === 409) this.catalogLoaded.set(false);
       this.error.set(
         error instanceof ProductRequestError && error.status === 409 ? '配置版本已变化，请重新读取后再保存。'
@@ -641,6 +649,17 @@ export class AdminPlatformConfigComponent {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  /** 请求因为登录失效或权限被撤而失败时，和运营页一样把已经显示的内容收起来。 */
+  private withdraw(error: unknown): void {
+    if (!isDenied(error)) return;
+    this.closeItem();
+    this.preview.set(null);
+    this.catalogLoaded.set(false);
+    this.models.set([]);
+    this.capabilities.set([]);
+    this.denied.emit();
   }
 
   private apply(value: PlatformConfigurationResponse): void {

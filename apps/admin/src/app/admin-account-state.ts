@@ -1,5 +1,6 @@
 import { computed, signal } from '@angular/core';
 import { normalizeDisplayName, type AdminProfile } from './admin-profile';
+import { isDenied } from './ops/console-access';
 import { ProductRequestError, type ProductClient } from './product-client';
 
 /** 顶栏和账户页共享已确认的资料，异步回执受当前身份约束。 */
@@ -32,7 +33,11 @@ export class AdminAccountState {
     )
   );
 
-  constructor(private readonly client: Pick<ProductClient, 'adminProfile' | 'saveAdminProfile'>) {}
+  /** @param denied - 请求因为登录失效或权限被撤而被拒绝时调用 */
+  constructor(
+    private readonly client: Pick<ProductClient, 'adminProfile' | 'saveAdminProfile'>,
+    private readonly denied: () => void = () => undefined
+  ) {}
 
   async connect(userId: string | null): Promise<void> {
     if (userId === this.userId) return;
@@ -60,8 +65,9 @@ export class AdminAccountState {
       this.profile.set(profile);
       this.draft.set(profile.displayName ?? '');
       this.needsReload.set(false);
-    } catch {
+    } catch (error) {
       if (generation !== this.generation) return;
+      if (isDenied(error)) this.denied();
       this.needsReload.set(true);
       this.message.set('账户资料暂时无法读取。后台仍可使用，请稍后重新读取资料。');
     } finally {
@@ -89,6 +95,7 @@ export class AdminAccountState {
       this.message.set('名称已保存。');
     } catch (error) {
       if (generation !== this.generation) return;
+      if (isDenied(error)) this.denied();
       this.needsReload.set(true);
       this.message.set(
         error instanceof ProductRequestError && error.status === 409 ?

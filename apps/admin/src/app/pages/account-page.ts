@@ -16,7 +16,7 @@ export default class AccountPage {
   private readonly access = inject(CONSOLE_ACCESS);
   readonly client = this.access.client;
   readonly identity = this.access.identity;
-  readonly state = new AdminAccountState(this.client);
+  readonly state = new AdminAccountState(this.client, () => void this.access.check());
 
   constructor() {
     effect(() => {

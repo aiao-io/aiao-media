@@ -205,6 +205,105 @@ describe('用户与积分', () => {
     expect(adjust).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['还没读到', '读取失败'])(
+    '从一个账号直接打开另一个，流水%s时不显示、也不按上一个账号的余额核对',
+    async outcome => {
+      const other = '10000000-0000-4000-8000-000000000004';
+      users.mockResolvedValue({
+        rows: [user(), user({ id: other, email: 'other@example.test', balance: 5, reserved: 0, available: 5 })],
+        total: 2
+      });
+      const answer = deferred<ConsoleCredits>();
+      ledger.mockImplementation(async target =>
+        target === other ? answer.promise : credits({ rows: [entry(20, 'first', '上一个账号的流水')], total: 1 })
+      );
+      const page = await mount();
+      await page.view(0);
+      const detail = 'app-ops-account-detail';
+      expect(page.text(detail)).toContain('上一个账号的流水');
+      await page.view(1);
+      if (outcome === '读取失败') answer.reject(new ProductRequestError(0, '连接不上服务，请检查网络后重试。'));
+      await page.stable();
+      expect(page.text(detail)).toContain('other@example.test');
+      expect(page.text(detail)).toContain('余额 5 冻结中 0 可用 5');
+      expect(page.text(detail)).not.toContain('上一个账号的流水');
+      expect(page.text(detail)).not.toContain('下面仍是上次读到的内容');
+      await page.click('扣减积分');
+      await page.fill('扣减多少积分', '50');
+      await page.fill('原因', '重复发放');
+      expect(page.text('#account-credits-preview')).toBe('最多可以扣减 5 积分，冻结中的不能扣。');
+      await page.click('核对并扣减');
+      expect(page.dialog()).toBeNull();
+    }
+  );
+
+  describe('没收到答复、其实已经入账的那一次', () => {
+    /** 按请求标识去重的账本，和数据库函数一样；第一次入账之后答复丢了。 */
+    async function lostAnswer(total = 1) {
+      const booked: ReturnType<typeof entry>[] = [];
+      const account = () => {
+        const balance = booked.at(-1)?.balance_after ?? 100;
+        return { balance, reserved: 0, available: balance };
+      };
+      users.mockImplementation(async () => ({ rows: [user(account())], total: 1 }));
+      ledger.mockImplementation(async () => credits({ account: account(), rows: booked.toReversed(), total }));
+      adjust.mockImplementation(async (_actor, _target, { delta, requestId, reason }) => {
+        const known = booked.find(row => row.request_id === requestId);
+        if (known) return known;
+        const added = {
+          ...entry(delta, requestId, reason),
+          id: booked.length + 1,
+          balance_after: account().balance + delta
+        };
+        booked.push(added);
+        if (booked.length === 1) throw new ProductRequestError(0, '服务没有及时响应，请重试。');
+        return added;
+      });
+      const page = await mount();
+      const give = async () => {
+        await page.click('增加积分');
+        await page.fill('增加多少积分', '20');
+        await page.fill('原因', '活动补发');
+        await page.click('核对并增加');
+        await page.click('增加 20 积分');
+      };
+      await page.view(0);
+      await give();
+      return { page, give, booked };
+    }
+    const alert = 'app-ops-account-detail .alert';
+
+    it('重新打开后流水里已经看得到它，再给一次同样的是新的一笔', async () => {
+      const { page, give, booked } = await lostAnswer();
+      await page.click('关闭详情');
+      await page.view(0);
+      expect(page.text('app-ops-account-detail')).toContain('余额 120');
+      await give();
+      expect(page.text(alert)).toBe('已增加 20 积分，余额 140。');
+      expect(new Set(booked.map(row => row.request_id)).size).toBe(2);
+    });
+
+    it('流水翻页时读到了它，还亮着的重试沿用原来的标识，不会再入一次账', async () => {
+      const { page, booked } = await lostAnswer(21);
+      page.root.querySelector<HTMLButtonElement>('[aria-label="积分流水翻页"] button:last-child')!.click();
+      await page.stable();
+      expect(page.text('app-ops-account-detail ul')).toContain('活动补发');
+      await page.click('重试');
+      expect(page.text(alert)).toBe('已增加 20 积分，余额 120。');
+      expect(booked).toHaveLength(1);
+    });
+
+    it('流水读不到、看不出上次有没有入账时，再填同样的内容仍是同一次操作', async () => {
+      const { page, give, booked } = await lostAnswer();
+      ledger.mockRejectedValueOnce(new ProductRequestError(0, '连接不上服务，请检查网络后重试。'));
+      await page.click('关闭详情');
+      await page.view(0);
+      await give();
+      expect(page.text(alert)).toBe('已增加 20 积分，余额 120。');
+      expect(booked).toHaveLength(1);
+    });
+  });
+
   it('自己和其他管理员不能停用，原因写在按钮旁边', async () => {
     const page = await mount();
     await page.view(0);
@@ -274,12 +373,15 @@ describe('用户与积分', () => {
   });
 
   it.each([401, 403])('写入得到 %i 时整页清空，可以重新检查', async status => {
+    const check = vi.spyOn(access, 'check');
     const page = await openCredits('增加积分', '20', '活动补发');
     adjust.mockRejectedValueOnce(new ProductRequestError(status, '账号或权限已失效，远程操作已暂停。'));
     await page.click('核对并增加');
     await page.click('增加 20 积分');
     expect(page.text()).not.toContain('member@example.test');
     expect(page.text('[role="alert"]')).toContain('页面上的内容已经清空');
+    // 角色也要重新核对，不然菜单和别的页面还当他是管理员
+    expect(check).toHaveBeenCalledOnce();
     await page.click('重新检查');
     expect(page.rows()).toHaveLength(3);
     expect(page.root.querySelector('app-ops-account-detail')).toBeNull();

@@ -3,6 +3,23 @@ BEGIN;
 -- 启用、停用和清空工作台。都只能用数据库属主执行，普通角色没有执行权。
 -- 「启用」就是 media_private.workbench 里有那一行：发布、停写和成员同步都看它。
 
+-- 启用时旧管理员表里已启用的都要加为成员，邮箱没验证的加不了。初始化命令在建工作区之前也先查一遍，
+-- 免得留下一个启用不了的工作区。
+CREATE OR REPLACE FUNCTION media_private.workbench_check_administrators()
+RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v_blocked text := (
+    SELECT pg_catalog.string_agg(u.id::text, ', ')
+    FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id
+    WHERE o.enabled AND (u.email_confirmed_at IS NULL OR coalesce(pg_catalog.btrim(u.email), '') = '')
+  );
+BEGIN
+  IF v_blocked IS NOT NULL THEN
+    RAISE EXCEPTION '这些管理员账号的邮箱没验证，不能加为成员，先处理好再启用：%', v_blocked USING ERRCODE = '23514';
+  END IF;
+END;
+$$;
+
 -- 初始化命令在协作包建好工作区以后调用；登记了新的数据模式以后再调一次，换成新的清单。
 -- 名称、首名管理员和清单都从协作包自己的表里读，不会和它对不上。返回 true 表示这一次才启用。
 CREATE OR REPLACE FUNCTION media_private.workbench_activate(p_team_id text, p_app_id text, p_environment text)
@@ -10,7 +27,7 @@ RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_current media_private.workbench;
   v_source record;
-  v_blocked text;
+  v_environment text;
   v_first boolean;
 BEGIN
   PERFORM 1 FROM rx_team.teams t WHERE t.team_id = p_team_id FOR NO KEY UPDATE;
@@ -23,9 +40,16 @@ BEGIN
     RAISE EXCEPTION '工作台 %/% 还没有建好，先运行初始化', p_team_id, p_app_id USING ERRCODE = '55000';
   END IF;
   SELECT * INTO v_current FROM media_private.workbench;
-  IF v_current.singleton AND (v_current.team_id, v_current.app_id, v_current.environment)
-    IS DISTINCT FROM (p_team_id, p_app_id, p_environment) THEN
+  IF v_current.singleton AND (v_current.team_id, v_current.app_id) IS DISTINCT FROM (p_team_id, p_app_id) THEN
     RAISE EXCEPTION '已经启用了工作台 %/%（%），先回退或清空它', v_current.team_id, v_current.app_id, v_current.environment
+      USING ERRCODE = '55000';
+  END IF;
+  INSERT INTO media_private.workbench_environments VALUES (p_team_id, p_app_id, p_environment) ON CONFLICT DO NOTHING;
+  v_first := FOUND;
+  SELECT e.environment INTO v_environment FROM media_private.workbench_environments e
+    WHERE e.team_id = p_team_id AND e.app_id = p_app_id;
+  IF v_environment <> p_environment THEN
+    RAISE EXCEPTION '工作台 %/% 第一次启用时的环境是 %，不能改成 %', p_team_id, p_app_id, v_environment, p_environment
       USING ERRCODE = '55000';
   END IF;
   INSERT INTO media_private.workbench (team_id, app_id, name, bootstrap_key, initial_admin_id, environment, schema_version, manifest)
@@ -37,18 +61,12 @@ BEGIN
     PERFORM media_private.workbench_apply();
     RETURN false;
   END IF;
-  v_first := NOT EXISTS (SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = p_team_id AND t.app_id = p_app_id);
   IF v_first AND NOT media_private.member_account_usable(v_source.initial_admin_id) THEN
     RAISE EXCEPTION '首名管理员 % 的邮箱没验证或账号已停用', v_source.initial_admin_id USING ERRCODE = '23514';
   END IF;
 
   -- 启用之前以旧管理员表为准：已启用的都加为成员
-  SELECT pg_catalog.string_agg(u.id::text, ', ') INTO v_blocked
-    FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id
-    WHERE o.enabled AND (u.email_confirmed_at IS NULL OR coalesce(pg_catalog.btrim(u.email), '') = '');
-  IF v_blocked IS NOT NULL THEN
-    RAISE EXCEPTION '这些管理员账号的邮箱没验证，不能加为成员，先处理好再启用：%', v_blocked USING ERRCODE = '23514';
-  END IF;
+  PERFORM media_private.workbench_check_administrators();
   PERFORM media_private.deploy_administrator(p_team_id, o.user_id::text, 'activate')
     FROM public.media_admin_memberships o JOIN auth.users u ON u.id = o.user_id WHERE o.enabled;
   -- 回退期间被撤掉的管理员，重新启用时不能又变回来。首次初始化时点名的那一位除外
@@ -79,13 +97,23 @@ $$;
 -- 停用：发布和成员同步从此什么都不做，旧页面恢复可写。协作数据保留。
 CREATE OR REPLACE FUNCTION media_private.workbench_deactivate()
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v media_private.workbench;
 BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media-platform-configuration', 0));
-  DELETE FROM media_private.workbench;
+  DELETE FROM media_private.workbench RETURNING * INTO v;
   PERFORM media_private.workbench_resume_write();
-  -- 不在公开目录里的模板草稿要删掉：旧页面会把它们当成启用的草稿带出来，整批提交时又公开了
+  -- 工作台公开过又撤下的模板，草稿要删掉：旧页面会把它们当成启用的草稿带出来，整批提交时又公开了。
+  -- 其余没公开的草稿是旧页面自己的，留着：没公开过的只在草稿表里，回退期间公开、重新启用时撤下的从没进过主干。
+  -- 本来就没启用时 v 为空，一条都不删
   DELETE FROM public.media_content_drafts d WHERE d.kind = 'template' AND NOT EXISTS (
     SELECT 1 FROM public.media_public_content p WHERE p.kind = d.kind AND p.key = d.key
+  ) AND EXISTS (
+    SELECT 1 FROM media_private.publish_instances i WHERE i.kind = d.kind AND i.key = d.key
+  ) AND EXISTS (
+    SELECT 1 FROM rx_team.commit_changes c JOIN rx_team.trunk_commits t USING (team_id, app_id, commit_id)
+    WHERE c.team_id = v.team_id AND c.app_id = v.app_id AND t.mainline_seq IS NOT NULL
+      AND c.namespace = 'media' AND c.entity = 'PromptTemplate' AND c.patch->>'key' = d.key
   );
 END;
 $$;
@@ -111,13 +139,14 @@ BEGIN
   FOREACH v_table IN ARRAY ARRAY['admin_private.comments', 'admin_private.threads', 'admin_private.notifications',
     'admin_private.operations', 'admin_private.member_usage', 'admin_private.task_comparisons', 'admin_private.tasks',
     'admin_private.audit_archive', 'public.admin_audit', 'public.admin_changes', 'public.admin_workspace_versions',
-    'admin_private.workspaces'] LOOP
+    'admin_private.workspaces', 'media_private.workbench_environments'] LOOP
     EXECUTE pg_catalog.format('DELETE FROM %s WHERE team_id = $1 AND app_id = $2', v_table) USING v.team_id, v.app_id;
   END LOOP;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION media_private.workbench_activate(text, text, text), media_private.workbench_apply(),
-  media_private.workbench_deactivate(), media_private.workbench_wipe(text) FROM PUBLIC, anon, authenticated, service_role;
+  media_private.workbench_deactivate(), media_private.workbench_wipe(text), media_private.workbench_check_administrators()
+  FROM PUBLIC, anon, authenticated, service_role;
 
 COMMIT;
