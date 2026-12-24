@@ -39,6 +39,10 @@ export const boundTo = ({ account, binding }: WorkspaceProfile, identity: Worksp
 export const replicaId = ({ id, replicaWorkspaceId }: WorkspaceProfile, workspaceId: string): string =>
   !replicaWorkspaceId || replicaWorkspaceId === workspaceId ? id : `${id}-${workspaceId.slice(0, 8)}`;
 
+/** 加入别处建的工作区时，还没绑定、或者自己要建的还没建成，就另开一份；加入到一半的接着用。 */
+export const joinsInNewCopy = (binding: WorkspaceBinding | null | undefined): boolean =>
+  !binding || (binding.mode === 'create' && !binding.initialized);
+
 /** 忘掉连过的远端工作区以前，记下默认的同步库是哪一个工作区的。 */
 function rememberReplica(profile: WorkspaceProfile): void {
   const workspaceId = profile.binding?.remoteWorkspaceId;
@@ -118,10 +122,7 @@ export class WorkspaceRegistry {
       if (current.binding && !sameAccount(current.account, target)) current.binding.state = 'paused';
       if (!target) return state;
       const own = state.profiles.filter(profile => sameAccount(profile.account, target));
-      const known =
-        own.filter(profile => boundTo(profile, target)).at(-1) ??
-        own.filter(profile => profile.binding).at(-1) ??
-        own.at(-1);
+      const known = own.filter(profile => boundTo(profile, target)).at(-1) ?? own.at(-1);
       if (known) state.selectedId = known.id;
       else if (current.account) {
         const profile: WorkspaceProfile = { id: this.createId(), account: target, binding: null };
@@ -158,7 +159,8 @@ export class WorkspaceRegistry {
 
   /**
    * 接入没同步过的旧副本：不用核对远端，只换归属，等用户重新启用同步。首次同步没做完的，远端工作区可能就是它建的，
-   * 留着请求标识，再启用时接着用这一份。加入别处建的工作区没做完的不留：接着加入会用远端草稿盖掉这里写的。
+   * 留着请求标识，再启用时接着用这一份。加入别处建的工作区没做完的不留：接着加入会把这里的内容都传过去，
+   * 而启用前说的是另开一份、这里的内容不动。
    * 挪到最后，这个账号还没有同步中的副本时，下次登录打开的就是它。
    */
   adoptLocalCopy(profileId: string, previous: WorkspaceAccount, identity: WorkspaceAccount) {
@@ -191,7 +193,7 @@ export class WorkspaceRegistry {
     return this.mutate(state => {
       let profile = this.selected(state);
       if (profile.account && !sameAccount(profile.account, target)) throw new Error('账号已切换，绑定未执行。');
-      if (newCopy && (!profile.binding || (profile.binding.mode === 'create' && !profile.binding.initialized))) {
+      if (newCopy && joinsInNewCopy(profile.binding)) {
         // 只解除绑定，仍归这个账号：没有归属的副本，下一个登录的人能打开，还能同步到自己名下
         rememberReplica(profile);
         profile.binding = null;

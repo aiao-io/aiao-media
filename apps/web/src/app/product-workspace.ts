@@ -1,15 +1,17 @@
-import type { TaskReport } from '@aiao-media/api-contracts';
+import { validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
 import { BehaviorSubject } from 'rxjs';
 import type { ProductSnapshot } from '../local-data/product-projection';
 import type {
   ApplyProductSync,
   ProductConflict,
+  ProductEntry,
   ProductRecord,
   ProductSyncOptions,
   ProductSyncResult,
   ProductSyncStore
 } from '../local-data/product-sync-store';
 import {
+  joinsInNewCopy,
   replicaId,
   WorkspaceRegistry,
   type WorkspaceAccount,
@@ -17,6 +19,7 @@ import {
   type WorkspaceRegistryState
 } from '../local-data/workspace-registry';
 import type { ProductClient } from './product-client';
+import { serializePrompt } from './prompts/prompt-state';
 import type { ProductAuthorization } from './supabase-auth';
 import type { WorkspaceSession } from './workspace-session';
 
@@ -39,6 +42,9 @@ type ReplicaFactory = (
   signal: AbortSignal
 ) => Promise<ProductReplica>;
 const removalPending = '图库移除意图已保存，本机原图保留；远端尚未确认，请联网后同步。';
+/** 新开的副本里草稿是空的，不算用户写的。 */
+const written = (entry: ProductEntry): boolean =>
+  entry.kind !== 'draft' || !!serializePrompt(validateSyncPayload('draft', entry.payload).state).text.trim();
 type Counts = { drafts: number; providers: number; works: number };
 type ProductApi = Pick<ProductClient, 'authorization' | 'ownWorkspace' | 'ensureWorkspace'>;
 export interface ProductWorkspacePort {
@@ -61,10 +67,17 @@ export interface ProductWorkspaceState {
   status: 'local' | 'pending' | 'syncing' | 'synced' | 'paused' | 'conflict' | 'failed';
   busy: boolean;
   message: string;
-  confirmation: { existing: boolean; counts: Counts } | null;
+  /** `newCopy` 是会另开一份本机副本，现在这份里的内容不动。 */
+  confirmation: { existing: boolean; newCopy: boolean; counts: Counts } | null;
   conflicts: ProductConflict[];
   draftDeleted: boolean;
   pending: number;
+}
+
+interface EnablePlan {
+  account: WorkspaceAccount;
+  workspaceId: string | null;
+  requestId?: string;
 }
 
 /** 首次确认、复制生命周期和私有工作区投影的应用接线。 */
@@ -77,7 +90,7 @@ export class ProductWorkspaceController {
   private openedProfileId: string | null = null;
   private connection?: AbortController;
   private captureTimer?: ReturnType<typeof setTimeout>;
-  private plan: { account: WorkspaceAccount; workspaceId: string | null; requestId?: string } | null = null;
+  private plan: EnablePlan | null = null;
   private readonly frame = new BehaviorSubject<ProductWorkspaceState>({
     status: 'local',
     busy: false,
@@ -144,7 +157,8 @@ export class ProductWorkspaceController {
         workspaceId: workspace?.id ?? null,
         requestId: workspace?.request_id
       };
-      this.publish({ confirmation: { existing: workspace !== null, counts }, message: '' });
+      const newCopy = this.opensNewCopy(this.plan);
+      this.publish({ confirmation: { existing: workspace !== null, newCopy, counts }, message: '' });
     } catch {
       if (this.current(generation)) this.fail();
     }
@@ -164,16 +178,14 @@ export class ProductWorkspaceController {
     try {
       const counts = await this.port.counts();
       if (!this.current(generation) || this.plan !== plan) return;
-      if (JSON.stringify(counts) !== JSON.stringify(confirmation.counts)) {
-        this.publish({ confirmation: { ...confirmation, counts }, message: '本机数据范围已变化，请再次确认。' });
+      const newCopy = this.opensNewCopy(plan);
+      if (newCopy !== confirmation.newCopy || JSON.stringify(counts) !== JSON.stringify(confirmation.counts)) {
+        this.publish({
+          confirmation: { ...confirmation, newCopy, counts },
+          message: '本机数据范围已变化，请再次确认。'
+        });
         return;
       }
-      const previous = this.port.profile()?.binding;
-      const newCopy =
-        !!plan.workspaceId &&
-        !previous?.initialized &&
-        previous?.remoteWorkspaceId !== plan.workspaceId &&
-        previous?.requestId !== plan.requestId;
       const binding = await this.session.bind(plan.account, newCopy);
       if (!binding || this.generation !== generation + 1) return;
       generation++;
@@ -361,6 +373,21 @@ export class ProductWorkspaceController {
     this.frame.complete();
   }
 
+  /** 远端工作区是别处建的才另开一份；这份副本自己建的、上次没加入完的，接着用它。确认前说的和实际做的都按这个。 */
+  private opensNewCopy(plan: EnablePlan): boolean {
+    const previous = this.port.profile()?.binding;
+    return (
+      !!plan.workspaceId &&
+      joinsInNewCopy(previous) &&
+      previous?.remoteWorkspaceId !== plan.workspaceId &&
+      previous?.requestId !== plan.requestId
+    );
+  }
+
+  /**
+   * 加入别处建的工作区时，新开的副本是空的，直接把远端的写进来。上次没做完、后来又写过东西的，先只拉取再采集：
+   * 和远端不同的草稿记成冲突，两份都留着。直接写进来会盖掉本机写的。
+   */
   private async round(
     replica: ProductReplica,
     generation: number,
@@ -372,7 +399,10 @@ export class ProductWorkspaceController {
     if (!this.current(generation)) return;
     const snapshot = await this.port.snapshot(await replica.records());
     if (!this.current(generation)) return;
-    if (!initialJoin) await replica.capture(snapshot.entries);
+    const entries = initialJoin ? snapshot.entries.filter(written) : snapshot.entries;
+    if (initialJoin && entries.length) await replica.synchronize();
+    if (!this.current(generation)) return;
+    if (!initialJoin || entries.length) await replica.capture(entries);
     const result = await replica.synchronize(this.apply(snapshot, generation), options);
     if (this.current(generation)) this.accept(result);
   }
@@ -412,6 +442,8 @@ export class ProductWorkspaceController {
   private async capture(version: number, generation: number): Promise<void> {
     const replica = this.replica;
     if (!replica || !this.current(generation) || this.frame.value.busy || this.port.busy()) return;
+    // 第一次同步没做完：现在采集出来的冲突选完了也不算启用，等用户重试，那一轮会接着采集
+    if (!this.port.profile()?.binding?.initialized) return;
     try {
       const snapshot = await this.port.snapshot(await replica.records());
       if (!this.current(generation) || version !== this.captureVersion || this.frame.value.busy) return;

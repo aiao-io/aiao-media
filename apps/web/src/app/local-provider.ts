@@ -47,7 +47,9 @@ export function providerBase(value: string): string {
 export class ProviderFailure extends Error {
   constructor(
     message: string,
-    readonly rejected = false
+    readonly rejected = false,
+    /** 平台接口答复的 HTTP 状态。 */
+    readonly status?: number
   ) {
     super(message);
   }

@@ -100,6 +100,7 @@ import { PromptInput } from './prompts/prompt-input';
 import { plainPrompt, serializePrompt, type PromptState } from './prompts/prompt-state';
 import { StudioDraftSession, type StudioDraftStatus } from './prompts/studio-draft-session';
 import {
+  changeRelayTickets,
   deleteRelayTask,
   foreignTaskMessage,
   relayAccess,
@@ -288,8 +289,8 @@ const emptyLibrary = (): LibraryState => ({
   error: null
 });
 const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${work.jobId}`;
-/** 旧平台副本的处理结果：接入了、用户说不接入、和现在的远端工作区对不上。 */
-type Adoption = 'adopted' | 'moved' | 'declined' | 'unmatched';
+/** 旧平台副本的处理结果：接入了、用户说不接入、和现在的远端工作区对不上、另一个窗口已经接入了。 */
+type Adoption = 'adopted' | 'moved' | 'declined' | 'unmatched' | 'already';
 /** 这个账号留在旧平台名下的本机副本。 */
 interface PreviousCopy {
   id: string;
@@ -302,10 +303,26 @@ const adoptionMessages: Record<Adoption, string> = {
   adopted: '已接入旧副本，同步保持暂停，可以手动恢复。',
   moved: '已接入旧副本。它还没有启用同步，内容只在这台设备上。',
   declined: '没有接入，旧副本仍留在这台设备上。',
-  unmatched: '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。需要里面的内容，可以导出旧副本。'
+  unmatched: '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。需要里面的内容，可以导出旧副本。',
+  already: '这份旧副本已经在另一个窗口接入了。'
 };
-const declinedNotice =
-  '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。';
+/** 自动核对没有接入时的说明。打开的是这个账号自己的副本，不说的话旧作品就像不见了。 */
+const leftNotices = {
+  declined: '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。',
+  unmatched:
+    '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。'
+};
+const syncPauseKey = (origin: string, userId: string, profileId: string): string =>
+  `aiao-media-sync-paused-v1:${encodeURIComponent(origin)}:${userId}:${profileId}`;
+/** 换了账号、新旧来源或另一份旧副本，都要重新问、重新说明。记的是 `'1'` 就是说明过了。 */
+const adoptionKey = (
+  kind: keyof typeof leftNotices,
+  userId: string,
+  origin: string,
+  previousOrigin: string,
+  id: string
+): string =>
+  `aiao-media-adoption-${kind}-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${id}`;
 function copyResult(count: number, skipped: number): string {
   const missing = skipped ? `有 ${skipped} 个作品的文件已损坏，没有导出。` : '';
   if (!count) return missing || '旧副本里没有可以导出的内容。';
@@ -377,6 +394,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private identityVersion = 0;
   /** 最后核对过的账号，退出才清掉；会话失效时还记着，好认出回来的是不是同一个人。 */
   private lastAccount: string | null = null;
+  /** 正在核对、询问或接入旧副本的账号。 */
+  private readonly adoptions = new Map<string, Promise<Adoption | null>>();
+  /** 页面上「没有接入」说的是哪一份旧副本。 */
+  private leftCopy: string | null = null;
   private identitySelection: string | null = null;
   /** 切换到账号的本机副本没有走完；`version` 是哪一次核对。 */
   private readonly identityFailure = signal<{ error: Error; version: number } | null>(null);
@@ -1149,8 +1170,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (adoption) message = adoptionMessages[adoption];
       if (adoption === 'moved' && syncing)
         message += '原来在同步的那份已经暂停，内容还在，可以在「本机副本」里切换回去。';
-      if ((adoption === 'adopted' || adoption === 'moved') && this.storageMessage() === declinedNotice)
-        this.storageMessage.set('');
     } catch (error) {
       if (error instanceof MediaAccessRefused) message = error.message;
     }
@@ -1235,7 +1254,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!this.auth || this.authBusy()) return;
     this.authBusy.set(true);
     this.clearAuthPassword();
-    this.mediaText.set('');
+    this.leaveAccount();
     this.lastAccount = null;
     try {
       await this.auth.signOut();
@@ -2965,7 +2984,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private syncPauseKey() {
-    return `aiao-media-sync-paused-v1:${encodeURIComponent(this.auth?.config.url ?? '')}:${this.authUser()?.id ?? ''}:${this.profileId}`;
+    return syncPauseKey(this.auth?.config.url ?? '', this.authUser()?.id ?? '', this.profileId);
   }
   /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
   private async readyToLeave(): Promise<boolean> {
@@ -3037,7 +3056,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.syncReady.set(false);
       if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
       this.clearIdentityFailure();
-      if (state.user) this.mediaTextFor(state.user.id);
+      if (state.user) this.enterAccount(state.user.id);
       this.authUser.set(state.user);
       this.authStatus.set(state.status);
       this.authRefusal.set(state.refused ? state.message : '');
@@ -3052,10 +3071,19 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     });
     if (restore) void this.restoreAuth();
   }
-  /** 换了个人登录，上一个人没提交的文字不给看；没登录时写的、自己重新登录的都留着。 */
-  private mediaTextFor(account: string): void {
-    if (this.lastAccount && this.lastAccount !== account) this.mediaText.set('');
+  /** 没登录时写的、自己重新登录的都留着。 */
+  private enterAccount(account: string): void {
+    if (this.lastAccount && this.lastAccount !== account) this.leaveAccount();
     this.lastAccount = account;
+  }
+  /** 换了个人登录，上一个人没提交的文字、他的旧副本说明都不给看。 */
+  private leaveAccount(): void {
+    this.mediaText.set('');
+    this.dropLeftNotice();
+  }
+  private dropLeftNotice(): void {
+    this.leftCopy = null;
+    if (Object.values(leftNotices).includes(this.storageMessage())) this.storageMessage.set('');
   }
   private acceptCatalog(entries: CatalogEntry[]): void {
     // 读到之后「重试」按钮会消失；焦点还在它上面时交给标题，键盘和读屏用户不会掉回页首。
@@ -3441,6 +3469,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         this.copiesOf(user.id, config.url, config.previousDataOrigin)
       : []
     );
+    // 说的那一份已经接入了，可能是另一个窗口接的；会话失效时看不出来，先留着
+    if (user && this.leftCopy && !this.previousCopies().some(copy => copy.id === this.leftCopy)) this.dropLeftNotice();
   }
   private async refreshRegistry(): Promise<void> {
     if (!this.registry) return;
@@ -3486,6 +3516,17 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const copies = this.copiesOf(userId, origin, previousOrigin);
     return copies.find(copy => copy.synced) ?? copies.at(-1);
   }
+  /** 每次登录都会核对，每份只说一次。换好副本再说：没换成时说的是没换成的原因，会把它盖掉。 */
+  private explainLeft(kind: keyof typeof leftNotices, userId: string, origin: string, previousOrigin: string): void {
+    const copy = this.copyToOffer(userId, origin, previousOrigin);
+    if (!copy) return;
+    const key = adoptionKey(kind, userId, origin, previousOrigin, copy.id);
+    if (localStorage.getItem(key) === '1') return;
+    localStorage.setItem(key, '1');
+    this.leftCopy = copy.id;
+    this.notify(leftNotices[kind]);
+    this.storageMessage.set(leftNotices[kind]);
+  }
   /** 逐个下载一份副本打包出来的文件，返回给用户看的结果。 */
   private async downloadCopy(id: string, current: () => boolean): Promise<string> {
     const { LocalMediaStore } = await import('../local-data/index');
@@ -3518,55 +3559,100 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       throw new CopyCheckFailure(error instanceof Error ? error.message : '暂时不能核对远端工作区。');
     }
   }
+  /**
+   * 同一个账号一次只核对一份旧副本，从核对远端到接入写完：途中又来核对的（令牌续期、退出又登录）等它走完，
+   * 它接入了就用它的结果，没接入再自己核对。各走各的，就会再问一遍、再接入一次。
+   */
   private async adoptSsoWorkspace(
     userId: string,
     origin: string,
     previousOrigin: string,
     chosen: string | null
   ): Promise<Adoption | null> {
+    const version = this.identityVersion;
+    const account = `${origin}:${userId}`;
+    for (let running = this.adoptions.get(account); running; running = this.adoptions.get(account)) {
+      const adoption = await running.catch(() => null);
+      const left = this.copiesOf(userId, origin, previousOrigin).some(copy => copy.id === chosen);
+      if ((adoption === 'adopted' || adoption === 'moved') && !left) return adoption;
+      // 等的时候又有更新的一次核对，由那一次接着走
+      if (!chosen && version !== this.identityVersion) return null;
+    }
+    const run = this.offerCopy(userId, origin, previousOrigin, chosen).finally(() => this.adoptions.delete(account));
+    this.adoptions.set(account, run);
+    return run;
+  }
+  private async offerCopy(
+    userId: string,
+    origin: string,
+    previousOrigin: string,
+    chosen: string | null
+  ): Promise<Adoption | null> {
+    await this.readRegistry();
     const askAgain = chosen !== null;
+    const isOld = (id: string) => this.copiesOf(userId, origin, previousOrigin).some(item => item.id === id);
+    /** 不再是旧副本：另一个窗口已经接入了，可能还恢复了同步；不是的话就是删掉了。 */
+    const settledElsewhere = (id: string) => {
+      const account = this.registryState?.profiles.find(profile => profile.id === id)?.account;
+      return account?.userId === userId && account.projectOrigin === origin ? 'already' : null;
+    };
+    if (chosen && !isOld(chosen)) return settledElsewhere(chosen);
     const copy =
       askAgain ?
         this.copiesOf(userId, origin, previousOrigin).find(item => item.id === chosen && item.adoptable)
       : this.copyToOffer(userId, origin, previousOrigin);
     const previous = this.registryState?.profiles.find(profile => profile.id === copy?.id);
     if (!this.workspaceSession || !copy || !previous?.account) return null;
+    const { id } = previous;
     const remoteId = copy.synced ? (previous.binding?.remoteWorkspaceId ?? null) : null;
-    const declinedKey = `aiao-media-adoption-declined-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
-    if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
+    const declinedKey = adoptionKey('declined', userId, origin, previousOrigin, id);
+    if (!askAgain && localStorage.getItem(declinedKey)) return 'declined';
     const assertForeground = () => {
       if (!askAgain && !document.hasFocus()) throw new PageInBackground();
     };
+    const sameAccount = () => this.authUser()?.id === userId && this.auth?.config.url === origin;
     assertForeground();
     if (copy.synced) {
       const current = await this.remoteWorkspace(userId, origin);
       if (current === undefined) return null;
+      if (!isOld(id)) return settledElsewhere(id);
       if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
       assertForeground();
     }
+    // 等别的核对、查远端的时候，账号可能已经退出或者换了
+    if (!sameAccount()) return null;
     const answer = await this.ask(
       copy.synced ?
         '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。不接入的话，旧副本仍留在这台设备上，以后可以在账号窗口里再接入；启用同步以后就不能再接入，只能导出。'
       : '这台设备上有旧平台账号的本机副本，它没有同步过，内容只在这台设备上。是否接入新的统一登录并打开它？同步不会自动启用。不接入的话，它仍留在这台设备上，以后可以在账号窗口里再接入。'
     );
+    if (this.disposed) return null;
+    await this.readRegistry();
+    if (!isOld(id)) return settledElsewhere(id);
     if (answer === null) return null;
     if (!answer) {
-      localStorage.setItem(declinedKey, '1');
-      // 浏览器没弹出确认框时得到的也是「否」，不能让旧作品悄悄不见
-      if (!askAgain) {
-        this.notify(declinedNotice);
-        this.storageMessage.set(declinedNotice);
-      }
+      // 浏览器没弹出确认框时得到的也是「否」，自动问的还要说明；自己来接入的，账号窗口里会说
+      localStorage.setItem(declinedKey, askAgain ? '1' : 'asked');
       return 'declined';
     }
-    if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
-      throw new Error('账号已切换，未迁移工作区。');
-    await this.workspaceSession.adopt(previous.id, previous.account, { userId, projectOrigin: origin }, remoteId);
+    if (!sameAccount()) throw new Error('账号已切换，未迁移工作区。');
+    // 接入以后页面随时可能关掉，再打开时就按这个标记决定要不要同步：先写好，再接入
+    if (copy.synced) localStorage.setItem(syncPauseKey(origin, userId, id), '1');
+    await this.workspaceSession.adopt(id, previous.account, { userId, projectOrigin: origin }, remoteId);
+    await this.readRegistry();
+    // 还没开始写就退出了账号，等于没接入，下次再问
+    if (isOld(id)) return null;
     return copy.synced ? 'adopted' : 'moved';
+  }
+  private async readRegistry(): Promise<void> {
+    if (!this.registry) return;
+    this.registryState = await this.registry.read();
+    this.refreshProfiles();
   }
 
   /**
-   * `chosen` 是用户自己来接入的那份旧副本，说过不接入也再问一次，出错时抛出原因。返回旧副本的处理结果，没走完是 null。
+   * `chosen` 是用户自己来接入的那份旧副本，说过不接入也再问一次，出错时抛出原因。返回旧副本的处理结果，没走完是 null；
+   * 途中又核对过一次的也照样返回，换副本和同步由那一次接着做。
    */
   private async reconcileIdentity(chosen: string | null = null): Promise<Adoption | null> {
     if (
@@ -3579,34 +3665,39 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       return null;
     const config = this.auth?.config ?? null,
       user = this.authUser();
-    const identityKey = `${this.authStatus()}:${config?.url ?? ''}:${user?.id ?? ''}`;
+    const identity = () => `${this.authStatus()}:${this.auth?.config.url ?? ''}:${this.authUser()?.id ?? ''}`;
+    const identityKey = identity();
     if (identityKey === this.identitySelection) return null;
     const version = ++this.identityVersion;
+    // 会话失效时不会再核对，也不能照原来的账号做完：重新通过验证后会再来一次
+    const stale = () => version !== this.identityVersion || this.disposed || identity() !== identityKey;
     try {
+      const previousOrigin = config?.mode === 'platform-sso' ? config.previousDataOrigin : undefined;
       const adoption =
-        user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
-          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin, chosen)
+        user && config && previousOrigin ?
+          await this.adoptSsoWorkspace(user.id, config.url, previousOrigin, chosen)
         : null;
-      if (version !== this.identityVersion || this.disposed) return null;
+      if (stale()) return adoption;
       const explicitSelection = consumeBackupSelection(sessionStorage, this.profileId, identityKey);
       // 打开着的已经是这个账号的：可能是用户自己选的，不换成在同步的那一份
       const own = this.usesPlatformSso() && !!user && !!this.currentProfile()?.account && !this.identityBlocked();
       if (own || (explicitSelection && !this.identityBlocked())) await this.workspaceSession.follow();
-      else if (adoption !== 'adopted' && adoption !== 'moved')
+      else
         await this.workspaceSession.select(
           this.authStatus() === 'signed-in' && user && config ? { userId: user.id, projectOrigin: config.url } : null
         );
       await this.attachment;
-      if (version !== this.identityVersion || this.disposed) return null;
+      if (stale()) return adoption;
       this.identitySelection = identityKey;
       this.clearIdentityFailure();
       this.refreshProfiles();
-      if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
+      if ((adoption === 'declined' || adoption === 'unmatched') && !chosen && user && config && previousOrigin)
+        this.explainLeft(adoption, user.id, config.url, previousOrigin);
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
       await this.resumeVerified(user?.id ?? null);
-      if (version !== this.identityVersion || this.disposed) return null;
+      if (stale()) return adoption;
       // 同步中不能保存图片，取结果时也不能同步：先取完结果
       this.syncAfterRelay = this.usesPlatformSso() && this.relayResuming !== null;
       if (!this.syncAfterRelay) this.resumeSync();
@@ -3991,14 +4082,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private async writeTickets(update: (tickets: Record<string, RelayTicket>) => Record<string, RelayTicket>) {
-    const store = this.store;
-    if (!store) throw new Error('本机记录不可用。');
-    const row = await store.preference('relay-tasks-v1');
-    await store.savePreference(
-      'relay-tasks-v1',
-      JSON.stringify(update(relayTickets(row?.payload ?? null))),
-      row?.revision ?? null
-    );
+    if (!this.store) throw new Error('本机记录不可用。');
+    await changeRelayTickets(this.store, update);
   }
   /** Removes settled tasks from the relay, then forgets their tickets. A failed removal retries on a later read. */
   private releaseRelay(): void {

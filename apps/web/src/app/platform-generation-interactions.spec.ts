@@ -56,7 +56,7 @@ beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:platform-image');
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-  vi.spyOn(relay, 'deleteRelayTask').mockResolvedValue();
+  vi.spyOn(relay, 'deleteRelayTask').mockResolvedValue(true);
 });
 afterEach(() => {
   TestBed.resetTestingModule();
@@ -465,7 +465,7 @@ describe('联合部署的登录窗口', () => {
     r.component.authOpen.set(true);
     r.component.sync.update(state => ({
       ...state,
-      confirmation: { existing: true, counts: { drafts: 0, providers: 0, works: 0 } }
+      confirmation: { existing: true, newCopy: true, counts: { drafts: 0, providers: 0, works: 0 } }
     }));
     const warning = '启用同步以后就不能再接入旧平台账号的本机副本';
     expect(r.render()).toContain('确认并启用同步');

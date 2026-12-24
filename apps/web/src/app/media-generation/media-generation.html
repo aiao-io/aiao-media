@@ -229,7 +229,7 @@
       }
 
       <div class="media-status-list">
-        @if (inputMessage()) {
+        @if (operation() === 'speech-to-text' && inputMessage()) {
           <p class="media-status" role="status">{{ inputMessage() }}</p>
         }
         @if (taskNotice(); as notice) {
@@ -242,9 +242,15 @@
         }
         @if (error()) {
           <p class="media-error" role="alert">{{ error() }}</p>
+          @if (reviewTask(); as asked) {
+            <button class="secondary" [disabled]="busy()" (click)="acknowledge(asked)" type="button">记录已核查</button>
+          }
         }
         @if (message()) {
           <p class="media-status" role="status">{{ message() }}</p>
+        }
+        @if (deliveredAside()) {
+          <p class="media-status" role="status">最近一次提交的已经生成并保存到本机。</p>
         }
       </div>
 
@@ -255,7 +261,7 @@
         @if (operation() !== 'speech-to-text' && text()) {
           <button class="secondary" [disabled]="busy()" (click)="clearText()" type="button">清空</button>
         }
-        @if (task(); as current) {
+        @if (pageTask(); as current) {
           <span class="saved-badge" role="status">{{ statusLabel() }}</span>
           @if (current.status === 'needs_review' && !current.acknowledged && !foreignTask()) {
             <button class="secondary" [disabled]="busy()" (click)="acknowledge()" type="button">记录已核查</button>
@@ -270,22 +276,27 @@
           <p class="media-result-kicker">输出结果</p>
           <h2>
             {{
-              result() ? '已生成结果'
+              result() ? resultTitle()
               : busy() ? '任务处理中'
               : '结果会显示在这里'
             }}
           </h2>
         </div>
-        @if (task(); as current) {
+        @if (pageTask(); as current) {
           <span class="media-cost">{{ statusLabel() }}</span>
         }
       </div>
       @if (busy()) {
         <div class="media-progress" role="status">
-          <span>正在处理，请保持页面打开或稍后回来查看。</span>
+          @if (busyElsewhere(); as other) {
+            <span>「{{ other }}」的任务还在处理，处理完才能提交新的。</span>
+          } @else {
+            <span>正在处理，请保持页面打开或稍后回来查看。</span>
+          }
           <span class="media-progress-bar" aria-hidden="true"></span>
         </div>
-      } @else if (result(); as value) {
+      }
+      @if (shownResult()) {
         <div class="media-result-body media-result">
           @if (audioResult()) {
             @if (resultUrl(); as url) {
@@ -312,7 +323,7 @@
             <button class="secondary" [disabled]="busy()" (click)="retrySave()" type="button">重试保存到本机</button>
           }
         </div>
-      } @else {
+      } @else if (!busy()) {
         <div class="media-empty-result">
           <p class="media-result-copy">提交后会在这里预览、复制或下载结果。</p>
         </div>

@@ -1880,9 +1880,10 @@
           @if (sync().confirmation; as confirmation) {
             <p>
               {{
-                confirmation.existing ? '此账号已有同步工作区，将打开独立本机副本；当前内容保留。' : (
-                  '将此本机副本绑定到当前账号，并同步以下内容：'
-                )
+                confirmation.newCopy ? '此账号已有同步工作区，将打开独立本机副本；当前内容保留。'
+                : confirmation.existing ?
+                  '此账号已有同步工作区，将接着用这份本机副本，并同步以下内容；草稿和远端不同时会请您选择。'
+                : '将此本机副本绑定到当前账号，并同步以下内容：'
               }}
             </p>
             <p>

@@ -209,7 +209,19 @@ describe('接入没同步过的旧副本', () => {
     expect((await r.registry.selectAccount(target)).selectedId).toBe(id(3));
   });
 
-  it('加入到一半的没有换掉在同步的那份：重新登录打开的还是在同步的', async () => {
+  it('自己的空副本启用同步没做完，又接入了加入到一半的旧副本：中间换过人，回来打开的是接入的那份', async () => {
+    const r = rig();
+    await r.registry.prepareBinding(target);
+    const state = JSON.parse(r.persisted());
+    const half = { ...state.profiles[0].binding, requestId: id(9), mode: 'join' };
+    state.profiles.push({ id: id(8), account: a, binding: half });
+    r.replace(state);
+    await r.registry.adoptLocalCopy(id(8), a, target);
+    await r.registry.selectAccount(b);
+    expect((await r.registry.selectAccount(target)).selectedId).toBe(id(8));
+  });
+
+  it('首次同步做到一半的没有换掉在同步的那份：重新登录打开的还是在同步的', async () => {
     const r = rig();
     const synced = await r.registry.prepareBinding(target);
     await r.registry.activateBinding(target, synced.requestId, id(4));

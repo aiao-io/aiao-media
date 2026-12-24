@@ -34,7 +34,9 @@ export type SupabaseAuthPort = Pick<
 > & {
   getUser(
     token: string
-  ): Promise<{ data: { user: User }; error: null } | { data: { user: null }; error: { status?: number } }>;
+  ): Promise<
+    { data: { user: User }; error: null } | { data: { user: null }; error: { status?: number; code?: string } }
+  >;
   platform?: ReturnType<typeof createPlatformAuth>;
 };
 export type SupabaseAuthFactory = (config: SupabaseAuthConfig) => Promise<SupabaseAuthPort>;
@@ -46,11 +48,21 @@ export function authStorageKey(config: SupabaseAuthConfig): string {
   return `${SUPABASE_AUTH_SESSION_KEY}:${encodeURIComponent(config.url)}`;
 }
 
+/** 本机现在存着的会话令牌；没有或读不出来是 null。 */
+function storedToken(config: SupabaseAuthConfig): string | null {
+  try {
+    const session = JSON.parse(localStorage.getItem(authStorageKey(config)) ?? 'null') as Partial<Session> | null;
+    return session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 向账号服务核对令牌。SDK 的 `getUser` 遇到已经撤销的会话，会不看是不是同一个就删掉本机存着的会话：
- * 旧会话的核对回来得晚时，删掉的是刚登录的新会话。所以联合部署自己核对，删不删由页面决定。
+ * 旧会话的核对回来得晚时，删掉的是刚登录的新会话。所以自己核对，删不删由页面决定。
  */
-async function platformUser(config: SupabaseAuthConfig, token: string): ReturnType<SupabaseAuthPort['getUser']> {
+async function verifiedUser(config: SupabaseAuthConfig, token: string): ReturnType<SupabaseAuthPort['getUser']> {
   try {
     const response = await fetch(`${config.url}/auth/v1/user`, {
       cache: 'no-store',
@@ -60,7 +72,10 @@ async function platformUser(config: SupabaseAuthConfig, token: string): ReturnTy
       headers: { apikey: config.anonKey, authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15000)
     });
-    if (!response.ok) return { data: { user: null }, error: { status: response.status } };
+    if (!response.ok) {
+      const refusal = (await response.json().catch(() => null)) as { error_code?: string } | null;
+      return { data: { user: null }, error: { status: response.status, code: refusal?.error_code } };
+    }
     return { data: { user: (await response.json()) as User }, error: null };
   } catch {
     // 连不上或答的不是账号：不算拒绝，浏览器自己的英文错误也不给用户看
@@ -79,14 +94,14 @@ async function platformAuth(config: Extract<SupabaseAuthConfig, { mode: 'platfor
     config.oauthClientId
   );
   const platform = createPlatformAuth({ ...config, redirectUri }, { transaction: sessionStorage, session: auth });
-  return Object.assign(auth, { platform, getUser: (token: string) => platformUser(config, token) });
+  return Object.assign(auth, { platform, getUser: (token: string) => verifiedUser(config, token) });
 }
 
 async function sdkAuth(config: SupabaseAuthConfig): Promise<SupabaseAuthPort> {
   if (config.mode === 'platform-sso') return platformAuth(config);
   // Keep the SDK out of the initial bundle, and never instantiate it without configuration.
   const { createClient } = await import('@supabase/supabase-js');
-  return createClient(config.url, config.anonKey, {
+  const { auth } = createClient(config.url, config.anonKey, {
     auth: {
       storageKey: authStorageKey(config),
       persistSession: true,
@@ -104,7 +119,8 @@ async function sdkAuth(config: SupabaseAuthConfig): Promise<SupabaseAuthPort> {
           signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(15000)])
         })
     }
-  }).auth;
+  });
+  return Object.assign(auth, { getUser: (token: string) => verifiedUser(config, token) });
 }
 
 function account(user: User): SupabaseAuthUser {
@@ -122,9 +138,11 @@ function authError(error: unknown): Error {
   // Do not surface arbitrary upstream text, which could include credentials or personal data.
   return new Error(message);
 }
-/** 账号服务明确不认这份会话。SDK 把已经撤销的会话报成 400，其余是 401 和 403；断网和 5xx 不算。 */
+/** 账号服务明确不认这份会话。SDK 读会话时把已经撤销的报成 400，其余是 401 和 403；断网和 5xx 不算。 */
 const sessionRefused = (error: unknown): boolean =>
   [400, 401, 403].includes((error as { status?: number } | null)?.status ?? 0);
+/** 会话在账号服务那边已经没有了，不是令牌一时不对。 */
+const sessionRevoked = (error: { code?: string } | null): boolean => error?.code === 'session_not_found';
 const sessionEnded = '账号会话已失效，请重新登录。';
 
 export class SupabaseAuthClient {
@@ -225,7 +243,7 @@ export class SupabaseAuthClient {
     const verified = await port.getUser(data.session.access_token);
     if (verified.error ? sessionRefused(verified.error) : verified.data.user.id !== userId) {
       // 会话已经被撤销，页面不能还显示已登录：再核对一次，由它说明原因
-      if (this.config.mode === 'platform-sso') void this.restore();
+      if (this.config.mode === 'platform-sso' || sessionRevoked(verified.error)) void this.restore();
       throw new MediaAccessRefused('当前账号尚未通过服务端验证。');
     }
     if (
@@ -252,6 +270,7 @@ export class SupabaseAuthClient {
     // Invalidate application authorization before any potentially slow network operation.
     this.publish({ status: 'signed-out', user: null, message: '' });
     this.mutating = true;
+    const leaving = storedToken(this.config);
     try {
       const port = await this.port();
       if (port.platform) {
@@ -261,8 +280,11 @@ export class SupabaseAuthClient {
       const { error } = await port.signOut({ scope: 'local' });
       if (error) throw authError(error);
     } finally {
+      // 等注销请求的时候，另一个标签页可能已经重新登录。
+      // 令牌过期或快过期时 SDK 先续期，再注销它那时读到的会话，那种情况下还是会退出新登录的（记在 roadmap）
+      const stored = storedToken(this.config);
       try {
-        localStorage.removeItem(authStorageKey(this.config));
+        if (!stored || stored === leaving) localStorage.removeItem(authStorageKey(this.config));
       } catch {
         /* storage may be unavailable */
       }
@@ -297,12 +319,19 @@ export class SupabaseAuthClient {
         this.subscription = port.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
           if (this.disposed) return;
           if (event === 'SIGNED_OUT') {
+            // 正在登录或退出时由那次操作给出结果：旧会话这时才续期失败，不能让刚登录的作废
+            if (this.mutating) return;
             ++this.generation;
+            // 正在核对的是退出之前的会话：放掉它，马上重新登录时才会核对新的
+            this.restoring = null;
             this.clearExpiry();
-            // 自己退出和没有账号时不用说；平台结束了会话、续期被拒绝，或者在别的标签页退出，都要说明
+            // 没有账号时不用说；平台结束了会话、续期被拒绝，或者在别的标签页退出，都要说明
             const { status, message } = this.current;
-            const expected = this.mutating || status === 'signed-out';
-            this.publish({ status: 'signed-out', user: null, message: expected ? message : sessionEnded });
+            this.publish({
+              status: 'signed-out',
+              user: null,
+              message: status === 'signed-out' ? message : sessionEnded
+            });
           } else if (!this.mutating && ['SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
             // Supabase invokes callbacks while coordinating its session; do async work after it releases that lock.
             queueMicrotask(() => {
@@ -318,9 +347,9 @@ export class SupabaseAuthClient {
       });
     return this.client;
   }
-  /** 会话可能换过。联合部署里正在核对的若是换掉之前的会话，那次的结论作废，马上核对新的。 */
+  /** 会话可能换过。正在核对的若是换掉之前的会话，那次的结论作废，马上核对新的。 */
   private restoreChanged(token: string | undefined): Promise<void> {
-    if (this.config.mode === 'platform-sso' && this.restoring && this.checkingToken && token !== this.checkingToken) {
+    if (this.restoring && this.checkingToken && token !== this.checkingToken) {
       ++this.generation;
       this.restoring = null;
     }
@@ -343,6 +372,13 @@ export class SupabaseAuthClient {
       this.checkingToken = session.access_token;
       const result = await port.getUser(session.access_token);
       if (this.stale(generation)) return;
+      if (this.config.mode !== 'platform-sso' && sessionRevoked(result.error)) {
+        // 另一个标签页已经重新登录，这次的结论不算，核对新的
+        if (![session.access_token, null].includes(storedToken(this.config))) return await this.verify(generation);
+        // SDK 退出时先删本机的会话，再通知这一页和别的标签页
+        await port.signOut({ scope: 'local' });
+        if (this.stale(generation)) return;
+      }
       if (result.error ? sessionRefused(result.error) : result.data.user.id !== session.user.id)
         throw new MediaAccessRefused(sessionEnded);
       if (result.error) throw result.error;
@@ -408,8 +444,6 @@ export class SupabaseAuthClient {
       throw new Error('请输入有效邮箱和密码；注册密码至少 6 位。');
     if (this.mutating || this.disposed) return;
     this.mutating = true;
-    // SDK 核对到旧会话已撤销时会删掉本机存着的会话，不看是不是同一个：等它核对完再登录
-    await this.restoring;
     const generation = ++this.generation;
     this.clearExpiry();
     try {

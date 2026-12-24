@@ -97,6 +97,7 @@ import type {
 import {
   confirmMediaSubmission,
   createMediaSubmission,
+  discardUnsentMediaSubmission,
   markMediaSubmissionHandled,
   markMediaSubmissionSent,
   migrateLegacyMediaSubmission,
@@ -682,6 +683,9 @@ export class LocalMediaStore {
   }
   markMediaSubmissionHandled(jobId: string) {
     return this.mediaSubmissionOperation(book => markMediaSubmissionHandled(book, jobId));
+  }
+  discardUnsentMediaSubmission(key: string) {
+    return this.mediaSubmissionOperation(book => discardUnsentMediaSubmission(book, key));
   }
   async mediaSubmission(key: string): Promise<LocalMediaSubmission | null> {
     const submissions = await this.mediaSubmissions();
@@ -1623,7 +1627,12 @@ export class LocalMediaStore {
   /** 原文件，导出用：只核对字节，不解码也不改记录，浏览器一时解不了码时照样能导出。 */
   async assetBlob(kind: LocalAssetKind, jobId: string): Promise<Blob> {
     return this.exclusive(async () => {
-      const asset = await this.findAsset(kind, jobId);
+      let asset = await this.findAsset(kind, jobId);
+      // 拿着锁时没有别的写入在进行，还没确认的是上次写完、回读时中断的：先核对文件
+      if (asset?.stage === 'saving') {
+        await this.recoverAssetsUnlocked();
+        asset = await this.findAsset(kind, jobId);
+      }
       if (!asset || asset.stage !== 'ready') throw new LocalMediaError('corrupt', '当前账号没有可读的本地媒体。');
       return this.readAssetVerified(asset, false);
     });

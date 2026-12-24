@@ -1620,7 +1620,7 @@ describe('relay tasks', () => {
   it('journals the task with a device-only ticket before dispatch and releases the relay copy after saving', async () => {
     const r = proxyRig();
     await authorizeProxy(r);
-    const release = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    const release = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     const run = vi.spyOn(relayApi, 'runRelayTask').mockImplementation(async options => {
       expect(journal(r)[0]).toMatchObject({ id: options.id, status: 'processing', channel: 'platform' });
       expect(tickets(r)[options.id]).toEqual({ ...options.ticket, accepted: false });
@@ -1646,7 +1646,7 @@ describe('relay tasks', () => {
   it('resumes an unsettled relay task after reopening instead of locking it for review', async () => {
     const r = proxyRig();
     pendingRelay(r);
-    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     const run = vi.spyOn(relayApi, 'runRelayTask').mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
     await readTasks(r);
     await vi.waitFor(() => expect(r.component.saved()).toBe(true));
@@ -1670,7 +1670,7 @@ describe('relay tasks', () => {
     });
     const result = deferred<Blob>();
     vi.spyOn(relayApi, 'runRelayTask').mockReturnValue(result.promise);
-    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     const r = await boot(pendingRelay);
     await vi.waitFor(() => expect(r.component.sending()).toBe(true));
     const refresh = vi.spyOn(r.component, 'refreshCredits');
@@ -1690,7 +1690,7 @@ describe('relay tasks', () => {
       return (typeof options === 'function' ? options : callback!)({ name, mode: 'exclusive' });
     });
     const run = vi.spyOn(relayApi, 'runRelayTask').mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
-    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     await readTasks(r);
     expect(r.component.job()).toMatchObject({ id: relayJob.id, status: 'processing' });
     expect(r.component.canGenerate()).toBe(false);
@@ -1706,7 +1706,7 @@ describe('relay tasks', () => {
   ] as const)('settles a resumed task as %s', async (failure, status, uncertain) => {
     const r = proxyRig();
     pendingRelay(r, false);
-    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     vi.spyOn(relayApi, 'runRelayTask').mockRejectedValue(failure);
     await readTasks(r);
     await vi.waitFor(() => expect(r.component.job()?.status).toBe(status));
@@ -1734,7 +1734,7 @@ describe('relay tasks', () => {
     await readTasks(r);
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
     expect(Object.keys(tickets(r))).toEqual([relayJob.id]);
-    release.mockResolvedValue();
+    release.mockResolvedValue(true);
     await readTasks(r);
     await vi.waitFor(() => expect(tickets(r)).toEqual({}));
   });

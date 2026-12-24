@@ -497,6 +497,44 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
   }
 });
 
+test('加入已有工作区时断了，接着写的草稿在重试以后还在，和同步端的记成冲突', async ({ page, browser, baseURL }) => {
+  const user = await account();
+  const context = await browser.newContext({ baseURL });
+  // 打开同步库时先核对工作区：拦住它，加入就停在打开这一步，还没有开始同步
+  const verifying = (url: URL) =>
+    url.pathname.endsWith('/media_workspaces') && !!url.searchParams.get('id')?.startsWith('eq.');
+  try {
+    await page.goto('/images');
+    await editDraft(page, '同步端的草稿');
+    await enableReplica(page, user);
+    const second = await context.newPage();
+    await second.goto('/images');
+    await second.route(verifying, route => route.abort());
+    await signIn(second, user);
+    await second.getByRole('button', { name: '启用同步', exact: true }).click();
+    await second.getByRole('button', { name: '确认并启用同步' }).click();
+    const sync = second.getByLabel('工作区同步');
+    await expect(sync.locator('p.sync-state')).toContainText('同步未完成', { timeout: 25000 });
+    const copy = await second.evaluate(() => localStorage.getItem('aiao-local-profile-v1'));
+    await second.getByRole('button', { name: '关闭账号窗口' }).click();
+    await editDraft(second, '断开以后写的草稿');
+    await second.unroute(verifying);
+    await second.getByRole('button', { name: '我的账号', exact: true }).click();
+    await second.getByRole('button', { name: '启用同步', exact: true }).click();
+    await second.getByRole('button', { name: '确认并启用同步' }).click();
+    await expect(second.getByRole('heading', { name: '草稿存在冲突', exact: true })).toBeVisible({ timeout: 25000 });
+    expect(await second.evaluate(() => localStorage.getItem('aiao-local-profile-v1'))).toBe(copy);
+    await second.getByRole('button', { name: '保留本机版本', exact: true }).click();
+    await expect(sync.getByText('同步已确认', { exact: false })).toBeVisible({ timeout: 25000 });
+    await second.getByRole('button', { name: '关闭账号窗口' }).click();
+    await expect(second.locator('[contenteditable=true]')).toContainText('断开以后写的草稿');
+    await synchronizePage(page);
+    await page.getByRole('button', { name: '关闭账号窗口' }).click();
+    await expect(page.locator('[contenteditable=true]')).toContainText('断开以后写的草稿');
+  } finally {
+    await context.close();
+  }
+});
 test('历史供应商和作品导入后跨副本同步，凭据剥离且原图留在本机，任务明确确认后上报', async ({
   page,
   browser,

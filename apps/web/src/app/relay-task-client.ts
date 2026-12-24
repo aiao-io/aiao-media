@@ -7,6 +7,8 @@ import {
   relayResultKey,
   relayTaskTokenHeader
 } from '@aiao-media/api-contracts';
+import type { LocalMediaStore } from '../local-data';
+import { LocalMediaError } from '../local-data/local-media-error';
 import { apiEndpoint } from '../platform/local-backend';
 import { bounded, ProviderFailure, responseImage } from './local-provider';
 import type { ProductClient } from './product-client';
@@ -184,7 +186,8 @@ async function send(
 }
 const accessRevoked = (status: number, authorize?: RelayAuthorization) => !!authorize && [401, 403].includes(status);
 const reauthenticate = () => new RelayContinuationFailure('请重新登录并恢复媒体权限后继续原任务。');
-const uncertain = (message: string) => new ProviderFailure(`${message}请核对平台任务，系统不会自动重发。`);
+const uncertain = (message: string, status?: number) =>
+  new ProviderFailure(`${message}请核对平台任务，系统不会自动重发。`, false, status);
 const platformFailure = (status: number) =>
   new ProviderFailure(
     status === 401 ? '平台账号会话已失效，请重新登录；本次未扣积分。'
@@ -328,17 +331,36 @@ export async function runRelayTask(run: RelayRun): Promise<Blob> {
   await settlement(run, 'confirm');
   return blob;
 }
-/** 服务端删除成功或已不存在后，才允许移除设备令牌。 */
+/** 改本机记着的设备令牌。创作页和媒体页会同时来清：写冲突时照最新的再改一次，已经是要的样子就不写。 */
+export async function changeRelayTickets(
+  store: Pick<LocalMediaStore, 'preference' | 'savePreference'>,
+  update: (tickets: Record<string, RelayTicket>) => Record<string, RelayTicket>
+): Promise<void> {
+  for (;;) {
+    const row = await store.preference('relay-tasks-v1');
+    const current = relayTickets(row?.payload ?? null);
+    const next = update(current);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    try {
+      await store.savePreference('relay-tasks-v1', JSON.stringify(next), row?.revision ?? null);
+      return;
+    } catch (error) {
+      if (!(error instanceof LocalMediaError && error.code === 'conflict')) throw error;
+    }
+  }
+}
+/** 服务端删除成功或已不存在后，才允许移除设备令牌。返回平台上原来有没有这个任务。 */
 export async function deleteRelayTask(
   id: string,
   ticket: RelayTicket,
   signal: AbortSignal,
   authorize?: RelayAuthorization
-): Promise<void> {
+): Promise<boolean> {
   const response = await settled(() => send(id, ticket.token, '', signal, { method: 'DELETE' }, authorize), signal);
   await response.body?.cancel();
   if (!response.ok && response.status !== 404)
     throw new Error(`Relay task removal failed with HTTP ${response.status}`);
+  return response.ok;
 }
 
 import {
@@ -452,7 +474,7 @@ async function mediaSettlement(run: MediaRelayRun, action: 'confirm' | 'discard'
   if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
   if (response.status === 503)
     throw new RelayContinuationFailure('平台媒体结算暂不可确认，结果与任务保留；请刷新续接，系统不会重复扣费。');
-  throw uncertain(`平台媒体结算尚未确认（HTTP ${response.status}）。`);
+  throw uncertain(`平台媒体结算尚未确认（HTTP ${response.status}）。`, response.status);
 }
 /** 恢复或提交一项媒体任务，验证本机结果后才确认积分。 */
 export async function runMediaRelayTask(run: MediaRelayRun): Promise<MediaRelayResult> {
