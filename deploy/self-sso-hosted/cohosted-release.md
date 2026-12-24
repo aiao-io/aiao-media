@@ -294,4 +294,5 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 - 本地可重复构建、浏览器预发、真实 GoTrue 换票、Media API/RLS/Storage/Realtime、专用角色、数据库恢复、原图卷恢复、持久任务冷恢复已验证于一次性环境。
 - 内容工作台的升级、安装、启用、回退和四种越权令牌已在一次性环境里验证，平台的权限函数和令牌是替身，见 `aiao-media-workbench:stack-test`。第 7 节的命令在本机逐条执行过，容器用的是 `node:26-slim`，不是部署用的 `node:26.12.0-alpine`，也不在 Linux 的主机网络里。平台侧的书面确认、中央数据库副本上的演练、真的平台令牌和私有网关都还没有，拿到之前不在中央数据库安装。
 - 目标机的 SSH 与正式拓扑、实际中央网关/SMTP、账号主档、正式数据恢复和写后回滚仍由运维提供并验收。
+- 用户端换成统一登录后还有两个已知问题，切流前要修好，见[路线图](../../requirements/roadmap.md#联合部署切流前要修)。
 - 在以上证据完成前不切流；即使新服务健康，也不能把它当成正式发布通过。
