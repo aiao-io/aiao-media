@@ -35,7 +35,7 @@
     "@cloudflare/workers-types": "^5.20261216.1",
     "jsdom": "~22.1.0",
     "sharp": "0.35.6",
-    "wrangler": "4.176.1",
+    "wrangler": "4.176.2",
     "yaml": "2.9.1"
   }
 }
