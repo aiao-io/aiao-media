@@ -5,7 +5,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleAccount } from '../console/console-account';
 import { CONSOLE_SESSION } from '../console/console-session';
-import { EMPTY, fakeConsole, STANDALONE } from '../console/console.testing';
+import { EMPTY, fakeConsole, JOINT, STANDALONE } from '../console/console.testing';
 import { InstallationUnreachable, type Installation } from '../console/installation';
 import { ProductRequestError } from '../product-client';
 import { pageAddress } from '../shell/page-address';
@@ -14,8 +14,6 @@ import InstallPage from './install-page';
 import LoginPage from './login-page';
 import NoAccessPage from './no-access-page';
 import PreviewPage from './preview-page';
-
-const JOINT: Installation = { ...STANDALONE, sso: { appId: 'aiao-media' } as unknown as Installation['sso'] };
 
 @Component({ selector: 'app-elsewhere', template: '<p>别的页面</p>' })
 class Elsewhere {}
@@ -146,7 +144,7 @@ describe('登录页', () => {
     expect(element.querySelector('form')).not.toBeNull();
   });
 
-  it('联合部署只有平台统一登录，登录回来站内跳转，不整页载入', async () => {
+  it('联合部署只有平台统一登录；别的标签页登录了，也整页打开原来要去的地址', async () => {
     const startPlatformLogin = vi.fn(async () => 'https://login.example.test/start');
     const { visit, element, button, settle, leave, open, session, url } = await setup(JOINT, { startPlatformLogin });
     await visit('/login?redirect=%2Fusers');
@@ -156,8 +154,8 @@ describe('登录页', () => {
     expect(leave).toHaveBeenCalledExactlyOnceWith('https://login.example.test/start');
     session.become('alice');
     await settle();
-    expect(url()).toBe('/users');
-    expect(open).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledExactlyOnceWith('/users');
+    expect(url()).toBe('/login?redirect=%2Fusers');
   });
 });
 
@@ -411,6 +409,57 @@ describe('平台登录的回调和预发预览', () => {
     expect(url()).toBe(address);
     expect(element.textContent).not.toContain('alice@example.test');
     expect(element.textContent).toContain(email);
+  });
+
+  describe('预览页每次打开都向平台核对权限', () => {
+    const PREVIEW = { ...JOINT, preview: true };
+    const verified = '平台管理员身份已验证';
+
+    it.each([
+      [403, '没有此应用权限，请联系平台管理员。'],
+      [401, '登录已失效，请重新登录。']
+    ])('恢复的会话被拒绝（%s）：退出，去登录页说明原因', async (status, reason) => {
+      const authorization = vi.fn(async () => Promise.reject(new ProductRequestError(status, reason)));
+      const { visit, session, element, url } = await setup(PREVIEW, { authorization });
+      session.stored = 'alice';
+      await visit('/preview');
+      expect(session.exits).toEqual(['logout']);
+      expect(url()).toBe('/login');
+      expect(element.textContent).toContain(reason);
+      expect(element.textContent).not.toContain(verified);
+    });
+
+    it('平台连不上：不说已验证，不显示账号，也不退出；重试成功才显示', async () => {
+      const authorization = vi.fn(async () => ({}));
+      authorization.mockRejectedValue(new ProductRequestError(0, '连接不上服务，请检查网络后重试。'));
+      const { visit, session, element, button, settle, url } = await setup(PREVIEW, { authorization });
+      session.stored = 'alice';
+      await visit('/preview');
+      expect(element.textContent).toContain('连接不上服务，请检查网络后重试。');
+      expect(element.textContent).not.toMatch(new RegExp(`${verified}|alice@example.test`));
+      expect([url(), session.user?.id, session.exits.length]).toEqual(['/preview', 'alice', 0]);
+      authorization.mockResolvedValue({});
+      button('重试')!.click();
+      await settle();
+      expect(element.textContent).toContain(verified);
+      expect(element.textContent).not.toContain('连接不上服务');
+    });
+
+    it('核对期间换了账号，上一个账号的结果不算数', async () => {
+      let refuse!: (error: Error) => void;
+      const authorization = vi.fn(async () => ({}));
+      authorization.mockReturnValueOnce(new Promise((_resolve, reject) => (refuse = reject)));
+      const { visit, session, element, settle } = await setup(PREVIEW, { authorization });
+      session.stored = 'alice';
+      await visit('/preview');
+      expect(element.textContent).toContain('正在核对权限');
+      session.become('bob');
+      await settle();
+      refuse(new ProductRequestError(403, '没有此应用权限，请联系平台管理员。'));
+      await settle();
+      expect(session.exits).toEqual([]);
+      expect(element.textContent).toContain('bob@example.test');
+    });
   });
 
   it('预发环境只显示已验证的身份，可以退出', async () => {
