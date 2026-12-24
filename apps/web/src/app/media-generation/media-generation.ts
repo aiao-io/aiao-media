@@ -409,7 +409,6 @@ export class MediaGeneration implements OnDestroy {
         throw new Error(`可用积分不足，本次需要 ${capability.credits} 积分。`);
       const request = this.buildRequest(capability);
       const submission = await store.createMediaSubmission(request);
-      if (!submission.firstSentAt) await store.markMediaSubmissionSent(submission.key);
       const refused = await this.exclusively(submission.idempotencyKey, signal, () =>
         this.generate(store, request, submission, access, signal)
       );
@@ -488,7 +487,7 @@ export class MediaGeneration implements OnDestroy {
     return isTranscriptResult(result) ? transcriptDownload(result) : null;
   }
 
-  /** 记下任务和令牌再发请求。返回平台是不是明确拒绝了。 */
+  /** 先记下任务和令牌，再记发送时间，最后发请求。返回平台是不是明确拒绝了。 */
   private async generate(
     store: LocalMediaStore,
     request: MediaRequest,
@@ -506,6 +505,12 @@ export class MediaGeneration implements OnDestroy {
     }
     if (store !== this.store()) return false;
     this.task.set(task);
+    try {
+      await store.markMediaSubmissionSent(submission.key);
+    } catch (error) {
+      await this.recordFailure(store, task, true);
+      throw error;
+    }
     try {
       await this.receive(store, task, ticket, signal, { request, accessToken: access.session.access_token });
       return false;
@@ -737,9 +742,12 @@ export class MediaGeneration implements OnDestroy {
     const inputUsed = task.request.operation === 'speech-to-text' && this.tickets[task.id]?.accepted;
     try {
       const submission = (await store.mediaSubmissions()).find(item => item.idempotencyKey === task.id);
-      if (submission) await store.confirmMediaSubmission(submission.key, this.protocolTask(failed));
-      // 先结掉提交记录：停在这中间，任务还没取完，下次会再走一遍；反过来就没有人再来结掉它
-      if (submission && rejected) await store.markMediaSubmissionHandled(task.id);
+      // 先结掉提交记录再写任务：停在这中间，任务还没取完，下次会再走一遍；反过来就没有人再来结掉它
+      if (submission && !submission.firstSentAt) await store.discardUnsentMediaSubmission(submission.key);
+      else if (submission) {
+        await store.confirmMediaSubmission(submission.key, this.protocolTask(failed));
+        if (rejected) await store.markMediaSubmissionHandled(task.id);
+      }
       await this.writeTask(store, failed, this.tickets[task.id]);
       if (store === this.store()) this.task.set(failed);
       if (!rejected) return true;

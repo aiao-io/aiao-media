@@ -135,17 +135,20 @@ export function validateMediaSubmissionBook(value: unknown): MediaSubmissionBook
   return { version: 1, submissions };
 }
 
+/** 发请求之前一定先记下发送时间，没有就是没发出去：页面中途关掉，或者任务没写进本机。 */
+const unsent = (submission: LocalMediaSubmission): boolean => submission.firstSentAt === null;
+
+/** 还有没处理完的相同内容就不收；没发出去的换成新的，另一个标签页正要发它时，会停在记发送时间那一步。 */
 export function createMediaSubmission(
   book: MediaSubmissionBook,
   request: MediaSubmissionRequest,
   now = new Date()
 ): LocalMediaSubmission {
   const validated = validateRequest(request);
-  if (
-    book.submissions.some(
-      submission => !submission.resultHandled && requestIdentity(submission.request) === requestIdentity(validated)
-    )
-  )
+  const same = book.submissions.filter(
+    submission => !submission.resultHandled && requestIdentity(submission.request) === requestIdentity(validated)
+  );
+  if (same.some(submission => !unsent(submission)))
     throw new MediaSubmissionError('已有相同的未确认媒体意图；只能核对原提交，不能覆盖或新建。');
   const submission: LocalMediaSubmission = {
     key: crypto.randomUUID(),
@@ -159,12 +162,13 @@ export function createMediaSubmission(
     resultHandled: false,
     revision: 1
   };
-  // 满了先去掉最旧的、处理完的；没处理完的还要靠它核对，不能丢
-  const kept = [...book.submissions];
+  const kept = book.submissions.filter(item => !same.includes(item));
+  // 满了先去掉最旧的、处理完的，再去掉最旧的、没发出去的；发过又没处理完的还要靠它核对，不能丢
   while (kept.length >= limit) {
     const handled = kept.map(item => item.resultHandled).lastIndexOf(true);
-    if (handled < 0) throw new MediaSubmissionError(`已有 ${limit} 个媒体任务没有处理完，请先处理它们再提交。`);
-    kept.splice(handled, 1);
+    const index = handled < 0 ? kept.map(unsent).lastIndexOf(true) : handled;
+    if (index < 0) throw new MediaSubmissionError(`已有 ${limit} 个媒体任务没有处理完，请先处理它们再提交。`);
+    kept.splice(index, 1);
   }
   book.submissions = [submission, ...kept];
   return submission;
@@ -217,9 +221,9 @@ export function markMediaSubmissionHandled(book: MediaSubmissionBook, jobId: str
   return submission;
 }
 
-/** 请求还没有发出去就停下了：撤掉这条，不然同样的内容再也不能提交。 */
+/** 请求没有发出去，不用留着核对。发过的不能撤：平台可能接了单。 */
 export function discardUnsentMediaSubmission(book: MediaSubmissionBook, key: string): void {
-  const index = book.submissions.findIndex(item => item.key === key && item.jobId === null);
+  const index = book.submissions.findIndex(item => item.key === key && unsent(item));
   if (index < 0) throw new MediaSubmissionError('媒体意图已变化；请重新读取日志。');
   book.submissions.splice(index, 1);
 }

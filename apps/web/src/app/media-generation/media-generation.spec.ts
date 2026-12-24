@@ -21,6 +21,7 @@ import { TestBed } from '@angular/core/testing';
 import { File as NodeFile } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
+import * as log from '../../local-data/media-submissions';
 import { ProviderFailure } from '../local-provider';
 import type { ProductClient } from '../product-client';
 import * as relayApi from '../relay-task-client';
@@ -90,8 +91,10 @@ function queuedLocks() {
     }
   };
 }
+/** 没有人拿着任何锁。关掉页面时浏览器会放开它拿着的。 */
+const freeLocks = () => Object.defineProperty(navigator, 'locks', { value: queuedLocks(), configurable: true });
 beforeEach(() => {
-  Object.defineProperty(navigator, 'locks', { value: queuedLocks(), configurable: true });
+  freeLocks();
 });
 
 function storeStub() {
@@ -564,7 +567,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       savePreference: vi.fn(async (key: string, payload: string, revision: number | null) =>
         store.savePreferences([{ key, payload, revision }])
       ),
-      mediaSubmissions: vi.fn(async () => [{ key: 'submission', idempotencyKey: taskId }]),
+      mediaSubmissions: vi.fn(async () => [{ key: 'submission', idempotencyKey: taskId, firstSentAt: 'now' }]),
       confirmMediaSubmission: vi.fn(async () => undefined)
     });
     const current = { account };
@@ -719,10 +722,11 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   /** 填好表单，下一次提交得到任务 `id`。 */
   function fill(r: Awaited<ReturnType<typeof openPage>>, id: string) {
     Object.assign(r.store, {
-      createMediaSubmission: vi.fn(async () => ({ key: 'submission', idempotencyKey: id, firstSentAt: 'now' })),
+      createMediaSubmission: vi.fn(async () => ({ key: 'submission', idempotencyKey: id, firstSentAt: null })),
+      markMediaSubmissionSent: vi.fn(async () => undefined),
       mediaSubmissions: vi.fn(async () => [
-        { key: 'submission', idempotencyKey: id },
-        { key: 'submission', idempotencyKey: taskId }
+        { key: 'submission', idempotencyKey: id, firstSentAt: 'now' },
+        { key: 'submission', idempotencyKey: taskId, firstSentAt: 'now' }
       ])
     });
     Object.assign(r.page.client(), { credits: vi.fn(async () => ({ account: { available: 10 } })) });
@@ -1000,7 +1004,11 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   async function addTask(r: Awaited<ReturnType<typeof openPage>>, task: object, ticket: boolean) {
     const [first] = (await r.read('tasks-v1')) as object[];
     const next = { ...first, ...task } as { id: string };
-    const submissions = [taskId, next.id].map(id => ({ key: `submission-${id}`, idempotencyKey: id }));
+    const submissions = [taskId, next.id].map(id => ({
+      key: `submission-${id}`,
+      idempotencyKey: id,
+      firstSentAt: 'now'
+    }));
     vi.mocked(r.store.mediaSubmissions).mockResolvedValue(submissions as never);
     const tickets = ticket ? { [next.id]: { token: createRelayTaskToken(), accepted: true, kind: 'media' } } : {};
     await r.store.savePreferences([
@@ -1115,7 +1123,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     const submitting = r.page.submit();
     await vi.waitFor(() => expect(taken(r)).toEqual([taskId, submitted]));
     vi.mocked(r.store.mediaSubmissions).mockResolvedValue(
-      [submitted, nextId].map(id => ({ key: `submission-${id}`, idempotencyKey: id })) as never
+      [submitted, nextId].map(id => ({ key: `submission-${id}`, idempotencyKey: id, firstSentAt: 'now' })) as never
     );
     r.run.mockResolvedValue({ ...r.outcome, kind: 'video', manifest: result, blob } as relayApi.MediaRelayResult);
     await visit(r, 'text-to-video');
@@ -1238,7 +1246,13 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     const [row] = (await r.read('tasks-v1')) as object[];
     const saved = { ...row, result, saved: true };
     await r.store.savePreferences([{ key: 'tasks-v1', payload: JSON.stringify([saved]), revision: 1 }]);
-    const submission = { key: 'submission', idempotencyKey: taskId, jobId: taskId, resultHandled: false };
+    const submission = {
+      key: 'submission',
+      idempotencyKey: taskId,
+      firstSentAt: 'now',
+      jobId: taskId,
+      resultHandled: false
+    };
     vi.mocked(r.store.mediaSubmissions).mockResolvedValue([submission] as never);
     await r.signIn(accountA);
     expect(r.run).not.toHaveBeenCalled();
@@ -1247,16 +1261,109 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   });
 
   describe('提交记录', () => {
-    it('任务写不进本机、请求没有发出去：撤掉这条，同样的内容还能再提交', async () => {
+    /** 提交记录用真的日志函数，读写都落在 `book` 里。 */
+    async function openWithBook() {
       const r = await openPage({ owner: accountA });
       await r.signIn(accountA);
       fill(r, nextId);
-      const withdraw = vi.fn(async () => undefined);
-      Object.assign(r.store, { discardUnsentMediaSubmission: withdraw });
-      vi.mocked(r.store.savePreferences).mockRejectedValueOnce(new Error('空间不足'));
-      await r.page.submit();
-      expect(withdraw.mock.calls).toEqual([['submission']]);
-      expect([taken(r), r.page.error(), r.page.busy()]).toEqual([[taskId], '空间不足', false]);
+      const book: log.MediaSubmissionBook = { version: 1, submissions: [] };
+      Object.assign(r.store, {
+        mediaSubmissions: vi.fn(async () => structuredClone(book.submissions)),
+        createMediaSubmission: vi.fn(async (request: log.MediaSubmissionRequest) =>
+          structuredClone(log.createMediaSubmission(book, request))
+        ),
+        markMediaSubmissionSent: vi.fn(async (key: string) => log.markMediaSubmissionSent(book, key)),
+        confirmMediaSubmission: vi.fn(async (key: string, job: log.MediaSubmissionJob) =>
+          log.confirmMediaSubmission(book, key, job)
+        ),
+        markMediaSubmissionHandled: vi.fn(async (id: string) => log.markMediaSubmissionHandled(book, id)),
+        discardUnsentMediaSubmission: vi.fn(async (key: string) => log.discardUnsentMediaSubmission(book, key))
+      });
+      r.run.mockClear();
+      const submit = async (text: string) => {
+        r.page.text.set(text);
+        await r.page.submit();
+        return r.page.error();
+      };
+      return { ...r, book, submit };
+    }
+
+    it('任务写不进本机时请求没有发出去：不留提交记录，失败再多次也还能提交', async () => {
+      const r = await openWithBook();
+      const write = vi.mocked(r.store.savePreferences);
+      for (let turn = 0; turn < 33; turn++) {
+        write.mockRejectedValueOnce(new Error('另一标签页已修改设置，请刷新后重试。'));
+        expect(await r.submit(`第 ${turn} 句`)).toBe('另一标签页已修改设置，请刷新后重试。');
+      }
+      expect([r.book.submissions, r.run.mock.calls.length, r.page.busy()]).toEqual([[], 0, false]);
+      expect(await r.submit('第 0 句')).toBe('');
+      expect(r.run).toHaveBeenCalledOnce();
+      expect(r.page.saved()).toBe(true);
+    });
+
+    it('先写好任务，再记成已发送，最后才发请求：没有发送时间就一定没发出去', async () => {
+      const r = await openWithBook();
+      const steps: unknown[] = [];
+      const progress = async () => {
+        const [{ firstSentAt, idempotencyKey }] = r.book.submissions;
+        const written = ((await r.read('tasks-v1')) as { id: string }[]).some(row => row.id === idempotencyKey);
+        return [written, firstSentAt !== null];
+      };
+      vi.mocked(r.store.markMediaSubmissionSent).mockImplementationOnce(async key => {
+        steps.push(await progress());
+        return log.markMediaSubmissionSent(r.book, key);
+      });
+      r.run.mockImplementationOnce(async () => {
+        steps.push(await progress());
+        return r.outcome;
+      });
+      await r.submit('一句话');
+      expect(steps).toEqual([
+        [true, false],
+        [true, true]
+      ]);
+    });
+
+    it('写好任务、还没发送就关掉了页面：再打开时记成失败，不会一直「正在生成」，同样的内容能再提交', async () => {
+      const r = await openWithBook();
+      vi.mocked(r.store.markMediaSubmissionSent).mockReturnValueOnce(new Promise<never>(() => undefined));
+      void r.submit('一句话');
+      await vi.waitFor(() => expect(r.store.markMediaSubmissionSent).toHaveBeenCalledOnce());
+      TestBed.resetTestingModule();
+      freeLocks();
+      const [{ idempotencyKey: id }] = r.book.submissions;
+      // 平台没见过它，封存标识以后说没有接单
+      r.run.mockRejectedValueOnce(new ProviderFailure('请求尚未接单，可以重新生成。', true));
+      const fixture = TestBed.createComponent(MediaGeneration);
+      const inputs = { client: r.page.client(), store: r.store, workspaceKey: 'fixture-workspace' };
+      for (const [name, value] of Object.entries({
+        ...inputs,
+        appSessionRequired: true,
+        relayAccount: accountA,
+        authReady: true
+      }))
+        fixture.componentRef.setInput(name, value);
+      fixture.detectChanges();
+      await settle();
+      const page = fixture.componentInstance;
+      expect(taken(r)).toEqual([id]);
+      expect([page.task()?.status, page.error(), page.message()]).toEqual([
+        'failed',
+        '请求尚未接单，可以重新生成。',
+        ''
+      ]);
+      expect([r.book.submissions, await r.read('relay-tasks-v1')]).toEqual([[], {}]);
+    });
+
+    it('还没发送时记录被另一个标签页换掉了：不发请求，任务记成失败', async () => {
+      const r = await openWithBook();
+      vi.mocked(r.store.markMediaSubmissionSent).mockImplementationOnce(async key => {
+        log.createMediaSubmission(r.book, r.book.submissions[0].request);
+        return log.markMediaSubmissionSent(r.book, key);
+      });
+      expect(await r.submit('一句话')).toContain('媒体意图已变化');
+      expect(r.run).not.toHaveBeenCalled();
+      expect([r.page.task()?.status, r.page.busy(), r.book.submissions.length]).toEqual(['failed', false, 1]);
     });
 
     it('平台拒绝时先结掉提交记录再写失败：中途关掉页面，下次还会接着处理', async () => {
