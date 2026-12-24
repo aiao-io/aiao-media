@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   root: import.meta.dirname,
   cacheDir: '../../node_modules/.vite/aiao-media-admin-test',
+  // 与构建一致（project.json 的 loader）：导入 wasm 得到它的地址，不当模块执行
+  resolve: { alias: { '@subframe7536/sqlite-wasm/wasm-async': '@subframe7536/sqlite-wasm/wasm-async?url' } },
   plugins: [angular({ tsconfig: `${import.meta.dirname}/tsconfig.spec.json` })],
   test: {
     name: 'aiao-media-admin',
