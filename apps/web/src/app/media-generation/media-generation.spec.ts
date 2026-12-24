@@ -70,6 +70,24 @@ const asrCatalog = {
   ]
 } satisfies MediaCapabilityCatalog;
 
+const musicCatalog = {
+  revision: 1,
+  capabilities: [
+    {
+      providerInstanceId,
+      providerRevision: 1,
+      kind: 'audio',
+      operation: 'text-to-music',
+      label: 'Fixture music',
+      modelId: 'fixture-music',
+      credits: 1,
+      input: { textMaxLength: AUDIO_TEXT_MAX_LENGTH },
+      parameters: { durationsSeconds: [30], instrumental: true },
+      output: { mediaTypes: ['audio/wav'], maxBytes: AUDIO_WAV_MAX_BYTES, maxDurationMs: AUDIO_DURATION_MAX_MS }
+    }
+  ]
+} as unknown as MediaCapabilityCatalog;
+
 /** 同名的锁排队，还没轮到时可以取消，和浏览器一样。 */
 function queuedLocks() {
   const last = new Map<string, Promise<unknown>>();
@@ -1244,6 +1262,87 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     });
   });
 
+  it('存好以后换到音乐页提交：正在处理的是音乐，不说成配音', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    await visit(r, 'text-to-music');
+    fill(r, nextId);
+    r.page.capabilities.set(musicCatalog);
+    r.page.musicDuration.set(30);
+    r.page.musicInstrumental.set(true);
+    let answer!: (value: never) => void;
+    Object.assign(r.page.client(), { credits: vi.fn(() => new Promise(resolve => (answer = resolve))) });
+    const submitting = r.page.submit();
+    await r.signIn(accountA);
+    expect(r.page.busy()).toBe(true);
+    expect(r.text()).toContain('正在处理，请保持页面打开');
+    expect(r.text()).not.toContain('「TTS 配音」');
+    answer({ account: { available: 0 } } as never);
+    await submitting;
+    expect(r.page.error()).toContain('可用积分不足');
+  });
+
+  it('新提交的存好以后接着取更早没取完的：说明现在这个不是刚才提交的', async () => {
+    const r = await openPage({ owner: accountA });
+    r.run.mockRejectedValueOnce(new TypeError('network error'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    await r.page.submit();
+    await settle();
+    await r.signIn(accountA);
+    expect(taken(r)).toEqual([taskId, nextId, taskId]);
+    expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([taskId, true]);
+    expect(r.text()).toContain('之前的结果');
+    expect(r.text()).not.toContain('已生成结果');
+    expect(r.page.message()).toBe('刚才提交的已经生成并保存到本机，接着取更早没取完的。');
+  });
+
+  it('排在前面的先取完，再取断过网的这个：取到以后不再说它没取完', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    r.run.mockRejectedValueOnce(new TypeError('network error'));
+    await r.page.submit();
+    await visit(r, 'text-to-music', 'text-to-speech');
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId, taskId, nextId]);
+    expect([r.page.task()?.id, r.page.saved(), r.page.error()]).toEqual([nextId, true, '']);
+  });
+
+  it('已经核查过的内容又提交：说明不带到别的媒体页，那里也没有点了没用的按钮', async () => {
+    const r = await openPage({ owner: accountA, status: 'needs_review' });
+    await r.signIn(accountA);
+    await r.page.acknowledge();
+    fill(r, nextId);
+    r.page.text.set('测试文本');
+    await r.page.submit();
+    expect(r.page.error()).toContain('已经记录核查');
+    await visit(r, 'text-to-music');
+    expect(r.page.error()).toBe('');
+    expect(r.text()).not.toContain('记录已核查');
+  });
+
+  it('提交没成时接着取等着的任务：没成的原因还在', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(null);
+    r.set('authReady', true);
+    fill(r, nextId);
+    let answer!: (value: never) => void;
+    Object.assign(r.page.client(), {
+      authorization: vi.fn(async () => access),
+      credits: vi.fn(() => new Promise(resolve => (answer = resolve)))
+    });
+    const submitting = r.page.submit();
+    await r.signIn(accountA);
+    answer({ account: { available: 0 } } as never);
+    await submitting;
+    await settle();
+    expect(taken(r)).toEqual([taskId]);
+    expect([r.page.saved(), r.page.error()]).toEqual([true, '可用积分不足，本次需要 1 积分。']);
+  });
+
   it('配音的结果在音乐页出来：写明是配音的', async () => {
     const r = await openPage({ owner: accountA });
     let finish!: (value: relayApi.MediaRelayResult) => void;
@@ -1610,6 +1709,41 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', rejected));
       await r.signIn(accountA);
       expect([uploaded(r)()?.id ?? null, r.page.inputMessage()]).toEqual([left, message]);
+    });
+
+    it('上传的说明只在转写页显示', async () => {
+      const r = await openAsr({});
+      await r.signIn(accountA);
+      uploaded(r).set(request.input);
+      r.page.inputMessage.set('已上传 录音.wav');
+      await r.signIn(accountA);
+      expect(r.text()).toContain('已上传 录音.wav');
+      await visit(r, 'text-to-speech');
+      expect(r.text()).not.toContain('已上传 录音.wav');
+      await visit(r, 'speech-to-text');
+      expect(r.text()).toContain('已上传 录音.wav');
+    });
+
+    it('上传到一半换了本机副本：传完也不放进新的那份', async () => {
+      const r = await openAsr({});
+      await r.signIn(accountA);
+      r.page.capabilities.set(asrCatalog);
+      Object.assign(r.page, { wavDurationMs: vi.fn(async () => 1000) });
+      let upload!: (value: Response) => void;
+      vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => (upload = resolve)));
+      const file = new NodeFile([new Uint8Array(76)], '上一个人的.wav', { type: 'audio/wav' });
+      const uploading = r.page.selectFile({ target: { files: [file], value: '' } } as unknown as Event);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('inputs'), expect.anything()));
+      await changeCopy(r);
+      upload(Response.json(request.input));
+      await uploading;
+      expect([uploaded(r)(), r.page.inputName(), r.page.inputMessage(), r.page.error(), r.page.inputBusy()]).toEqual([
+        null,
+        '',
+        '',
+        '',
+        false
+      ]);
     });
 
     it('上传以后放过期了：不提交，请人重新上传；按过了多久算，不看这台设备的时间准不准', async () => {

@@ -229,7 +229,7 @@
       }
 
       <div class="media-status-list">
-        @if (inputMessage()) {
+        @if (operation() === 'speech-to-text' && inputMessage()) {
           <p class="media-status" role="status">{{ inputMessage() }}</p>
         }
         @if (taskNotice(); as notice) {
