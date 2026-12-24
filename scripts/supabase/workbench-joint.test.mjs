@@ -369,6 +369,37 @@ test('启用着的时候升级，到重跑安装之前没有人多出权限，�
     assert.deepEqual(await problems(db), []);
   }));
 
+test('回退之前按手册的查询收权限：移出过的、从来没加进来的也在里面，回退以后只剩原来的管理员', () =>
+  withWorkbench(async (db, people) => {
+    const { owner, peer, editor, manager, member } = people;
+    const removed = await person(db, 'removed', ['use', 'admin']);
+    await as(db, owner, async () => {
+      await add(db, peer, roles.admin);
+      await add(db, editor);
+      await add(db, removed);
+    });
+    await as(db, owner, () => setPermissions(db, removed, []));
+    assert.equal((await memberOf(db, removed)).active, false);
+
+    const manual = await readFile(new URL('../../deploy/self-sso-hosted/rollback.md', import.meta.url), 'utf8');
+    const [, query] = manual.match(/```sql\n([\s\S]*?)```/);
+    const listed = async () => (await rows(db, query)).map(row => row.id).sort();
+    assert.deepEqual(await listed(), [editor, manager, removed].sort());
+    for (const user of await listed()) await revoke(db, user, 'admin');
+    assert.deepEqual(await listed(), []);
+
+    await rollback(db);
+    for (const [user, admin] of [
+      [owner, true],
+      [peer, true],
+      [editor, false],
+      [manager, false],
+      [removed, false],
+      [member, false]
+    ])
+      await as(db, user, async () => assert.equal(await value(db, 'SELECT public.media_admin_authorized()'), admin));
+  }));
+
 test('回退以后又由平台权限决定谁是管理员，不用重跑 media-sso.sql；再启用时权限已收回的不挡路', () =>
   withWorkbench(async (db, { owner, peer, editor }) => {
     await as(db, owner, async () => {

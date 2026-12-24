@@ -17,9 +17,16 @@ const application = resolve(import.meta.dirname, '../..');
 const workbenchSql = join(application, 'infra/supabase/workbench');
 const fromWorkbench = createRequire(join(application, 'apps/workbench/package.json'));
 const packageDirectory = dirname(fromWorkbench.resolve('@rx-admin-template/collaboration/package.json'));
-const { CollaborationRepository, hostRefusalState, installAdmin, parseSchemaManifest, verifyInstallSet } = await import(
-  pathToFileURL(join(packageDirectory, 'dist/server/index.js')).href
-);
+const {
+  CollaborationRepository,
+  exampleMigrations,
+  hostRefusalState,
+  installAdmin,
+  parseSchemaManifest,
+  readMigrations,
+  teamSqlDirectory,
+  verifyInstallSet
+} = await import(pathToFileURL(join(packageDirectory, 'dist/server/index.js')).href);
 /** 协作包认的「宿主拒绝」错误码。 */
 export { hostRefusalState };
 
@@ -44,6 +51,15 @@ export const platformSource = name => join(packageDirectory, 'docker/sql', name)
 /** 协作包写明自己往数据库里放了什么的那份清单。 */
 export const installBaseline = async () =>
   JSON.parse(await readFile(join(packageDirectory, 'supabase/install-baseline-host.json'), 'utf8'));
+/** 协作包装进别的应用时执行的全部 SQL：不含示例业务的迁移。 */
+export async function hostSql() {
+  const directory = await teamSqlDirectory();
+  const team = (await readdir(directory)).filter(name => name.endsWith('.sql'));
+  return [
+    ...(await readMigrations()).filter(({ name }) => !exampleMigrations.includes(name)).map(({ sql }) => sql),
+    ...(await Promise.all(team.map(name => readFile(join(directory, name), 'utf8'))))
+  ];
+}
 export const workbenchSource = name => join(workbenchSql, name);
 /** 只把授权函数换回平台默认，别的不动。升级平台 SQL 时就会这样。 */
 export async function resetCallerGrants(db) {

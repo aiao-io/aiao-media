@@ -70,12 +70,15 @@ BEGIN
       AND g.tgrelid = pg_catalog.to_regclass(t.relation) AND g.tgfoid = pg_catalog.to_regprocedure(t.function)
       AND g.tgenabled IN ('O', 'A'));
 
-  -- 三、协作包的示例迁移没有装上：它们只放行购物车的写入，装上以后用户端的推送全部被拒
+  -- 三、协作包的示例迁移没有装上：它们只放行购物车的写入，装上以后用户端的推送全部被拒。
+  -- 看它们建在 admin_private 里的东西：public 里那几张表的名字，别的应用也会用
   RETURN QUERY
-    SELECT '装上了协作包的示例迁移：' || o.name
-    FROM pg_catalog.unnest(ARRAY['public.published_catalog_items', 'public.admin_orders', 'public.storefront_cart_items',
-      'public.storefront_my_orders']) AS o(name)
-    WHERE pg_catalog.to_regclass(o.name) IS NOT NULL
+    SELECT '装上了协作包的示例迁移：' || o.name FROM (VALUES
+      ('public.published_catalog_items', pg_catalog.to_regprocedure('admin_private.publish_catalog_item()')::oid),
+      ('public.admin_orders', pg_catalog.to_regclass('admin_private.order_receipts')::oid),
+      ('public.storefront_cart_items', pg_catalog.to_regclass('admin_private.cart_keys')::oid),
+      ('public.storefront_my_orders', pg_catalog.to_regclass('admin_private.checkout_limits')::oid)
+    ) AS o(name, own) WHERE o.own IS NOT NULL
     UNION ALL
     SELECT '同步日志上有协作包的触发器：' || g.tgname FROM pg_catalog.pg_trigger g
     WHERE g.tgrelid = 'public.rx_change'::regclass AND NOT g.tgisinternal AND g.tgname LIKE 'admin\_%';

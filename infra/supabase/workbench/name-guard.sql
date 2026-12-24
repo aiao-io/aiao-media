@@ -31,6 +31,18 @@ BEGIN
       ) o(name)
       WHERE NOT v_ours AND o.name = ANY (c_names)
     UNION ALL
+    -- 协作包自己不会留下这两个名字，装过以后也要查
+    SELECT 'public.' || c.relname || t.reason FROM pg_catalog.pg_class c
+      JOIN (VALUES ('admin_presence', '（安装会连数据一起删掉它）'), ('shared_records', '（协作包装到一半会停下）')) AS t(name, reason)
+        ON t.name = c.relname
+      WHERE c.relnamespace = 'public'::regnamespace AND (c.relname = 'admin_presence' OR c.relkind IN ('r', 'p'))
+    UNION ALL
+    -- 客户端能执行的 rx_team_ 函数也一样
+    SELECT '函数 ' || p.oid::regprocedure::text || '（客户端能执行，协作包装到一半会停下）' FROM pg_catalog.pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND pg_catalog.left(p.proname, 8) = 'rx_team_' AND p.proname <> ALL (c_names)
+        AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+          OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+    UNION ALL
     SELECT 'public.rx_caller_grants() 不是平台默认，也不是协作包的版本'
       WHERE v_grants IS NOT NULL AND pg_catalog.strpos(v_grants, 'admin_private.host_admits_caller()') = 0
         AND pg_catalog.btrim(pg_catalog.regexp_replace(v_grants, '\s+', ' ', 'g')) <>
@@ -40,13 +52,15 @@ BEGIN
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'rx_team', 'admin_private', 'media_private')
         AND NOT (n.nspname = 'public' AND (p.proname ~ '^(rx|media)_' OR p.proname = ANY (c_names)))
-        AND p.prosrc ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
+        -- SQL 标准写法（BEGIN ATOMIC）的函数体不在 prosrc 里
+        AND pg_catalog.concat_ws(' ', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid)) ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
     UNION ALL
     SELECT '策略 ' || p.policyname || ' on ' || p.schemaname || '.' || p.tablename FROM pg_catalog.pg_policies p
       WHERE p.schemaname NOT IN ('rx_team', 'admin_private', 'media_private')
         -- 看策略挂在哪张表上，不看策略叫什么：平台的策略名别的应用也会用
         AND NOT (p.schemaname = 'public' AND (p.tablename ~ '^(rx|media)_' OR p.tablename = ANY (c_names)))
-        AND NOT (p.schemaname = 'realtime' AND p.policyname ~ '^(rx|media)_')
+        -- 协作包自己的两条
+        AND NOT (p.schemaname = 'realtime' AND p.policyname IN ('rx_team_receive', 'rx_team_presence'))
         AND pg_catalog.concat_ws(' ', p.qual, p.with_check) ~ '\m(rx_caller_grants|rx_caller_scopes|rx_team)\M'
     UNION ALL
     SELECT '视图 ' || c.oid::regclass::text

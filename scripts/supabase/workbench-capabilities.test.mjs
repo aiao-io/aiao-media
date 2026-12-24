@@ -715,6 +715,8 @@ test('回退整个工作台时能力部分一起停用，恢复备份；重新�
       await enable(db);
       await rollback(db);
       assert.deepEqual(await modelIds(db), ['legacy']);
+      // 密钥也是启用之前的那一把：手册和命令的提示都要人把后来换过的重新填一遍
+      assert.equal((await config(db)).models[0].apiKey, 'sk-legacy');
       await legacyWrite(db, admin, (await config(db)).revision, [{ ...legacyModel, name: '回退以后改的' }]);
       await rollback(db);
       assert.equal((await config(db)).models[0].name, '回退以后改的');

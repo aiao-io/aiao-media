@@ -129,7 +129,10 @@ test('主干发布不出任何内容、线上却有：演练和启用都拒绝�
     assert.match(await bench.run('enable-capabilities --allow-empty'), /启用后是 0 个图片模型/);
     assert.deepEqual(await bench.models(), []);
     // 整个工作台回退时，能力部分跟着恢复
-    assert.match(await bench.run('rollback'), /模型和音视频能力也恢复成启用前的配置/);
+    assert.match(
+      await bench.run('rollback'),
+      /模型和音视频能力也恢复成启用前的配置，连同当时的供应商密钥；之后换过的要在旧页面重新填/
+    );
     assert.deepEqual(await bench.models(), ['legacy']);
   }));
 

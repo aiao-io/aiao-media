@@ -229,7 +229,7 @@ const breakages = [
     'DROP TRIGGER media_publish_on_merge ON rx_team.trunk_commits',
     /触发器 media_publish_on_merge 不在或没有生效/
   ],
-  ['示例业务的表', 'CREATE TABLE public.storefront_cart_items ()', /示例迁移：public.storefront_cart_items/],
+  ['示例业务的表', 'CREATE TABLE admin_private.cart_keys ()', /示例迁移：public.storefront_cart_items/],
   [
     '示例业务的日志触发器',
     'CREATE TRIGGER admin_guard_pushed_log BEFORE INSERT ON public.rx_change FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()',
