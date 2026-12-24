@@ -194,13 +194,16 @@ export class App {
   readonly showAccount = computed(() => this.prefs().extension[SHOW_ACCOUNT_KEY] !== false);
   readonly showSettings = computed(() => this.prefs().extension[SHOW_SETTINGS_KEY] !== false);
   readonly showMenuToggle = computed(() => this.prefs().extension[SHOW_MENU_TOGGLE_KEY] !== false);
-  /** 当前地址信号。初值直接取浏览器地址（`Router.url` 在初始导航完成前是 `/`）：公开页面与外壳分支从第一次渲染就选对，不先渲染再切换。 */
+  /**
+   * 当前地址信号。`Router.url` 在初始导航完成前是 `/`，初值取守卫判断完要去的地址，没有时取浏览器地址：公开页面与外壳分支从第一次
+   * 渲染就选对。选错了页面会创建两次，无权限页的第二份看到人已经退出，就把原因换成了空的登录页。
+   */
   readonly url = toSignal(
     this.router.events.pipe(
       filter(event => event instanceof NavigationEnd),
       map(event => event.urlAfterRedirects)
     ),
-    { initialValue: pageAddress.current() }
+    { initialValue: this.router.currentNavigation()?.finalUrl?.toString() ?? pageAddress.current() }
   );
   /** 侧栏（ADMIN-US-237）：工作台的菜单按位置信号里的授权快照查功能权限表（ADMIN-US-242），命令面板读同一份菜单。 */
   readonly menu = computed(() =>

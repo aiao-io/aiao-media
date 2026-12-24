@@ -286,7 +286,8 @@ test('209 AC11：管理端开着时，用户端断网能冷启动，联网后云
   await admin.goto('/admin/entities/media/PromptTemplate');
   await signIn(admin, site.accounts.admin);
   await workbenchReady(admin);
-  expect(await workers(context)).toEqual(['/ /offline-worker.js']);
+  // 站点根只归用户端；管理端以后有自己的离线外壳，也只能管 /admin/
+  expect((await workers(context)).filter(worker => !worker.startsWith('/admin/ '))).toEqual(['/ /offline-worker.js']);
 
   await page.close();
   await context.setOffline(true);
