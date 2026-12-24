@@ -1488,7 +1488,7 @@ test('后台直连与兼容：退出后换另一个管理员登录，上一个�
   await expect(content).not.toContainText(first.email);
 });
 
-test('后台直连与兼容：登录令牌过期后用续期的令牌继续操作，别的标签页退出后不再沿用旧身份', async ({
+test('后台直连与兼容：登录令牌过期后用续期的令牌继续操作，别的标签页退出或换了账号后不再沿用旧身份', async ({
   page,
   context
 }) => {
@@ -1516,9 +1516,19 @@ test('后台直连与兼容：登录令牌过期后用续期的令牌继续操�
   const other = await context.newPage();
   await other.goto('/admin/users');
   await signOutAdmin(other);
-  // 不管外壳是转到登录页还是留在原地，上一个账号读到的内容都不能再显示
+  // 上一个账号读到的内容不能再显示，这一页也回到登录页
   await expect(list).toHaveCount(0);
   await expect(page.getByLabel('邮箱或账号标识', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
+
+  // 另一个管理员在那边登录，这一页不用操作就换成他的身份
+  const next = await administrator();
+  await submitAdminLogin(other, next);
+  await expect(adminMenu(page).getByText(next.email).first()).toBeVisible();
+  await expect(page.getByText(user.email)).toHaveCount(0);
+  const asked = await findAccount(page, next.email);
+  const bearer = asked.request().headers()['authorization'].split('.')[1];
+  expect(JSON.parse(Buffer.from(bearer, 'base64url').toString('utf8'))).toMatchObject({ sub: next.id });
 });
 
 test('后台直连与兼容：用户列表由服务端翻页，断网时保留原来那一页，重试读到下一页', async ({ page }) => {
