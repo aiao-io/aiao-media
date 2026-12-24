@@ -409,6 +409,22 @@ describe('联合部署的登录窗口', () => {
     r.render();
     expect(buttons(r)).not.toContain('重新验证会话');
   });
+
+  it('还有旧平台的本机副本时，在账号窗口里给出接入入口', () => {
+    const r = rig();
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authOpen.set(true);
+    r.render();
+    expect(buttons(r)).not.toContain('接入旧副本');
+    const adopt = vi.spyOn(r.component, 'adoptPreviousWorkspace').mockResolvedValue();
+    r.component.previousWorkspace.set(true);
+    expect(r.render()).toContain('旧平台账号的本机副本');
+    [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find(button => button.textContent.trim() === '接入旧副本')!
+      .click();
+    expect(adopt).toHaveBeenCalledOnce();
+  });
 });
 
 it('联合部署里还不能继续的任务，在创作页说明要做什么，不再留着旧的报错', () => {

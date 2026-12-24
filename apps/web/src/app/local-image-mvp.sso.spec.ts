@@ -22,6 +22,7 @@ const accountB = '10000000-0000-4000-8000-00000000000b';
 const taskId = '10000000-0000-4000-8000-000000000031';
 const remoteId = '10000000-0000-4000-8000-000000000041';
 const origin = 'https://identity.example.test';
+const previousOrigin = 'https://old.example.test';
 const deployment = {
   mode: 'platform-sso',
   appId: 'aiao-media',
@@ -462,5 +463,99 @@ describe('联合部署：任务只由提交它的账号继续', () => {
     expect(run).not.toHaveBeenCalled();
     expect(r.component.job()?.status).toBe('processing');
     expect(r.component.relayNotice()).toBe('请登录后继续这个任务。');
+  });
+});
+
+describe('联合部署：旧平台的本机副本', () => {
+  const config = { ...deployment, previousDataOrigin: previousOrigin };
+  const old = () => [account(accountA, previousOrigin, local)];
+  let confirm: MockInstance<typeof window.confirm>;
+  let remote: MockInstance<ProductClient['ownWorkspace']>;
+  beforeEach(() => {
+    confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    remote = vi
+      .spyOn(ProductClient.prototype, 'ownWorkspace')
+      .mockImplementation(async access => ({ id: remoteId, owner_id: access.userId }));
+  });
+
+  it('说了不接入，续期、刷新和重新登录都不再问', async () => {
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0][0]).toContain('旧副本仍留在这台设备上');
+    expect(r.component.currentProfileId()).not.toBe(local);
+    await r.publish(signedIn(accountA));
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountA));
+    const again = await open({ config, profiles: r.registry().profiles, state: signedIn(accountA) });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(remote).toHaveBeenCalledOnce();
+    expect(again.registry().profiles[0]).toMatchObject({ id: local, account: { projectOrigin: previousOrigin } });
+  });
+
+  it.each<[string, (r: Awaited<ReturnType<typeof open>>) => boolean]>([
+    [
+      '窗口没能打开',
+      () => {
+        throw new Error('blocked');
+      }
+    ],
+    [
+      '回答时状态已经变了',
+      r => {
+        r.component.targetKind.set('disconnected');
+        return false;
+      }
+    ]
+  ])('%s不算拒绝，下次还会问', async (_name, answer) => {
+    const r = await open({ config, profiles: old() });
+    confirm.mockImplementationOnce(() => answer(r));
+    await r.publish(signedIn(accountA));
+    r.component.targetKind.set('platform');
+    await r.publish(signedIn(accountA));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('一个账号拒绝了，不影响另一个账号', async () => {
+    const r = await open({ config, profiles: [...old(), account(accountB, previousOrigin, second)] });
+    await r.publish(signedIn(accountA));
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountB));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('拒绝以后可以在账号窗口里再接入，核对和自动询问时一样，同步保持暂停', async () => {
+    const sync = vi.spyOn(ProductWorkspaceController.prototype, 'resume').mockResolvedValue();
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.previousWorkspace()).toBe(true);
+    await r.component.adoptPreviousWorkspace();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(r.component.authMessage()).toBe('没有接入，旧副本仍留在这台设备上。');
+    expect(r.component.previousWorkspace()).toBe(true);
+
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    await r.component.adoptPreviousWorkspace();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(r.component.authMessage()).toBe('旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。');
+
+    remote.mockRejectedValueOnce(new Error('offline'));
+    await r.component.adoptPreviousWorkspace();
+    expect(r.component.authMessage()).toBe('没有完成核对，请稍后重试。');
+
+    confirm.mockReturnValue(true);
+    await r.component.adoptPreviousWorkspace();
+    expect(r.component.authMessage()).toBe('已接入旧副本，同步保持暂停，可以手动恢复。');
+    expect(r.component.currentProfileId()).toBe(local);
+    expect(r.registry().profiles[0]).toMatchObject({ id: local, account: { userId: accountA, projectOrigin: origin } });
+    expect(r.component.previousWorkspace()).toBe(false);
+    expect(r.component.syncPaused()).toBe(true);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('没有旧副本时没有接入入口', async () => {
+    const r = await open({ config, state: signedIn(accountA) });
+    expect(r.component.previousWorkspace()).toBe(false);
+    expect(remote).not.toHaveBeenCalled();
   });
 });

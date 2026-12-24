@@ -1973,6 +1973,19 @@
               }
             </select>
           }
+          @if (previousWorkspace()) {
+            <article class="notice" aria-label="旧平台账号的本机副本">
+              <p>这台设备上还有旧平台账号的本机副本，没有接入现在的统一登录。接入前会核对远端工作区。</p>
+              <button
+                class="secondary sm"
+                [disabled]="settingsBusy() || adoptingWorkspace()"
+                (click)="adoptPreviousWorkspace()"
+                type="button"
+              >
+                {{ adoptingWorkspace() ? '正在核对…' : '接入旧副本' }}
+              </button>
+            </article>
+          }
         </section>
         @if (authMessage()) {
           <p class="notice" role="status">{{ authMessage() }}</p>

@@ -281,6 +281,9 @@ const emptyLibrary = (): LibraryState => ({
   error: null
 });
 const mediaWorkKey = (work: LocalMediaWorkSummary): string => `${work.kind}:${work.jobId}`;
+/** 旧平台副本的处理结果：接入了、用户说不接入、和现在的远端工作区对不上。 */
+type Adoption = 'adopted' | 'declined' | 'unmatched';
+
 @Component({
   selector: 'app-root',
   imports: [
@@ -667,6 +670,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly authUser = signal<SupabaseAuthUser | null>(null);
   /** 核对完、也切到了自己副本的账号；联合部署里只有这时才能继续没取完结果的任务。 */
   readonly relayAccount = signal<string | null>(null);
+  /** 这台设备上还有这个账号在旧平台的副本，可以手动接入。 */
+  readonly previousWorkspace = signal(false);
+  readonly adoptingWorkspace = signal(false);
   readonly inFlight = computed(
     () =>
       this.sending() ||
@@ -1045,6 +1051,20 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   async restoreAuth() {
     await this.auth?.restore();
+  }
+  /** 说过不接入旧平台的副本以后，用户自己再来接入；核对和自动询问时一样。 */
+  async adoptPreviousWorkspace(): Promise<void> {
+    if (this.settingsBusy() || this.adoptingWorkspace()) return;
+    this.adoptingWorkspace.set(true);
+    this.identitySelection = null;
+    const adoption = await this.reconcileIdentity(true);
+    this.adoptingWorkspace.set(false);
+    this.authMessage.set(
+      adoption === 'adopted' ? '已接入旧副本，同步保持暂停，可以手动恢复。'
+      : adoption === 'declined' ? '没有接入，旧副本仍留在这台设备上。'
+      : adoption === 'unmatched' ? '旧副本和这个账号现在的远端工作区对不上，没有接入，旧副本没有改动。'
+      : '没有完成核对，请稍后重试。'
+    );
   }
   openAuth(event?: Event) {
     if (!this.auth) return;
@@ -2899,7 +2919,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.selected.set(this.templates().find(template => template.id === this.draftTemplateId) ?? null);
   }
   private async confirm(message: string): Promise<boolean> {
-    if (this.confirmationPending || this.disposed) return false;
+    return (await this.ask(message)) === true;
+  }
+  /** 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。 */
+  private async ask(message: string): Promise<boolean | null> {
+    if (this.confirmationPending || this.disposed) return null;
     const profileId = this.profileId,
       identity = this.backupIdentity(),
       epoch = this.epoch,
@@ -2908,7 +2932,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.confirmationPending = true;
     try {
       const accepted = await confirmAction(message);
-      if (this.disposed) return false;
+      if (this.disposed) return null;
       if (
         profileId !== this.profileId ||
         identity !== this.backupIdentity() ||
@@ -2917,12 +2941,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         inFlight !== this.inFlight()
       ) {
         if (accepted) this.notify('当前状态已变化，请重新确认。');
-        return false;
+        return null;
       }
       return accepted;
     } catch {
       if (!this.disposed) this.notify('确认窗口未能打开，请重试；当前操作未执行。');
-      return false;
+      return null;
     } finally {
       this.confirmationPending = false;
     }
@@ -3239,6 +3263,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     );
     this.syncInitialized.set(!!this.currentProfile()?.binding?.initialized);
     this.availableProfiles.set(this.registryState?.profiles.filter(profile => this.canActivate(profile)) ?? []);
+    const user = this.authUser(),
+      config = this.auth?.config;
+    this.previousWorkspace.set(
+      !!user &&
+        config?.mode === 'platform-sso' &&
+        !!config.previousDataOrigin &&
+        !!this.previousCopy(user.id, config.url, config.previousDataOrigin)
+    );
   }
   private async refreshRegistry(): Promise<void> {
     if (!this.registry) return;
@@ -3264,39 +3296,45 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.modelBusy.set(false);
     void this.reconcileIdentity();
   }
-  private async adoptSsoWorkspace(userId: string, origin: string, previousOrigin: string): Promise<boolean> {
-    if (!this.registryState || !this.workspaceSession) return false;
-    if (
-      this.registryState.profiles.some(
-        profile => profile.binding && profile.account?.userId === userId && profile.account.projectOrigin === origin
-      )
-    )
-      return false;
-    const previous = this.registryState.profiles.find(
-      profile =>
-        profile.binding?.initialized &&
-        profile.account?.userId === userId &&
-        profile.account.projectOrigin === previousOrigin
+  /** 这个账号在旧平台同步过、还没有接到新平台的本机副本。 */
+  private previousCopy(userId: string, origin: string, previousOrigin: string): WorkspaceProfile | undefined {
+    const synced = (this.registryState?.profiles ?? []).filter(
+      profile => profile.binding && profile.account?.userId === userId
     );
+    if (synced.some(profile => profile.account?.projectOrigin === origin)) return undefined;
+    return synced.find(profile => profile.binding?.initialized && profile.account?.projectOrigin === previousOrigin);
+  }
+  private async adoptSsoWorkspace(
+    userId: string,
+    origin: string,
+    previousOrigin: string,
+    askAgain: boolean
+  ): Promise<Adoption | null> {
+    const previous = this.previousCopy(userId, origin, previousOrigin);
     const remoteId = previous?.binding?.remoteWorkspaceId;
-    if (!previous?.account || !remoteId) return false;
+    if (!this.workspaceSession || !previous?.account || !remoteId) return null;
+    const declinedKey = `aiao-media-adoption-declined-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
+    if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
     const access = await this.adminApi.authorization();
-    if (access.userId !== userId || access.config.url !== origin) return false;
+    if (access.userId !== userId || access.config.url !== origin) return null;
     const current = await this.adminApi.ownWorkspace(access);
-    if (current?.id !== remoteId || current.owner_id !== userId) return false;
-    if (
-      !(await this.confirm(
-        '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。'
-      ))
-    )
-      return false;
+    if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
+    const answer = await this.ask(
+      '已核对到同一远端工作区。是否保留本机副本并接入新的统一登录？同步会保持暂停，直到您手动恢复。不接入的话，旧副本仍留在这台设备上，以后可以在账号窗口里再接入。'
+    );
+    if (answer === null) return null;
+    if (!answer) {
+      localStorage.setItem(declinedKey, '1');
+      return 'declined';
+    }
     if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
       throw new Error('账号已切换，未迁移工作区。');
     await this.workspaceSession.adopt(previous.id, previous.account, { userId, projectOrigin: origin }, remoteId);
-    return true;
+    return 'adopted';
   }
 
-  private async reconcileIdentity(): Promise<void> {
+  /** `askAgain` 是用户自己来接入旧副本，说过不接入也再问一次。返回旧副本的处理结果，没走完是 null。 */
+  private async reconcileIdentity(askAgain = false): Promise<Adoption | null> {
     if (
       !this.workspaceSession ||
       this.sending() ||
@@ -3304,40 +3342,42 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.modelBusy() ||
       !['signed-in', 'signed-out'].includes(this.authStatus())
     )
-      return;
+      return null;
     const config = this.auth?.config ?? null,
       user = this.authUser();
     const identityKey = `${this.authStatus()}:${config?.url ?? ''}:${user?.id ?? ''}`;
-    if (identityKey === this.identitySelection) return;
+    if (identityKey === this.identitySelection) return null;
     const version = ++this.identityVersion;
     try {
-      const adopted =
+      const adoption =
         user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
-          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin)
-        : false;
-      if (version !== this.identityVersion || this.disposed) return;
+          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin, askAgain)
+        : null;
+      if (version !== this.identityVersion || this.disposed) return null;
       const explicitSelection = consumeBackupSelection(sessionStorage, this.profileId, identityKey);
       if (explicitSelection && !this.identityBlocked()) await this.workspaceSession.follow();
-      else if (!adopted)
+      else if (adoption !== 'adopted')
         await this.workspaceSession.select(
           this.authStatus() === 'signed-in' && user && config ? { userId: user.id, projectOrigin: config.url } : null
         );
       await this.attachment;
-      if (version !== this.identityVersion || this.disposed) return;
+      if (version !== this.identityVersion || this.disposed) return null;
       this.identitySelection = identityKey;
       this.refreshProfiles();
-      if (adopted) localStorage.setItem(this.syncPauseKey(), '1');
+      if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
       await this.resumeVerified(user?.id ?? null);
-      if (version !== this.identityVersion || this.disposed) return;
+      if (version !== this.identityVersion || this.disposed) return null;
       // 同步中不能保存图片，取结果时也不能同步：先取完结果
       this.syncAfterRelay = this.usesPlatformSso() && this.relayResuming !== null;
       if (!this.syncAfterRelay) this.resumeSync();
+      return adoption;
     } catch (error) {
       if (version === this.identityVersion)
         this.storageMessage.set(error instanceof Error ? error.message : '账号工作区切换未完成，本机输入保留。');
+      return null;
     }
   }
   /** 账号核对完以后，接着处理等它的任务。令牌续期还是同一个账号，不会再来一次。 */
