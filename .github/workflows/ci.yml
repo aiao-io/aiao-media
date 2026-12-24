@@ -245,9 +245,9 @@ jobs:
       - name: Workbench browser acceptance
         id: workbench
         run: pnpm nx run aiao-media-e2e:workbench-e2e --output-style=static
-      # 部署时的 Caddy 镜像加载真的 Caddyfile：命令服务的转发范围、请求体上限、哈希文件的缓存与 404。
-      - name: Self-hosted entry rules
-        run: pnpm nx run aiao-media:self-hosted-caddy-test --output-style=static
+      # 部署时的 Caddy 镜像加载真的 Caddyfile 和联合部署生成的入口片段：转发范围、请求体上限、哈希文件的缓存与 404。
+      - name: Self-hosted and joint deployment entry rules
+        run: pnpm nx run-many -t self-hosted-caddy-test self-sso-hosted-caddy-test -p aiao-media --parallel=1 --output-style=static
       # 只在跑 Playwright 的两步失败时上传（理由同 supabase job）：capability.config.ts 和 workbench.config.ts 把 trace、截图与
       # error-context 写到 apps/web-e2e/test-output/playwright/ 下各自的目录；图片存储验收不经 Playwright 测试运行器。
       - name: Upload Playwright output

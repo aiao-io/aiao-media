@@ -12,7 +12,15 @@
       "cache": false,
       "options": {
         "cwd": ".",
-        "command": "node --test deploy/self-sso-hosted/config.test.mjs"
+        "command": "node --test deploy/self-sso-hosted/config.test.mjs deploy/self-sso-hosted/identity-paths.test.mjs"
+      }
+    },
+    "self-sso-hosted-caddy-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": ".",
+        "command": "node --test deploy/self-sso-hosted/caddy.test.mjs"
       }
     },
     "self-sso-hosted-auth-test": {
