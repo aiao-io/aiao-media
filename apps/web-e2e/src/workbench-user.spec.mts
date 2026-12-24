@@ -261,10 +261,10 @@ test('009 AC6：装了工作台之后，不是成员的普通账号读不到工�
   await expect(composer(second)).toContainText('第一台设备上写的');
 });
 
-/** 这个浏览器里启用了的 Service Worker：范围和脚本。 */
+/** 这个浏览器里启用了的 Service Worker：范围和脚本。在一张图片上问，页面不会自己跳走；已登录时登录页会。 */
 const workers = async (context: BrowserContext): Promise<string[]> => {
   const page = await context.newPage();
-  await page.goto('/admin/login');
+  await page.goto('/favicon.ico');
   const found = await page.evaluate(async () =>
     (await navigator.serviceWorker.getRegistrations())
       .flatMap(({ active, scope }) =>

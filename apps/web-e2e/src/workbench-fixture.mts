@@ -38,8 +38,12 @@ export const firstEntry = { timeout: 60_000 };
 /** 一条命令往返，加上本机跟上结果。 */
 export const landing = { timeout: 30_000 };
 
-type Control = `service/${'start' | 'stop'}` | `postgrest/${'cut' | 'restore'}` | 'catalog/drift' | 'workbench/enable';
-/** 停掉或启动命令服务、断开它的 PostgREST、把公开目录改得和主干不一致、重新安装工作台。 */
+type Control =
+  | `service/${'start' | 'stop'}`
+  | `postgrest/${'cut' | 'restore'}`
+  | 'catalog/drift'
+  | `workbench/${'enable' | 'upgrade'}`;
+/** 停掉或启动命令服务、断开它的 PostgREST、把公开目录改得和主干不一致、重新安装工作台、装一个新版本。 */
 export async function control(action: Control): Promise<void> {
   const response = await fetch(`${site.controls}/${action}`, { method: 'POST' });
   if (!response.ok) throw new Error(`${action}：${await response.text()}`);

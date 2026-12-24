@@ -115,7 +115,7 @@ test('210 AC12：命令服务停着时照样能登录，登录要用的配置从
 
 /** 每个角色都要打不开的管理员页面。 */
 async function settingsRefused(page: Page): Promise<void> {
-  for (const path of ['members', 'protection', 'add-member'])
+  for (const path of ['members', 'protection', 'usage', 'add-member'])
     await test.step(`打不开 /admin/${path}`, async () => {
       await page.goto(`/admin/${path}`);
       await expect(page.getByRole('main')).toContainText(/没有权限|需要管理员|只有管理员/);
@@ -140,6 +140,9 @@ test('210 AC13：审核者能批准和评论，不能编辑和合并，打不开
   await requireReview();
   const page = await visit('reviewer', await pull('请审核者处理'));
   await workbenchReady(page);
+  await page.getByLabel('新评论').fill('标题再短一点');
+  await page.getByRole('button', { name: '发表评论', exact: true }).click();
+  await expect(page.getByRole('main').getByText('标题再短一点', { exact: true })).toBeVisible(landing);
   await approve(page);
   await expect(page.getByRole('main').getByRole('button', { name: '合并到主干', exact: true })).toHaveCount(0);
   await page.goto('/admin/entities/media/PromptTemplate');
@@ -148,7 +151,7 @@ test('210 AC13：审核者能批准和评论，不能编辑和合并，打不开
   await settingsRefused(page);
 });
 
-test('210 AC13：只读成员能看内容和协作记录，不能编辑、审核和合并，打不开管理员的设置页', async ({
+test('210 AC13：只读成员能看内容和协作记录，不能编辑、评论、审核和合并，打不开管理员的设置页', async ({
   visit,
   requireReview
 }) => {
@@ -159,6 +162,7 @@ test('210 AC13：只读成员能看内容和协作记录，不能编辑、审核
   await expect(conditions(page).first()).toBeVisible();
   for (const name of ['批准当前合并预览', '退回修改', '合并到主干'])
     await expect(page.getByRole('main').getByRole('button', { name, exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('新评论')).toHaveCount(0);
   await page.goto('/admin/entities/media/PromptTemplate');
   await expect(page.getByRole('grid', { name: '记录列表' }).getByRole('row')).toBeVisible();
   await expect(page.getByRole('button', { name: '+ 新增' })).toHaveCount(0);
@@ -206,6 +210,11 @@ test('210 AC15：只有一名管理员时，从主干保护页走到「添加成
     await nameAccount(account, '新来的');
     const page = await visit('admin', '/admin/protection');
     await workbenchReady(page);
+    // 「需要审核」只选上，不保存：能批准的只剩自己，这一档下面会提示，模板里那条提示带着邀请的入口
+    await page.getByRole('radio', { name: /^需要审核/ }).check();
+    const hint = page.getByTestId('protection-reviewer-hint');
+    await expect(hint).toContainText(`能批准变更请求的只有 ${site.accounts.admin.email} 1 人`);
+    await expect(hint.getByRole('button')).not.toHaveCount(0);
     await expect(page.getByText(/邀请/)).toHaveCount(0);
     await page.getByRole('main').getByRole('link', { name: '添加成员' }).click();
     await page.getByLabel('邮箱或账号标识').fill(account.email);

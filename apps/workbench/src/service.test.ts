@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixture, serveDatabase } from '../test/database.ts';
 import { anonToken } from '../test/rest.ts';
-import { publicKey, serviceSettings, withService, withStack } from '../test/stack.ts';
+import { editorOf, publicKey, serviceSettings, withService, withStack } from '../test/stack.ts';
+import { EditorClient, type Fields } from './editor-client.ts';
 import { listenAddress, workbenchService } from './service.ts';
 import type { Environment } from './settings.ts';
 
@@ -66,6 +67,71 @@ test('公开配置不含服务端的东西，没有商品目录接口，健康�
       }
       const health = await fetch(`${base}/health`);
       assert.equal(health.status, 200, await health.text());
+    });
+  }));
+
+const bodyLimit = 4 * 1024 * 1024;
+
+test('推送：接近 4 MiB 的照常收下，超过的回 413，什么都不留下', () =>
+  withStack(async stack => {
+    const admin = await stack.database.exclusive(async db => {
+      const user = await fixture.account(db, 'admin');
+      await fixture.initialize(db, user);
+      return user;
+    });
+    await withService(stack.env, async base => {
+      let sent = 0;
+      const client = new EditorClient({
+        commands: `${base}/collaboration-api`,
+        teamId: 'aiao-media',
+        userId: admin,
+        token: admin,
+        fetch: (url, init) => {
+          sent = Buffer.byteLength(String(init?.body));
+          return fetch(url, init);
+        }
+      });
+      const start = await editorOf(stack, base, admin).latest();
+      /** 一次新建 `count` 条正文写满一万字的模板，每条约 31 KB。 */
+      const push = (name: string, count: number) => {
+        const records = Array.from({ length: count }, (_, index) => {
+          const key = `${name}-${index}`;
+          return [key, fixture.template(key, { prompt: '杯'.repeat(10_000) }) as Fields] as const;
+        });
+        return client.push(client.branch(name, start), new Map(records), name);
+      };
+      const pushed = () =>
+        stack.database.exclusive(async db =>
+          (await fixture.rows(db, "SELECT message FROM rx_team.commits WHERE parent_ids <> '{}'")).map(
+            row => row['message']
+          )
+        );
+
+      await push('under', 135);
+      assert.ok(sent > bodyLimit * 0.98 && sent < bodyLimit, String(sent));
+      await assert.rejects(push('over', 140), { name: 'CommandRefused', status: 413, code: 'limit' });
+      // 入口放行到 5 MiB，所以这一段到得了服务
+      assert.ok(sent > bodyLimit && sent < 5 * 1024 * 1024, String(sent));
+      assert.deepEqual(await pushed(), ['under']);
+    });
+  }));
+
+test('其余命令：正好 4 MiB 的请求体整个收下，多一个字节就拒绝', () =>
+  withStack(async ({ database, env }) => {
+    const admin = await database.exclusive(db => fixture.account(db, 'admin', { admin: true }));
+    await withService(env, async base => {
+      const post = async (size: number) => {
+        const [head, tail] = ['{"type":"', '"}'];
+        const response = await fetch(`${base}/collaboration-api/workspaces/aiao-media/media/commands`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${admin}` },
+          body: head + 'x'.repeat(size - head.length - tail.length) + tail
+        });
+        return ((await response.json()) as { message: string }).message;
+      };
+      // 解析完才知道没有这个命令
+      assert.equal(await post(bodyLimit), '操作不受支持');
+      assert.equal(await post(bodyLimit + 1), '请求不能超过 4 MiB');
     });
   }));
 
