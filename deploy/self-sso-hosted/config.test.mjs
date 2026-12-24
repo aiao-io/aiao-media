@@ -63,6 +63,18 @@ test('入口只代理动态回环端口，两个回调不缓存且来源不使�
   assert.throws(() => mediaIngress(deployment, { ...routing, MEDIA_API_PORT: '65536' }), Error);
 });
 
+test('209 AC17：两端的离线脚本都不长期缓存，内容安全策略放行，谁也不放宽范围', () => {
+  const fragment = mediaIngress(mediaDeployment(env), {
+    MEDIA_API_PORT: '19124',
+    MEDIA_STATIC_ROOT: '/srv/example/media/web'
+  });
+  // 后台的那一个由 /admin/* 整段的 no-store 管，用户端的在离线文件那一行
+  assert.match(fragment, /@private path [^\n]*\/admin\/\*\n\theader @private Cache-Control no-store/);
+  assert.match(fragment, /@offline path \/offline-worker\.js [^\n]*\n\theader @offline Cache-Control no-cache/);
+  assert.match(fragment, /worker-src 'self'/);
+  assert.doesNotMatch(fragment, /Service-Worker-Allowed/i);
+});
+
 test('业务身份网关只公开明确的媒体资源和同步协议，不开放项目管理', () => {
   const routes = mediaProductIngress({ ...env, IDENTITY_GATEWAY_PORT: '18329', MEDIA_API_PORT: '18330' });
   assert.match(routes, /reverse_proxy 127\.0\.0\.1:18329/);

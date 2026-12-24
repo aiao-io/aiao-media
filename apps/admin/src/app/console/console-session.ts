@@ -17,6 +17,7 @@ import { CONSOLE_ACCESS } from '../ops/console-access';
 import { ProductClient, ProductRequestError, type ProductAuthorization } from '../product-client';
 import { ConsoleAccount } from './console-account';
 import { readInstallation, type Installation } from './installation';
+import { followNetwork } from './reconnect';
 
 /** 协作包的接口前缀，也是它登记会话用的键。 */
 const COLLABORATION_API = '/collaboration-api';
@@ -146,7 +147,7 @@ export class ConsoleSession {
     });
   }
 
-  /** 安装状态，成功一次之后不再读；失败不缓存，下一次重新读。 */
+  /** 安装状态，成功一次之后不再读，断网时用的是上次存下的；失败不缓存，下一次重新读。 */
   load(): Promise<Installation> {
     this.loading ??= readInstallation().then(
       installation => {
@@ -245,6 +246,7 @@ export function provideConsole(session = new ConsoleSession()): EnvironmentProvi
   registerAuthSession(session.session);
   const client = new ProductClient(() => session.authorization());
   const account = new ConsoleAccount(session.session, client);
+  followNetwork(session.session, account);
   return makeEnvironmentProviders([
     { provide: CONSOLE_SESSION, useValue: session },
     { provide: ConsoleAccount, useValue: account },

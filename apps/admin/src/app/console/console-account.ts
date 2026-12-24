@@ -24,6 +24,8 @@ export class ConsoleAccount {
   readonly capabilities = signal<boolean | undefined>(undefined);
   /** 没核对成的原因。这时不下结论，页面给出重试。 */
   readonly failure = signal('');
+  /** 没核对成是因为请求没有得到回应，不是服务器报错。只在有 {@link failure} 时有意义。 */
+  readonly unreachable = signal(false);
   /** 被拒绝时服务端给的说明。 */
   readonly refusal = signal('');
 
@@ -75,6 +77,7 @@ export class ConsoleAccount {
 
   private fail(error: unknown): void {
     const status = error instanceof ProductRequestError ? error.status : null;
+    this.unreachable.set(status === 0);
     if (status === 401) this.session.signOut();
     if (status === 403) {
       this.refusal.set((error as Error).message);

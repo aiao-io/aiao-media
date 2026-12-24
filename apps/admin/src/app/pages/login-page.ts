@@ -21,6 +21,9 @@ import { pageAddress } from '../shell/page-address';
     @if (!console.installation()) {
       <p role="status">{{ busy() ? '正在检查安装状态…' : '无法读取安装状态。' }}</p>
       <button class="btn self-start" [disabled]="busy()" (click)="check()" type="button">重新检查</button>
+    } @else if (offline()) {
+      <p role="status">现在连不上账号服务，联网后才能登录。这台设备上没推送的修改都还在。</p>
+      <button class="btn self-start" [disabled]="busy()" (click)="check()" type="button">重新检查</button>
     } @else if (console.installation()?.sso) {
       <button class="btn btn-primary self-start" [disabled]="busy()" (click)="startPlatformLogin()" type="button">
         前往平台统一登录
@@ -66,6 +69,8 @@ export default class LoginPage {
   readonly console = inject(CONSOLE_SESSION);
   readonly busy = signal(false);
   readonly message = signal('');
+  /** 没连上账号服务：填了也登录不了。断网打开、本机的登录又过期时停在这里。 */
+  readonly offline = signal(false);
   email = '';
   password = '';
 
@@ -75,8 +80,13 @@ export default class LoginPage {
     notice.set('');
     // 别的标签页登录了，这一页也接着往下走
     const follow = () => this.leaveWhenSignedIn();
+    const recheck = () => void this.check();
     session.addEventListener('identity', follow);
-    inject(DestroyRef).onDestroy(() => session.removeEventListener('identity', follow));
+    window.addEventListener('online', recheck);
+    inject(DestroyRef).onDestroy(() => {
+      session.removeEventListener('identity', follow);
+      window.removeEventListener('online', recheck);
+    });
     void this.check().then(() => {
       if (notes && !this.message()) this.message.set(notes);
     });
@@ -89,7 +99,10 @@ export default class LoginPage {
         await this.router.navigateByUrl('/install');
         return;
       }
-      await this.console.session.initialize();
+      const { session } = this.console;
+      await session.initialize();
+      if (!session.online) await session.reconnect();
+      this.offline.set(!session.online);
       this.leaveWhenSignedIn();
     });
   }

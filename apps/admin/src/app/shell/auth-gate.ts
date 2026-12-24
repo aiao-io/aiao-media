@@ -38,10 +38,12 @@ export const requireLogin: CanActivateChildFn = async (_route, state) => {
 
 /**
  * 后台的首页，排在 {@link requireLogin} 之后：工作台启用了是概览，没启用或还不知道时是用户页，它不依赖工作台。
- * 保留查询参数：本机测试模式靠它打开。
+ * 断网时反过来：不知道启用没有也去概览，只有工作台在本机有数据。保留查询参数：本机测试模式靠它打开。
  */
-export const openHome: CanActivateFn = ({ queryParams }) =>
-  inject(Router).createUrlTree([inject(ConsoleAccount).workbench() ? workbenchHome : '/users'], { queryParams });
+export const openHome: CanActivateFn = ({ queryParams }) => {
+  const workbench = inject(ConsoleAccount).workbench() ?? !inject(CONSOLE_SESSION).session.online;
+  return inject(Router).createUrlTree([workbench ? workbenchHome : '/users'], { queryParams });
+};
 
 /**
  * 离开工作台的拦截（外壳路由的 `canActivateChild`，排在登录门禁之后，ADMIN-US-237 AC#8）：工作台里的编辑界面还有未保存的输入时，
