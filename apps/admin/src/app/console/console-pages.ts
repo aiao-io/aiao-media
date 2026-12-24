@@ -16,6 +16,8 @@ export interface ConsolePage {
   readonly role: ConsoleRole;
   /** 只在工作台启用之后才有用的页面 */
   readonly workbench?: true;
+  /** 图片模型和音视频能力改由工作台发布之后，这一页就没有了，地址转到这里 */
+  readonly replacedBy?: string;
   readonly load: () => Promise<{ readonly default: Type<unknown> }>;
 }
 
@@ -26,6 +28,13 @@ export interface ConsolePage {
  */
 export const CONSOLE_PAGES: readonly ConsolePage[] = [
   PLATFORMS_PAGE,
+  {
+    segment: 'credentials',
+    menu: { key: 'credentials', label: '供应商密钥', group: '能力' },
+    role: 'admin',
+    workbench: true,
+    load: () => import('../credentials/credentials-page')
+  },
   ...OPS_PAGES,
   {
     segment: ADD_MEMBER_SEGMENT,
@@ -43,3 +52,8 @@ export const CONSOLE_PAGES: readonly ConsolePage[] = [
 ];
 
 export const CONSOLE_SEGMENTS: readonly string[] = CONSOLE_PAGES.map(page => page.segment);
+
+/** 改由工作台发布之后没有了的页面。 */
+export const REPLACED_SEGMENTS: readonly string[] = CONSOLE_PAGES.filter(page => page.replacedBy).map(
+  page => page.segment
+);

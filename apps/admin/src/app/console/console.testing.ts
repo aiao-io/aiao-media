@@ -88,8 +88,8 @@ export function fakeConsole(installation: Installation | Error = STANDALONE) {
     answerWith: (value: Partial<AdminAccountIdentity> | Error) => (reply.value = value),
     install: (value: Installation | Error) => (state.installation = value),
     /** 登录成某个角色，并等账号核对完。 */
-    async signInAs(role: ConsoleRole | null, workbench = true, id = 'alice') {
-      reply.value = { role, workbench };
+    async signInAs(role: ConsoleRole | null, workbench = true, id = 'alice', capabilities = false) {
+      reply.value = { role, workbench, capabilities };
       session.become(id);
       await account.ready();
     }

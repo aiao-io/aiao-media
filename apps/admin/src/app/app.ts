@@ -1,7 +1,7 @@
 import { AdminLayoutComponent, AdminPageDirective, injectAdminStore } from '@aiao/rx-admin-angular';
 import { useI18n } from '@aiao/rx-i18n-angular';
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   NavigationCancel,
@@ -27,7 +27,7 @@ import {
 } from '@rx-admin-template/collaboration/auth';
 import { filter, map } from 'rxjs';
 import { ConsoleAccount } from './console/console-account';
-import { CONSOLE_SEGMENTS } from './console/console-pages';
+import { CONSOLE_SEGMENTS, REPLACED_SEGMENTS } from './console/console-pages';
 import { closeTabsAt } from './console/console-tabs';
 import { AccountMenu } from './shell/account-menu';
 import { isPublicPage, loginUrl } from './shell/auth-gate';
@@ -203,7 +203,11 @@ export class App {
   readonly menu = computed(() =>
     buildSpaceMenu(
       locationGrants(this.here()),
-      { role: this.account.role(), workbench: this.account.workbench() },
+      {
+        role: this.account.role(),
+        workbench: this.account.workbench(),
+        capabilities: this.account.capabilities()
+      },
       this.i18n.t
     )
   );
@@ -256,6 +260,9 @@ export class App {
       }
     });
     inject(DestroyRef).onDestroy(stopFollow);
+    effect(() => {
+      if (this.account.capabilities()) untracked(() => closeTabsAt(workbenchShell.tabs, REPLACED_SEGMENTS));
+    });
     const unsubscribeHere = shellLocation.subscribe(() => this.here.set(shellLocation.value));
     inject(DestroyRef).onDestroy(unsubscribeHere);
   }

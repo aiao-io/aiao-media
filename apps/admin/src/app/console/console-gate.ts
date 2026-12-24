@@ -1,4 +1,4 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { roleLabel } from '@rx-admin-template/collaboration/auth';
@@ -9,6 +9,7 @@ import { WorkbenchOff } from './workbench-gate';
 
 /**
  * 普通页面的门：角色不够，或者页面要用到还没启用的工作台时，内容区说明原因，地址不变，页面本身不创建，也就不会去读数据。
+ * 已经被工作台里的页面替代的，转到新地址；要等账号核对完才知道，所以放在这里，不放在路由表里。
  * 门只决定显示什么，能不能读写由数据库函数判断。
  */
 @Component({
@@ -24,6 +25,8 @@ import { WorkbenchOff } from './workbench-gate';
           <p role="status">正在核对权限…</p>
         }
       </div>
+    } @else if (replacement()) {
+      <p class="page-host items-center justify-center p-8" role="status">正在打开新的页面…</p>
     } @else if (refused(); as page) {
       <div
         class="page-host items-center justify-center gap-2 p-8 text-center"
@@ -54,8 +57,16 @@ export class ConsoleGate {
     const segment = this.url().split(/[/?#]/)[1];
     return CONSOLE_PAGES.find(item => item.segment === segment);
   });
+  readonly replacement = computed(() => (this.account.capabilities() ? this.page()?.replacedBy : undefined));
   readonly refused = computed(() => {
     const page = this.page();
     return page && this.account.role() !== page.role ? page : null;
   });
+
+  constructor() {
+    effect(() => {
+      const url = this.replacement();
+      if (url) untracked(() => void this.router.navigateByUrl(url, { replaceUrl: true }));
+    });
+  }
 }

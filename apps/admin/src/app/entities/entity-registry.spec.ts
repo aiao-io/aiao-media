@@ -15,9 +15,18 @@ class HiddenThing extends EntityBase {
 }
 
 describe('entity-registry', () => {
-  it('只给出工作台命名空间内的实体，且按命名空间与名称排序', () => {
-    const entries = visibleEntityEntries([...ENTITIES, HiddenThing]);
-    expect(entries).toEqual([{ namespace: 'media', name: 'PromptTemplate', displayName: '提示词模板' }]);
+  it('只给出工作台命名空间内、有自己一页的实体，按登记的先后：先连接，再是用它的模型和能力', () => {
+    expect(visibleEntityEntries([...ENTITIES, HiddenThing])).toEqual([
+      { namespace: 'media', name: 'PromptTemplate', displayName: '提示词模板' },
+      { namespace: 'media', name: 'ProviderConnection', displayName: '供应商连接' },
+      { namespace: 'media', name: 'ImageModel', displayName: '图片模型' },
+      { namespace: 'media', name: 'MediaCapability', displayName: '音视频能力' }
+    ]);
+  });
+
+  it('画幅组合和音色在上级里编辑，不单独列出；从变更记录点过来的地址照样打得开', () => {
+    for (const name of ['ImageModelOption', 'CapabilityVoice'])
+      expect(findWorkbenchEntity(ENTITIES, 'media', name), name).not.toBeNull();
   });
 
   it('findWorkbenchEntity 命中可见实体，未注册实体返回 null', () => {
