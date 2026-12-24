@@ -417,6 +417,31 @@ describe('多模态媒体独立页面配置', () => {
     expect([page.language(), inputReference()]).toEqual(['', input]);
     expect(page.error()).toContain('语言改成了「自动识别」');
   });
+
+  it('提交后换到别的页面再收到拒绝：不按原来那项能力改这一页选着的', async () => {
+    const speech = (providerRevision: number) =>
+      capability(providerRevision, {
+        kind: 'audio',
+        operation: 'text-to-speech',
+        input: { textMaxLength: AUDIO_TEXT_MAX_LENGTH },
+        parameters: { languages: ['zh-CN'], voices: [{ id: 'female', label: '女声' }], speeds: [1] },
+        output: { mediaTypes: ['audio/wav'], maxBytes: AUDIO_WAV_MAX_BYTES, maxDurationMs: AUDIO_DURATION_MAX_MS }
+      } as const).capabilities[0];
+    const catalog = (providerRevision: number) =>
+      ({ revision: 1, capabilities: [speech(providerRevision), ...asrCatalog.capabilities] }) as MediaCapabilityCatalog;
+    const page = await openRefused('text-to-speech', [catalog(1), catalog(2)]);
+    page.text.set('你好');
+    page.language.set('zh-CN');
+    page.voiceId.set('female');
+
+    const submitted = page.submit();
+    await vi.waitFor(() => expect(page.busy()).toBe(true));
+    page.operation.set('speech-to-text');
+    page.language.set('');
+    await submitted;
+    expect(page.language()).toBe('');
+    expect(page.error()).toBe('这项能力刚刚更新过，已经换成最新的，请再提交一次；本次未扣积分。');
+  });
 });
 
 describe('多模态媒体保存重试', () => {

@@ -762,7 +762,9 @@ export class MediaGeneration implements OnDestroy {
     );
     if (!latest || latest.providerRevision === used.providerRevision) return null;
     this.capabilities.set(catalog);
-    return this.replaceMissingChoices(latest);
+    // 等回应时可能已经换到别的页面，选项要对着眼前这一页的能力看
+    const current = this.selectedCapability();
+    return current?.operation === used.operation ? this.replaceMissingChoices(current) : [];
   }
 
   /** 选着的、但这项能力已经没有的选项换成第一个可选的，转写的语言换回自动识别。返回每一处换成了什么。 */
