@@ -183,12 +183,13 @@ BEGIN
       ('public.media_admin_content_self(text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated']),
       ('public.release_media_template_commit(uuid)', ARRAY['anon', 'authenticated']),
       -- 上面两个只认登录账号，服务角色有执行权也过不了管理员检查
-      ('public.media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated', 'service_role'])
+      ('public.media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)', ARRAY['anon', 'authenticated', 'service_role']),
+      ('public.media_trusted_membership(uuid,boolean,bigint,uuid)', ARRAY['anon', 'authenticated', 'service_role'])
     ) AS f(signature, roles) CROSS JOIN LATERAL pg_catalog.unnest(f.roles) AS r(role)
     WHERE pg_catalog.has_function_privilege(r.role, f.signature, 'EXECUTE')
     UNION ALL
     SELECT r.role || ' 还能写 ' || t.name
-    FROM pg_catalog.unnest(ARRAY['public.media_public_content', 'public.media_content_drafts']) AS t(name)
+    FROM pg_catalog.unnest(ARRAY['public.media_public_content', 'public.media_content_drafts', 'public.media_admin_memberships']) AS t(name)
       CROSS JOIN pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(role)
     WHERE pg_catalog.has_table_privilege(r.role, t.name, 'INSERT, UPDATE, DELETE, TRUNCATE')
       OR pg_catalog.has_any_column_privilege(r.role, t.name, 'INSERT, UPDATE');

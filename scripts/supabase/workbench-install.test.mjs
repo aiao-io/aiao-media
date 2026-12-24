@@ -106,9 +106,11 @@ test('安装、再安装、回退、再安装都成功，回退后产品的函�
       [
         'media_admin_content(uuid,text,text,text,bigint,uuid,jsonb)',
         'media_admin_content_self(text,text,text,bigint,uuid,jsonb)',
+        'media_admin_memberships',
         'media_content_drafts',
         'media_private.console_role()',
         'media_public_content',
+        'media_trusted_membership(uuid,boolean,bigint,uuid)',
         'release_media_template_commit(uuid)'
       ]
     );
@@ -242,6 +244,16 @@ const breakages = [
     '服务角色又能写',
     'GRANT UPDATE ON public.media_public_content TO service_role',
     /service_role 还能写 public.media_public_content/
+  ],
+  [
+    '服务角色又能授管理员',
+    'GRANT EXECUTE ON FUNCTION public.media_trusted_membership(uuid, boolean, bigint, uuid) TO service_role',
+    /service_role 还能执行 public.media_trusted_membership/
+  ],
+  [
+    '服务角色又能写旧管理员表',
+    'GRANT UPDATE ON public.media_admin_memberships TO service_role',
+    /service_role 还能写 public.media_admin_memberships/
   ],
   [
     '目录被改动',
@@ -378,6 +390,46 @@ test('启用之后，旧函数和直接写表都改不了公开模板；没启�
       service(() => db.query('DELETE FROM public.media_public_content')),
       denied
     );
+  }));
+
+test('启用之后，服务角色不能再绕过成员表加减管理员；回退以后照常', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin', { admin: true });
+    const second = await account(db, 'second', { admin: true });
+    const outsider = await account(db, 'outsider');
+    const state = () =>
+      rows(db, 'SELECT user_id, enabled, revision FROM public.media_admin_memberships ORDER BY user_id');
+    const service = (sql, params) => as(db, null, () => db.query(sql, params), 'service_role');
+    const setMembership = async (user, enabled) =>
+      service('SELECT public.media_trusted_membership($1, $2, $3, gen_random_uuid())', [
+        user,
+        enabled,
+        (await value(db, 'SELECT revision FROM public.media_admin_memberships WHERE user_id = $1', [user])) ?? 0
+      ]);
+    // 装好了但没初始化：首个管理员还是这样授权
+    await setMembership(outsider, true);
+    await setMembership(outsider, false);
+
+    await initialize(db, admin);
+    const before = await state();
+    const denied = { code: '42501' };
+    await assert.rejects(setMembership(second, false), denied);
+    await assert.rejects(setMembership(outsider, true), denied);
+    for (const write of [
+      'UPDATE public.media_admin_memberships SET enabled = NOT enabled',
+      'DELETE FROM public.media_admin_memberships',
+      `INSERT INTO public.media_admin_memberships (user_id) VALUES ('${await account(db, 'another')}')`
+    ])
+      await assert.rejects(service(write), denied);
+    assert.deepEqual(await state(), before);
+    // 读取不受影响，安装向导要用；加减管理员走成员表
+    assert.equal((await service('SELECT * FROM public.media_admin_memberships')).rows.length, before.length);
+    await as(db, admin, () => setPermissions(db, second, roles.editor));
+    assert.equal((await state()).find(row => row.user_id === second).enabled, false);
+
+    await rollback(db);
+    await setMembership(second, true);
+    assert.equal((await state()).find(row => row.user_id === second).enabled, true);
   }));
 
 test('回退之后旧页面能撤下工作台新建的模板，改成内部的不会重新公开', () =>
