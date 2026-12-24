@@ -18,6 +18,12 @@ export const STANDALONE: Installation = {
   preview: false
 };
 
+/** 联合部署：用平台统一登录。 */
+export const JOINT: Installation = {
+  ...STANDALONE,
+  sso: { appId: 'aiao-media' } as Installation['sso']
+};
+
 /** 还没有初始化的部署。 */
 export const EMPTY: Installation = {
   ...STANDALONE,
@@ -84,7 +90,8 @@ export function fakeConsole(installation: Installation | Error = STANDALONE) {
     installation: signal<Installation | null>(null),
     notice: signal(''),
     load: answer,
-    reload: answer
+    reload: answer,
+    authorization: async () => ({ userId: session.user?.id })
   };
   const account = new ConsoleAccount(gate.session, {
     adminAccountIdentity: async () => {

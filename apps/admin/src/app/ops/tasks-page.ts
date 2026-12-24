@@ -9,7 +9,6 @@ import {
   viewChild
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { JOINT_DEPLOYMENT } from '../product-client';
 import type { ConsoleTaskQuery } from '../product-client-console';
 import { focusOnOpen } from './detail-focus';
 import {
@@ -89,7 +88,6 @@ export default class TasksPage {
     query: this.query() as ConsoleTaskQuery | null,
     load: (query: ConsoleTaskQuery, { signal: turn }) => this.client.consoleUsage(query, localTimezone(), turn)
   });
-  protected readonly joint = computed(() => this.tasks.failure()?.code === JOINT_DEPLOYMENT);
   /** 只列出当前范围内用过的模型，其他标识可以直接填。 */
   protected readonly models = computed(() => [
     ...new Set((this.usage.view()?.data.rows ?? []).flatMap(row => row.modelId ?? []))

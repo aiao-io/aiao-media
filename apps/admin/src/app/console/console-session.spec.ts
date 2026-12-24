@@ -1,3 +1,8 @@
+/**
+ * 平台登录只认登记过的 https 回调地址，页面要在同一个来源下。
+ *
+ * @vitest-environment-options {"url":"https://media.example.test/admin/login"}
+ */
 import {
   AuthApiError,
   AuthRetryableFetchError,
@@ -6,6 +11,8 @@ import {
   type User
 } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProductClient } from '../product-client';
+import { ConsoleAccount } from './console-account';
 import {
   ADMIN_SUPABASE_SESSION_KEY,
   ConsoleSession,
@@ -158,28 +165,52 @@ describe('独立部署的登录', () => {
   });
 });
 
-describe('断网打开后台', () => {
-  const offline = () => vi.stubGlobal('navigator', { ...navigator, onLine: false });
+const offline = () => vi.stubGlobal('navigator', { ...navigator, onLine: false });
 
-  it('上次联网确认过、还没到期的登录直接恢复，不问服务器', async () => {
-    const first = setup({ session: stored });
+describe.each([
+  ['独立部署', {}],
+  ['联合部署', { auth: sso, business: true }]
+])('断网打开后台：%s', (_name, status) => {
+  /** 联网确认过一次，然后断网重新打开。 */
+  async function reopened(session = stored) {
+    const first = setup({ session, status });
     await first.console.session.initialize();
-    const { console, auth, requests } = setup({ session: stored });
+    first.console.session.dispose();
+    const parts = setup({ session, status });
     vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
     offline();
-    await console.load();
-    await console.session.initialize();
+    await parts.console.load();
+    await parts.console.session.initialize();
+    return parts;
+  }
+
+  it('上次联网确认过、还没到期的登录直接恢复，不问服务器', async () => {
+    const { console, auth, requests } = await reopened();
     expect(console.session.user?.id).toBe(user.id);
     expect(console.session.online).toBe(false);
     expect(auth.getUser).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
   });
 
+  it('到期的不恢复', async () => {
+    const { console } = await reopened({ ...stored, expires_at: Math.floor(Date.now() / 1000) - 1 });
+    expect(console.session.user).toBeNull();
+  });
+
+  it('核对不了角色：按连不上说明，不给出角色，也不当成没有权限', async () => {
+    const { console } = await reopened();
+    const account = new ConsoleAccount(console.session, new ProductClient(() => console.authorization()));
+    await account.ready();
+    expect([account.role(), account.workbench()]).toEqual([undefined, undefined]);
+    expect([account.unreachable(), account.failure()]).toEqual([true, '连接不上服务，请检查网络后重试。']);
+    expect(console.session.user?.id).toBe(user.id);
+  });
+
   it('退出过的不恢复', async () => {
-    const first = setup({ session: stored });
+    const first = setup({ session: stored, status });
     await first.console.session.initialize();
     await first.console.session.logout();
-    const { console } = setup();
+    const { console } = setup({ status });
     vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
     offline();
     await console.load();
@@ -259,10 +290,71 @@ describe('联合部署的登录', () => {
     expect(requests.filter(url => url.endsWith('platform_has_shared_app_permission'))).toHaveLength(2);
   });
 
-  it('登录预发环境没有应用权限时当场退出，不留会话', async () => {
-    const { console, platformReplies } = joint({ business: false });
+  it('只管换会话，不核对应用权限：恢复的会话也要核对，所以都放在预览页和登录守卫里', async () => {
+    const { console, platformReplies, requests } = joint({ business: false });
     platformReplies.allowed = false;
-    await expect(console.completePlatformLogin(callback)).rejects.toThrow('应用权限');
-    expect(console.session.user).toBeNull();
+    await console.completePlatformLogin(callback);
+    expect(console.session.user?.id).toBe(user.id);
+    expect(requests).toEqual(['/api/installation']);
+  });
+});
+
+describe('联合部署的登录存在本机', () => {
+  const adminKey = 'aiao.auth.identity.example.test.aiao-media-admin.session';
+  const webKey = 'aiao.auth.identity.example.test.aiao-media.session';
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const accessToken = [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, exp: stored.expires_at }, {}]
+    .map(encode)
+    .join('.');
+  const exchanges: Record<string, string>[] = [];
+
+  /** 用真的平台 SDK 和 supabase-js，只替换网络：存储键和发给平台的应用标识以它们实际写出来的为准。 */
+  beforeEach(() => {
+    exchanges.length = 0;
+    sessionStorage.clear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === '/api/installation') return Response.json({ ...STANDALONE.status, auth: sso, business: true });
+        if (url === sso.exchangeUrl) {
+          exchanges.push(JSON.parse(String(init?.body)) as Record<string, string>);
+          return Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
+        }
+        if (url.endsWith('/auth/v1/user')) return Response.json(user);
+        if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
+        throw new TypeError('Failed to fetch');
+      })
+    );
+  });
+
+  async function signIn(): Promise<ConsoleSession> {
+    const console = new ConsoleSession();
+    const login = new URL(await console.startPlatformLogin());
+    expect(login.searchParams.get('app_id')).toBe(sso.appId);
+    const answer = new URLSearchParams({ code: 'a'.repeat(43), state: login.searchParams.get('state')! });
+    await console.completePlatformLogin(new URL(`${origin}/admin/auth/callback?${answer}`));
+    return console;
+  }
+
+  it('存在后台自己的键下，向平台登录和换会话仍用登记的应用标识；重新打开直接恢复，不用再去平台', async () => {
+    const first = await signIn();
+    expect(exchanges).toEqual([expect.objectContaining({ app_id: sso.appId, redirect_uri: sso.redirectUris[1] })]);
+    expect(Object.keys(localStorage).filter(key => key.startsWith('aiao.auth.'))).toEqual([adminKey]);
+    first.session.dispose();
+
+    const { session } = new ConsoleSession();
+    await session.initialize();
+    expect(session.user?.id).toBe(user.id);
+    expect(exchanges).toHaveLength(1);
+  });
+
+  it('退出只清后台自己的，用户端的登录还在', async () => {
+    localStorage.setItem(webKey, 'web-session');
+    const { session } = await signIn();
+    expect(localStorage.getItem(adminKey)).toContain('refresh-token');
+    await session.logout();
+    expect(localStorage.getItem(adminKey)).toBeNull();
+    expect(localStorage.getItem(webKey)).toBe('web-session');
   });
 });

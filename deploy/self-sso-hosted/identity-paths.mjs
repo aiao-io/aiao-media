@@ -1,4 +1,5 @@
-const tables = [
+/** 浏览器经平台身份入口能读写的表和视图。清单由 identity-paths.test.mjs 和代码里真的用到的比对。 */
+export const tables = [
   'media_accounts',
   'media_workspaces',
   'media_sync_records',
@@ -16,11 +17,28 @@ const tables = [
   'media_config_projection_commits',
   'media_config_projection_changes',
   'media_config_records',
+  // 内容工作台的视图，读得到什么由成员和平台权限决定。没装或者没启用工作台时放行也没有影响
+  'admin_audit_events',
+  'admin_candidates',
+  'admin_comments',
+  'admin_commits',
+  'admin_members',
+  'admin_notifications',
+  'admin_prs',
+  'admin_receipts',
+  'admin_reviews',
+  'admin_schemas',
+  'admin_task_comparisons',
+  'admin_tasks',
+  'admin_threads',
+  'admin_workspaces',
+  'rx_team_refs',
   'rx_change',
   'rx_backend',
   'rx_branch'
 ];
-const procedures = [
+/** 浏览器经平台身份入口能调的函数。 */
+export const procedures = [
   'media_sso_member_authorized',
   'media_admin_authorized',
   'media_ensure_workspace',
@@ -46,6 +64,36 @@ const procedures = [
   'apply_media_config_commit',
   'rollback_media_config_commit',
   'release_media_template_commit',
+  'media_console_account',
+  'media_console_users',
+  'media_console_set_account',
+  'media_console_credit_read',
+  'media_console_credit_adjust',
+  'media_console_audit',
+  'media_console_tasks',
+  'media_console_usage',
+  'media_console_add_member',
+  'media_console_credentials',
+  'media_console_set_credential',
+  'media_console_clear_credential',
+  // 协作包的函数。邀请的那几个不放行，见 identity-paths.test.mjs
+  'admin_audit_page',
+  'admin_branch_overview',
+  'admin_commit_change_counts',
+  'admin_commit_changes',
+  'admin_commit_history',
+  'admin_commit_lineage',
+  'admin_commit_path_page',
+  'admin_notice_page',
+  'admin_pr_page',
+  'admin_review_inbox',
+  'admin_shared_records',
+  'admin_task_page',
+  'rx_team_commit_page',
+  'rx_team_leave',
+  'rx_team_members',
+  'rx_team_set_permissions',
+  // 上一版后台用的那一组，回退静态文件以后还要用
   'media_sso_admin_users',
   'media_sso_admin_account',
   'media_sso_admin_set_account',

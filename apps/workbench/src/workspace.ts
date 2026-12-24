@@ -59,10 +59,12 @@ export async function initialize(db: pg.Pool, input: InitializeInput, log: Log):
     admin: await firstAdministrator(db, adminId)
   };
   await new CollaborationRepository(db).initialize({ teamId, appId, schema, protection: 'none', ...workspace });
+  const skipped = await skippedAdministrators(db, teamId);
   const { rows } = await db.query<{ activated: boolean }>(
     'SELECT media_private.workbench_activate($1, $2, $3) AS activated',
     [teamId, appId, environment]
   );
+  if (skipped.length > 0) log(`这些旧管理员在平台上没有媒体的管理权限，没有加为成员：${skipped.join('、')}`);
   if (!rows[0]?.activated) log(`工作台 ${teamId} 早已启用，没有改动`);
   else if (existing) {
     log(`工作台 ${teamId} 重新启用，内容、成员和名称都是原来的`);
@@ -80,13 +82,25 @@ async function firstAdministrator(db: pg.Pool, userId: string) {
   return account;
 }
 
-/** 邮箱已验证、没有停用的账号。直接读账号表，不用账号服务的最高权限密钥。 */
+/** 启用时不会加为成员的旧管理员，只在联合部署里有。已经是成员的不算：平台权限恢复以后他照常能用。 */
+async function skippedAdministrators(db: pg.Pool, teamId: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT o.user_id AS id FROM public.media_admin_memberships o
+     WHERE o.enabled AND NOT media_private.console_admits(o.user_id) AND NOT EXISTS (
+       SELECT 1 FROM rx_team.members m WHERE m.team_id = $1 AND m.user_id = o.user_id::text AND m.active
+     ) ORDER BY 1`,
+    [teamId]
+  );
+  return rows.map(row => row.id);
+}
+
+/** 邮箱已验证、没有停用、部署也认的账号。直接读账号表，不用账号服务的最高权限密钥。 */
 async function usableAccount(db: pg.Pool, userId: string) {
   const account = await confirmedAccount(db, userId);
   const { rows } = await db.query<{ usable: boolean }>('SELECT media_private.member_account_usable($1) AS usable', [
     account.id
   ]);
-  if (!rows[0]?.usable) throw new Refusal(`账号 ${userId} 已停用，不能当管理员`);
+  if (!rows[0]?.usable) throw new Refusal(`账号 ${userId} 已停用，或在平台上没有媒体的管理权限，不能当管理员`);
   return account;
 }
 

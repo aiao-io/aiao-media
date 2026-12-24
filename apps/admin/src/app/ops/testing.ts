@@ -9,13 +9,13 @@ export const operator = '10000000-0000-4000-8000-000000000001';
 export const member = '10000000-0000-4000-8000-000000000002';
 
 /** 运营页面的测试外壳：账号和角色可以随时改，请求全部由测试接管。 */
-export function fakeAccess(mode?: 'platform-sso') {
+export function fakeAccess() {
   const identity = signal<{ id: string; email: string } | null>({ id: operator, email: 'owner@example.test' });
   const role = signal<ConsoleRole | null | undefined>('admin');
   const client = new ProductClient(
     async () =>
       ({
-        config: { url: 'https://account.example', anonKey: 'fixture-public-key', mode },
+        config: { url: 'https://account.example', anonKey: 'fixture-public-key' },
         userId: identity()?.id,
         session: { access_token: 'fixture-session' }
       }) as ProductAuthorization

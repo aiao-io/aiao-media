@@ -9,6 +9,7 @@ import { storageAcceptanceEnvironment } from '../../scripts/supabase/storage-acc
 import { rehearseBoundary } from './rehearsal.mjs';
 import { verifyData } from './verify-data.mjs';
 import { verifyMediaRuntime } from './verify-runtime.mjs';
+import { verifyWorkbench } from './verify-workbench.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const platform = process.env.AIAO_PLATFORM_CHECKOUT;
@@ -247,15 +248,35 @@ try {
   await operations('users', { p_status: 'unknown' }, 400);
   const identity = await operations('account', {});
   assert.deepEqual([identity.userId, identity.role, identity.workbench], [user, 'admin', false]);
-  // 账号库由多个应用共用：会列出全部账号的那组函数在这里不开放，媒体管理员也调不动。任务和用量也还没有联合部署的版本。
-  for (const [name, body] of [
-    ['media_console_account', {}],
-    ['media_console_users', { p_query: '', p_page: 1, p_limit: 25 }],
-    ['media_console_credit_read', { p_target: user }],
-    ['media_console_tasks', {}],
-    ['media_console_usage', { p_from: '2026-12-01T00:00:00Z', p_to: '2026-12-02T00:00:00Z', p_timezone: 'UTC' }]
-  ])
-    assert.equal((await rpc(name, media, body)).status, 403, name);
+  // 账号库由多个应用共用：运营函数只收媒体的令牌，只看得到本组织的账号
+  const day = { p_from: '2026-12-01T00:00:00Z', p_to: '2026-12-02T00:00:00Z', p_timezone: 'UTC' };
+  const operating = [
+    ['account', {}],
+    ['users', {}],
+    ['credit_read', { p_target: user }],
+    ['tasks', {}],
+    ['usage', day]
+  ];
+  for (const token of [central, other])
+    for (const [name, body] of operating)
+      assert.equal((await rpc(`media_console_${name}`, token, body)).status, 403, name);
+  const seen = {};
+  for (const [name, body] of operating) {
+    const reply = await rpc(`media_console_${name}`, media, body);
+    seen[name] = await reply.json();
+    assert.equal(reply.status, 200, `${name} ${JSON.stringify(seen[name])}`);
+  }
+  assert.deepEqual([seen.account.role, seen.account.workbench, seen.users.total], ['admin', false, 2]);
+  const stranger = await system.auth.admin.createUser({
+    email: 'stranger@example.test',
+    password,
+    email_confirm: true
+  });
+  assert.ifError(stranger.error);
+  for (const p_target of [stranger.data.user.id, randomUUID()]) {
+    const reply = await rpc('media_console_credit_read', media, { p_target });
+    assert.deepEqual([reply.status, (await reply.json()).code], [404, 'PT404']);
+  }
   assert.equal(
     (
       await rpc('media_sso_admin_credit_adjust', central, {
@@ -353,7 +374,40 @@ try {
     task,
     deviceToken
   });
-  await db.query('UPDATE platform_registry.permissions SET active=false WHERE code=$1', [`${app}:workspace:use`]);
+  // 切到别的组织：先把人挪过去再登录，拿到的令牌属于那个组织，然后挪回来
+  const elsewhere = randomUUID();
+  await db.query(`INSERT INTO public.tenants (id,name) VALUES ($1,'Another fixture')`, [elsewhere]);
+  const move = async (from, to) => {
+    await db.query(`INSERT INTO platform_registry.tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'member')`, [
+      to,
+      user
+    ]);
+    await db.query('INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)', [
+      to,
+      user,
+      role
+    ]);
+    for (const table of ['user_roles', 'tenant_memberships'])
+      await db.query(`DELETE FROM platform_registry.${table} WHERE tenant_id=$1 AND user_id=$2`, [from, user]);
+  };
+  await move(tenant, elsewhere);
+  const moved = await client.auth.signInWithPassword({ email, password });
+  assert.ifError(moved.error);
+  const switched = await authorize(`${env.url}/auth/v1`, one, redirect, moved.data.session.access_token);
+  await move(elsewhere, tenant);
+  const setAdmin = active =>
+    db.query('UPDATE platform_registry.permissions SET active=$2 WHERE code=$1', [`${app}:workspace:admin`, active]);
+  await verifyWorkbench({
+    env,
+    db,
+    user,
+    media,
+    refused: { 中央登录: central, 别的应用: other, 别的组织: switched },
+    colleague: outsider,
+    disable: () => setAdmin(false),
+    enable: () => setAdmin(true)
+  });
+  await setPermission(false);
   assert.deepEqual(await read(media), []);
   assert.equal((await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() })).status, 403);
   console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');

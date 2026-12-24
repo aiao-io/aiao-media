@@ -4,7 +4,8 @@ import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMember, findCandidates } from '../console/add-member';
 import { CONSOLE_SESSION } from '../console/console-session';
-import { fakeConsole } from '../console/console.testing';
+import { fakeConsole, JOINT } from '../console/console.testing';
+import type { Installation } from '../console/installation';
 import { CONSOLE_ACCESS } from '../ops/console-access';
 import { ProductRequestError } from '../product-client';
 import type { ConsoleUser } from '../product-client-console';
@@ -30,8 +31,9 @@ const eve: ConsoleUser = { ...bob, id: 'eve', email: 'eve@example.test', display
 
 const check = vi.fn(async () => undefined);
 
-async function setup() {
-  const { gate } = fakeConsole();
+async function setup(installation?: Installation) {
+  const { gate } = fakeConsole(installation);
+  await gate.load();
   Object.assign(gate, { authorization: async () => ({ userId: 'alice' }) });
   TestBed.configureTestingModule({
     providers: [
@@ -97,6 +99,14 @@ describe('添加成员页', () => {
     const { element, search } = await setup();
     await search();
     expect(element.textContent).toContain('没有找到账号');
+  });
+
+  it('联合部署里没找到时说明只列出有管理权限的，不叫人去注册', async () => {
+    vi.mocked(findCandidates).mockResolvedValue([]);
+    const { element, search } = await setup(JOINT);
+    await search();
+    expect(element.textContent).toContain('没有找到。只列出本组织里有媒体管理权限的账号。');
+    expect(element.textContent).not.toContain('注册并验证邮箱');
   });
 
   it('被拒绝时显示原因，选择保留', async () => {

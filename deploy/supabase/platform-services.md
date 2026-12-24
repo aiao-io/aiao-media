@@ -45,7 +45,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)。版本守卫不允许跳过或调换。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
@@ -73,7 +73,7 @@ SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' A
 `@aiao/*` 升到 0.0.31，同步函数随之更新：待拉数把同一次事务里的多行变更算成一条，变更日志和通知带上事务编号。表结构不变，也不动已有数据。
 
 1. 备份正式项目，确认数据库在 schema 32。
-2. 执行 `upgrade-rx-record-count.sql`（32 → 33）。它在一个事务里重放平台 SQL 02、04 与生产权限脚本，接着重放产品迁移 003、031，最后执行 033；重复执行没有副作用。联合部署随后要重新执行 `media-sso.sql`。
+2. 执行 `upgrade-rx-record-count.sql`（32 → 33）。它在一个事务里重放平台 SQL 02、04 与生产权限脚本，接着重放产品迁移 003、031，最后执行 033；重复执行没有副作用。
 3. 发布新版 Worker、Web、Admin 与桌面。新旧应用与新旧数据库可以任意搭配：旧库上的新应用、新库上的旧应用都继续按行计数，同步本身不受影响。
 
 ## 工作台基础、运营页、任务台账与供应商密钥（schema 34–37）
@@ -85,7 +85,9 @@ SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' A
 3. 执行 `upgrade-console-operations.sql`（34 → 35）：用户、积分流水和操作记录的服务端分页、筛选与余额；停用账号要填原因，管理员账号不能停用。
 4. 执行 `upgrade-task-ledger.sql`（35 → 36）：积分预占记下能力类型、模型和结束时间，后台的任务列表与用量从这里读。升级前的任务没有这些信息，页面显示「未记录」。
 5. 执行 `upgrade-provider-credentials.sql`（36 → 37）：存供应商地址与密钥、启用能力发布时备份原配置的两张私有表。表是空的，在工作台里启用能力发布之前什么都不变，见[内容工作台](workbench.md)。
-6. 联合部署随后重新执行 `media-sso.sql`，再依次发布 API 与 Admin。
+6. 依次发布 API 与 Admin。
+
+联合部署不执行上面这几份，用发布包里的 `database/upgrade.sql`，它已经包含这些升级和 `media-sso.sql`。
 
 ## 首批提示词模板
 

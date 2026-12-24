@@ -23,6 +23,9 @@ export async function install(db: pg.Pool, log: Log): Promise<void> {
     );
     if (!rows[0]?.ready) throw new Refusal('产品的数据库还没升级到 schema 37，先执行编号迁移');
 
+    // 协作包一装就覆盖同名的东西，别的应用在用时要在这之前停下
+    await runScript(client, files.workbench, 'name-guard.sql');
+
     const { migrations, team } = files;
     const baseline = await readInstallBaseline(files.baseline);
     await installAdmin(client, { mode: 'host', migrations, team, baseline, log });

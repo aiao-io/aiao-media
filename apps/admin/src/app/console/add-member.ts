@@ -7,12 +7,13 @@ const REASONS: Readonly<Record<string, string>> = {
   workbench_inactive: '协作工作台还没有启用，现在不能添加成员。',
   email_unverified: '这个账号的邮箱还没有验证，验证之后才能加为成员。',
   account_disabled: '这个账号已经停用，恢复之后才能加为成员。',
+  platform_permission_missing: '这个账号在平台上没有媒体的管理权限，先在平台授权。',
   already_member: '这个账号已经是成员，到「成员与权限」调整角色。'
 };
 
-/** 按邮箱或账号标识找账号，最多十个。停用的也列出来，页面上说明为什么选不了。 */
+/** 按邮箱或账号标识找可以加为成员的账号，最多十个。停用的也列出来，页面上说明为什么选不了。 */
 export async function findCandidates(client: ProductClient, search: string): Promise<readonly ConsoleUser[]> {
-  return (await client.consoleUsers({ search, status: '' }, { page: 1, limit: 10 })).rows;
+  return (await client.consoleUsers({ search, status: '', candidates: true }, { page: 1, limit: 10 })).rows;
 }
 
 /**

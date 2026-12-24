@@ -17,10 +17,11 @@ async function port() {
   return value;
 }
 
-function token(role, secret) {
+/** 签一个一小时有效的令牌。`secret` 是这一套环境自己随机生成的。 */
+export function signToken(claims, secret) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  const value = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ role, iss: 'aiao-storage-test', iat: now, exp: now + 3600 })}`;
+  const value = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ iss: 'aiao-storage-test', iat: now, exp: now + 3600, ...claims })}`;
   return `${value}.${createHmac('sha256', secret).update(value).digest('base64url')}`;
 }
 
@@ -45,8 +46,8 @@ export async function storageAcceptanceEnvironment(browserOrigin, options = {}) 
     JWT_SECRET: secret,
     REALTIME_DB_ENC_KEY: randomBytes(8).toString('hex'),
     SECRET_KEY_BASE: randomBytes(48).toString('hex'),
-    ANON_KEY: token('anon', secret),
-    SERVICE_ROLE_KEY: token('service_role', secret),
+    ANON_KEY: signToken({ role: 'anon' }, secret),
+    SERVICE_ROLE_KEY: signToken({ role: 'service_role' }, secret),
     API_PORT: String(apiPort),
     DB_PORT: String(await port()),
     MAIL_PORT: String(await port())
