@@ -155,7 +155,7 @@ check('009 AC19：发布包里的升级文件用 psql 一次升完；还没装�
   assert.equal(Object.keys(templates).length, 11);
 });
 
-check('009 AC21：安装、初始化、启动命令服务都用文件给口令；灵感页的模板没有变，用户端同步照常', async () => {
+check('009 AC21：安装、初始化、启动命令服务都用文件给口令；灵感页的模板没有变', async () => {
   await keepSecret('owner', databaseUrl('supabase_admin', supabase.env.POSTGRES_PASSWORD));
   await keepSecret('service', serviceDatabase);
   await keepSecret('password', servicePassword);
@@ -167,8 +167,9 @@ check('009 AC21：安装、初始化、启动命令服务都用文件给口令�
   assert.deepEqual(await publicTemplates(), templates);
   assert.equal((await editor(people.owner).latest()).records.size, 11);
   assert.deepEqual(await summary(people.owner), ['admin', true]);
-  await syncWork(people.visitor);
 });
+
+check('009 AC21：启用工作台以后，用户从媒体登录的两台设备照常同步作品', () => syncWork(people.visitor));
 
 check('009 AC21：启用以后按手册再升级一次，停服务、升级、安装、启动，成员和模板都不变', async () => {
   await addMember(people.owner, people.editor, roles.editor);
@@ -300,14 +301,18 @@ check('210 AC22：只量时间，还没有达到 200 毫秒的要求——平台
   context.diagnostic(`1000 行：替身函数几乎不花时间时 ${cheap} 毫秒，每次 0.2 毫秒时 ${slow} 毫秒`);
 });
 
+/** 回退之前公开的模板。 */
+let published;
+
 check(
-  '009 AC22：停服务、回退后管理员又只看平台权限，协作数据还在，上一版页面用的函数能用；撤了权的进不来，还能再启用',
+  '009 AC22：停服务、回退后管理员又只看平台权限，协作数据还在，上一版页面用的函数能用，收了权的进不来',
   async () => {
     const { owner: admin, peer, editor: writer, manager, visitor } = people;
     const stored = () =>
       rows(`SELECT (SELECT count(*)::int FROM rx_team.commits) AS commits,
       (SELECT count(*)::int FROM rx_team.records) AS records, (SELECT count(*)::int FROM rx_team.members) AS members`);
-    const [published, collaboration] = [await publicTemplates(), await stored()];
+    published = await publicTemplates();
+    const collaboration = await stored();
     assert.equal(await current.service.stop(), 0);
     // 手册的顺序：先在平台上收回非管理员的管理权限，否则回退会让他变成管理员
     await revoke(owner, writer.id, 'admin');
@@ -327,17 +332,20 @@ check(
     });
     assert.equal((await publicTemplates()).ceramic, undefined);
     assert.deepEqual(await stored(), collaboration);
-    await syncWork(visitor);
-
-    // 再启用：原来的一名管理员已经在平台上撤了权，不挡路，也进不来
-    await revoke(owner, manager.id, 'admin');
-    await deploy('install');
-    assert.match(await initialize(), /重新启用/);
-    await restart();
-    assert.deepEqual(Object.keys(await publicTemplates()), Object.keys(published));
-    assert.equal((await request(workbenchPath, admin.token)).status, 200);
-    for (const caller of [manager, peer]) assert.equal((await request(workbenchPath, caller.token)).status, 403);
-    await merge(admin, '启用以后', [{ entity: 'PromptTemplate', id: randomUUID(), fields: template('after') }]);
-    assert.ok('after' in (await publicTemplates()));
   }
 );
+
+check('009 AC22：回退以后用户的两台设备照常同步作品', () => syncWork(people.visitor));
+
+check('009 AC22：回退以后还能再启用，原来的管理员里已经在平台上收了权的不挡路，也进不来', async () => {
+  const { owner: admin, peer, manager } = people;
+  await revoke(owner, manager.id, 'admin');
+  await deploy('install');
+  assert.match(await initialize(), /重新启用/);
+  await restart();
+  assert.deepEqual(Object.keys(await publicTemplates()), Object.keys(published));
+  assert.equal((await request(workbenchPath, admin.token)).status, 200);
+  for (const caller of [manager, peer]) assert.equal((await request(workbenchPath, caller.token)).status, 403);
+  await merge(admin, '启用以后', [{ entity: 'PromptTemplate', id: randomUUID(), fields: template('after') }]);
+  assert.ok('after' in (await publicTemplates()));
+});
