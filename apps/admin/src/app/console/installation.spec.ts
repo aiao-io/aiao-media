@@ -20,7 +20,10 @@ const ready = {
 };
 
 describe('安装状态', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it('读公开配置只访问站点自己的安装接口，不带 Cookie，不经命令服务', async () => {
     const fetchMock = answer(ready);
@@ -91,6 +94,18 @@ describe('安装状态', () => {
       expect(localStorage.length).toBe(0);
       offline();
       await expect(readInstallation()).rejects.toThrow(InstallationUnreachable);
+    });
+
+    it('本机存储满了：照常用读到的，旧的那份删掉，免得断网时拿它启动', async () => {
+      answer(ready);
+      await readInstallation();
+      const moved = { ...ready, auth: { ...ready.auth, anonKey: 'rotated-key' } };
+      answer(moved);
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError');
+      });
+      expect((await readInstallation()).status).toEqual(moved);
+      expect(localStorage.getItem(INSTALLATION_KEY)).toBeNull();
     });
 
     it.each(['{', 'null', '{"initialized":true}'])('存的那份坏了就当没有：%s', async broken => {
