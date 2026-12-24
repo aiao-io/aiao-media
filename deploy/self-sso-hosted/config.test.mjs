@@ -99,7 +99,7 @@ test('只有业务模式转发命令服务，三个回环端口互不相同', ()
     assert.throws(() => mediaIngress(deployment, { ...business, MEDIA_WORKBENCH_PORT: port }), reason, port);
 });
 
-test('命令服务要单独启用，只从只读文件拿自己的连接串，环境变量里没有密钥；不启用也要给它的两个变量', async () => {
+test('命令服务要单独启用，只从只读文件拿自己的连接串，环境变量里没有密钥；不启用也要给它的几个变量', async () => {
   const settings = {
     ...env,
     ...business,
@@ -121,10 +121,22 @@ test('命令服务要单独启用，只从只读文件拿自己的连接串，�
     return JSON.parse(stdout).services;
   };
   assert.deepEqual(Object.keys(await compose([])), ['media']);
-  for (const name of ['MEDIA_WORKBENCH_PORT', 'MEDIA_WORKBENCH_DATABASE_FILE'])
+  // 工作台多要的变量，没启用时也缺不得。逐个从文件里取，部署文档要写全
+  const [api, commands] = (await readFile(join(import.meta.dirname, 'compose.business.yaml'), 'utf8')).split(
+    '\n  workbench:\n'
+  );
+  const required = text => [...new Set([...text.matchAll(/\$\{(\w+):\?/g)].map(match => match[1]))];
+  const added = required(commands).filter(name => !required(api).includes(name));
+  const manual = await readFile(join(import.meta.dirname, 'cohosted-release.md'), 'utf8');
+  const paragraph = manual.split('\n').find(line => line.includes('给内容工作台用，部署机上'));
+  assert.equal(added.length, 4);
+  for (const name of added) {
     await assert.rejects(compose([], { ...settings, [name]: '' }), error => error.stderr.includes(name), name);
+    assert.ok(paragraph?.includes(`\`${name}\``), `cohosted-release.md 没有写 ${name}`);
+  }
 
   const { media, workbench } = await compose(['--profile', 'workbench']);
+  assert.equal(media.volumes.find(({ target }) => target === '/etc/aiao/sso.json').bind.create_host_path, false);
   assert.deepEqual(workbench.profiles, ['workbench']);
   assert.equal(workbench.image, media.image);
   assert.equal(workbench.user, '1234:1235');

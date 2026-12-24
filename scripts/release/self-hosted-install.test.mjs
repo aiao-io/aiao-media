@@ -143,11 +143,16 @@ const step = (name, body) =>
 
 step('009 AC17：准备部署文件，邮件没配好时不启动', async () => {
   await prepare();
-  await assert.rejects(compose(['config', '--quiet']), /SMTP_HOST/);
-  await appendFile(
-    join(directory, '.env'),
-    `SMTP_HOST=smtp.example.test\nSMTP_PORT=587\nSMTP_USER=mailer\nSMTP_PASS=unused\nSMTP_ADMIN_EMAIL=${owner.email}\n`
-  );
+  // 一项一项补，补齐之前都不启动；同时缺几项时先报哪一项不固定
+  for (const setting of [
+    'SMTP_HOST=smtp.example.test\nSMTP_PORT=587',
+    'SMTP_USER=mailer',
+    'SMTP_PASS=unused',
+    `SMTP_ADMIN_EMAIL=${owner.email}`
+  ]) {
+    await assert.rejects(compose(['config', '--quiet']), /required variable SMTP_\w+ is missing/);
+    await appendFile(join(directory, '.env'), `${setting}\n`);
+  }
   await compose(['config', '--quiet']);
   env = parseEnv(await readFile(join(directory, '.env'), 'utf8'));
   const caddyfile = await readFile(join(directory, 'Caddyfile'), 'utf8');

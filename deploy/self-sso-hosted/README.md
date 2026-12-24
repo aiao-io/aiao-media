@@ -17,10 +17,10 @@
 | `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                        |
 | `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                     |
 | `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                    |
-| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源                                         |
+| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好             |
 | `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                  |
 | `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                            |
-| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥                               |
+| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好   |
 | `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                          |
 | `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                           |
 | `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                   |

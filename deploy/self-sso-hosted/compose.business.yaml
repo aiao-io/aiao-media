@@ -22,7 +22,13 @@ services:
       PORT: ${MEDIA_API_PORT:?}
     volumes:
       - ./api:/app:ro
-      - ./sso.json:/etc/aiao/sso.json:ro
+      # 写成长格式，漏传这个文件时启动会报错；短格式会悄悄建一个同名的空目录
+      - type: bind
+        source: ./sso.json
+        target: /etc/aiao/sso.json
+        read_only: true
+        bind:
+          create_host_path: false
       - ${MEDIA_SSO_DATABASE_FILE:?}:/etc/aiao/media-db-url:ro
       - ${MEDIA_TASK_DIRECTORY:?}:/data
     healthcheck:

@@ -30,7 +30,17 @@
 
 回退以后，平台上有 `workspace:admin` 的人又都是媒体的完整管理员，**所以先收权限，再回退**：
 
-1. 在后台的「成员与权限」里列出没有「管理」权限的成员，由平台收回他们的 `workspace:admin`。收不回来就先不回退。
+1. 用数据库属主的连接查出回退以后会变成管理员的人，由平台收回他们的 `workspace:admin`，再查一遍，直到一行都没有。收不回来就先不回退。
+
+   ```sql
+   SELECT u.id, u.email
+   FROM media_private.console_accounts() AS c(id) JOIN auth.users u ON u.id = c.id
+   WHERE media_private.console_admits(u.id)
+     AND NOT EXISTS (SELECT 1 FROM public.media_admin_memberships m WHERE m.user_id = u.id AND m.enabled);
+   ```
+
+   不要照「成员与权限」页面列：已经移出的和从来没有加进来的人不在那里，平台权限却还在。
+
 2. 请所有人退出后台。旧后台不认识新后台保存的登录状态，留着的不会自己清掉；没有退出的，由平台结束他们的会话。
 3. 在正在用的版本目录里停命令服务，再停用工作台。变量和[启用时](cohosted-release.md#73-安装和启用)相同。
 
@@ -49,9 +59,9 @@
 
 命令服务保持停止：停用以后它通不过启动核对，拉起来也只会反复重启。
 
-不用重新执行 `media-sso.sql`，业务 API 也不用换回。已公开的模板、协作数据和成员都留着；图片模型和音视频能力恢复成改由工作台发布之前的配置。回退以后不要执行 `database/seed-templates.sql`，它会把撤下的模板重新公开。
+不用重新执行 `media-sso.sql`，业务 API 也不用换回。已公开的模板、协作数据和成员都留着；图片模型和音视频能力恢复成改由工作台发布之前的配置，**连同当时的供应商密钥**：之后换过的密钥要在旧页面重新填。回退以后不要执行 `database/seed-templates.sql`，它会把撤下的模板重新公开。
 
-重新启用时，再做一遍[安装和启用](cohosted-release.md#73-安装和启用)的第 4、6、7 步，`ADMIN_TEAM_ID` 和 `MEDIA_WORKBENCH_ENVIRONMENT` 用原来的，然后才把 `workspace:admin` 还给他们。回退期间在旧后台做的修改会被工作台里的内容盖掉。
+重新启用时，再做一遍[安装和启用](cohosted-release.md#73-安装和启用)的第 4、6、7 步，`ADMIN_TEAM_ID` 和 `MEDIA_WORKBENCH_ENVIRONMENT` 用原来的，然后才把 `workspace:admin` 还给他们。图片模型和音视频能力不会跟着恢复，要[再启用一次](../supabase/workbench.md#模型和音视频能力改由合并发布)：先 `enable-capabilities --dry-run`，再 `enable-capabilities`。回退期间在旧后台做的修改会被工作台里的内容盖掉。
 
 ### 重新指定管理员
 

@@ -29,7 +29,7 @@
 | 平台私密配置     | `SUPABASE_SECRET_KEY`、`MAGIC_LINK_KEY`、`AUTH_EXCHANGE_KEY`；中央 SMTP 与签发端配置由身份服务单独保管                                       |
 | 一次性数据库操作 | DBA 的 `PGSERVICE` 或等效连接配置；`MEDIA_SSO_ADMIN_DATABASE_FILE` 只提供给角色准备命令                                                      |
 
-`MEDIA_WORKBENCH_PORT` 和 `MEDIA_WORKBENCH_DATABASE_FILE` 给内容工作台用。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。
+`MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。后两个是公开的值，上一版只在构建机上用到，升级时记得加到部署机上。
 
 版本目录必须是新目录，绝不指向旧生产发布目录。运行账户只读应用产物；只读挂载的连接文件保持 `0600`，并由 Media 运行 UID 持有。任务与数据库、Storage 卷均设独立持久化与恢复点。
 
@@ -163,7 +163,14 @@ mv tmp/self-sso-hosted/Caddyfile tmp/self-sso-hosted/Caddyfile.previous-pages
 MEDIA_STATIC_ROOT="$MEDIA_RELEASE_DIR/web" pnpm nx run aiao-media:prepare-self-sso-hosted
 ```
 
-`Caddyfile.previous-pages`、`Caddyfile` 和 `media-identity.caddy` 都传到新版本目录。媒体站点还没有上线过的，只要第二份，下面用到第一份的地方也用它。中央网关前面另有放行清单的，把 `media-identity.caddy` 里列出的路径也加进去。
+把它们和这次生成的 `sso.json` 一起传到新版本目录。发布包里没有 `sso.json`，每个版本目录都要有自己的一份：
+
+```bash
+rsync -rt --protect-args tmp/self-sso-hosted/{sso.json,deployment.json,Caddyfile,Caddyfile.previous-pages,media-identity.caddy} \
+  "$DEPLOY_SSH_TARGET:$MEDIA_RELEASE_DIR/"
+```
+
+媒体站点还没有上线过的，只要第二份，下面用到第一份的地方也用它。中央网关前面另有放行清单的，把 `media-identity.caddy` 里列出的路径也加进去。
 
 ### 7.3 安装和启用
 
@@ -173,7 +180,10 @@ MEDIA_STATIC_ROOT="$MEDIA_RELEASE_DIR/web" pnpm nx run aiao-media:prepare-self-s
 cd "$MEDIA_RELEASE_DIR"
 export ADMIN_OWNER_DATABASE_URL_FILE="$MEDIA_SSO_ADMIN_DATABASE_FILE"
 export ADMIN_DATABASE_URL_FILE="$MEDIA_WORKBENCH_DATABASE_FILE"
+test -f sso.json && docker compose -f compose.business.yaml config --quiet && echo 可以继续
 ```
+
+最后一行没有输出「可以继续」就先补齐文件和变量，再往下做。
 
 1. **停掉命令服务**，第一次安装时没有它，跳过。
 
@@ -244,7 +254,7 @@ export ADMIN_DATABASE_URL_FILE="$MEDIA_WORKBENCH_DATABASE_FILE"
 
 ### 7.4 以后每次发版
 
-照 7.2 准备两份入口文件，再照 7.3 做一遍，只有两处不同：第 4 步不用再设口令；第 6 步换成登记数据模式，先演练再登记，`ADMIN_RELEASE_ID` 填发布编号；没有变化时它只回答「数据模式已经是」哪一版：
+先照[第 4 节](#4-注册-media构建及上传)把发布包传到新的版本目录，照 7.2 准备入口文件并一起传上去，再照 7.3 做一遍，只有两处不同：第 4 步不用再设口令；第 6 步换成登记数据模式，先演练再登记，`ADMIN_RELEASE_ID` 填发布编号；没有变化时它只回答「数据模式已经是」哪一版：
 
 ```bash
 ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-schema --dry-run
