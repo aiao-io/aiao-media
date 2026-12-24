@@ -13,6 +13,7 @@ import {
   AUDIO_DURATION_MAX_MS,
   AUDIO_TEXT_MAX_LENGTH,
   AUDIO_WAV_MAX_BYTES,
+  createRelayTaskToken,
   validateGenerationJobSummary
 } from '@aiao-media/api-contracts';
 import type { WritableSignal } from '@angular/core';
@@ -21,6 +22,7 @@ import { File as NodeFile } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
 import type { ProductClient } from '../product-client';
+import * as relayApi from '../relay-task-client';
 import type { ProductAuthorization } from '../supabase-auth';
 import { MediaGeneration } from './media-generation';
 
@@ -462,5 +464,215 @@ describe('多模态媒体保存重试', () => {
     expect(taskJournal[0]?.['providerRequestId']).toBe('provider-request-01');
     expect(fixture.componentInstance.saved()).toBe(true);
     expect(fixture.componentInstance.error()).toBe('');
+  });
+});
+
+describe('联合部署：媒体任务等账号核对完，只由提交它的账号继续', () => {
+  const accountA = access.userId;
+  const accountB = '10000000-0000-4000-8000-000000000098';
+  const refused = () => new relayApi.RelayContinuationFailure('请重新登录并恢复媒体权限后继续原任务。');
+  const settle = async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setTimeout(resolve));
+  };
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+  });
+
+  /** 打开页面；`owner` 是记下的提交账号，`joint` 为假是独立部署。 */
+  async function openPage(options: { owner?: string; account?: string | null; joint?: boolean; status?: string } = {}) {
+    const { owner, account = null, joint = true, status = 'processing' } = options;
+    vi.spyOn(MediaGeneration.prototype, 'loadCapabilities').mockResolvedValue();
+    const { task, result, blob } = mediaTask('text-to-speech');
+    const { store } = storeStub();
+    const waiting = {
+      ...task,
+      status,
+      result: null,
+      delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null }
+    };
+    if (status === 'needs_review')
+      Object.assign(waiting, {
+        delivery: { status: 'unavailable', expiresAt: null, acknowledgedAt: null },
+        failure: { category: 'dispatch_uncertain', retryable: true }
+      });
+    const ticket = { token: createRelayTaskToken(), accepted: true, kind: 'media' };
+    await store.savePreferences([
+      { key: 'tasks-v1', payload: JSON.stringify([{ ...waiting, channel: 'platform' }]), revision: null },
+      { key: 'relay-tasks-v1', payload: JSON.stringify({ [taskId]: ticket }), revision: null },
+      ...(owner ? [{ key: 'relay-owners-v1', payload: JSON.stringify({ [taskId]: owner }), revision: null }] : [])
+    ]);
+    const read = async (key: string) => JSON.parse((await store.preference(key))?.payload ?? '{}');
+    Object.assign(store, {
+      collection: vi.fn(async () =>
+        ((await read('tasks-v1')) as object[]).map(row => ({ payload: JSON.stringify(row) }))
+      ),
+      savePreference: vi.fn(async (key: string, payload: string, revision: number | null) =>
+        store.savePreferences([{ key, payload, revision }])
+      ),
+      mediaSubmissions: vi.fn(async () => [{ key: 'submission', idempotencyKey: taskId }]),
+      confirmMediaSubmission: vi.fn(async () => undefined)
+    });
+    const current = { account };
+    const outcome = {
+      kind: 'audio',
+      blob,
+      manifest: result,
+      confirm: vi.fn(async () => undefined),
+      discard: vi.fn(async () => undefined)
+    } as unknown as relayApi.MediaRelayResult;
+    const run = vi.spyOn(relayApi, 'runMediaRelayTask').mockResolvedValue(outcome);
+    const remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    const fixture = TestBed.createComponent(MediaGeneration);
+    const set = (name: string, value: unknown) => fixture.componentRef.setInput(name, value);
+    set('client', { authorization: vi.fn(async () => ({ ...access, userId: current.account })) });
+    set('store', store);
+    set('workspaceKey', 'fixture-workspace');
+    set('appSessionRequired', joint);
+    const signIn = async (next: string | null) => {
+      current.account = next;
+      set('relayAccount', next);
+      set('authReady', next !== null);
+      fixture.detectChanges();
+      await settle();
+      fixture.detectChanges();
+    };
+    return {
+      page: fixture.componentInstance,
+      text: () => fixture.nativeElement.textContent as string,
+      store,
+      read,
+      outcome,
+      run,
+      remove,
+      signIn
+    };
+  }
+
+  it('没核对完时保持原状、不报错，核对完接着取，令牌续期不重复取', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(null);
+    expect(r.run).not.toHaveBeenCalled();
+    expect([r.page.task()?.status, r.page.error(), r.page.message()]).toEqual(['processing', '', '']);
+    expect(r.text()).toContain('登录并通过验证后，会接着取回这个任务的结果。');
+    await r.signIn(accountA);
+    expect(r.run).toHaveBeenCalledOnce();
+    expect(r.page.saved()).toBe(true);
+    await r.signIn(accountA);
+    expect(r.run).toHaveBeenCalledOnce();
+  });
+
+  it('打开时账号已经核对完，只取一次', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    expect(r.page.saved()).toBe(true);
+    expect(r.run).toHaveBeenCalledOnce();
+  });
+
+  it('续接正在失败收尾时重新登录不会漏掉；一直被拒绝也不会自己反复请求', async () => {
+    const r = await openPage({ owner: accountA });
+    let fail!: (error: Error) => void;
+    r.run.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    r.run.mockRejectedValueOnce(refused());
+    await r.signIn(accountA);
+    await r.signIn(null);
+    await r.signIn(accountA);
+    expect(r.run).toHaveBeenCalledOnce();
+    fail(refused());
+    await settle();
+    expect(r.run).toHaveBeenCalledTimes(2);
+    expect(r.page.error()).toContain('请重新登录');
+    await settle();
+    expect(r.run).toHaveBeenCalledTimes(2);
+    await r.signIn(null);
+    await r.signIn(accountA);
+    expect(r.run).toHaveBeenCalledTimes(3);
+    expect([r.page.saved(), r.page.error()]).toEqual([true, '']);
+  });
+
+  it('换了账号不发请求，说明用原账号登录；换回来接着取', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountB);
+    expect(r.run).not.toHaveBeenCalled();
+    expect(r.page.task()?.status).toBe('processing');
+    expect(r.text()).toContain('这个任务由另一个账号提交，请用原账号登录后继续。');
+    await r.signIn(accountA);
+    expect(r.run).toHaveBeenCalledOnce();
+  });
+
+  it('取结果途中换了账号，剩下的请求不带新账号的令牌', async () => {
+    const r = await openPage({ owner: accountA });
+    r.run.mockReturnValue(new Promise(() => undefined));
+    await r.signIn(accountA);
+    const authorize = r.run.mock.calls[0][0].authorize!;
+    await expect(authorize()).resolves.toBe('fixture-session');
+    await r.signIn(accountB);
+    await expect(authorize()).rejects.toThrow('这个任务由另一个账号提交');
+  });
+
+  it('另一个账号不能替原账号记录已核查', async () => {
+    const r = await openPage({ owner: accountA, status: 'needs_review' });
+    await r.signIn(accountB);
+    expect(r.text()).toContain('这个任务由另一个账号提交，请用原账号登录后继续。');
+    expect(r.text()).not.toContain('记录已核查');
+    await r.page.acknowledge();
+    expect(r.page.task()?.acknowledged).toBeUndefined();
+    expect(r.remove).not.toHaveBeenCalled();
+    await r.signIn(accountA);
+    expect(r.text()).toContain('记录已核查');
+    await r.page.acknowledge();
+    expect(r.page.task()?.acknowledged).toBe(true);
+    expect(r.remove).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['联合部署没有记下账号的旧任务由当前账号取', true, accountB],
+    ['独立部署不等登录', false, null]
+  ])('%s', async (_name, joint, account) => {
+    const r = await openPage({ joint });
+    await r.signIn(account);
+    expect(r.run).toHaveBeenCalledOnce();
+    expect(r.page.saved()).toBe(true);
+  });
+
+  it.each([
+    ['联合部署', true],
+    ['独立部署', false]
+  ])('%s提交时记下的账号不进任务和令牌', async (_name, joint) => {
+    const r = await openPage({ joint });
+    await r.store.savePreferences([
+      { key: 'tasks-v1', payload: '[]', revision: 1 },
+      { key: 'relay-tasks-v1', payload: '{}', revision: 1 }
+    ]);
+    Object.assign(r.store, {
+      createMediaSubmission: vi.fn(async () => ({ key: 'submission', idempotencyKey: taskId, firstSentAt: 'now' }))
+    });
+    await r.signIn(accountA);
+    Object.assign(r.page.client(), { credits: vi.fn(async () => ({ account: { available: 10 } })) });
+    r.page.capabilities.set({
+      revision: 1,
+      capabilities: [
+        {
+          providerInstanceId,
+          providerRevision: 1,
+          kind: 'audio',
+          operation: 'text-to-speech',
+          label: 'Fixture',
+          modelId: 'fixture-tts',
+          credits: 1,
+          input: { textMaxLength: AUDIO_TEXT_MAX_LENGTH },
+          parameters: { languages: ['zh-CN'], voices: [{ id: 'alloy', label: '女声' }], speeds: [1] },
+          output: { mediaTypes: ['audio/wav'], maxBytes: AUDIO_WAV_MAX_BYTES, maxDurationMs: AUDIO_DURATION_MAX_MS }
+        }
+      ]
+    } as MediaCapabilityCatalog);
+    r.page.language.set('zh-CN');
+    r.page.voiceId.set('alloy');
+    r.page.text.set('测试文本');
+    r.run.mockReturnValue(new Promise(() => undefined));
+    void r.page.submit();
+    await vi.waitFor(() => expect(r.run).toHaveBeenCalledOnce());
+    expect(await r.read('relay-owners-v1')).toEqual(joint ? { [taskId]: accountA } : {});
+    expect(JSON.stringify([await r.read('tasks-v1'), await r.read('relay-tasks-v1')])).not.toContain(accountA);
   });
 });

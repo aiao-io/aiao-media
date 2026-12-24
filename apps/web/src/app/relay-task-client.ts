@@ -9,6 +9,7 @@ import {
 } from '@aiao-media/api-contracts';
 import { apiEndpoint } from '../platform/local-backend';
 import { bounded, ProviderFailure, responseImage } from './local-provider';
+import type { ProductClient } from './product-client';
 
 /** 设备私有令牌不进入任务、备份或同步；旧地址记录只用于恢复已有任务。 */
 export type MediaRelayTicket = { token: string; accepted: boolean; kind: 'media' };
@@ -76,6 +77,48 @@ export function relayTickets(payload: string | null): Record<string, RelayTicket
   }
   return data as Record<string, RelayTicket>;
 }
+export const relayOwnersKey = 'relay-owners-v1';
+/** 任务是哪个账号提交的。单独存一份：令牌和任务的格式不能加字段，旧版本不读这份记录，备份、同步和用量上报也不含它。 */
+export function relayOwners(payload: string | null): Record<string, string> {
+  const data: unknown = payload === null ? {} : JSON.parse(payload);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('本机平台任务记录无效。');
+  if (Object.entries(data).some(([id, owner]) => !uuid.test(id) || !owner || typeof owner !== 'string'))
+    throw new Error('本机平台任务记录无效。');
+  return data as Record<string, string>;
+}
+/** 记下新任务的账号，和任务、令牌在同一次写入里保存；已经没有令牌的任务顺便去掉。 */
+export function relayOwnerChange(
+  saved: { payload: string; revision: number } | null,
+  tickets: Record<string, RelayTicket>,
+  id: string,
+  owner: string
+) {
+  const kept = Object.entries(relayOwners(saved?.payload ?? null)).filter(([known]) => known in tickets);
+  return {
+    key: relayOwnersKey,
+    payload: JSON.stringify({ ...Object.fromEntries(kept), [id]: owner }),
+    revision: saved?.revision ?? null
+  };
+}
+export const foreignTaskMessage = '这个任务由另一个账号提交，请用原账号登录后继续。';
+/** 现在能不能继续这个任务。`required` 是联合部署，请求都要带账号；`account` 是已经核对完的当前账号。 */
+export function relayAccess(
+  owner: string | undefined,
+  required: boolean,
+  account: string | null
+): 'ready' | 'waiting' | 'foreign' {
+  if (!owner && !required) return 'ready';
+  if (!account) return 'waiting';
+  return !owner || owner === account ? 'ready' : 'foreign';
+}
+/** 每次请求重新取授权；中途换了账号就停下，不拿新账号的令牌去碰别人的任务。 */
+export const relayAuthorization =
+  (client: Pick<ProductClient, 'authorization'>, owner?: string): RelayAuthorization =>
+  async () => {
+    const { userId, session } = await client.authorization();
+    if (owner && owner !== userId) throw new RelayContinuationFailure(foreignTaskMessage);
+    return session.access_token;
+  };
 function pause(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {

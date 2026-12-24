@@ -100,7 +100,13 @@ import { plainPrompt, serializePrompt, type PromptState } from './prompts/prompt
 import { StudioDraftSession, type StudioDraftStatus } from './prompts/studio-draft-session';
 import {
   deleteRelayTask,
+  foreignTaskMessage,
+  relayAccess,
+  relayAuthorization,
   RelayContinuationFailure,
+  relayOwnerChange,
+  relayOwners,
+  relayOwnersKey,
   relayTickets,
   runRelayTask,
   type RelayTicket
@@ -358,7 +364,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private resultBlob: Blob | null = null;
   /** Device-only relay tickets from the last journal read, keyed by task id. */
   private tickets: Record<string, RelayTicket> = {};
-  private relayResuming: string | null = null;
+  /** 联合部署里提交各个任务的账号，只留在这台设备。 */
+  private readonly taskOwners = signal<Record<string, string>>({});
+  private relayResuming: { id: string } | null = null;
+  /** 正在取任务结果，同步等取完再恢复。 */
+  private syncAfterRelay = false;
   private releasing = false;
   private releaseAgain = false;
   private readonly injector = inject(Injector);
@@ -655,6 +665,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly authPasswordVisible = signal(false);
   readonly authMode = signal<SupabaseAuthMode>('sign-in');
   readonly authUser = signal<SupabaseAuthUser | null>(null);
+  /** 核对完、也切到了自己副本的账号；联合部署里只有这时才能继续没取完结果的任务。 */
+  readonly relayAccount = signal<string | null>(null);
   readonly inFlight = computed(
     () =>
       this.sending() ||
@@ -683,6 +695,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   );
   /** Failed and uncertain requests explain their error inside the result panel. */
   readonly panelError = computed(() => this.uncertain() || this.job()?.status === 'failed');
+  /** 任务还不能继续的原因；正在核对账号时不用说明。 */
+  readonly relayNotice = computed(() => {
+    const job = this.job();
+    if (!job || job.saved || this.resultUrl() || !['processing', 'completed'].includes(job.status)) return '';
+    const access = this.taskAccess(job.id);
+    if (access === 'foreign') return foreignTaskMessage;
+    if (access === 'ready' || this.authBusy()) return '';
+    if (this.authStatus() === 'signed-out') return '请登录后继续这个任务。';
+    return this.authStatus() === 'unverified' ? '账号还没有通过验证，验证后会接着取回结果。' : '';
+  });
   readonly resultState = computed(() =>
     this.saved() ? 'saved'
     : this.resultUrl() ? 'unsaved'
@@ -1267,13 +1289,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
             failure: null
           };
-          await this.writeTask(task, ticket);
+          await this.writeTask(task, ticket, this.usesPlatformSso() ? identity : null);
           await this.runTask(
             task,
             signal =>
               runRelayTask({
                 id: task.id,
-                authorize: this.relayAuthorization(),
+                authorize: this.relayAuthorization(identity),
                 ticket,
                 ratio,
                 signal,
@@ -1317,6 +1339,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.uncertain.set(false);
       this.job.set(null);
       this.error.set('');
+      if (this.taskAccess(task.id) === 'foreign')
+        this.notify('已解除本机锁定。任务由另一个账号提交，平台上的记录留给原账号处理。');
       this.releaseRelay();
     } catch {
       this.error.set('无法保存核对记录，请重试。');
@@ -2816,6 +2840,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.creditAccount.set(null);
     this.authStatus.set('signed-out');
     this.authUser.set(null);
+    this.relayAccount.set(null);
     this.authConfigured.set(target.config !== null);
     this.usesPlatformSso.set(target.config?.mode === 'platform-sso');
     this.targetKind.set(target.kind);
@@ -2832,6 +2857,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         this.imageSyncEnabled.set(false);
       }
       this.syncReady.set(false);
+      if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
       this.authUser.set(state.user);
       this.authStatus.set(state.status);
       void this.refreshCredits();
@@ -3304,12 +3330,27 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
-      if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
-        void this.product?.resume();
+      await this.resumeVerified(user?.id ?? null);
+      if (version !== this.identityVersion || this.disposed) return;
+      // 同步中不能保存图片，取结果时也不能同步：先取完结果
+      this.syncAfterRelay = this.usesPlatformSso() && this.relayResuming !== null;
+      if (!this.syncAfterRelay) this.resumeSync();
     } catch (error) {
       if (version === this.identityVersion)
         this.storageMessage.set(error instanceof Error ? error.message : '账号工作区切换未完成，本机输入保留。');
     }
+  }
+  /** 账号核对完以后，接着处理等它的任务。令牌续期还是同一个账号，不会再来一次。 */
+  private async resumeVerified(account: string | null): Promise<void> {
+    if (account === this.relayAccount()) return;
+    this.relayAccount.set(account);
+    if (!account || !this.usesPlatformSso() || this.sending() || (this.resultUrl() && !this.saved())) return;
+    await this.readTasks().catch(() => this.storageMessage.set('任务记录读取失败，请刷新后重试。'));
+  }
+  private resumeSync(): void {
+    this.syncAfterRelay = false;
+    if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
+      void this.product?.resume();
   }
   private async readSettings() {
     const store = this.store,
@@ -3445,7 +3486,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async readTasks() {
     const store = this.store,
       epoch = this.epoch;
-    const [row, relay] = await Promise.all([store?.preference('tasks-v1'), store?.preference('relay-tasks-v1')]);
+    const [row, relay, owners] = await Promise.all([
+      store?.preference('tasks-v1'),
+      store?.preference('relay-tasks-v1'),
+      store?.preference(relayOwnersKey)
+    ]);
     if (epoch !== this.epoch || store !== this.store) return;
     const tasks =
       store && row ?
@@ -3457,6 +3502,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (epoch !== this.epoch || store !== this.store) return;
     if (!Array.isArray(tasks)) throw new Error('Invalid task journal');
     this.tickets = relayTickets(relay?.payload ?? null);
+    this.taskOwners.set(relayOwners(owners?.payload ?? null));
     this.history.set(tasks);
     const unresolved = tasks.find(
       (t): t is ImageLocalTask =>
@@ -3487,14 +3533,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     // The task's old saved flag can outlive a deletion or lag journal recovery.
     // The library compares tasks with readable works instead of trusting it.
   }
-  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null) {
+  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null, owner: string | null = null) {
     const store = this.store,
       epoch = this.epoch;
     if (!store) throw new Error('本机记录不可用，未发送请求。');
-    const [row, relay] = await Promise.all([
+    const [row, relay, owners] = await Promise.all([
       store.preference('tasks-v1'),
-      ticket ? store.preference('relay-tasks-v1') : null
+      ticket ? store.preference('relay-tasks-v1') : null,
+      owner ? store.preference(relayOwnersKey) : null
     ]);
+    const tickets = relayTickets(relay?.payload ?? null);
     const tasks: LocalTask[] = row ? JSON.parse(row.payload) : [];
     const next = [task, ...tasks.filter(t => t.id !== task.id)].slice(0, 100);
     await store.savePreferences(
@@ -3505,16 +3553,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           [
             {
               key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...relayTickets(relay?.payload ?? null), [task.id]: ticket }),
+              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
               revision: relay?.revision ?? null
             }
           ]
-        : [])
+        : []),
+        ...(owner ? [relayOwnerChange(owners, tickets, task.id, owner)] : [])
       ],
       true
     );
     if (!this.disposed && epoch === this.epoch && store === this.store) {
       if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
+      if (owner) this.taskOwners.update(owners => ({ ...owners, [task.id]: owner }));
       this.history.set(next);
     }
   }
@@ -3530,8 +3580,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** Continues an unsettled relay task once no other tab of this workspace is generating or resuming. */
   private resumeRelay(task: ImageLocalTask): void {
-    if (this.relayResuming === task.id) return;
-    this.relayResuming = task.id;
+    if (this.relayResuming?.id === task.id || this.taskAccess(task.id) !== 'ready') return;
+    const resuming = { id: task.id };
+    this.relayResuming = resuming;
+    const finished = () => {
+      if (this.relayResuming === resuming) this.relayResuming = null;
+    };
+    if (this.usesPlatformSso()) this.error.set('');
     const epoch = this.epoch;
     navigator.locks
       .request(`aiao-local-generation-${this.profileId}`, { signal: this.lifetime.signal }, async () => {
@@ -3544,6 +3599,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           this.sending.set(false);
           this.stopElapsed();
           if (this.resultUrl() || this.panelError()) this.revealResult();
+          // 收尾期间可能又登录过，先让出位置，下面核对完账号才能重新续接
+          finished();
           if (!this.disposed && epoch === this.epoch) {
             void this.refreshCredits();
             void this.reconcileIdentity();
@@ -3555,12 +3612,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         if (!this.disposed) this.storageMessage.set('平台任务续接失败，请刷新页面重试；任务不会重复生成。');
       })
       .finally(() => {
-        if (this.relayResuming === task.id) this.relayResuming = null;
+        finished();
+        // 账号又变过时，由那一次核对来恢复同步
+        if (this.syncAfterRelay && !this.relayResuming && this.identitySelection) this.resumeSync();
       });
   }
-  private relayAuthorization() {
-    if (!this.usesPlatformSso()) return undefined;
-    return async () => (await this.adminApi.authorization()).session.access_token;
+  private taskAccess(id: string) {
+    return relayAccess(this.taskOwners()[id], this.usesPlatformSso(), this.relayAccount());
+  }
+  private relayAuthorization(owner?: string) {
+    return this.usesPlatformSso() ? relayAuthorization(this.adminApi, owner) : undefined;
   }
   private async continueRelay(id: string): Promise<void> {
     // Another tab may have settled the task while this one waited for the lock.
@@ -3571,7 +3632,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       task.request.kind !== 'image' ||
       !['processing', 'completed'].includes(task.status) ||
       task.saved ||
-      !ticket
+      !ticket ||
+      this.taskAccess(id) !== 'ready'
     )
       return;
     const imageTask = task as ImageLocalTask;
@@ -3582,7 +3644,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       signal =>
         runRelayTask({
           id,
-          authorize: this.relayAuthorization(),
+          authorize: this.relayAuthorization(this.taskOwners()[id]),
           ticket,
           ratio,
           signal,
@@ -3632,7 +3694,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const store = this.store;
     if (!store) return;
     const settled = Object.entries(relayTickets((await store.preference('relay-tasks-v1'))?.payload ?? null)).filter(
-      ([id]) => this.settledTask(id)
+      ([id]) => this.settledTask(id) && this.taskAccess(id) === 'ready'
     );
     const released: string[] = [];
     // Bounded by this page's lifetime and 30 seconds; AbortSignal.any is missing from older desktop WebKit.
@@ -3642,7 +3704,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const timer = setTimeout(stop, 30000);
     try {
       for (const [id, ticket] of settled)
-        await deleteRelayTask(id, ticket, controller.signal, this.relayAuthorization()).then(
+        await deleteRelayTask(id, ticket, controller.signal, this.relayAuthorization(this.taskOwners()[id])).then(
           () => released.push(id),
           // The relay keeps the task until it expires; the ticket stays so a later read can retry.
           () => undefined

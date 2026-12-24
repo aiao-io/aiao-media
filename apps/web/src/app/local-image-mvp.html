@@ -546,8 +546,8 @@
             </button>
           </div>
         </div>
-        @if (error() && !panelError()) {
-          <p class="inline-alert" role="alert">{{ error() }}</p>
+        @if (relayNotice() || (error() && !panelError())) {
+          <p class="inline-alert" role="alert">{{ relayNotice() || error() }}</p>
         }
         <button
           class="primary generate-button"
@@ -683,6 +683,7 @@
         [client]="adminApi"
         [credits]="creditAccount()"
         [initialOperation]="mediaOperation()"
+        [relayAccount]="relayAccount()"
         [showOperationTabs]="false"
         [store]="mediaStore()"
         [workspaceKey]="currentProfileId()"

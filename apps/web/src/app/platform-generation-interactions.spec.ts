@@ -410,3 +410,33 @@ describe('联合部署的登录窗口', () => {
     expect(buttons(r)).not.toContain('重新验证会话');
   });
 });
+
+it('联合部署里还不能继续的任务，在创作页说明要做什么，不再留着旧的报错', () => {
+  const r = rig(false);
+  r.component.usesPlatformSso.set(true);
+  r.component.job.set({
+    id: '10000000-0000-4000-8000-000000000031',
+    channel: 'platform',
+    request: {
+      kind: 'image',
+      operation: 'text-to-image',
+      providerInstanceId: owner,
+      providerRevision: 1,
+      modelId: model.id,
+      prompt: '测试图片',
+      aspectRatio: 'square'
+    },
+    status: 'processing',
+    createdAt: '2026-12-20T00:00:00Z',
+    updatedAt: '2026-12-20T00:00:00Z',
+    delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
+    failure: null
+  });
+  r.component.error.set('旧的报错');
+  r.render();
+  expect(r.element.querySelector('.inline-alert')?.textContent).toBe('请登录后继续这个任务。');
+  r.component.authStatus.set('checking');
+  r.component.error.set('');
+  r.render();
+  expect(r.element.querySelector('.inline-alert')).toBeNull();
+});

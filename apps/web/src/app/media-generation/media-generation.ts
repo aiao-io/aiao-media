@@ -37,6 +37,7 @@ import {
   input,
   OnDestroy,
   signal,
+  untracked,
   WritableSignal
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -48,8 +49,14 @@ import { ProviderFailure } from '../local-provider';
 import type { ProductClient } from '../product-client';
 import {
   deleteRelayTask,
+  foreignTaskMessage,
   MediaRelayTicket,
+  relayAccess,
+  relayAuthorization,
   RelayContinuationFailure,
+  relayOwnerChange,
+  relayOwners,
+  relayOwnersKey,
   RelayTicket,
   relayTickets,
   runMediaRelayTask,
@@ -87,6 +94,9 @@ const isTranscriptResult = (value: MediaResult | null): value is TranscriptResul
 export class MediaGeneration implements OnDestroy {
   private readonly inputReference = signal<AudioInputReference | null>(null);
   private tickets: Record<string, RelayTicket> = {};
+  private readonly taskOwners = signal<Record<string, string>>({});
+  /** 忙的时候账号核对完了，忙完再看有没有等它的任务。 */
+  private continueLater = false;
   private generation = 0;
   private readonly lifetime = new AbortController();
   private ownedResultUrl: string | null = null;
@@ -99,6 +109,8 @@ export class MediaGeneration implements OnDestroy {
   readonly appSessionRequired = input(false);
   readonly store = input<LocalMediaStore | null>(null);
   readonly authReady = input(false);
+  /** 已经核对完、可以继续任务的账号；联合部署才需要。 */
+  readonly relayAccount = input<string | null>(null);
   readonly workspaceKey = input('');
   readonly credits = input<CreditAccount | null>(null);
   readonly initialOperation = input<MediaOperation>('text-to-speech');
@@ -172,6 +184,20 @@ export class MediaGeneration implements OnDestroy {
     const maxLength = this.textMaxLength();
     return maxLength !== null && this.text().trim().length > 0 && this.text().trim().length <= maxLength;
   });
+  /** 是另一个账号提交的任务。 */
+  readonly foreignTask = computed(() => {
+    const task = this.task();
+    return !!task && this.taskAccess(task.id) === 'foreign';
+  });
+  /** 任务还不能继续的原因。 */
+  readonly taskNotice = computed(() => {
+    const task = this.task();
+    if (!task || this.result() || task.saved || task.acknowledged || task.status === 'failed') return '';
+    if (this.foreignTask()) return foreignTaskMessage;
+    return task.status !== 'needs_review' && this.taskAccess(task.id) === 'waiting' ?
+        '登录并通过验证后，会接着取回这个任务的结果。'
+      : '';
+  });
   readonly statusLabel = computed(() => {
     const task = this.task();
     if (!task) return '等待输入';
@@ -234,6 +260,10 @@ export class MediaGeneration implements OnDestroy {
       if (!store || !workspaceKey) return;
       const generation = ++this.generation;
       void this.loadWorkspace(store, generation);
+    });
+    // 账号核对完或换了账号，接着处理等它的任务；令牌续期还是同一个账号，不会触发
+    effect(() => {
+      if (this.appSessionRequired() && this.relayAccount()) untracked(() => this.continueTask());
     });
     void this.loadCapabilities();
   }
@@ -344,11 +374,12 @@ export class MediaGeneration implements OnDestroy {
       const now = new Date().toISOString();
       const task = this.pendingTask(taskId, request, now);
       const ticket: MediaRelayTicket = { token: createRelayTaskToken(), accepted: false, kind: 'media' };
-      await this.writeTask(task, ticket);
+      const owner = this.appSessionRequired() ? access.userId : undefined;
+      await this.writeTask(task, ticket, owner);
       this.task.set(task);
       const result = await runMediaRelayTask({
         id: taskId,
-        authorize: this.relayAuthorization(),
+        authorize: this.relayAuthorization(owner),
         ticket,
         request,
         accessToken: access.session.access_token,
@@ -413,7 +444,7 @@ export class MediaGeneration implements OnDestroy {
       else this.error.set(error instanceof Error ? error.message : '媒体任务失败，请核对任务状态。');
     } finally {
       this.submissionInFlight = false;
-      this.busy.set(false);
+      this.finish();
     }
   }
 
@@ -439,14 +470,14 @@ export class MediaGeneration implements OnDestroy {
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : '本机保存失败，请释放空间后重试。');
     } finally {
-      this.busy.set(false);
+      this.finish();
     }
   }
 
   async acknowledge(): Promise<void> {
     const store = this.store();
     const task = this.task();
-    if (!store || !task || task.status !== 'needs_review' || task.acknowledged) return;
+    if (!store || !task || task.status !== 'needs_review' || task.acknowledged || this.foreignTask()) return;
     try {
       const acknowledged = { ...task, acknowledged: true, updatedAt: new Date().toISOString() } as MediaTask;
       await this.writeTask(acknowledged, this.tickets[task.id]);
@@ -480,15 +511,19 @@ export class MediaGeneration implements OnDestroy {
     try {
       const rows = await store.collection('tasks');
       const relay = await store.preference('relay-tasks-v1');
+      const owners = await store.preference(relayOwnersKey);
       if (generation !== this.generation || store !== this.store()) return;
       this.tickets = relayTickets(relay?.payload ?? null);
+      this.taskOwners.set(relayOwners(owners?.payload ?? null));
       const tasks = rows.map(row => this.decodeTask(row.payload)).filter((task): task is MediaTask => task !== null);
-      const current = tasks.find(
+      const unfinished = tasks.filter(
         item =>
           item.request.operation === this.operation() &&
           (item.status === 'needs_review' ||
             (mediaTicket(this.tickets[item.id]) && (item.status === 'processing' || item.status === 'completed')))
       );
+      // 别的账号的任务不能挡住自己的
+      const current = unfinished.find(item => this.taskAccess(item.id) !== 'foreign') ?? unfinished[0];
       if (!current) return;
       this.task.set(current);
       if (current.status === 'needs_review') return;
@@ -500,13 +535,35 @@ export class MediaGeneration implements OnDestroy {
     }
   }
 
+  private continueTask(): void {
+    if (this.busy()) {
+      this.continueLater = true;
+      return;
+    }
+    const store = this.store();
+    // 任务还没读出来时不用管，读的时候会自己看账号；已经有结果的不要换掉
+    if (store && this.task() && !this.result()) void this.loadWorkspace(store, this.generation);
+  }
+
+  private finish(): void {
+    this.busy.set(false);
+    if (!this.continueLater) return;
+    this.continueLater = false;
+    this.continueTask();
+  }
+
+  private taskAccess(id: string) {
+    return relayAccess(this.taskOwners()[id], this.appSessionRequired(), this.relayAccount());
+  }
+
   private async resume(task: MediaTask, ticket: MediaRelayTicket, generation: number): Promise<void> {
-    if (this.busy() || generation !== this.generation) return;
+    if (this.busy() || generation !== this.generation || this.taskAccess(task.id) !== 'ready') return;
     this.busy.set(true);
+    if (this.appSessionRequired()) this.error.set('');
     try {
       const result = await runMediaRelayTask({
         id: task.id,
-        authorize: this.relayAuthorization(),
+        authorize: this.relayAuthorization(this.taskOwners()[task.id]),
         ticket,
         request: null,
         signal: this.lifetime.signal,
@@ -536,7 +593,7 @@ export class MediaGeneration implements OnDestroy {
       if (error instanceof RelayContinuationFailure) this.error.set(error.message);
       else this.error.set(error instanceof Error ? error.message : '原媒体任务续接失败，请刷新重试。');
     } finally {
-      this.busy.set(false);
+      this.finish();
     }
   }
 
@@ -583,16 +640,15 @@ export class MediaGeneration implements OnDestroy {
     await store.markMediaSubmissionHandled(task.id);
   }
 
-  private relayAuthorization() {
-    if (!this.appSessionRequired()) return undefined;
-    return async () => (await this.client().authorization()).session.access_token;
+  private relayAuthorization(owner?: string) {
+    return this.appSessionRequired() ? relayAuthorization(this.client(), owner) : undefined;
   }
   private async releaseTicket(id: string): Promise<void> {
     const store = this.store();
     const ticket = this.tickets[id];
     if (!store || !ticket) return;
     try {
-      await deleteRelayTask(id, ticket, this.lifetime.signal, this.relayAuthorization());
+      await deleteRelayTask(id, ticket, this.lifetime.signal, this.relayAuthorization(this.taskOwners()[id]));
       const row = await store.preference('relay-tasks-v1');
       const current = relayTickets(row?.payload ?? null);
       const next = Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
@@ -621,12 +677,14 @@ export class MediaGeneration implements OnDestroy {
     return validateGenerationJobSummary(value) as MediaSubmissionJob;
   }
 
-  private async writeTask(task: MediaTask, ticket?: RelayTicket): Promise<void> {
+  private async writeTask(task: MediaTask, ticket?: RelayTicket, owner?: string): Promise<void> {
     const store = this.store();
     if (!store) throw new Error('本机工作区不可用。');
     const valid = this.protocolTask(task);
     const row = await store.preference('tasks-v1');
     const relay = ticket ? await store.preference('relay-tasks-v1') : null;
+    const tickets = relayTickets(relay?.payload ?? null);
+    const owners = owner ? await store.preference(relayOwnersKey) : null;
     const existing = row ? (JSON.parse(row.payload) as unknown[]) : [];
     const next = [
       {
@@ -647,15 +705,17 @@ export class MediaGeneration implements OnDestroy {
           [
             {
               key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...relayTickets(relay?.payload ?? null), [task.id]: ticket }),
+              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
               revision: relay?.revision ?? null
             }
           ]
-        : [])
+        : []),
+        ...(owner ? [relayOwnerChange(owners, tickets, task.id, owner)] : [])
       ],
       true
     );
     if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
+    if (owner) this.taskOwners.update(known => ({ ...known, [task.id]: owner }));
   }
 
   private decodeTask(payload: string): MediaTask | null {

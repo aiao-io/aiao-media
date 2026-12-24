@@ -4,7 +4,12 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteRelayTask,
+  foreignTaskMessage,
+  relayAccess,
+  relayAuthorization,
   RelayContinuationFailure,
+  relayOwnerChange,
+  relayOwners,
   relayTickets,
   runMediaRelayTask,
   runRelayTask,
@@ -362,5 +367,52 @@ describe('设备私有任务令牌', () => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 409 }));
     await expect(deleteRelayTask(id, t.ticket, new AbortController().signal)).rejects.toThrow('409');
+  });
+});
+
+describe('任务由哪个账号提交', () => {
+  const ticket: RelayTicket = { token: createRelayTaskToken(), accepted: false, protocol: 'openai' };
+  const next = '00000000-0000-4000-8000-000000000032';
+
+  it('和设备令牌分开记，只留下还有令牌的任务', () => {
+    expect(relayOwners(null)).toEqual({});
+    const first = relayOwnerChange(null, {}, id, 'account-a');
+    expect(first).toEqual({ key: 'relay-owners-v1', payload: JSON.stringify({ [id]: 'account-a' }), revision: null });
+    const saved = { payload: first.payload, revision: 1 };
+    expect(relayOwners(relayOwnerChange(saved, { [id]: ticket }, next, 'account-b').payload)).toEqual({
+      [id]: 'account-a',
+      [next]: 'account-b'
+    });
+    expect(relayOwnerChange(saved, {}, next, 'account-b')).toMatchObject({
+      payload: JSON.stringify({ [next]: 'account-b' }),
+      revision: 1
+    });
+  });
+  it.each([[[]], ['text'], [{ bad: 'account-a' }], [{ [id]: '' }], [{ [id]: 1 }]])('拒绝损坏的记录 %j', value => {
+    expect(() => relayOwners(JSON.stringify(value))).toThrow('任务记录');
+  });
+  it.each([
+    [undefined, false, null, 'ready'],
+    [undefined, false, 'account-a', 'ready'],
+    [undefined, true, null, 'waiting'],
+    [undefined, true, 'account-a', 'ready'],
+    ['account-a', true, 'account-a', 'ready'],
+    ['account-a', true, null, 'waiting'],
+    ['account-a', true, 'account-b', 'foreign'],
+    ['account-a', false, null, 'waiting']
+  ] as const)('提交账号 %s、需要登录 %s、当前账号 %s：%s', (owner, required, account, expected) => {
+    expect(relayAccess(owner, required, account)).toBe(expected);
+  });
+  it('每次请求都核对账号，运行中换了账号就停下，不带着新账号的令牌发请求', async () => {
+    const client = {
+      authorization: vi.fn(async () => ({ userId: 'account-b', session: { access_token: 'token-b' } }))
+    } as unknown as Parameters<typeof relayAuthorization>[0];
+    await expect(relayAuthorization(client, 'account-b')()).resolves.toBe('token-b');
+    await expect(relayAuthorization(client)()).resolves.toBe('token-b');
+    const t = rig({ authorize: relayAuthorization(client, 'account-a'), dispatch: null });
+    const failure = await runRelayTask(t.run).catch(error => error);
+    expect(failure).toBeInstanceOf(RelayContinuationFailure);
+    expect(failure.message).toBe(foreignTaskMessage);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
