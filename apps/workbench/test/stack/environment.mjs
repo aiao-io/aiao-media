@@ -164,6 +164,15 @@ export async function restart() {
 export const request = (path, token, base = current.service.base) =>
   fetch(`${base}/${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
 export const workbenchPath = `teams/${teamId}/apps/media/workbench`;
+/** 直接发一条管理端自己的命令（评论、分支改名这些），编辑者没有这些方法。返回状态码和回答。 */
+export async function send({ token }, type, fields) {
+  const response = await fetch(`${current.service.base}/workspaces/${teamId}/media/commands`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ type, operationId: randomUUID(), ...fields })
+  });
+  return { status: response.status, ...(await response.json()) };
+}
 
 const people = [];
 /** 真的账号：经账号服务建好并登录。`confirmed: false` 时邮箱没验证，登录不了。 */
