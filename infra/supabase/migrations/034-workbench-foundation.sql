@@ -65,9 +65,21 @@ CREATE TABLE IF NOT EXISTS media_private.publish_instances (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (kind, key)
 );
+-- 每个工作台第一次启用时的环境，以后不能改。上面那一行回退时会删掉，只靠它的话，生产环境的工作台
+-- 回退以后换成测试环境启用就能清空。清空时跟着工作区一起删。
+CREATE TABLE IF NOT EXISTS media_private.workbench_environments (
+  team_id text NOT NULL,
+  app_id text NOT NULL,
+  environment text NOT NULL CHECK (environment IN ('local', 'test', 'production')),
+  PRIMARY KEY (team_id, app_id)
+);
+INSERT INTO media_private.workbench_environments SELECT team_id, app_id, environment FROM media_private.workbench
+  ON CONFLICT DO NOTHING;
 ALTER TABLE media_private.workbench ENABLE ROW LEVEL SECURITY;
 ALTER TABLE media_private.publish_instances ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON media_private.workbench, media_private.publish_instances FROM PUBLIC, anon, authenticated, service_role;
+ALTER TABLE media_private.workbench_environments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON media_private.workbench, media_private.publish_instances, media_private.workbench_environments
+  FROM PUBLIC, anon, authenticated, service_role;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

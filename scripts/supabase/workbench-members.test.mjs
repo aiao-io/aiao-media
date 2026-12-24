@@ -376,4 +376,13 @@ test('回退期间浏览器改不了成员；期间撤掉的管理员，重新�
       [await oldAdmin(db, admin), await oldAdmin(db, second), await oldAdmin(db, third)],
       [true, false, true]
     );
+
+    // 首名管理员也一样，主干上还没有内容时也算启用过；他停用了不挡别人重新启用
+    await rollback(db);
+    await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [admin]);
+    await setDisabled(db, admin, true);
+    await install(db);
+    await initialize(db, admin);
+    assert.deepEqual((await memberOf(db, admin)).permissions, roles.merger);
+    assert.deepEqual([await oldAdmin(db, admin), await oldAdmin(db, third)], [false, true]);
   }));

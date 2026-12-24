@@ -419,6 +419,86 @@ test('只有本地和测试环境能清空，清空后换一个团队能重建�
     assert.deepEqual(await titles(bench), starterTitles);
   }));
 
+test('生产环境的工作台回退以后，不能换成测试环境启用再清空', () =>
+  withBench(openInstalled, async bench => {
+    const admin = await bench.exclusive(db => fixture.account(db, 'admin'));
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    const production = { ...env, MEDIA_WORKBENCH_ENVIRONMENT: 'production' };
+    await bench.run('init', production);
+    // 启用着也改不了，而且不让人先去回退：回退以后同样改不了
+    const refusal = /第一次启用时的环境是 production，不能改成 test/;
+    const refused = await bench.refuse('init', env);
+    assert.match(refused, refusal);
+    assert.doesNotMatch(refused, /先回退/);
+
+    await bench.run('rollback');
+    await bench.run('install');
+    assert.match(await bench.refuse('init', env), refusal);
+    assert.match(await bench.refuse('wipe'), /aiao-media 没有启用|先运行 init/);
+    assert.match(await bench.run('init', production), /重新启用/);
+    assert.match(await bench.refuse('wipe'), /只有本地和测试环境能清空/);
+    assert.equal(await count(bench, 'rx_team.records'), 11);
+  }));
+
+test('回退以后首名管理员停用或删掉了，换一个账号也能重新启用；成员和名称都是原来的', () =>
+  withBench(openInstalled, async bench => {
+    const people = await bench.exclusive(async db => ({
+      first: await fixture.account(db, 'first'),
+      second: await fixture.account(db, 'second', { admin: true }),
+      outsider: await fixture.account(db, 'outsider')
+    }));
+    const members = () =>
+      bench.exclusive(db =>
+        fixture.rows(db, 'SELECT user_id, permissions FROM rx_team.members WHERE active ORDER BY user_id')
+      );
+    await bench.run('init', { ADMIN_INITIAL_USER_ID: people.first, ADMIN_TEAM_NAME: '原来的名称' });
+    const before = await members();
+    const enable = async () => {
+      await bench.run('rollback');
+      await bench.run('install');
+      return bench.run('init', { ADMIN_INITIAL_USER_ID: people.outsider });
+    };
+
+    await bench.exclusive(db =>
+      db.query('INSERT INTO public.media_accounts (user_id, disabled) VALUES ($1, true)', [people.first])
+    );
+    const output = await enable();
+    assert.match(output, /工作台 aiao-media 重新启用，内容、成员和名称都是原来的/);
+    assert.match(output, /ADMIN_INITIAL_USER_ID 只在新建工作台时有用[\s\S]*reappoint-admin/);
+    assert.deepEqual(await members(), before);
+    assert.equal(
+      await bench.exclusive(db => fixture.value(db, 'SELECT name FROM media_private.workbench')),
+      '原来的名称'
+    );
+    // 命令由还能登录的那名管理员执行
+    assert.match(await bench.run('set-policy review'), /需要审核/);
+
+    await bench.exclusive(async db => {
+      await db.query('DELETE FROM public.media_workspaces WHERE owner_id = $1', [people.first]);
+      await db.query('DELETE FROM auth.users WHERE id = $1', [people.first]);
+    });
+    assert.match(await enable(), /重新启用/);
+    assert.match(await bench.run('set-policy none'), /无需审核/);
+  }));
+
+test('旧管理员里有邮箱没验证的：初始化被拒，什么都没建，处理好以后可以换一个首名管理员', () =>
+  withBench(openInstalled, async bench => {
+    const { first, second, blocked } = await bench.exclusive(async db => ({
+      first: await fixture.account(db, 'first'),
+      second: await fixture.account(db, 'second'),
+      blocked: await fixture.account(db, 'blocked', { verified: false, admin: true })
+    }));
+    const refusal = await bench.refuse('init', { ADMIN_INITIAL_USER_ID: first });
+    assert.match(refusal, /邮箱没验证，不能加为成员/);
+    assert.ok(refusal.includes(blocked));
+    assert.equal(await count(bench, 'rx_team.teams'), 0);
+
+    await bench.exclusive(db =>
+      db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [blocked])
+    );
+    assert.match(await bench.run('init', { ADMIN_INITIAL_USER_ID: second }), /已启用，管理员 second@example\.test/);
+  }));
+
 test('不认识的命令和多余的参数都拒绝，报错里不重复写过的内容', async () => {
   const context = { env: {}, log: () => undefined };
   for (const args of [[], ['help'], ['constructor'], ['postgres://postgres:hunter2@db/postgres']])

@@ -599,7 +599,8 @@ test('只有本地和测试环境能清空；清空后公开目录和管理员�
         'rx_team.commits',
         'admin_private.workspaces',
         'public.admin_audit',
-        'media_private.workbench'
+        'media_private.workbench',
+        'media_private.workbench_environments'
       ])
         assert.deepEqual(await rows(db, `SELECT * FROM ${table}`), [], table);
       assert.equal(
@@ -630,6 +631,16 @@ test('已经启用了一个工作台，不能再启用另一个；没建好的�
       code: '55000',
       message: `已经启用了工作台 ${team}/media（test），先回退或清空它`
     });
+    // 环境第一次启用时就定了，回退也不改
+    const environment = {
+      code: '55000',
+      message: `工作台 ${team}/media 第一次启用时的环境是 test，不能改成 local`
+    };
+    await assert.rejects(initialize(db, admin, { environment: 'local' }), environment);
+    await rollback(db);
+    await install(db);
+    await assert.rejects(initialize(db, admin, { environment: 'local' }), environment);
+    assert.equal(await initialize(db, admin), true);
     await assert.rejects(initialize(db, admin, { environment: 'production' }), { code: '55000' });
   }));
 
