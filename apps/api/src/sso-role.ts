@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import pg from 'pg';
 
@@ -51,16 +51,27 @@ export async function prepareMediaRuntimeRole(environment: NodeJS.ProcessEnv = p
       if (secret) throw new Error('SSO database credential exists without its database role');
       const fresh = randomBytes(32).toString('base64url');
       const quoted = (await admin.query('SELECT quote_literal($1) AS value', [fresh])).rows[0].value as string;
-      await admin.query(
-        `CREATE ROLE media_sso_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${quoted};
-         GRANT media_sso_runtime TO media_sso_login;`
-      );
       const connection = new URL(adminConnection);
       connection.username = 'media_sso_login';
       connection.password = fresh;
       const output = resolve(outputFile);
       await mkdir(dirname(output), { recursive: true, mode: 0o700 });
-      await writeFile(output, connection.href + '\n', { flag: 'wx', mode: 0o600 });
+      // 先写好文件再建账号：口令只在这里出现一次，写不成就不该有账号
+      const file = await open(output, 'wx', 0o600);
+      try {
+        await file.writeFile(connection.href + '\n');
+        await file.sync();
+        await admin.query(
+          `CREATE ROLE media_sso_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${quoted};
+           GRANT media_sso_runtime TO media_sso_login;`
+        );
+      } catch (error) {
+        // 没写完，或数据库明确拒绝，文件就没有用。断线时不知道账号建成没有，要留着
+        if (error instanceof pg.DatabaseError || (error as NodeJS.ErrnoException).syscall) await rm(output);
+        throw error;
+      } finally {
+        await file.close();
+      }
     }
   } finally {
     await admin.end();
