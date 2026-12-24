@@ -112,6 +112,8 @@ psql -X -v ON_ERROR_STOP=1 -v app_id="$MEDIA_PLATFORM_APP_ID" -v tenant_id="$MED
 psql -X -v ON_ERROR_STOP=1 -v app_id="$MEDIA_PLATFORM_APP_ID" -v tenant_id="$MEDIA_TENANT_ID" -f database/upgrade.sql
 # 第一次部署时建业务后台的数据库账号，以后升级不用再执行
 node api/dist-node/sso-role.mjs
+# 连接文件归执行命令的人所有，交给容器的运行账户，否则服务读不到
+chown "$MEDIA_API_UID:$MEDIA_API_GID" "$MEDIA_SSO_DATABASE_FILE"
 ```
 
 角色准备命令需要 DBA 文件与专用连接文件变量，业务容器只读取后者。完成后不再给业务服务注入 DBA 凭据。预发项目先停止，再在同一隔离项目启动业务 Compose：`docker compose -f compose.business.yaml up -d --wait`（不同时占用同一个端口）。这条命令不会启动内容工作台，它要按下一节单独安装和启用；验证角色、数据库和任务目录，以及新入口的实际 CORS、TUS、WebSocket。对账通过前不开放正式写入。
@@ -180,8 +182,13 @@ rsync -rt --protect-args tmp/self-sso-hosted/{sso.json,deployment.json,Caddyfile
 cd "$MEDIA_RELEASE_DIR"
 export ADMIN_OWNER_DATABASE_URL_FILE="$MEDIA_SSO_ADMIN_DATABASE_FILE"
 export ADMIN_DATABASE_URL_FILE="$MEDIA_WORKBENCH_DATABASE_FILE"
-test -f sso.json && docker compose -f compose.business.yaml config --quiet && echo 可以继续
+test -f sso.json && docker compose -f compose.business.yaml config --quiet &&
+  docker compose -f compose.business.yaml run --rm --no-deps media \
+    node -e "for (const name of ['sso.json', 'media-db-url']) fs.readFileSync('/etc/aiao/' + name)" &&
+  echo 可以继续
 ```
+
+最后一条 `docker compose` 用服务自己的账户和挂载，把两个配置文件各读一遍。它另起一个临时容器，读完就删，不影响线上正在跑的服务。
 
 最后一行没有输出「可以继续」就先补齐文件和变量，再往下做。
 
