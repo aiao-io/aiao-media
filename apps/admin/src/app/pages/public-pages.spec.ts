@@ -267,6 +267,34 @@ describe('没有后台权限', () => {
     expect(url()).toBe('/no-access');
     expect(session.exits).toEqual(['logout']);
     expect(element.textContent).toContain('没有后台权限');
+    expect(element.textContent).toContain('这个账号不是后台成员。');
+    expect(element.textContent).toContain('加为成员');
+    expect(element.querySelector('a')?.getAttribute('href')).toBe('/login');
+  });
+
+  it('平台拒绝的只说平台给的原因，不让他去找人加为成员', async () => {
+    const { visit, session, account, answerWith, element } = await setup();
+    answerWith(new ProductRequestError(403, '当前账号没有有效组织。'));
+    session.become('alice');
+    await account.ready();
+    await visit('/no-access');
+    expect(element.textContent).toContain('当前账号没有有效组织。');
+    expect(element.textContent).toContain('已经退出登录');
+    expect(element.textContent).not.toContain('加为成员');
+  });
+
+  it('本机已经退出、通知服务器失败时照样说明原因', async () => {
+    const { visit, session, account, answerWith, element } = await setup();
+    answerWith({ role: null });
+    session.become('alice');
+    await account.ready();
+    vi.spyOn(session, 'logout').mockImplementation(async () => {
+      session.become(null);
+      throw new Error('Failed to fetch');
+    });
+    await visit('/no-access');
+    expect(element.textContent).toContain('这个账号不是后台成员。');
+    expect(element.textContent).toContain('已经退出登录');
     expect(element.querySelector('a')?.getAttribute('href')).toBe('/login');
   });
 

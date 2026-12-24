@@ -12,7 +12,12 @@ import { PublicPage } from '../console/public-page';
   template: `<app-public-page [heading]="reason() ? '没有后台权限' : '核对权限'">
     @if (reason(); as text) {
       <p role="alert">{{ text }}</p>
-      <p>已经退出登录。需要使用后台时，请联系管理员把你的账号加为成员，再重新登录。</p>
+      <p>
+        已经退出登录。
+        @if (notMember()) {
+          需要使用后台时，请联系管理员把你的账号加为成员，再重新登录。
+        }
+      </p>
       <a class="btn btn-primary self-start" routerLink="/login">换个账号登录</a>
     } @else {
       <p role="status">正在核对权限…</p>
@@ -25,6 +30,8 @@ export default class NoAccessPage {
   private readonly router = inject(Router);
   /** 被拒绝的原因，确实退出之后才有。 */
   readonly reason = signal('');
+  /** 账号本身没问题，只是还没加为成员。平台或数据库拒绝的，加为成员也没有用。 */
+  readonly notMember = signal(false);
 
   constructor() {
     void this.decide();
@@ -43,8 +50,12 @@ export default class NoAccessPage {
       return;
     }
     // 退出会清掉账号信息，先记下原因
-    const reason = this.account.refusal() || '这个账号不是后台成员。';
-    await session.logout();
-    this.reason.set(reason);
+    const refusal = this.account.refusal();
+    // 先清本机的会话再发请求：请求失败时人已经退出了，只是服务器上的续期凭据还在
+    await session.logout().catch((error: unknown) => {
+      if (session.user) throw error;
+    });
+    this.notMember.set(!refusal);
+    this.reason.set(refusal || '这个账号不是后台成员。');
   }
 }

@@ -73,7 +73,7 @@ function setup({ session = null as Session | null, status = {} as object } = {})
   const { client, auth } = fakeClient(store);
   const platform = {
     startLogin: vi.fn(async () => new URL('https://login.example.test/start')),
-    completeLogin: vi.fn(async () => {
+    completeLogin: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => {
       store.session = stored;
       return { ok: true };
     })
@@ -272,10 +272,19 @@ describe('联合部署的登录', () => {
     await expect(console.completePlatformLogin(new URL(`${origin}/auth/callback?code=x`))).rejects.toThrow(
       '平台登录回调无效。'
     );
-    platform.completeLogin.mockResolvedValueOnce({ ok: false });
+    platform.completeLogin.mockResolvedValueOnce({ ok: false, error: 'code_expired' });
     await expect(console.completePlatformLogin(callback)).rejects.toThrow('登录回调已失效，请重新登录。');
     await console.completePlatformLogin(callback);
     expect(console.session.user?.id).toBe(user.id);
+  });
+
+  it('平台账号的邮箱没有验证时说明要先验证，不让人反复登录', async () => {
+    const { console, auth } = joint();
+    auth.getUser.mockResolvedValue({ data: { user: { ...user, email_confirmed_at: undefined } }, error: null });
+    await expect(console.completePlatformLogin(callback)).rejects.toThrow(
+      '平台账号的邮箱还没有验证，请先在平台完成验证，再登录。'
+    );
+    expect(console.session.user).toBeNull();
   });
 
   it('每次请求都向平台核对应用权限：收回了是 403，平台连不上只算一时失败', async () => {
@@ -307,10 +316,13 @@ describe('联合部署的登录存在本机', () => {
     .map(encode)
     .join('.');
   const exchanges: Record<string, string>[] = [];
+  /** 平台换会话时的回答，不设就是成功。 */
+  let refuse: (() => Response) | null = null;
 
   /** 用真的平台 SDK 和 supabase-js，只替换网络：存储键和发给平台的应用标识以它们实际写出来的为准。 */
   beforeEach(() => {
     exchanges.length = 0;
+    refuse = null;
     sessionStorage.clear();
     vi.stubGlobal(
       'fetch',
@@ -319,7 +331,7 @@ describe('联合部署的登录存在本机', () => {
         if (url === '/api/installation') return Response.json({ ...STANDALONE.status, auth: sso, business: true });
         if (url === sso.exchangeUrl) {
           exchanges.push(JSON.parse(String(init?.body)) as Record<string, string>);
-          return Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
+          return refuse?.() ?? Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
         }
         if (url.endsWith('/auth/v1/user')) return Response.json(user);
         if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
@@ -347,6 +359,24 @@ describe('联合部署的登录存在本机', () => {
     await session.initialize();
     expect(session.user?.id).toBe(user.id);
     expect(exchanges).toHaveLength(1);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ['没有应用权限', () => new Response('{}', { status: 403 }), '没有此应用权限，或应用已停用，请联系平台管理员。'],
+    ['应用已经下架', () => Response.json({ error: 'app_retired' }, { status: 410 }), '这个应用已经下架。'],
+    ['平台出错', () => new Response('{}', { status: 503 }), '现在连不上平台，请稍后重新登录。'],
+    [
+      '断网',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      '现在连不上平台，请稍后重新登录。'
+    ],
+    ['授权码用过了', () => new Response('{}', { status: 409 }), '登录回调已失效，请重新登录。']
+  ])('平台拒绝换会话时照实说原因：%s', async (_name, answer, reason) => {
+    refuse = answer;
+    await expect(signIn()).rejects.toThrow(reason);
+    expect(localStorage.getItem(adminKey)).toBeNull();
   });
 
   it('退出只清后台自己的，用户端的登录还在', async () => {

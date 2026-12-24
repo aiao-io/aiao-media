@@ -103,6 +103,14 @@ function signInError(error: unknown): Error {
   );
 }
 
+/** 向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
+const exchangeFailures: Record<string, string> = {
+  app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
+  app_retired: '这个应用已经下架。',
+  network_unavailable: '现在连不上平台，请稍后重新登录。',
+  session_error: '现在连不上平台，请稍后重新登录。'
+};
+
 /** 没有回应时报的错和运营函数一样：断网时联合部署的页面说的、给的，和独立部署一样。 */
 const platformFetch: typeof fetch = (...request) => fetch(...request).catch(unreachable);
 
@@ -185,14 +193,18 @@ export class ConsoleSession {
     await this.session.initialize();
     const platform = this.platform;
     if (!platform || callback.pathname !== mediaSsoCallbacks[1]) throw new Error('平台登录回调无效。');
-    let exchanged = false;
+    let failure = '平台会话无法验证，请重新登录。';
     try {
       await this.session.signIn(async auth => {
-        exchanged = (await platform.completeLogin(callback)).ok;
-        return exchanged ? auth.getSession() : { data: { session: null }, error: new Error('callback expired') };
+        const result = await platform.completeLogin(callback);
+        if (result.ok) return auth.getSession();
+        failure = exchangeFailures[result.error] ?? '登录回调已失效，请重新登录。';
+        return { data: { session: null }, error: new Error(result.error) };
       });
-    } catch {
-      throw new Error(exchanged ? '平台会话无法验证，请重新登录。' : '登录回调已失效，请重新登录。');
+    } catch (error) {
+      if ((error as { code?: string }).code === 'email_not_confirmed')
+        failure = '平台账号的邮箱还没有验证，请先在平台完成验证，再登录。';
+      throw new Error(failure, { cause: error });
     }
   }
 
