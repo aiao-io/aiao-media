@@ -1,5 +1,6 @@
 import {
   checkMediaPlatformAccess,
+  MediaAccessRefused,
   mediaSsoCallbacks,
   mediaSsoRedirect,
   type InstallationAuth
@@ -91,6 +92,9 @@ function authError(error: unknown): Error {
   // Do not surface arbitrary upstream text, which could include credentials or personal data.
   return new Error(message);
 }
+/** 账号服务明确不认这份会话。SDK 把已经撤销的会话报成 400，其余是 401 和 403；断网和 5xx 不算。 */
+const sessionRefused = (error: unknown): boolean =>
+  [400, 401, 403].includes((error as { status?: number } | null)?.status ?? 0);
 
 export class SupabaseAuthClient {
   private current: SupabaseAuthState = {
@@ -106,6 +110,8 @@ export class SupabaseAuthClient {
   private mutating = false;
   private restoring: Promise<void> | null = null;
   private verifiedSession: Pick<Session, 'access_token' | 'expires_at'> | null = null;
+  /** 上一次核对是被明确拒绝的，不是连不上。 */
+  private refusal: MediaAccessRefused | null = null;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   readonly config: SupabaseAuthConfig;
   get state(): SupabaseAuthState {
@@ -156,24 +162,32 @@ export class SupabaseAuthClient {
     if (!platform || !(await platform.completeLogin(callback)).ok) throw new Error('登录回调已失效，请重新登录。');
     await this.restore();
   }
+  /**
+   * 每次操作都向服务端重新核对当前会话。
+   *
+   * @throws MediaAccessRefused 没有登录、换了账号或被拒绝；其他错误是断网或还在核对，过一会儿再试就行
+   */
   async authorizeProduct(): Promise<ProductAuthorization> {
     const generation = this.generation;
-    const userId = this.current.status === 'signed-in' ? this.current.user?.id : null;
-    if (!userId) throw new Error('请先验证当前账号。');
+    const userId = this.current.user?.id;
+    if (this.refusal) throw this.refusal;
+    if (this.current.status === 'signed-out') throw new MediaAccessRefused('请先验证当前账号。');
+    if (!userId) {
+      // 断网时没核对成的会话要等窗口重新获得焦点才会再核对；还在等结果的任务等不到，每次来取授权都再核对一次
+      if (this.config.mode === 'platform-sso') void this.restore();
+      throw new Error('请先验证当前账号。');
+    }
     const port = await this.port();
     const { data, error } = await port.getSession();
-    if (
-      error ||
-      !data.session ||
-      !this.validSession(data.session) ||
-      data.session.user.id !== userId ||
-      this.stale(generation)
-    )
+    if (error ? sessionRefused(error) : data.session?.user?.id !== userId)
+      throw new MediaAccessRefused('账号会话已变化，远程操作未执行。');
+    if (error || !data.session || !this.validSession(data.session) || this.stale(generation))
       throw new Error('账号会话已变化，远程操作未执行。');
     const verified = await port.getUser(data.session.access_token);
+    if (verified.error ? sessionRefused(verified.error) : verified.data.user?.id !== userId)
+      throw new MediaAccessRefused('当前账号尚未通过服务端验证。');
     if (
       verified.error ||
-      verified.data.user?.id !== userId ||
       this.stale(generation) ||
       this.current.status !== 'signed-in' ||
       this.current.user?.id !== userId ||
@@ -219,8 +233,9 @@ export class SupabaseAuthClient {
     this.listeners.clear();
     void this.client?.then(port => port.stopAutoRefresh()).catch(() => undefined);
   }
-  private publish(state: SupabaseAuthState) {
+  private publish(state: SupabaseAuthState, refusal: MediaAccessRefused | null = null) {
     if (this.disposed) return;
+    this.refusal = refusal;
     if (state.status !== 'signed-in') this.verifiedSession = null;
     this.current = state;
     for (const listener of this.listeners) listener(this.state);
@@ -270,20 +285,24 @@ export class SupabaseAuthClient {
       if (!this.validSession(session)) throw new Error('expired');
       const result = await port.getUser(session.access_token);
       if (this.stale(generation)) return;
-      if (result.error || !result.data.user || result.data.user.id !== session.user.id)
-        throw result.error ?? new Error('invalid_user');
+      if (result.error ? sessionRefused(result.error) : result.data.user?.id !== session.user.id)
+        throw new MediaAccessRefused('账号会话已失效，请重新登录。');
+      if (result.error) throw result.error;
       if (this.config.mode === 'platform-sso') await checkMediaPlatformAccess(this.config, session.access_token, 'use');
       if (this.stale(generation)) return;
       if (!this.validSession(session)) throw new Error('expired');
       this.accept(session, result.data.user);
-    } catch {
+    } catch (error) {
       if (!this.stale(generation)) {
         this.clearExpiry();
-        this.publish({
-          status: 'unverified',
-          user: null,
-          message: '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
-        });
+        this.publish(
+          {
+            status: 'unverified',
+            user: null,
+            message: '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
+          },
+          error instanceof MediaAccessRefused && this.config.mode === 'platform-sso' ? error : null
+        );
       }
       // Keep SDK refresh credentials on transient failures; never show them as a verified login.
     }

@@ -1,7 +1,8 @@
+import { MediaAccessRefused } from '@aiao-media/api-contracts';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SupabaseAuthClient, authStorageKey, type SupabaseAuthPort } from './supabase-auth';
-import { readSupabaseAuthConfig, validateSupabaseAuthConfig } from './supabase-auth-config';
+import { readSupabaseAuthConfig, validateSupabaseAuthConfig, type SupabaseAuthConfig } from './supabase-auth-config';
 
 const config = {
   url: 'https://project.supabase.co',
@@ -18,7 +19,7 @@ function session(): Session {
     user
   };
 }
-function setup() {
+function setup(target: SupabaseAuthConfig = config) {
   let notify: (event: AuthChangeEvent, session: Session | null) => void = () => undefined;
   const unsubscribe = vi.fn();
   const port = {
@@ -42,7 +43,7 @@ function setup() {
       return { data: { subscription: { unsubscribe } } };
     })
   };
-  const client = new SupabaseAuthClient(config, async () => port as unknown as SupabaseAuthPort);
+  const client = new SupabaseAuthClient(target, async () => port as unknown as SupabaseAuthPort);
   return {
     port,
     client,
@@ -54,9 +55,10 @@ const clients: SupabaseAuthClient[] = [];
 afterEach(() => {
   for (const client of clients.splice(0)) client.dispose();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
-function fixture() {
-  const result = setup();
+function fixture(target?: SupabaseAuthConfig) {
+  const result = setup(target);
   clients.push(result.client);
   return result;
 }
@@ -401,5 +403,140 @@ describe('verified product session authorization', () => {
     await client.signIn('fixture@example.test', 'fixture-password');
     expect(port.signInWithPassword).not.toHaveBeenCalled();
     expect(port.getSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('联合部署取授权：明确拒绝和一时连不上要分清', () => {
+  const platform = validateSupabaseAuthConfig({
+    mode: 'platform-sso',
+    appId: 'aiao-media',
+    url: 'https://identity.example.test',
+    anonKey: 'sb_publishable_fixture',
+    loginUrl: 'https://login.example.test/',
+    exchangeUrl: 'https://api.example.test/v1/apps/aiao-media/exchange',
+    oauthClientId: '00000000-0000-4000-8000-000000000001',
+    redirectUris: ['https://media.example.test/auth/callback', 'https://media.example.test/admin/auth/callback']
+  });
+  const failed = (status?: number) =>
+    ({ data: { user: null }, error: { name: 'AuthError', message: 'private-upstream', status } }) as never;
+
+  function joint() {
+    const access: { allowed: unknown; online: boolean } = { allowed: true, online: true };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!access.online) throw new TypeError('Failed to fetch');
+        return Response.json(
+          url.endsWith('platform_get_tenant_context') ?
+            { tenant_id: '00000000-0000-4000-8000-000000000002' }
+          : access.allowed
+        );
+      })
+    );
+    return { ...fixture(platform), access };
+  }
+  type Joint = ReturnType<typeof joint>;
+  const failure = (client: SupabaseAuthClient) =>
+    client.authorizeProduct().then(
+      () => null,
+      (error: unknown) => error
+    );
+
+  it.each<[string, (r: Joint) => unknown]>([
+    ['没有登录', ({ client }) => client.signOut().catch(() => undefined)],
+    [
+      '本机没有会话了',
+      ({ port }) => port.getSession.mockResolvedValue({ data: { session: null }, error: null } as never)
+    ],
+    [
+      '本机换成了另一个账号的会话',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({
+          data: { session: { ...session(), user: { ...user, id: 'account-b' } } },
+          error: null
+        })
+    ],
+    ['账号服务答 401', ({ port }) => port.getUser.mockResolvedValue(failed(401))],
+    ['账号服务答 403', ({ port }) => port.getUser.mockResolvedValue(failed(403))],
+    ['会话已被撤销，SDK 报成 400', ({ port }) => port.getUser.mockResolvedValue(failed(400))],
+    ['平台收回了权限', ({ access }) => (access.allowed = false)],
+    [
+      '重新核对时平台已经拒绝',
+      async ({ client, access, port }) => {
+        access.allowed = false;
+        port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: 'next' } }, error: null });
+        await client.restore();
+        expect(client.state.status).toBe('unverified');
+      }
+    ]
+  ])('%s是明确拒绝', async (_name, change) => {
+    const r = joint();
+    await r.client.restore();
+    expect(await failure(r.client)).toBeNull();
+    await change(r);
+    const error = await failure(r.client);
+    expect(error).toBeInstanceOf(MediaAccessRefused);
+    expect((error as Error).message).not.toContain('private-upstream');
+  });
+
+  it.each<[string, (r: Joint) => unknown]>([
+    ['账号服务连不上', ({ port }) => port.getUser.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['账号服务报 500', ({ port }) => port.getUser.mockResolvedValue(failed(500))],
+    [
+      '续期时断网',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({ data: { session: null }, error: { name: 'AuthError', status: 0 } } as never)
+    ],
+    ['平台连不上', ({ access }) => (access.online = false)],
+    [
+      '续期后的令牌还没核对完',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: 'next' } }, error: null })
+    ]
+  ])('%s只算一时失败', async (_name, change) => {
+    const r = joint();
+    await r.client.restore();
+    await change(r);
+    const error = await failure(r.client);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(MediaAccessRefused);
+  });
+
+  it('正在核对时也只算一时失败，核对完就能取到', async () => {
+    const { client, port } = joint();
+    let answer!: () => void;
+    port.getUser.mockReturnValueOnce(
+      new Promise(resolve => {
+        answer = () => resolve({ data: { user }, error: null });
+      })
+    );
+    const restoring = client.restore();
+    expect(client.state.status).toBe('checking');
+    expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+    await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+    answer();
+    await restoring;
+    expect(await failure(client)).toBeNull();
+  });
+
+  it('断网时没核对成的会话，联网后再取授权就会重新核对，不用等窗口重新获得焦点', async () => {
+    const { client, access } = joint();
+    access.online = false;
+    await client.restore();
+    expect(client.state.status).toBe('unverified');
+    expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+    access.online = true;
+    await vi.waitFor(async () => expect(await failure(client)).toBeNull());
+    expect(client.state.status).toBe('signed-in');
+  });
+
+  it('平台拒绝以后不自动反复核对', async () => {
+    const { client, access } = joint();
+    access.allowed = false;
+    await client.restore();
+    const before = vi.mocked(fetch).mock.calls.length;
+    expect(await failure(client)).toBeInstanceOf(MediaAccessRefused);
+    expect(await failure(client)).toBeInstanceOf(MediaAccessRefused);
+    expect(fetch).toHaveBeenCalledTimes(before);
   });
 });

@@ -7,6 +7,7 @@ import type {
 import {
   createRelayTaskToken,
   imageExtension,
+  MediaAccessRefused,
   mediaSsoCallbacks,
   productRecordId,
   validatePlatformModels,
@@ -419,7 +420,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       })[this.sync().status]
   );
   readonly adminApi = new ProductClient(() => {
-    if (!this.auth) throw new Error('账号服务不可用。');
+    if (!this.auth) throw new MediaAccessRefused('账号服务不可用。');
     return this.auth.authorizeProduct();
   });
   readonly nativeMode = nativeBackend;

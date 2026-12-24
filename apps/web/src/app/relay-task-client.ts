@@ -2,6 +2,7 @@ import type { ImageAspectRatio, ImageResponseProtocol, RelayTaskView } from '@ai
 import {
   isMiniMaxImageProvider,
   isRelayTaskToken,
+  MediaAccessRefused,
   openRelayResult,
   relayResultKey,
   relayTaskTokenHeader
@@ -93,12 +94,28 @@ async function settled(send: () => Promise<Response>, signal: AbortSignal): Prom
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     const response = await send().catch((error: unknown) => {
-      if (signal.aborted) throw error;
+      if (signal.aborted || error instanceof RelayContinuationFailure) throw error;
       return null;
     });
     if (response && (response.status < 500 || response.status === 503)) return response;
     await response?.body?.cancel();
     await pause(backoff[Math.min(attempt, backoff.length - 1)], signal);
+  }
+}
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+  });
+}
+/** 只有明确被拒绝才停下等重新登录；断网、超时和还在核对会话的照常抛出，由 settled 按原来的间隔重试。 */
+async function bearer(authorize: RelayAuthorization, signal: AbortSignal): Promise<string> {
+  try {
+    return `Bearer ${await unlessAborted(authorize(), signal)}`;
+  } catch (error) {
+    throw error instanceof MediaAccessRefused ? reauthenticate() : error;
   }
 }
 async function send(
@@ -109,12 +126,7 @@ async function send(
   init: { method?: string; headers?: Record<string, string>; body?: string } = {},
   authorize?: RelayAuthorization
 ) {
-  let authorization: Record<string, string> = {};
-  try {
-    if (authorize) authorization = { authorization: `Bearer ${await authorize()}` };
-  } catch {
-    return new Response(null, { status: 401 });
-  }
+  const authorization: Record<string, string> = authorize ? { authorization: await bearer(authorize, signal) } : {};
   return fetch(apiEndpoint(`/api/relay/tasks/${id}${path}`), {
     cache: 'no-store',
     credentials: 'omit',
