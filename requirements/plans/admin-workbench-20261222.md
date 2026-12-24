@@ -574,7 +574,7 @@
 - Playwright 配置文件不要叫 `playwright.config.ts`，否则会被 Nx 自动拉进 30 分钟的 `e2e`（推断）。
 - 会被改版碰到的门禁：迁移数量和版本号写死在打包测试里；需求文档有 33 处链接指向管理端源码；首屏包有 3 MB 上限；新项目要登记提交 scope。
 - 产物密钥扫描沿用 [verify-admin-supabase-boundary.mjs](../../scripts/release/verify-admin-supabase-boundary.mjs)，新壳和命令服务的产物都要过。
-- 联合部署的完整数据库验收不在 CI 里，打包测试只用平台替身覆盖它的 SQL。每次改 `media-sso.sql` 或工作台 SQL 都要手动跑一次完整验收并记录结果。
+- 接真平台的联合部署数据库验收不在 CI 里，CI 只用平台替身验：打包测试查 SQL，工作台的整套验收起真实的数据库和命令服务。每次改 `media-sso.sql` 或工作台 SQL 都要手动跑一次完整验收并记录结果。
 - 用户端的浏览器用例有一批靠打包的 12 条模板，阶段 3 改成由测试夹具提供线上目录。
 
 ## 9. 需求文档
