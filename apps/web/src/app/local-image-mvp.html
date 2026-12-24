@@ -546,8 +546,8 @@
             </button>
           </div>
         </div>
-        @if (error() && !panelError()) {
-          <p class="inline-alert" role="alert">{{ error() }}</p>
+        @if (relayNotice() || (error() && !panelError())) {
+          <p class="inline-alert" role="alert">{{ relayNotice() || error() }}</p>
         }
         <button
           class="primary generate-button"
@@ -678,11 +678,13 @@
     </section>
     @defer (when mediaPageVisible()) {
       <app-media-generation
+        [accountNotice]="accountNotice()"
         [appSessionRequired]="usesPlatformSso()"
         [authReady]="authStatus() === 'signed-in' && targetKind() === 'platform'"
         [client]="adminApi"
         [credits]="creditAccount()"
         [initialOperation]="mediaOperation()"
+        [relayAccount]="relayAccount()"
         [showOperationTabs]="false"
         [store]="mediaStore()"
         [workspaceKey]="currentProfileId()"
@@ -1882,6 +1884,11 @@
               草稿 {{ confirmation.counts.drafts }} 份 · 旧版配置 {{ confirmation.counts.providers }} 项 · 作品信息
               {{ confirmation.counts.works }} 项
             </p>
+            @if (previousWorkspace()) {
+              <p>
+                启用同步以后就不能再接入旧平台账号的本机副本，只存在那份副本里的作品将无法打开。需要它们的话，请先取消，接入旧副本以后再同步。
+              </p>
+            }
             <div class="account-actions">
               <button class="primary" [disabled]="sync().busy || settingsBusy()" (click)="confirmSync()">
                 确认并启用同步
@@ -1974,6 +1981,21 @@
               }
             </select>
           }
+          @if (previousWorkspace()) {
+            <article class="notice" aria-label="旧平台账号的本机副本">
+              <p>
+                这台设备上还有旧平台账号的本机副本，没有接入现在的统一登录。接入前会核对远端工作区；启用同步以后就不能再接入。
+              </p>
+              <button
+                class="secondary sm"
+                [disabled]="settingsBusy() || adoptingWorkspace()"
+                (click)="adoptPreviousWorkspace()"
+                type="button"
+              >
+                {{ adoptingWorkspace() ? '正在核对…' : '接入旧副本' }}
+              </button>
+            </article>
+          }
         </section>
         @if (authMessage()) {
           <p class="notice" role="status">{{ authMessage() }}</p>
@@ -1989,6 +2011,14 @@
       <p>登录后可使用积分和跨设备同步。本机创作无需登录。</p>
       @if (authMessage()) {
         <p class="notice" role="status">{{ authMessage() }}</p>
+      }
+      @if (authStatus() === 'unverified') {
+        <div class="account-actions">
+          <button class="secondary sm" [disabled]="authBusy()" (click)="restoreAuth()" type="button">
+            重新验证会话
+          </button>
+          <button class="text-link" [disabled]="authBusy()" (click)="signOut()" type="button">退出此设备会话</button>
+        </div>
       }
       <button class="primary" [disabled]="authBusy()" (click)="beginPlatformLogin()" type="button">
         {{ authBusy() ? '正在处理…' : '前往统一登录' }}

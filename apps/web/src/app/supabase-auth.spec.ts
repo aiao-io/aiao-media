@@ -1,7 +1,8 @@
+import { MediaAccessRefused } from '@aiao-media/api-contracts';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SupabaseAuthClient, authStorageKey, type SupabaseAuthPort } from './supabase-auth';
-import { readSupabaseAuthConfig, validateSupabaseAuthConfig } from './supabase-auth-config';
+import { readSupabaseAuthConfig, validateSupabaseAuthConfig, type SupabaseAuthConfig } from './supabase-auth-config';
 
 const config = {
   url: 'https://project.supabase.co',
@@ -18,7 +19,7 @@ function session(): Session {
     user
   };
 }
-function setup() {
+function setup(target: SupabaseAuthConfig = config) {
   let notify: (event: AuthChangeEvent, session: Session | null) => void = () => undefined;
   const unsubscribe = vi.fn();
   const port = {
@@ -42,21 +43,22 @@ function setup() {
       return { data: { subscription: { unsubscribe } } };
     })
   };
-  const client = new SupabaseAuthClient(config, async () => port as unknown as SupabaseAuthPort);
+  const client = new SupabaseAuthClient(target, async () => port as unknown as SupabaseAuthPort);
   return {
     port,
     client,
     unsubscribe,
-    emit: (event: AuthChangeEvent) => notify(event, event === 'SIGNED_OUT' ? null : session())
+    emit: (event: AuthChangeEvent, value = session()) => notify(event, event === 'SIGNED_OUT' ? null : value)
   };
 }
 const clients: SupabaseAuthClient[] = [];
 afterEach(() => {
   for (const client of clients.splice(0)) client.dispose();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
-function fixture() {
-  const result = setup();
+function fixture(target?: SupabaseAuthConfig) {
+  const result = setup(target);
   clients.push(result.client);
   return result;
 }
@@ -402,4 +404,260 @@ describe('verified product session authorization', () => {
     expect(port.signInWithPassword).not.toHaveBeenCalled();
     expect(port.getSession).not.toHaveBeenCalled();
   });
+});
+
+describe('联合部署取授权：明确拒绝和一时连不上要分清', () => {
+  const platform = validateSupabaseAuthConfig({
+    mode: 'platform-sso',
+    appId: 'aiao-media',
+    url: 'https://identity.example.test',
+    anonKey: 'sb_publishable_fixture',
+    loginUrl: 'https://login.example.test/',
+    exchangeUrl: 'https://api.example.test/v1/apps/aiao-media/exchange',
+    oauthClientId: '00000000-0000-4000-8000-000000000001',
+    redirectUris: ['https://media.example.test/auth/callback', 'https://media.example.test/admin/auth/callback']
+  });
+  const failed = (status?: number) =>
+    ({ data: { user: null }, error: { name: 'AuthError', message: 'private-upstream', status } }) as never;
+
+  function joint() {
+    const access: { allowed: unknown; online: boolean } = { allowed: true, online: true };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!access.online) throw new TypeError('Failed to fetch');
+        return Response.json(
+          url.endsWith('platform_get_tenant_context') ?
+            { tenant_id: '00000000-0000-4000-8000-000000000002' }
+          : access.allowed
+        );
+      })
+    );
+    return { ...fixture(platform), access };
+  }
+  type Joint = ReturnType<typeof joint>;
+  const failure = (client: SupabaseAuthClient) =>
+    client.authorizeProduct().then(
+      () => null,
+      (error: unknown) => error
+    );
+
+  it.each<[string, (r: Joint) => unknown]>([
+    ['没有登录', ({ client }) => client.signOut().catch(() => undefined)],
+    [
+      '本机没有会话了',
+      ({ port }) => port.getSession.mockResolvedValue({ data: { session: null }, error: null } as never)
+    ],
+    [
+      '本机换成了另一个账号的会话',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({
+          data: { session: { ...session(), user: { ...user, id: 'account-b' } } },
+          error: null
+        })
+    ],
+    ['账号服务答 401', ({ port }) => port.getUser.mockResolvedValue(failed(401))],
+    ['账号服务答 403', ({ port }) => port.getUser.mockResolvedValue(failed(403))],
+    ['会话已被撤销，SDK 报成 400', ({ port }) => port.getUser.mockResolvedValue(failed(400))],
+    ['平台收回了权限', ({ access }) => (access.allowed = false)],
+    [
+      '重新核对时平台已经拒绝',
+      async ({ client, access, port }) => {
+        access.allowed = false;
+        port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: 'next' } }, error: null });
+        await client.restore();
+        expect(client.state.status).toBe('unverified');
+      }
+    ]
+  ])('%s是明确拒绝', async (_name, change) => {
+    const r = joint();
+    await r.client.restore();
+    expect(await failure(r.client)).toBeNull();
+    await change(r);
+    const error = await failure(r.client);
+    expect(error).toBeInstanceOf(MediaAccessRefused);
+    expect((error as Error).message).not.toContain('private-upstream');
+  });
+
+  it.each<[string, (r: Joint) => unknown]>([
+    ['账号服务连不上', ({ port }) => port.getUser.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['账号服务报 500', ({ port }) => port.getUser.mockResolvedValue(failed(500))],
+    [
+      '续期时断网',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({ data: { session: null }, error: { name: 'AuthError', status: 0 } } as never)
+    ],
+    ['平台连不上', ({ access }) => (access.online = false)],
+    [
+      '续期后的令牌还没核对完',
+      ({ port }) =>
+        port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: 'next' } }, error: null })
+    ]
+  ])('%s只算一时失败', async (_name, change) => {
+    const r = joint();
+    await r.client.restore();
+    await change(r);
+    const error = await failure(r.client);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(MediaAccessRefused);
+  });
+
+  it('正在核对时也只算一时失败，核对完就能取到', async () => {
+    const { client, port } = joint();
+    let answer!: () => void;
+    port.getUser.mockReturnValueOnce(
+      new Promise(resolve => {
+        answer = () => resolve({ data: { user }, error: null });
+      })
+    );
+    const restoring = client.restore();
+    expect(client.state.status).toBe('checking');
+    expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+    await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+    answer();
+    await restoring;
+    expect(await failure(client)).toBeNull();
+  });
+
+  it('断网时没核对成的会话，联网后再取授权就会重新核对，不用等窗口重新获得焦点', async () => {
+    const { client, access } = joint();
+    access.online = false;
+    await client.restore();
+    expect(client.state.status).toBe('unverified');
+    expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+    access.online = true;
+    await vi.waitFor(async () => expect(await failure(client)).toBeNull());
+    expect(client.state.status).toBe('signed-in');
+  });
+
+  it('平台拒绝以后不自动反复核对', async () => {
+    const { client, access } = joint();
+    access.allowed = false;
+    await client.restore();
+    const before = vi.mocked(fetch).mock.calls.length;
+    expect(await failure(client)).toBeInstanceOf(MediaAccessRefused);
+    expect(await failure(client)).toBeInstanceOf(MediaAccessRefused);
+    expect(fetch).toHaveBeenCalledTimes(before);
+  });
+
+  it.each<[string, (r: Joint) => unknown, string, boolean]>([
+    ['没有权限', ({ access }) => (access.allowed = false), '没有此应用权限，请联系平台管理员。', true],
+    [
+      '没有有效组织',
+      () => vi.mocked(fetch).mockImplementation(async () => Response.json({ tenant_id: null })),
+      '请先在平台选择有效组织。',
+      true
+    ],
+    ['会话已被撤销', ({ port }) => port.getUser.mockResolvedValue(failed(400)), '账号会话已失效，请重新登录。', true],
+    [
+      '平台连不上',
+      ({ access }) => (access.online = false),
+      '账号会话尚未验证，请联网后重试。本机创作仍可继续。',
+      false
+    ],
+    [
+      '账号服务报 500',
+      ({ port }) => port.getUser.mockResolvedValue(failed(500)),
+      '账号会话尚未验证，请联网后重试。本机创作仍可继续。',
+      false
+    ]
+  ])('核对没通过时说明原因，也说明是不是被拒绝：%s', async (_name, change, message, refused) => {
+    const r = joint();
+    change(r);
+    await r.client.restore();
+    expect(r.client.state).toEqual({ status: 'unverified', user: null, message, ...(refused && { refused }) });
+  });
+
+  describe('旧会话还没核对完就换了新会话', () => {
+    const next = (change: Partial<Session> = {}): Session => ({ ...session(), access_token: 'next', ...change });
+    const valid = { data: { user }, error: null };
+
+    /** 旧会话的核对停在半路，`answer` 让它有结果；`replace` 换掉本机保存的会话。 */
+    function slow() {
+      const r = joint();
+      let current = session();
+      let answer!: (value: typeof valid) => void;
+      r.port.getSession.mockImplementation(async () => ({ data: { session: current }, error: null }));
+      r.port.getUser.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+      return { ...r, answer, replace: (value: Session) => (current = value) };
+    }
+
+    it.each([
+      ['旧会话还有效', valid, true],
+      ['旧会话已经被拒绝', failed(400), true],
+      ['SDK 没有通知会话变了', valid, false]
+    ])('从统一登录回来：以新会话为准，马上能取授权（%s）', async (_name, old, notified) => {
+      const { client, port, emit, answer, replace } = slow();
+      const completeLogin = vi.fn(async () => {
+        // SDK 启动时先通知本机存着的旧会话
+        emit('SIGNED_IN');
+        await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+        replace(next());
+        if (notified) emit('SIGNED_IN', next());
+        return { ok: true };
+      });
+      Object.assign(port, { platform: { completeLogin } });
+      const login = client.completePlatformLogin(new URL('https://media.example.test/auth/callback'));
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledWith('next'));
+      answer(old);
+      await login;
+      expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
+      expect(await failure(client)).toBeNull();
+    });
+
+    it('在另一个标签页换了账号：不会先登录成旧账号', async () => {
+      const { client, port, emit, answer, replace } = slow();
+      const other = { ...user, id: 'account-b' };
+      const seen: (string | undefined)[] = [];
+      client.subscribe(state => seen.push(state.user?.id));
+      const restoring = client.restore();
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+      port.getUser.mockResolvedValue({ data: { user: other }, error: null });
+      replace(next({ user: other }));
+      emit('SIGNED_IN', next({ user: other }));
+      await vi.waitFor(() => expect(client.state.user?.id).toBe('account-b'));
+      answer(valid);
+      await restoring;
+      expect(client.state.user?.id).toBe('account-b');
+      expect(seen).not.toContain(user.id);
+    });
+
+    it('通知的还是正在核对的会话时不重复核对', async () => {
+      const { client, port, emit, answer } = slow();
+      const restoring = client.restore();
+      await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledOnce());
+      emit('SIGNED_IN');
+      answer(valid);
+      await restoring;
+      expect(client.state.status).toBe('signed-in');
+      expect(port.getUser).toHaveBeenCalledOnce();
+    });
+
+    it('续期的通知没收到时，取授权会补一次核对，不会一直取不到', async () => {
+      const { client, port } = joint();
+      await client.restore();
+      port.getSession.mockResolvedValue({ data: { session: next() }, error: null });
+      expect(await failure(client)).not.toBeInstanceOf(MediaAccessRefused);
+      await vi.waitFor(async () => expect(await failure(client)).toBeNull());
+    });
+  });
+
+  it.each([
+    ['app_unavailable', '没有此应用权限，或应用已停用，请联系平台管理员。'],
+    ['network_unavailable', '现在连不上平台，请稍后重新登录。'],
+    ['code_expired', '登录回调已失效，请重新登录。']
+  ])('统一登录换会话没成时说明原因：%s', async (error, message) => {
+    const { client, port } = joint();
+    Object.assign(port, { platform: { completeLogin: vi.fn(async () => ({ ok: false, error })) } });
+    await expect(client.completePlatformLogin(new URL('https://media.example.test/auth/callback'))).rejects.toThrow(
+      message
+    );
+  });
+});
+
+it('独立部署的会话被拒绝时提示不变', async () => {
+  const { client, port } = fixture();
+  port.getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthError', status: 401 } } as never);
+  await client.restore();
+  expect(client.state.message).toBe('账号会话尚未验证，请联网后重试。本机创作仍可继续。');
 });

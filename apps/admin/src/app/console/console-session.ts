@@ -1,6 +1,8 @@
 import {
   checkMediaPlatformAccess,
+  MediaAccessRefused,
   mediaSsoCallbacks,
+  mediaSsoExchangeFailure,
   mediaSsoRedirect,
   type MediaPlatformSso
 } from '@aiao-media/api-contracts';
@@ -104,20 +106,8 @@ function signInError(error: unknown): Error {
   );
 }
 
-/** 向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
-const exchangeFailures: Record<string, string> = {
-  app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
-  app_retired: '这个应用已经下架。',
-  network_unavailable: '现在连不上平台，请稍后重新登录。',
-  session_error: '现在连不上平台，请稍后重新登录。'
-};
-
 /** 没有回应时报的错和运营函数一样：断网时联合部署的页面说的、给的，和独立部署一样。 */
 const platformFetch: typeof fetch = (...request) => fetch(...request).catch(unreachable);
-
-/** 平台明确拒绝，而不是一时连不上。`checkMediaPlatformAccess` 只给文字，没有错误码。 */
-const isPlatformRefusal = (error: unknown): error is Error =>
-  error instanceof Error && /应用权限|有效组织/.test(error.message);
 
 /** 登录设置一样不一样。重新装过、还没初始化的部署没有账号可登录，也算变了。 */
 const sameLogin = ({ status: a }: Installation, { status: b }: Installation): boolean =>
@@ -210,7 +200,7 @@ export class ConsoleSession {
       await this.session.signIn(async auth => {
         const result = await platform.completeLogin(callback);
         if (result.ok) return auth.getSession();
-        failure = exchangeFailures[result.error] ?? '登录回调已失效，请重新登录。';
+        failure = mediaSsoExchangeFailure(result.error);
         return { data: { session: null }, error: new Error(result.error) };
       });
     } catch (error) {
@@ -236,7 +226,7 @@ export class ConsoleSession {
     const token = data.session.access_token;
     if (sso)
       await checkMediaPlatformAccess(sso, token, 'admin', platformFetch).catch((failure: unknown) => {
-        throw isPlatformRefusal(failure) ? new ProductRequestError(403, failure.message) : failure;
+        throw failure instanceof MediaAccessRefused ? new ProductRequestError(403, failure.message) : failure;
       });
     const { supabaseUrl, supabaseKey } = publicConfig(sso ?? status.auth);
     return {

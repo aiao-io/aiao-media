@@ -34,10 +34,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const originalInert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
-beforeAll(() =>
-  Object.defineProperty(HTMLElement.prototype, 'inert', { value: false, writable: true, configurable: true })
-);
+const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'inert', { value: false, writable: true, configurable: true });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { value: vi.fn(), configurable: true });
+});
 afterAll(() => {
+  if (originalShowModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShowModal);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   if (originalInert) Object.defineProperty(HTMLElement.prototype, 'inert', originalInert);
   else Reflect.deleteProperty(HTMLElement.prototype, 'inert');
 });
@@ -378,4 +382,93 @@ describe('平台生图交互', () => {
     expect(r.preferences.get('provider-keys-v1')?.payload).toBe('legacy-private-key');
     expect(r.preferences.get('providers-v1')?.revision).toBe(4);
   });
+});
+
+describe('联合部署的登录窗口', () => {
+  const buttons = (r: ReturnType<typeof rig>) =>
+    [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')].map(button => button.textContent.trim());
+
+  it('核对没通过时说明原因，可以重新验证，也可以退出换账号', async () => {
+    const r = rig(false);
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authStatus.set('unverified');
+    r.component.authMessage.set('没有此应用权限，请联系平台管理员。');
+    r.component.authOpen.set(true);
+    expect(r.render()).toContain('没有此应用权限，请联系平台管理员。');
+    expect(buttons(r)).toEqual(expect.arrayContaining(['重新验证会话', '退出此设备会话', '前往统一登录']));
+    const restore = vi.spyOn(r.component, 'restoreAuth').mockResolvedValue();
+    const signOut = vi.spyOn(r.component, 'signOut').mockResolvedValue();
+    for (const name of ['重新验证会话', '退出此设备会话'])
+      [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')]
+        .find(button => button.textContent.trim() === name)!
+        .click();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(signOut).toHaveBeenCalledOnce();
+    r.component.authStatus.set('signed-out');
+    r.render();
+    expect(buttons(r)).not.toContain('重新验证会话');
+  });
+
+  it('还有旧平台的本机副本时，在账号窗口里给出接入入口', () => {
+    const r = rig();
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authOpen.set(true);
+    r.render();
+    expect(buttons(r)).not.toContain('接入旧副本');
+    const adopt = vi.spyOn(r.component, 'adoptPreviousWorkspace').mockResolvedValue();
+    r.component.previousWorkspace.set(true);
+    expect(r.render()).toContain('旧平台账号的本机副本');
+    [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find(button => button.textContent.trim() === '接入旧副本')!
+      .click();
+    expect(adopt).toHaveBeenCalledOnce();
+  });
+
+  it('旧副本还没接入时启用同步，确认前说明以后不能再接入', () => {
+    const r = rig();
+    r.component.usesPlatformSso.set(true);
+    r.component.authConfigured.set(true);
+    r.component.authOpen.set(true);
+    r.component.sync.update(state => ({
+      ...state,
+      confirmation: { existing: true, counts: { drafts: 0, providers: 0, works: 0 } }
+    }));
+    const warning = '启用同步以后就不能再接入旧平台账号的本机副本';
+    expect(r.render()).toContain('确认并启用同步');
+    expect(r.render()).not.toContain(warning);
+    r.component.previousWorkspace.set(true);
+    expect(r.render()).toContain(warning);
+  });
+});
+
+it('联合部署里还不能继续的任务，在创作页说明要做什么，不再留着旧的报错', () => {
+  const r = rig(false);
+  r.component.usesPlatformSso.set(true);
+  r.component.job.set({
+    id: '10000000-0000-4000-8000-000000000031',
+    channel: 'platform',
+    request: {
+      kind: 'image',
+      operation: 'text-to-image',
+      providerInstanceId: owner,
+      providerRevision: 1,
+      modelId: model.id,
+      prompt: '测试图片',
+      aspectRatio: 'square'
+    },
+    status: 'processing',
+    createdAt: '2026-12-20T00:00:00Z',
+    updatedAt: '2026-12-20T00:00:00Z',
+    delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
+    failure: null
+  });
+  r.component.error.set('旧的报错');
+  r.render();
+  expect(r.element.querySelector('.inline-alert')?.textContent).toBe('请登录后继续这个任务。');
+  r.component.authStatus.set('checking');
+  r.component.error.set('');
+  r.render();
+  expect(r.element.querySelector('.inline-alert')).toBeNull();
 });
