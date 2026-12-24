@@ -973,6 +973,42 @@ describe('联合部署：旧平台的本机副本', () => {
     expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
   });
 
+  it.each(['令牌过期又重新核对', '令牌续期'])(
+    '接入旧副本的途中%s：同步照样保持暂停，也不再说没有接入',
+    async moment => {
+      remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+      const r = await open({ config, profiles: old() });
+      const resume = vi.spyOn(ProductWorkspaceController.prototype, 'resume').mockResolvedValue();
+      await r.publish(signedIn(accountA));
+      expect(r.component.storageMessage()).toContain('没有接入');
+      confirm.mockReturnValue(true);
+      let proceed!: () => void;
+      const held = new Promise<void>(resolve => (proceed = resolve));
+      const { adoptAccount } = WorkspaceRegistry.prototype;
+      const adopting = vi.spyOn(WorkspaceRegistry.prototype, 'adoptAccount').mockImplementationOnce(async function (
+        this: WorkspaceRegistry,
+        ...options
+      ) {
+        await held;
+        return adoptAccount.apply(this, options);
+      });
+      await r.publish(signedIn(accountA));
+      expect(adopting).toHaveBeenCalledOnce();
+      if (moment === '令牌续期') await r.publish(signedIn(accountA));
+      else await r.publish({ status: 'unverified', user: null, message: '' });
+      proceed();
+      await settle();
+      await r.publish(signedIn(accountA));
+      expect([r.component.currentProfileId(), r.component.syncPaused(), r.component.storageMessage()]).toEqual([
+        local,
+        true,
+        ''
+      ]);
+      expect([confirm.mock.calls.length, adopting.mock.calls.length]).toEqual([1, 1]);
+      expect(resume).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['换副本没换成', '核对时退出了'])('%s：对不上的说明不算说过，下次登录再说', async moment => {
     const mismatch = { id: second, owner_id: accountA };
     remote.mockResolvedValue(mismatch);

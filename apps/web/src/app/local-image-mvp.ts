@@ -310,6 +310,8 @@ const leftNotices = {
   unmatched:
     '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。'
 };
+const syncPauseKey = (origin: string, userId: string, profileId: string): string =>
+  `aiao-media-sync-paused-v1:${encodeURIComponent(origin)}:${userId}:${profileId}`;
 /** 换了账号、新旧来源或另一份旧副本，都要重新问、重新说明。记的是 `'1'` 就是说明过了。 */
 const adoptionKey = (
   kind: keyof typeof leftNotices,
@@ -390,6 +392,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private identityVersion = 0;
   /** 最后核对过的账号，退出才清掉；会话失效时还记着，好认出回来的是不是同一个人。 */
   private lastAccount: string | null = null;
+  /** 正在接入的旧副本。再核对要等它写完，不然看到的还是没接入，会再问一遍。 */
+  private adopting: Promise<unknown> = Promise.resolve();
   private identitySelection: string | null = null;
   /** 切换到账号的本机副本没有走完；`version` 是哪一次核对。 */
   private readonly identityFailure = signal<{ error: Error; version: number } | null>(null);
@@ -2976,7 +2980,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private syncPauseKey() {
-    return `aiao-media-sync-paused-v1:${encodeURIComponent(this.auth?.config.url ?? '')}:${this.authUser()?.id ?? ''}:${this.profileId}`;
+    return syncPauseKey(this.auth?.config.url ?? '', this.authUser()?.id ?? '', this.profileId);
   }
   /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
   private async readyToLeave(): Promise<boolean> {
@@ -3553,6 +3557,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     previousOrigin: string,
     chosen: string | null
   ): Promise<Adoption | null> {
+    await this.adopting;
     const askAgain = chosen !== null;
     const copy =
       askAgain ?
@@ -3586,7 +3591,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
     if (this.authUser()?.id !== userId || this.auth?.config.url !== origin)
       throw new Error('账号已切换，未迁移工作区。');
-    await this.workspaceSession.adopt(previous.id, previous.account, { userId, projectOrigin: origin }, remoteId);
+    // 接入途中令牌续期会再核对一次，由那次按这个标记决定要不要同步：先写好，再接入
+    if (copy.synced) localStorage.setItem(syncPauseKey(origin, userId, previous.id), '1');
+    const adopting = this.workspaceSession.adopt(
+      previous.id,
+      previous.account,
+      { userId, projectOrigin: origin },
+      remoteId
+    );
+    this.adopting = adopting.catch(() => undefined);
+    await adopting;
     return copy.synced ? 'adopted' : 'moved';
   }
 
@@ -3627,11 +3641,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.identitySelection = identityKey;
       this.clearIdentityFailure();
       this.refreshProfiles();
-      if (adoption === 'adopted') this.dropNotices('declined', 'unmatched');
+      // 接入途中又核对过一次的，这次看到的就是已经没有旧副本了
+      if (adoption === 'adopted' || (user && !this.previousCopies().length)) this.dropNotices('declined', 'unmatched');
       else if (adoption === 'moved') this.dropNotices('declined');
       else if (adoption && !chosen && user && config && previousOrigin)
         this.explainLeft(adoption, user.id, config.url, previousOrigin);
-      if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');
       this.restoreImageSyncPreference();
