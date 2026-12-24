@@ -249,6 +249,9 @@
         @if (message()) {
           <p class="media-status" role="status">{{ message() }}</p>
         }
+        @if (deliveredAside()) {
+          <p class="media-status" role="status">最近一次提交的已经生成并保存到本机。</p>
+        }
       </div>
 
       <div class="media-actions">

@@ -7,6 +7,8 @@ import {
   relayResultKey,
   relayTaskTokenHeader
 } from '@aiao-media/api-contracts';
+import type { LocalMediaStore } from '../local-data';
+import { LocalMediaError } from '../local-data/local-media-error';
 import { apiEndpoint } from '../platform/local-backend';
 import { bounded, ProviderFailure, responseImage } from './local-provider';
 import type { ProductClient } from './product-client';
@@ -192,7 +194,8 @@ const platformFailure = (status: number) =>
     : status === 403 ? '账号、模型或画幅已停用，请联系平台管理员；本次未扣积分。'
     : status === 503 ? '平台生图服务尚未就绪，请稍后重试；本次未扣积分。'
     : `平台拒绝本次接单（HTTP ${status}），请核对参数；本次未扣积分。`,
-    true
+    true,
+    status
   );
 async function taskView(response: Response): Promise<RelayTaskView> {
   try {
@@ -327,6 +330,24 @@ export async function runRelayTask(run: RelayRun): Promise<Blob> {
   }
   await settlement(run, 'confirm');
   return blob;
+}
+/** 改本机记着的设备令牌。创作页和媒体页会同时来清：写冲突时照最新的再改一次，已经是要的样子就不写。 */
+export async function changeRelayTickets(
+  store: Pick<LocalMediaStore, 'preference' | 'savePreference'>,
+  update: (tickets: Record<string, RelayTicket>) => Record<string, RelayTicket>
+): Promise<void> {
+  for (;;) {
+    const row = await store.preference('relay-tasks-v1');
+    const current = relayTickets(row?.payload ?? null);
+    const next = update(current);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    try {
+      await store.savePreference('relay-tasks-v1', JSON.stringify(next), row?.revision ?? null);
+      return;
+    } catch (error) {
+      if (!(error instanceof LocalMediaError && error.code === 'conflict')) throw error;
+    }
+  }
 }
 /** 服务端删除成功或已不存在后，才允许移除设备令牌。 */
 export async function deleteRelayTask(

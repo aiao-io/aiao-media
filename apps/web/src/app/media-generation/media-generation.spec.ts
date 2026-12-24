@@ -21,6 +21,7 @@ import { TestBed } from '@angular/core/testing';
 import { File as NodeFile } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
+import { LocalMediaError } from '../../local-data/local-media-error';
 import * as log from '../../local-data/media-submissions';
 import { ProviderFailure } from '../local-provider';
 import type { ProductClient } from '../product-client';
@@ -132,6 +133,12 @@ function storeStub() {
       savePreferences,
       saveTranscript: vi.fn(async () => undefined),
       saveMediaResult: vi.fn(async () => undefined),
+      assetBlob: vi.fn(async () => {
+        throw new LocalMediaError('corrupt', '当前账号没有可读的本地媒体。');
+      }),
+      transcript: vi.fn(async () => {
+        throw new LocalMediaError('corrupt', '本机 Transcript 不可读。');
+      }),
       markMediaSubmissionHandled: vi.fn(async () => undefined)
     } as unknown as LocalMediaStore,
     savePreferences
@@ -578,6 +585,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       ...(owner ? [{ key: 'relay-owners-v1', payload: JSON.stringify({ [taskId]: owner }), revision: null }] : [])
     ]);
     const read = async (key: string) => JSON.parse((await store.preference(key))?.payload ?? '{}');
+    const handled = new Set<string>();
     Object.assign(store, {
       collection: vi.fn(async () =>
         ((await read('tasks-v1')) as object[]).map(row => ({ payload: JSON.stringify(row) }))
@@ -585,7 +593,10 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       savePreference: vi.fn(async (key: string, payload: string, revision: number | null) =>
         store.savePreferences([{ key, payload, revision }])
       ),
-      mediaSubmissions: vi.fn(async () => [{ key: 'submission', idempotencyKey: taskId, firstSentAt: 'now' }]),
+      mediaSubmissions: vi.fn(async () => [
+        { key: 'submission', idempotencyKey: taskId, firstSentAt: 'now', resultHandled: handled.has(taskId) }
+      ]),
+      markMediaSubmissionHandled: vi.fn(async (id: string) => void handled.add(id)),
       confirmMediaSubmission: vi.fn(async () => undefined)
     });
     const current = { account };
@@ -816,6 +827,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     await r.signIn(null);
     vi.mocked(r.outcome.confirm).mockRejectedValueOnce(refused());
     await r.page.retrySave();
+    await settle();
     expect(vi.mocked(r.store.saveMediaResult).mock.calls.map(([job]) => job.id)).toEqual([taskId]);
     expect([r.page.saved(), r.page.task()?.id, r.page.task()?.status]).toEqual([false, nextId, 'processing']);
     // 登录后两个都要取完：先收尾上一个，再接着取这一个
@@ -1294,7 +1306,164 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([taskId, true]);
     expect(r.text()).toContain('之前的结果');
     expect(r.text()).not.toContain('已生成结果');
-    expect(r.page.message()).toBe('刚才提交的已经生成并保存到本机，接着取更早没取完的。');
+    expect(r.text()).toContain('最近一次提交的已经生成并保存到本机。');
+    await visit(r, 'text-to-music');
+    expect(r.text()).not.toContain('最近一次提交的');
+  });
+
+  it('生成时换过页，存好以后显示的是更早的结果：说明刚提交的已经存好，同样的内容不再扣一次积分', async () => {
+    const r = await openPage({ owner: accountA });
+    r.run.mockRejectedValueOnce(new TypeError('network error'));
+    await r.signIn(accountA);
+    fill(r, nextId);
+    let finish!: (value: relayApi.MediaRelayResult) => void;
+    r.run.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    const submitting = r.page.submit();
+    await vi.waitFor(() => expect(taken(r)).toEqual([taskId, nextId]));
+    await visit(r, 'text-to-music', 'text-to-speech');
+    finish(r.outcome);
+    await submitting;
+    await settle();
+    await r.signIn(accountA);
+    expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([taskId, true]);
+    expect(r.text()).toContain('最近一次提交的已经生成并保存到本机。');
+    fill(r, nextId);
+    await r.page.submit();
+    expect(r.store.createMediaSubmission).not.toHaveBeenCalled();
+    expect(r.page.error()).toBe('同样的内容已经生成并保存到本机。要再生成一次，请改一下内容或选项。');
+  });
+
+  it('音乐页刚提交、还在核对积分就换回配音页：没在取的配音不写「正在生成」', async () => {
+    const r = await openPage({ owner: accountA });
+    r.run.mockRejectedValueOnce(new TypeError('network error'));
+    await r.signIn(accountA);
+    r.set('initialOperation', 'text-to-music');
+    await r.signIn(accountA);
+    fill(r, nextId);
+    r.page.capabilities.set(musicCatalog);
+    r.page.musicDuration.set(30);
+    r.page.musicInstrumental.set(true);
+    let answer!: (value: never) => void;
+    Object.assign(r.page.client(), { credits: vi.fn(() => new Promise(resolve => (answer = resolve))) });
+    const submitting = r.page.submit();
+    await visit(r, 'text-to-speech');
+    expect(r.text()).toContain('「生成音乐」的任务还在处理');
+    expect(r.page.statusLabel()).toBe('等待取回结果');
+    answer({ account: { available: 0 } } as never);
+    await submitting;
+  });
+
+  describe('文件已经存进本机，只差记成已保存', () => {
+    /** 文件存好以后停在 `moment`，再打开时平台上的任务已经过期。 */
+    async function reopenExpired(moment: string, file: () => Promise<Blob>) {
+      const r = await openPage({ owner: accountA });
+      const write = vi.mocked(r.store.savePreferences).getMockImplementation()!;
+      if (moment === '平台还没确认就断了网')
+        vi.mocked(r.outcome.confirm).mockRejectedValueOnce(new TypeError('network error'));
+      else
+        vi.mocked(r.store.savePreferences).mockImplementation(async changes => {
+          if (!changes.some(change => change.payload.includes('"saved":true'))) return write(changes);
+          vi.mocked(r.store.savePreferences).mockImplementation(write);
+          throw new Error('空间不足');
+        });
+      await r.signIn(accountA);
+      expect(r.store.saveMediaResult).toHaveBeenCalledOnce();
+      vi.mocked(r.store.assetBlob).mockImplementation(file);
+      r.run.mockRejectedValue(new ProviderFailure('平台媒体任务已过期或不可读（HTTP 404）。', false));
+      await visit(r, 'text-to-music', 'text-to-speech');
+      await settle();
+      return { ...r, row: async () => ((await r.read('tasks-v1')) as object[])[0] };
+    }
+
+    it.each(['平台还没确认就断了网', '写「已保存」没写成'])(
+      '%s，过期以后再打开：算存好了，不要人核对，也不丢结果',
+      async moment => {
+        const r = await reopenExpired(moment, async () => new Blob(['fixture']));
+        expect(await r.row()).toMatchObject({
+          id: taskId,
+          status: 'completed',
+          saved: true,
+          result: { kind: 'audio' }
+        });
+        expect((await r.store.mediaSubmissions()).map(item => item.resultHandled)).toEqual([true]);
+        expect(await r.read('relay-tasks-v1')).toEqual({});
+        expect([r.page.error(), r.page.statusLabel(), r.page.busy()]).toEqual(['', '已保存到本机', false]);
+      }
+    );
+
+    it('本机的文件一时读不出来：保持原状，不记成待核查', async () => {
+      const r = await reopenExpired('平台还没确认就断了网', async () => {
+        throw new LocalMediaError('unavailable', '本地媒体暂不可读，未删除持久文件。');
+      });
+      expect(await r.row()).toMatchObject({ status: 'completed', result: { kind: 'audio' } });
+      expect(r.page.error()).toBe('本地媒体暂不可读，未删除持久文件。');
+      expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
+    });
+
+    it('本机没有文件：照旧记成待核查', async () => {
+      const r = await reopenExpired('平台还没确认就断了网', async () => {
+        throw new LocalMediaError('corrupt', '当前账号没有可读的本地媒体。');
+      });
+      expect(await r.row()).toMatchObject({ status: 'needs_review', result: null });
+    });
+  });
+
+  it.each(['一直存不进本机', '一直取不到'])('前一个任务%s：后面还能取的照样取到，不会来回反复取', async reason => {
+    const r = await openPage({ owner: accountA, status: 'completed' });
+    const { result } = mediaTask('text-to-speech');
+    const [first] = (await r.read('tasks-v1')) as object[];
+    await r.store.savePreferences([{ key: 'tasks-v1', payload: JSON.stringify([{ ...first, result }]), revision: 1 }]);
+    await addTask(r, { id: nextId, status: 'processing', result: null }, true);
+    if (reason === '一直取不到')
+      r.run.mockImplementation(async ({ id }) => {
+        if (id === taskId) throw new relayApi.RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。');
+        return r.outcome;
+      });
+    else
+      vi.mocked(r.store.saveMediaResult).mockImplementation(async job => {
+        if (job.id === taskId) throw new Error('空间不足');
+        return undefined as never;
+      });
+    await r.signIn(accountA);
+    await settle();
+    await settle();
+    // 别的取完再回来试一次：要能在页面上看到它、重试或下载
+    expect(taken(r)).toEqual([taskId, nextId, taskId]);
+    const rows = (await r.read('tasks-v1')) as { id: string; saved?: boolean }[];
+    expect(rows.find(row => row.id === nextId)?.saved).toBe(true);
+    expect([r.page.task()?.id, r.page.saved() && r.page.resultTask()?.id === taskId, r.page.error()]).toEqual([
+      taskId,
+      false,
+      reason === '一直取不到' ? '媒体结果暂不可读取，请刷新继续原任务。' : '空间不足'
+    ]);
+    if (reason === '一直取不到') return;
+    await r.page.retrySave();
+    await settle();
+    expect(taken(r)).toHaveLength(3);
+  });
+
+  it('点了重试保存马上换页：照样向平台确认，记成已保存', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    expect(r.page.saved()).toBe(false);
+    const retrying = r.page.retrySave();
+    await visit(r, 'text-to-music');
+    await retrying;
+    await settle();
+    expect(r.outcome.confirm).toHaveBeenCalledOnce();
+    expect(((await r.read('tasks-v1')) as object[])[0]).toMatchObject({ id: taskId, saved: true });
+    expect(r.page.error()).toBe('');
+  });
+
+  it('外层页面先把令牌清掉了：写冲突时再读一次，已经没有就算清好', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.savePreference).mockImplementationOnce(async () => {
+      await r.store.savePreferences([{ key: 'relay-tasks-v1', payload: '{}', revision: 1 }]);
+      throw new LocalMediaError('conflict', '另一标签页已修改设置，请刷新后重试。');
+    });
+    await r.signIn(accountA);
+    expect([r.page.saved(), r.page.message(), await r.read('relay-tasks-v1')]).toEqual([true, '', {}]);
   });
 
   it('排在前面的先取完，再取断过网的这个：取到以后不再说它没取完', async () => {
@@ -1476,6 +1645,50 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect(vi.mocked(r.store.markMediaSubmissionHandled).mock.calls[0]).toEqual([taskId]);
   });
 
+  it.each([
+    [
+      '被拒绝',
+      '已经记下任务',
+      { status: 'failed', failure: { category: 'invalid_request', retryable: false } },
+      taskId
+    ],
+    ['被拒绝', '还没记下任务', { status: 'failed', failure: { category: 'invalid_request', retryable: false } }, null],
+    ['核查过', '已经记下任务', { acknowledged: true }, taskId]
+  ])('任务%s，提交记录%s、没结掉就关了页面：再打开时结掉，同样的内容能再提交', async (_a, _b, change, jobId) => {
+    const r = await openPage({ owner: accountA, status: 'needs_review' });
+    const [row] = (await r.read('tasks-v1')) as object[];
+    await r.store.savePreferences([{ key: 'tasks-v1', payload: JSON.stringify([{ ...row, ...change }]), revision: 1 }]);
+    const { request } = mediaTask('text-to-speech').task as AudioGenerationJobSummary;
+    const book: log.MediaSubmissionBook = { version: 1, submissions: [] };
+    const submission = log.createMediaSubmission(book, request);
+    Object.assign(submission, { idempotencyKey: taskId, firstSentAt: submission.createdAt, jobId });
+    Object.assign(r.store, {
+      mediaSubmissions: vi.fn(async () => structuredClone(book.submissions)),
+      confirmMediaSubmission: vi.fn(async (key: string, job: log.MediaSubmissionJob) =>
+        log.confirmMediaSubmission(book, key, job)
+      ),
+      markMediaSubmissionHandled: vi.fn(async (id: string) => log.markMediaSubmissionHandled(book, id))
+    });
+    await r.signIn(accountA);
+    expect(book.submissions[0].resultHandled).toBe(true);
+    expect(() => log.createMediaSubmission(book, request)).not.toThrow();
+  });
+
+  it('记录已核查时先结掉提交记录再写任务：停在中间还能再点一次', async () => {
+    const r = await openPage({ owner: accountA, status: 'needs_review' });
+    vi.mocked(r.store.mediaSubmissions).mockResolvedValue([
+      { key: 'submission', idempotencyKey: taskId, firstSentAt: 'now', jobId: taskId, resultHandled: false }
+    ] as never);
+    await r.signIn(accountA);
+    let acknowledged: unknown = 'none';
+    vi.mocked(r.store.markMediaSubmissionHandled).mockImplementation(async () => {
+      acknowledged = ((await r.read('tasks-v1')) as { acknowledged?: boolean }[])[0].acknowledged;
+      return undefined as never;
+    });
+    await r.page.acknowledge();
+    expect([acknowledged, r.page.task()?.acknowledged]).toEqual([undefined, true]);
+  });
+
   describe('提交记录', () => {
     /** 提交记录用真的日志函数，读写都落在 `book` 里。 */
     async function openWithBook() {
@@ -1638,7 +1851,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       const r = await openPage({ owner: accountA });
       let status = '';
       vi.mocked(r.store.markMediaSubmissionHandled).mockImplementation(async () => {
-        status = ((await r.read('tasks-v1')) as { status: string }[])[0].status;
+        status ||= ((await r.read('tasks-v1')) as { status: string }[])[0].status;
         return undefined as never;
       });
       r.run.mockRejectedValueOnce(new ProviderFailure('平台拒绝了。', true));
@@ -1708,6 +1921,21 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       ]);
       r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', rejected));
       await r.signIn(accountA);
+      expect([uploaded(r)()?.id ?? null, r.page.inputMessage()]).toEqual([left, message]);
+    });
+
+    it.each([
+      [402, null, used],
+      [403, null, used],
+      [400, request.input.id, '已上传 录音.wav']
+    ])('提交时平台回 %s：预占积分被拒的，平台已经删了音频，请人重新上传', async (status, left, message) => {
+      const r = await openAsr({}, { status: 'failed', failure: { category: 'invalid_request', retryable: false } });
+      await r.signIn(accountA);
+      fill(r, nextId);
+      r.page.capabilities.set(asrCatalog);
+      r.page.language.set('');
+      r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', true, status));
+      await r.page.submit();
       expect([uploaded(r)()?.id ?? null, r.page.inputMessage()]).toEqual([left, message]);
     });
 
