@@ -278,6 +278,8 @@ test('在旧平台首次启用同步没做完，换平台以后那份草稿可�
   await signInWeb(page, media);
   const copy = page.getByRole('article', { name: '旧平台账号的本机副本 1' });
   await expect(copy).toContainText('没有同步过，内容只在这台设备上');
+  // 旧副本一登录就列出来，询问要等核对账号；「启用同步」能点了才算核对完
+  await expect(page.getByRole('button', { name: '启用同步', exact: true })).toBeEnabled();
   expect(asked).toEqual([expect.stringContaining('没有同步过')]);
 
   const download = page.waitForEvent('download');
