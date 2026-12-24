@@ -306,6 +306,8 @@ const adoptionMessages: Record<Adoption, string> = {
 };
 const declinedNotice =
   '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。';
+const unmatchedNotice =
+  '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。';
 function copyResult(count: number, skipped: number): string {
   const missing = skipped ? `有 ${skipped} 个作品的文件已损坏，没有导出。` : '';
   if (!count) return missing || '旧副本里没有可以导出的内容。';
@@ -3532,7 +3534,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const previous = this.registryState?.profiles.find(profile => profile.id === copy?.id);
     if (!this.workspaceSession || !copy || !previous?.account) return null;
     const remoteId = copy.synced ? (previous.binding?.remoteWorkspaceId ?? null) : null;
-    const declinedKey = `aiao-media-adoption-declined-v1:${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
+    const subject = `${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
+    const declinedKey = `aiao-media-adoption-declined-v1:${subject}`;
+    const unmatchedKey = `aiao-media-adoption-unmatched-v1:${subject}`;
     if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
     const assertForeground = () => {
       if (!askAgain && !document.hasFocus()) throw new PageInBackground();
@@ -3541,7 +3545,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (copy.synced) {
       const current = await this.remoteWorkspace(userId, origin);
       if (current === undefined) return null;
-      if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
+      if (current?.id !== remoteId || current.owner_id !== userId) {
+        // 接下来会打开一份新的空副本，要说明旧作品去哪了；每次打开都会核对，说过一次就够了
+        if (!askAgain && localStorage.getItem(unmatchedKey) !== '1') {
+          localStorage.setItem(unmatchedKey, '1');
+          this.notify(unmatchedNotice);
+          this.storageMessage.set(unmatchedNotice);
+        }
+        return 'unmatched';
+      }
       assertForeground();
     }
     const answer = await this.ask(

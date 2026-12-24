@@ -909,6 +909,20 @@ describe('联合部署：旧平台的本机副本', () => {
     expect(r.component.storageMessage()).toBe('');
   });
 
+  it('自动核对时对不上：说明旧副本还在、从哪里导出，只说一次；换个账号不会看到', async () => {
+    remote.mockResolvedValue({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(r.component.currentProfileId()).not.toBe(local);
+    expect(r.component.storageMessage()).toContain('可以在账号窗口里导出');
+    expect(r.component.toast()).toBe(r.component.storageMessage());
+    const again = await open({ config, profiles: r.registry().profiles, state: signedIn(accountA) });
+    expect(again.component.storageMessage()).toBe('');
+    const other = await open({ config, profiles: old(), state: signedIn(accountB) });
+    expect(other.component.storageMessage()).toBe('');
+  });
+
   it('询问时说清启用同步以后就不能再接入', async () => {
     const r = await open({ config, profiles: old() });
     await r.publish(signedIn(accountA));
