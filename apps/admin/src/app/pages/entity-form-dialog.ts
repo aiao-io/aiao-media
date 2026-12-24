@@ -1,4 +1,4 @@
-import { AiaoRx, getEntityMetadata, getEntityStatus, type EntityData, type EntityType } from '@aiao/rx';
+import { AiaoRx, getEntityStatus } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import type {
   EntityFormController,
@@ -11,7 +11,6 @@ import { computed, effect, signal, untracked, type Injector } from '@angular/cor
 import type { Observable } from 'rxjs';
 import { isFilled, type EntityForm, type EntityFormContext } from '../entities/entity-form';
 import { entityFormOf } from '../entities/entity-forms';
-import { ENTITIES } from '../entities/workbench-entities';
 
 function formOf(data: unknown): EntityForm | undefined {
   const metadata = (data as Partial<EntityDetailDialogData> | null | undefined)?.metadata;
@@ -101,22 +100,19 @@ function duplicateEffect(
   injector: Injector,
   update: (problem: FormFieldValidationError | null) => void
 ): (onCleanup: (stop: () => void) => void) => void {
-  const { uniqueField: field } = form;
-  // 字段名是表单给的，不是每个实体都有，按动态字段查
-  const entity = ENTITIES.find(item => getEntityMetadata(item) === data.metadata) as
-    EntityType<object, EntityData> | undefined;
-  const typed = computed(() => field && detail.draftFormData()[field]);
+  const { keyed } = form;
+  const typed = computed(() => detail.draftFormData()['key']);
   return onCleanup => {
     const value = typed();
     update(null);
-    if (!field || !entity || typeof value !== 'string' || !value || data.formMode === 'view') return;
+    if (!keyed || typeof value !== 'string' || !value || data.formMode === 'view') return;
     const others = injector
       .get(AiaoRx)
-      .entityManager.getRepository(entity)
-      .find({ where: { combinator: 'and', rules: [{ field, operator: '=', value }] } })
+      .entityManager.getRepository(keyed)
+      .find({ where: { combinator: 'and', rules: [{ field: 'key', operator: '=', value }] } })
       .subscribe((rows: readonly { readonly id: unknown; readonly name?: string }[]) => {
         const other = rows.find(row => row.id !== data.entityId);
-        update(other ? { field, message: `和「${other.name}」的标识重复，合并前要改成不同的` } : null);
+        update(other ? { field: 'key', message: `和「${other.name}」的标识重复，合并前要改成不同的` } : null);
       });
     onCleanup(() => others.unsubscribe());
   };
