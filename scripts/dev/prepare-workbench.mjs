@@ -57,20 +57,19 @@ export async function addDevelopmentMembers(admin, teamId, accounts) {
 /**
  * 库里已有的工作台；回退过的也算，接着用同一个。没有就起一个新标识：
  * 清空或重建本地库之后标识不同，浏览器里留下的旧副本才不会混进来。
+ *
+ * `policyUntouched` 表示主干保护从来没有改过，按操作记录判断：上一次启动可能停在初始化之后、改它之前。
  */
-async function findWorkbench(connectionString) {
-  const owner = new pg.Client({ connectionString });
-  await owner.connect();
-  try {
-    const { rows } = await owner.query(
-      `SELECT s.team_id AS "teamId", w.team_id IS NOT NULL AS active
-       FROM admin_private.workspaces s LEFT JOIN media_private.workbench w USING (team_id, app_id)
-       WHERE s.app_id = 'media' ORDER BY active DESC LIMIT 1`
-    );
-    return rows[0] ?? { teamId: `local-${randomUUID().slice(0, 8)}`, active: false, created: true };
-  } finally {
-    await owner.end();
-  }
+export async function findWorkbench(owner) {
+  const { rows } = await owner.query(
+    `SELECT s.team_id AS "teamId", w.team_id IS NOT NULL AS active,
+       NOT EXISTS (
+         SELECT 1 FROM public.admin_audit a WHERE a.team_id = s.team_id AND a.app_id = s.app_id AND a.action = 'policy'
+       ) AS "policyUntouched"
+     FROM admin_private.workspaces s LEFT JOIN media_private.workbench w USING (team_id, app_id)
+     WHERE s.app_id = 'media' ORDER BY active DESC LIMIT 1`
+  );
+  return rows[0] ?? { teamId: `local-${randomUUID().slice(0, 8)}`, active: false, policyUntouched: true };
 }
 
 /** 装好工作台，第一次还要初始化；之后只登记新的数据模式、补导模板。可以重复执行。 */
@@ -95,7 +94,9 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
       .filter(({ role }) => role !== 'user')
       .map(async account => ({ role: account.role, ...(await signIn(local, account)) }))
   );
-  const { teamId, active, created } = await findWorkbench(ownerUrl);
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  await owner.connect();
+  const { teamId, active, policyUntouched } = await findWorkbench(owner).finally(() => owner.end());
   const asService = { ADMIN_DATABASE_URL: serviceUrl };
   if (active) {
     await workbench('register-schema', { ADMIN_RELEASE_ID: 'local' });
@@ -108,7 +109,7 @@ export async function prepareWorkbench(local, root = workspaceRoot) {
       ...asService
     });
   // 预置了编辑者和审核者，要审核才看得出两者的分工；之后在界面上改过的不再动
-  if (created) await workbench('set-policy review', asService);
+  if (policyUntouched) await workbench('set-policy review', asService);
   await addDevelopmentMembers(admin, teamId, members);
 }
 
