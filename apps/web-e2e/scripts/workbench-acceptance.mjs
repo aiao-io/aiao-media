@@ -1,5 +1,5 @@
 /**
- * 工作台的浏览器验收（MEDIA-US-009、209、210、309）：在 apps/workbench/test/stack 的一次性环境上，用正式构建的用户端和管理端，
+ * 工作台的浏览器验收（MEDIA-US-009、209、210、309、310）：在 apps/workbench/test/stack 的一次性环境上，用正式构建的用户端和管理端，
  * 按部署时的顺序装好整套站点，再跑 workbench.config.ts 里的用例。
  *
  * 账号服务、数据库、PostgREST、Realtime、API 和命令服务都是真的；只有把它们接在一个来源下的入口是测试用的（workbench-origin.mjs）。
@@ -150,7 +150,9 @@ async function site() {
     'workbench/enable': async () => {
       await run('install');
       await run('init', initSettings(admin));
-    }
+    },
+    'capabilities/enable': () => run('enable-capabilities'),
+    'capabilities/disable': () => run('disable-capabilities')
   });
   closing.push(controls.close);
 
