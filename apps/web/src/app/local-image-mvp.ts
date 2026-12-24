@@ -306,6 +306,9 @@ const adoptionMessages: Record<Adoption, string> = {
 };
 const declinedNotice =
   '没有接入旧平台账号的本机副本，它仍留在这台设备上。可以在账号窗口里点「接入旧副本」或「导出旧副本」。';
+/** 换了账号、新旧来源或另一份旧副本，都要重新问、重新说明。 */
+const adoptionSubject = (userId: string, origin: string, previousOrigin: string, id: string): string =>
+  `${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${id}`;
 const unmatchedNotice =
   '这台设备上有旧平台账号的本机副本，和这个账号现在的远端工作区对不上，没有接入，也没有改动。需要里面的内容，可以在账号窗口里导出。';
 function copyResult(count: number, skipped: number): string {
@@ -1151,8 +1154,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (adoption) message = adoptionMessages[adoption];
       if (adoption === 'moved' && syncing)
         message += '原来在同步的那份已经暂停，内容还在，可以在「本机副本」里切换回去。';
-      if ((adoption === 'adopted' || adoption === 'moved') && this.storageMessage() === declinedNotice)
-        this.storageMessage.set('');
+      const outdated =
+        adoption === 'adopted' ? [declinedNotice, unmatchedNotice]
+        : adoption === 'moved' ? [declinedNotice]
+        : [];
+      if (outdated.includes(this.storageMessage())) this.storageMessage.set('');
     } catch (error) {
       if (error instanceof MediaAccessRefused) message = error.message;
     }
@@ -3488,6 +3494,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const copies = this.copiesOf(userId, origin, previousOrigin);
     return copies.find(copy => copy.synced) ?? copies.at(-1);
   }
+  /** 打开的是这个账号自己的空副本，要说明旧作品去哪了。每次登录都会核对，每份只说一次。 */
+  private explainUnmatched(userId: string, origin: string, previousOrigin: string): void {
+    const copy = this.copyToOffer(userId, origin, previousOrigin);
+    if (!copy) return;
+    const key = `aiao-media-adoption-unmatched-v1:${adoptionSubject(userId, origin, previousOrigin, copy.id)}`;
+    if (localStorage.getItem(key) === '1') return;
+    localStorage.setItem(key, '1');
+    this.notify(unmatchedNotice);
+    this.storageMessage.set(unmatchedNotice);
+  }
   /** 逐个下载一份副本打包出来的文件，返回给用户看的结果。 */
   private async downloadCopy(id: string, current: () => boolean): Promise<string> {
     const { LocalMediaStore } = await import('../local-data/index');
@@ -3534,9 +3550,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const previous = this.registryState?.profiles.find(profile => profile.id === copy?.id);
     if (!this.workspaceSession || !copy || !previous?.account) return null;
     const remoteId = copy.synced ? (previous.binding?.remoteWorkspaceId ?? null) : null;
-    const subject = `${encodeURIComponent(origin)}:${encodeURIComponent(previousOrigin)}:${userId}:${previous.id}`;
-    const declinedKey = `aiao-media-adoption-declined-v1:${subject}`;
-    const unmatchedKey = `aiao-media-adoption-unmatched-v1:${subject}`;
+    const declinedKey = `aiao-media-adoption-declined-v1:${adoptionSubject(userId, origin, previousOrigin, previous.id)}`;
     if (!askAgain && localStorage.getItem(declinedKey) === '1') return 'declined';
     const assertForeground = () => {
       if (!askAgain && !document.hasFocus()) throw new PageInBackground();
@@ -3545,15 +3559,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (copy.synced) {
       const current = await this.remoteWorkspace(userId, origin);
       if (current === undefined) return null;
-      if (current?.id !== remoteId || current.owner_id !== userId) {
-        // 接下来会打开一份新的空副本，要说明旧作品去哪了；每次打开都会核对，说过一次就够了
-        if (!askAgain && localStorage.getItem(unmatchedKey) !== '1') {
-          localStorage.setItem(unmatchedKey, '1');
-          this.notify(unmatchedNotice);
-          this.storageMessage.set(unmatchedNotice);
-        }
-        return 'unmatched';
-      }
+      if (current?.id !== remoteId || current.owner_id !== userId) return 'unmatched';
       assertForeground();
     }
     const answer = await this.ask(
@@ -3595,9 +3601,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (identityKey === this.identitySelection) return null;
     const version = ++this.identityVersion;
     try {
+      const previousOrigin = config?.mode === 'platform-sso' ? config.previousDataOrigin : undefined;
       const adoption =
-        user && config?.mode === 'platform-sso' && config.previousDataOrigin ?
-          await this.adoptSsoWorkspace(user.id, config.url, config.previousDataOrigin, chosen)
+        user && config && previousOrigin ?
+          await this.adoptSsoWorkspace(user.id, config.url, previousOrigin, chosen)
         : null;
       if (version !== this.identityVersion || this.disposed) return null;
       const explicitSelection = consumeBackupSelection(sessionStorage, this.profileId, identityKey);
@@ -3613,6 +3620,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.identitySelection = identityKey;
       this.clearIdentityFailure();
       this.refreshProfiles();
+      if (adoption === 'unmatched' && !chosen && user && config && previousOrigin)
+        this.explainUnmatched(user.id, config.url, previousOrigin);
       if (adoption === 'adopted') localStorage.setItem(this.syncPauseKey(), '1');
       this.syncReady.set(this.product !== undefined);
       this.syncPaused.set(localStorage.getItem(this.syncPauseKey()) === '1');

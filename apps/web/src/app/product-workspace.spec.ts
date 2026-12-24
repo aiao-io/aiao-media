@@ -289,6 +289,26 @@ describe('sync confirmation and failure boundaries', () => {
     expect([pulled < collected, collected < applied]).toEqual([true, true]);
   });
 
+  it('加入到一半停下后接着写：不在后台采集，先不给选冲突；重试做完才算启用', async () => {
+    vi.useFakeTimers();
+    const r = await rig(false);
+    r.api.ownWorkspace.mockResolvedValue({ id: id(4), owner_id: account.userId, request_id: id(99) });
+    r.port.project.mockRejectedValueOnce(new Error('同步期间本机草稿已变化'));
+    await r.controller.requestEnable();
+    await r.controller.confirmEnable();
+    expect(r.controller.state.status).toBe('failed');
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(r.replica.capture).not.toHaveBeenCalled();
+    expect(r.controller.state.conflicts).toEqual([]);
+    await r.controller.requestEnable();
+    await r.controller.confirmEnable();
+    const { profiles, selectedId } = await r.registry.read();
+    expect(profiles.find(profile => profile.id === selectedId)?.binding?.initialized).toBe(true);
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(r.replica.capture).toHaveBeenCalled();
+  });
   it('does not enable synchronization while an input or file operation is active', async () => {
     const r = await rig(false);
     await r.controller.requestEnable();

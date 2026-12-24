@@ -424,6 +424,8 @@ export class ProductWorkspaceController {
   private async capture(version: number, generation: number): Promise<void> {
     const replica = this.replica;
     if (!replica || !this.current(generation) || this.frame.value.busy || this.port.busy()) return;
+    // 第一次同步没做完：现在采集出来的冲突选完了也不算启用，等用户重试，那一轮会接着采集
+    if (!this.port.profile()?.binding?.initialized) return;
     try {
       const snapshot = await this.port.snapshot(await replica.records());
       if (!this.current(generation) || version !== this.captureVersion || this.frame.value.busy) return;

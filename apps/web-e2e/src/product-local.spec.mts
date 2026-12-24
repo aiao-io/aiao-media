@@ -500,7 +500,7 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
 test('加入已有工作区时断了，接着写的草稿在重试以后还在，和同步端的记成冲突', async ({ page, browser, baseURL }) => {
   const user = await account();
   const context = await browser.newContext({ baseURL });
-  // 同步每一轮先核对工作区：拦住它，加入就停在拉取之前
+  // 打开同步库时先核对工作区：拦住它，加入就停在打开这一步，还没有开始同步
   const verifying = (url: URL) =>
     url.pathname.endsWith('/media_workspaces') && !!url.searchParams.get('id')?.startsWith('eq.');
   try {

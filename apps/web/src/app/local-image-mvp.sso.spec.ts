@@ -19,6 +19,7 @@ import { plainPrompt } from './prompts/prompt-state';
 import * as relayApi from './relay-task-client';
 import { SupabaseAuthClient, type SupabaseAuthState } from './supabase-auth';
 import { cacheFixtureCatalog } from './template-catalog.fixture';
+import { WorkspaceSession } from './workspace-session';
 
 const copyExport = vi.hoisted(() => ({ exportCopy: vi.fn() }));
 vi.mock('./previous-copy', () => copyExport);
@@ -921,6 +922,35 @@ describe('联合部署：旧平台的本机副本', () => {
     expect(again.component.storageMessage()).toBe('');
     const other = await open({ config, profiles: old(), state: signedIn(accountB) });
     expect(other.component.storageMessage()).toBe('');
+  });
+
+  it.each(['换副本没换成', '核对时退出了'])('%s：对不上的说明不算说过，下次登录再说', async moment => {
+    const mismatch = { id: second, owner_id: accountA };
+    remote.mockResolvedValue(mismatch);
+    const r = await open({ config, profiles: old() });
+    let answer!: () => void;
+    if (moment === '换副本没换成')
+      vi.spyOn(WorkspaceSession.prototype, 'select').mockRejectedValueOnce(new Error('草稿存在冲突。'));
+    else remote.mockReturnValueOnce(new Promise(resolve => (answer = () => resolve(mismatch))));
+    await r.publish(signedIn(accountA));
+    if (moment === '核对时退出了') {
+      await r.publish(signedOut);
+      answer();
+      await settle();
+    }
+    expect(r.component.storageMessage()).toBe(moment === '换副本没换成' ? '草稿存在冲突。' : '');
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('可以在账号窗口里导出');
+  });
+
+  it('后来对上了、自己接入了旧副本：不再说它没有接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    confirm.mockReturnValue(true);
+    await r.component.adoptPreviousWorkspace(local);
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
   });
 
   it('询问时说清启用同步以后就不能再接入', async () => {
