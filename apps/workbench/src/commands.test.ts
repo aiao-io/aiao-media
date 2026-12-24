@@ -241,6 +241,64 @@ test('线上有不合格的模板：说清怎么改，照着做就能导入', ()
     assert.deepEqual(await titles(bench), { ...starterTitles, own: '改好了' });
   }));
 
+test('撤下过的打包模板导入以后仍不公开，操作的人看得到说明', () =>
+  withBench(openInstalled, async bench => {
+    const [withdrawn, hidden, kept] = [starterTemplates[0]!, starterTemplates[1]!, starterTemplates[2]!];
+    const admin = await bench.exclusive(async db => {
+      for (const starter of [withdrawn, kept]) await publish(db, starter.id, starter);
+      // 在旧页面撤下：草稿还在，公开的那份没有了
+      await db.query('DELETE FROM public.media_public_content WHERE key = $1', [withdrawn.id]);
+      return fixture.account(db, 'admin');
+    });
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    const without = (...templates: { id: string }[]) =>
+      Object.fromEntries(Object.entries(starterTitles).filter(([id]) => !templates.some(item => item.id === id)));
+    const notice = ({ id, title }: { id: string; title: string }) =>
+      `「${title}」（${id}）在线上没有公开，导入后也只在工作台里能看到`;
+
+    const output = await bench.run('init', env);
+    assert.match(output, /导入了 11 条模板/);
+    assert.ok(output.includes(notice(withdrawn)), output);
+    assert.ok(!output.includes(notice(kept)));
+    assert.deepEqual(await titles(bench), without(withdrawn));
+
+    // 在工作台里改成内部的也一样：回退以后换一个团队重建，不会又公开
+    await bench.exclusive(async db => {
+      const [record] = await fixture.rows(
+        db,
+        "SELECT entity_id AS id, fields FROM rx_team.records WHERE fields ->> 'key' = $1",
+        [hidden.id]
+      );
+      await fixture.merge(db, admin, {
+        [String(record!['id'])]: { ...Object(record!['fields']), visibility: 'internal' }
+      });
+    });
+    await bench.run('rollback');
+    await bench.run('install');
+    const again = await bench.run('init', { ...env, ADMIN_TEAM_ID: 'aiao-media-2' });
+    for (const template of [withdrawn, hidden]) assert.ok(again.includes(notice(template)), again);
+    assert.deepEqual(await titles(bench), without(withdrawn, hidden));
+  }));
+
+test('线上的模板存过没公开的修改：导入的是线上的版本，并说明那份修改没有带上', () =>
+  withBench(openInstalled, async bench => {
+    const starter = starterTemplates[0]!;
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own', {}, { title: '没公开的修改' });
+      await publish(db, starter.id, starter, { title: '没公开的修改' });
+      await publish(db, 'plain');
+      return fixture.account(db, 'admin');
+    });
+    const output = await bench.run('init', { ADMIN_INITIAL_USER_ID: admin });
+    for (const [id, title] of [
+      ['own', '线上的 own'],
+      [starter.id, starter.title]
+    ])
+      assert.ok(output.includes(`「${title}」（${id}）存过还没公开的修改，没有导入`), output);
+    assert.doesNotMatch(output, /（plain）/);
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '线上的 own', plain: '线上的 plain' });
+  }));
+
 test('需要审核时不导入，并说明怎么办；主干保护能来回改', () =>
   withBench(openInstalled, async bench => {
     await bench.exclusive(async db => {
