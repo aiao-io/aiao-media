@@ -1529,7 +1529,9 @@ test('后台直连与兼容：登录令牌过期后用续期的令牌继续操�
   const next = await administrator();
   await submitAdminLogin(other, next);
   await expect(adminMenu(page).getByText(next.email).first()).toBeVisible();
-  await expect(page.getByText(user.email)).toHaveCount(0);
+  // 从首页开始，这里没有工作台，首页就是用户列表：上一个管理员也是其中一个账号。身份和他填过的查找条件不能留下
+  await expect(adminMenu(page).getByText(user.email)).toHaveCount(0);
+  await expect(page.getByLabel('邮箱或账号标识', { exact: true })).toHaveValue('');
   const asked = await findAccount(page, next.email);
   const bearer = asked.request().headers()['authorization'].split('.')[1];
   expect(JSON.parse(Buffer.from(bearer, 'base64url').toString('utf8'))).toMatchObject({ sub: next.id });
