@@ -421,6 +421,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** loading 还没有结果；online 已读到线上目录；cached 读不到，显示上次的；unavailable 读不到，也没有上次的。 */
   readonly catalogState = signal<'loading' | 'online' | 'cached' | 'unavailable'>('loading');
   readonly catalogBusy = signal(false);
+  /** 请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
+  private catalogReloadPending = false;
   readonly catalogFailed = computed(() => this.catalogState() === 'cached' || this.catalogState() === 'unavailable');
   /** 灵感页的目录说明，状态变化时由读屏播报；目录正常显示时为空。 */
   readonly catalogStatus = computed(() => {
@@ -833,7 +835,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 同一个组件对同一个事件只能登记一个处理函数，网络恢复后要做的事都放在这里。 */
   onOnline() {
     this.recheckAuth();
-    if (this.catalogFailed()) void this.loadCatalog();
+    if (this.catalogBusy()) this.catalogReloadPending = true;
+    else if (this.catalogFailed()) void this.loadCatalog();
   }
   navigate(view: View, event?: Event) {
     if (
@@ -918,6 +921,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   async loadCatalog(): Promise<void> {
     if (this.catalogBusy()) return;
     this.catalogBusy.set(true);
+    this.catalogReloadPending = false;
     // 15 秒没有结果按读不到处理。旧版桌面端 WebKit 没有 AbortSignal.any，这里自己转发页面关闭时的中止。
     const controller = new AbortController();
     const stop = () => controller.abort();
@@ -940,6 +944,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.lifetime.signal.removeEventListener('abort', stop);
       this.catalogBusy.set(false);
     }
+    if (this.catalogReloadPending && this.catalogFailed() && !this.disposed) void this.loadCatalog();
   }
   async changeSyncTarget(kind: SyncTarget['kind']) {
     if (this.settingsBusy() || this.targetBusy()) return;

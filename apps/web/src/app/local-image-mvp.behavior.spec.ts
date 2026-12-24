@@ -2151,6 +2151,66 @@ describe('线上灵感目录', () => {
     expect(catalogRequests()).toBe(requests);
   });
 
+  describe('网络在请求还没结束时恢复', () => {
+    /** 先失败一次，再重试；重试的请求挂着没有结果。 */
+    async function retrying() {
+      serve(() => Promise.reject(new TypeError('Failed to fetch')));
+      const { component } = rig();
+      await component.loadCatalog();
+      const pending = deferred<Response>();
+      serve(() => pending.promise);
+      const loading = component.loadCatalog();
+      return { component, pending, loading, before: catalogRequests() };
+    }
+
+    it.each([
+      ['没有上次的目录', false],
+      ['有上次的目录', true]
+    ])('第一次读取失败后自动再读一次（%s）', async (_name, cached) => {
+      if (!cached) localStorage.removeItem(templateCatalogStorageKey);
+      const pending = deferred<Response>();
+      serve(() => pending.promise);
+      const { component } = await boot();
+      expect(component.catalogState()).toBe('loading');
+      serve(() => online(fixtureTemplates));
+      component.onOnline();
+      expect(catalogRequests()).toBe(1);
+      pending.reject(new TypeError('Failed to fetch'));
+      await vi.waitFor(() => expect(component.catalogState()).toBe('online'));
+      expect(component.templates()).toEqual(fixtureTemplates);
+      expect(catalogRequests()).toBe(2);
+    });
+
+    it('手动重试时也一样；再读仍然失败就停下，不反复请求', async () => {
+      const { component, pending, loading, before } = await retrying();
+      serve(() => new Response(null, { status: 503 }));
+      component.onOnline();
+      pending.reject(new TypeError('Failed to fetch'));
+      await loading;
+      await vi.waitFor(() => expect(component.catalogBusy()).toBe(false));
+      expect(component.catalogState()).toBe('cached');
+      expect(catalogRequests()).toBe(before + 1);
+    });
+
+    it('挂着的请求成功了就不再读', async () => {
+      const { component, pending, loading, before } = await retrying();
+      component.onOnline();
+      pending.resolve(online(fixtureTemplates));
+      await loading;
+      expect(component.catalogState()).toBe('online');
+      expect(catalogRequests()).toBe(before);
+    });
+
+    it('页面已经关闭就不再读', async () => {
+      const { component, pending, loading, before } = await retrying();
+      component.onOnline();
+      component.ngOnDestroy();
+      pending.reject(new TypeError('Failed to fetch'));
+      await loading;
+      expect(catalogRequests()).toBe(before);
+    });
+  });
+
   it('重试期间说明正在读取，重复点击只发一次请求，再次失败后重新说明', async () => {
     const { component } = rig();
     serve(() => new Response(null, { status: 503 }));
