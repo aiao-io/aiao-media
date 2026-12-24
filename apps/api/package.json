@@ -15,13 +15,13 @@
     "@aiao/rx-plugin-working-tree": "0.0.30",
     "@hono/swagger-ui": "^0.6.3",
     "@hono/zod-openapi": "^1.6.4",
-    "@supabase/supabase-js": "^2.120.0",
+    "@supabase/supabase-js": "^2.120.1",
     "hono": "^4.13.27",
     "rxjs": "^7.8.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261210.1",
-    "wrangler": "4.173.1"
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "wrangler": "4.176.0"
   }
 }

@@ -12,6 +12,8 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['src/test-setup.ts'],
+    // 真实列表组件与 PGlite 的首次加载在 CI 上会超过默认的 10 秒
+    hookTimeout: 30_000,
     include: ['src/**/*.spec.ts'],
     reporters: ['default'],
     server: {

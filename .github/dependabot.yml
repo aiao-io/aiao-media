@@ -43,6 +43,10 @@ updates:
       # typescript 由 overrides 统一成 6.0.3，并带 patchedDependencies 补丁（patches/typescript@6.0.3.patch）；
       # 升级必须同时重做补丁并改 override，手工进行。
       - dependency-name: typescript
+      # 这两个是 @aiao 存储适配器的运行时，适配器只对自己发布时的版本验证过：PGlite 0.6 配 0.0.30 的适配器时读取直接失败（#33）。
+      # 随 @aiao/* 一起升，不单独升。
+      - dependency-name: '@electric-sql/pglite'
+      - dependency-name: '@subframe7536/sqlite-wasm'
     groups:
       # @aiao/* 由 aiao-io/aiao 同批发版，彼此是精确版本的 peer，必须一起升。
       # 这一组的 PR 会先红，要在同一个 PR 里手工补齐另外三处（scripts/ci/rx-version.mjs）：
