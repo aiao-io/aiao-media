@@ -34,7 +34,7 @@ test('仓库现状：ci.yml 的 gate 汇总本 workflow 的全部其余 job，�
     workflowJobIds(text)
       .filter(id => id !== 'gate')
       .sort(),
-    ['desktop-native', 'e2e', 'isolated-stacks', 'main', 'supabase']
+    ['desktop-native', 'e2e', 'isolated-stacks', 'main', 'self-hosted', 'supabase']
   );
 });
 

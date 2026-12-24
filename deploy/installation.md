@@ -4,15 +4,55 @@ self-hosted 使用同源 `/admin/` 完成首次设置。未初始化时用户端
 
 ## self-hosted
 
-1. 在目标主机运行 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> AIAO_DEPLOY_ALIASES=<alias-hosts> pnpm nx run aiao-media:prepare-self-hosted` 准备部署文件；它会同时构建并复制 API Node 运行产物。部署密钥和一次性安装密钥保存在忽略的 `tmp/self-hosted/.env`，再次运行保留原值。
-2. 在 `.env` 中填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS` 和 `SMTP_ADMIN_EMAIL`，可选填写 `SMTP_SENDER_NAME`。邮件未配置时 Compose 会拒绝启动，避免密码恢复和邀请流程静默失效。
-3. 运行 `aiao-media:release-check`，把完整 `apps/web/dist/browser` 部署到 Compose 的 `web` 目录，其中包含 `admin/`；保留持久数据目录和 `.env`。应用数据库迁移，包括 `011-installation.sql`。
-4. 启动服务，访问站点，使用 `.env` 中的 `MEDIA_INSTALLATION_BOOTSTRAP_SECRET` 和至少 12 位管理员密码完成首次设置。本机 Supabase 地址和密钥自动使用部署配置。
-5. 安装内容工作台：`docker compose run --rm workbench-install install`，再执行 `service-password`。在这之前命令服务会反复重启，属于正常。
-6. 初始化工作台：用刚建好的管理员账号执行 `workbench-install init`，打包的模板在这一步导入。
-7. 启动命令服务：`docker compose up -d --wait workbench`，刷新后台。
+以下步骤由 `pnpm nx run aiao-media:self-hosted-install-test` 从空环境完整走一遍，CI 每次都跑，镜像和命令与这里相同。它的证书是自签的，邮件服务器是假的，所以证书申请和发信要在真机上核对。
 
-第 5 至 7 步的完整命令、升级、回退和应急做法见[内容工作台](supabase/workbench.md)。这三步目前只在一次性环境里走通过。
+1. 在目标主机准备部署文件。它会同时构建并复制 API 和命令服务的运行产物；部署密钥和一次性安装密钥保存在忽略的 `tmp/self-hosted/.env`，再次运行保留原值。
+
+   ```bash
+   AIAO_DEPLOY_ORIGIN=https://<canonical-host> AIAO_DEPLOY_ALIASES=<alias-hosts> \
+     pnpm nx run aiao-media:prepare-self-hosted
+   ```
+
+2. 在 `.env` 中填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS` 和 `SMTP_ADMIN_EMAIL`，可选填写 `SMTP_SENDER_NAME`。邮件未配置时 Compose 会拒绝启动，避免密码恢复和邀请流程静默失效。
+3. 运行 `pnpm nx run aiao-media:release-check`，把完整 `apps/web/dist/browser` 复制到部署目录的 `web/`，其中包含 `admin/`。以后更新时保留持久数据目录和 `.env`。
+
+   以下命令都在部署目录（`tmp/self-hosted`）里执行。
+
+4. 启动数据库、账号、存储和网关，再初始化空数据库。账号和存储服务第一次启动时会建自己的表，初始化要用到，所以先启动它们。`new-project.sql` 只用于空数据库，已有数据的按[升级说明](supabase/platform-services.md)逐个执行升级包。
+
+   ```bash
+   docker compose up -d --wait kong
+   docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres \
+     < web/admin/new-project.sql
+   ```
+
+5. 启动 API 和入口。
+
+   ```bash
+   docker compose up -d --wait api caddy
+   ```
+
+6. 访问站点，使用 `.env` 中的 `MEDIA_INSTALLATION_BOOTSTRAP_SECRET` 和至少 12 位管理员密码完成首次设置，再登录后台。本机 Supabase 地址和密钥自动使用部署配置。
+7. 安装内容工作台，用刚建好的管理员初始化，打包的模板在这一步导入。查账号标识用第一条命令。
+
+   ```bash
+   docker compose exec -T db psql -X -At -U supabase_admin -d postgres -c 'SELECT id, email FROM auth.users'
+   docker compose run --rm workbench-install install
+   docker compose run --rm workbench-install service-password
+   docker compose run --rm \
+     -e ADMIN_TEAM_ID=aiao-media \
+     -e ADMIN_INITIAL_USER_ID=<账号的 UUID> \
+     -e MEDIA_WORKBENCH_ENVIRONMENT=production \
+     workbench-install init
+   ```
+
+8. 启动命令服务，刷新后台。不要在第 7 步之前启动它：那时它会反复重启。
+
+   ```bash
+   docker compose up -d --wait workbench
+   ```
+
+第 7、8 步各项设置的含义、升级、回退和应急做法见[内容工作台](supabase/workbench.md)。
 
 ## Cloudflare
 
@@ -22,7 +62,7 @@ Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明，新站点�
 
 ## 灵感页的首批模板
 
-用户端不内置模板。self-hosted 在上面第 6 步初始化工作台时导入首批 11 个，不用另外执行 SQL，之后在后台改。没有启用工作台的部署（包括 Cloudflare）执行一次 `apps/web/dist/browser/admin/seed-templates.sql`，做法和限制见[首批提示词模板](supabase/platform-services.md#首批提示词模板)；不执行时灵感页是空的。
+用户端不内置模板。self-hosted 在上面第 7 步初始化工作台时导入首批 11 个，不用另外执行 SQL，之后在后台改。没有启用工作台的部署（包括 Cloudflare）执行一次 `apps/web/dist/browser/admin/seed-templates.sql`，做法和限制见[首批提示词模板](supabase/platform-services.md#首批提示词模板)；不执行时灵感页是空的。
 
 ## 状态与恢复
 
@@ -41,7 +81,7 @@ Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明，新站点�
 用户端和后台各有一个离线脚本：`/offline-worker.js` 管用户端，`/admin/offline-worker.js` 只管 `/admin/`，两边的缓存互不相干。联网打开过一次以后，断网也能打开：
 
 - 后台能用工作台里已经取回本机的内容。用户、积分、供应商密钥这些运营页要联网，断网时页面会说明，网络恢复后自己继续。
-- 断网时只沿用最近一次联网确认过的登录，最长到访问令牌到期（默认一小时），之后要联网才能继续。平台统一登录的登录会话不存本机，断网刷新后停在登录页。
+- 断网时打开或刷新后台，只沿用最近一次联网确认过的登录，最长到访问令牌到期（默认一小时），之后要联网才能继续。已经开着的页面不受这个时限管，断网期间一直能看、能改本机的内容；成员在这期间被停用或移出的，联网以后就推送不了。平台统一登录的登录会话不存本机，断网刷新后停在登录页。
 - 缓存里只有页面、脚本、样式和本机数据库的程序文件。接口的响应、账号资料和密钥都不存。
 
 换版时留意：
