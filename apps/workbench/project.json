@@ -80,7 +80,7 @@
       "dependsOn": ["build", "aiao-media-api:build-node"],
       "options": {
         "cwd": "apps/workbench",
-        "command": "node --test --test-concurrency=1 test/stack/acceptance.test.mjs test/stack/capabilities.test.mjs"
+        "command": "node --test --test-concurrency=1 test/stack/acceptance.test.mjs test/stack/capabilities.test.mjs test/stack/joint.test.mjs"
       }
     }
   }
