@@ -1,4 +1,4 @@
-import { AiaoRx, getEntityMetadata, getEntityStatus } from '@aiao/rx';
+import { AiaoRx, getEntityMetadata, getEntityStatus, type EntityData, type EntityType } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
 import type {
   EntityFormController,
@@ -102,7 +102,9 @@ function duplicateEffect(
   update: (problem: FormFieldValidationError | null) => void
 ): (onCleanup: (stop: () => void) => void) => void {
   const { uniqueField: field } = form;
-  const entity = ENTITIES.find(item => getEntityMetadata(item) === data.metadata);
+  // 字段名是表单给的，不是每个实体都有，按动态字段查
+  const entity = ENTITIES.find(item => getEntityMetadata(item) === data.metadata) as
+    EntityType<object, EntityData> | undefined;
   const typed = computed(() => field && detail.draftFormData()[field]);
   return onCleanup => {
     const value = typed();
