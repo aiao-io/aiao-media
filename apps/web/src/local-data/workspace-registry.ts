@@ -39,6 +39,10 @@ export const boundTo = ({ account, binding }: WorkspaceProfile, identity: Worksp
 export const replicaId = ({ id, replicaWorkspaceId }: WorkspaceProfile, workspaceId: string): string =>
   !replicaWorkspaceId || replicaWorkspaceId === workspaceId ? id : `${id}-${workspaceId.slice(0, 8)}`;
 
+/** 加入别处建的工作区时，还没绑定、或者自己要建的还没建成，就另开一份；加入到一半的接着用。 */
+export const joinsInNewCopy = (binding: WorkspaceBinding | null | undefined): boolean =>
+  !binding || (binding.mode === 'create' && !binding.initialized);
+
 /** 忘掉连过的远端工作区以前，记下默认的同步库是哪一个工作区的。 */
 function rememberReplica(profile: WorkspaceProfile): void {
   const workspaceId = profile.binding?.remoteWorkspaceId;
@@ -189,7 +193,7 @@ export class WorkspaceRegistry {
     return this.mutate(state => {
       let profile = this.selected(state);
       if (profile.account && !sameAccount(profile.account, target)) throw new Error('账号已切换，绑定未执行。');
-      if (newCopy && (!profile.binding || (profile.binding.mode === 'create' && !profile.binding.initialized))) {
+      if (newCopy && joinsInNewCopy(profile.binding)) {
         // 只解除绑定，仍归这个账号：没有归属的副本，下一个登录的人能打开，还能同步到自己名下
         rememberReplica(profile);
         profile.binding = null;

@@ -370,10 +370,11 @@ describe('多模态媒体独立页面配置', () => {
 
   /** 打开页面，提交一律被拒；`catalogs` 是每次读目录依次得到的，读完就没有了。 */
   async function openRefused(operation: MediaCapability['operation'], catalogs: MediaCapabilityCatalog[]) {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+    // 参数不对的在记下任务以前就拒绝，平台上没有这个任务
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
       String(input).endsWith('/api/media/capabilities') ?
         Response.json(catalogs.shift())
-      : new Response(null, { status: 400 })
+      : new Response(null, { status: init?.method === 'DELETE' ? 404 : 400 })
     );
     const { store } = storeStub();
     const submissions = {
@@ -608,7 +609,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       discard: vi.fn(async () => undefined)
     } as unknown as relayApi.MediaRelayResult;
     const run = vi.spyOn(relayApi, 'runMediaRelayTask').mockResolvedValue(outcome);
-    const remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+    const remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     const fixture = TestBed.createComponent(MediaGeneration);
     const set = (name: string, value: unknown) => fixture.componentRef.setInput(name, value);
     set('client', { authorization: vi.fn(async () => ({ ...access, userId: current.account })) });
@@ -830,10 +831,12 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     await settle();
     expect(vi.mocked(r.store.saveMediaResult).mock.calls.map(([job]) => job.id)).toEqual([taskId]);
     expect([r.page.saved(), r.page.task()?.id, r.page.task()?.status]).toEqual([false, nextId, 'processing']);
-    // 登录后两个都要取完：先收尾上一个，再接着取这一个
+    // 登录后两个都要存好：上一个的结果还在页面上，不用再取，再接着取这一个
+    const calls = taken(r).length;
     await r.signIn(accountA);
     await settle();
-    expect(taken(r).slice(-2)).toEqual([taskId, nextId]);
+    expect(taken(r).slice(calls)).toEqual([nextId]);
+    expect(((await r.read('tasks-v1')) as { saved?: boolean }[]).map(row => row.saved)).toEqual([true, true]);
     expect([r.page.saved(), r.page.task()?.id]).toEqual([true, nextId]);
     expect(await r.read('relay-tasks-v1')).toEqual({});
   });
@@ -1427,8 +1430,8 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     await r.signIn(accountA);
     await settle();
     await settle();
-    // 别的取完再回来试一次：要能在页面上看到它、重试或下载
-    expect(taken(r)).toEqual([taskId, nextId, taskId]);
+    // 没取到的，别的取完再回来试一次；取到了没存成的一直在页面上，不用再取
+    expect(taken(r)).toEqual(reason === '一直取不到' ? [taskId, nextId, taskId] : [taskId, nextId]);
     const rows = (await r.read('tasks-v1')) as { id: string; saved?: boolean }[];
     expect(rows.find(row => row.id === nextId)?.saved).toBe(true);
     expect([r.page.task()?.id, r.page.saved() && r.page.resultTask()?.id === taskId, r.page.error()]).toEqual([
@@ -1439,7 +1442,104 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     if (reason === '一直取不到') return;
     await r.page.retrySave();
     await settle();
-    expect(taken(r)).toHaveLength(3);
+    expect(taken(r)).toHaveLength(2);
+  });
+
+  /** 前一个任务取到了、没存进本机，后面还有一个没取完的。 */
+  async function openUnsaved() {
+    const r = await openPage({ owner: accountA, status: 'completed' });
+    const { result } = mediaTask('text-to-speech');
+    const [first] = (await r.read('tasks-v1')) as object[];
+    await r.store.savePreferences([{ key: 'tasks-v1', payload: JSON.stringify([{ ...first, result }]), revision: 1 }]);
+    await addTask(r, { id: nextId, status: 'processing', result: null }, true);
+    const savedIds = async () =>
+      ((await r.read('tasks-v1')) as { id: string; saved?: boolean }[]).filter(row => row.saved).map(row => row.id);
+    return { ...r, savedIds };
+  }
+
+  it('空间满了，两个都存不进本机：先取到的一直能下载、能重试，不会被后面的顶掉', async () => {
+    const r = await openUnsaved();
+    const full = () => Promise.reject(new Error('空间不足'));
+    vi.mocked(r.store.saveMediaResult).mockImplementation(full);
+    let finish!: (value: relayApi.MediaRelayResult) => void;
+    r.run.mockResolvedValueOnce(r.outcome).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    await r.signIn(accountA);
+    // 后面那个还在生成
+    expect([taken(r), r.page.busy()]).toEqual([[taskId, nextId], true]);
+    const url = r.page.downloadUrl();
+    expect(url).not.toBeNull();
+    expect(r.text()).toContain(`下载 audio-${taskId}.wav`);
+    expect(r.text()).toContain('重试保存到本机');
+    finish(r.outcome);
+    await r.signIn(accountA);
+    expect([r.page.busy(), r.page.resultTask()?.id, r.page.downloadUrl()]).toEqual([false, taskId, url]);
+    expect([r.page.statusLabel(), r.page.error()]).toEqual(['结果待保存', '另一个任务：空间不足']);
+    // 腾出空间以后重试：存好这个，再去取另一个
+    vi.mocked(r.store.saveMediaResult).mockResolvedValue(undefined as never);
+    await r.click('重试保存到本机');
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId, nextId]);
+    expect((await r.savedIds()).sort()).toEqual([taskId, nextId]);
+    expect([r.page.saved(), r.page.error()]).toEqual([true, '']);
+  });
+
+  it.each(['存不进本机', '平台说要重新登录'])(
+    '结果%s的时候账号失效了，重新登录以后：不用点重试也接着存好，再取等着的那个',
+    async reason => {
+      const r = await openUnsaved();
+      if (reason === '存不进本机') vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+      else vi.mocked(r.outcome.confirm).mockRejectedValueOnce(refused());
+      let finish!: (value: relayApi.MediaRelayResult) => void;
+      r.run.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+      await r.signIn(accountA);
+      await r.signIn(null);
+      finish(r.outcome);
+      await settle();
+      expect([taken(r), r.page.saved()]).toEqual([[taskId], false]);
+      await r.signIn(accountA);
+      await settle();
+      expect(taken(r)).toEqual([taskId, nextId]);
+      expect((await r.savedIds()).sort()).toEqual([taskId, nextId]);
+      expect([r.page.saved(), r.page.error()]).toEqual([true, '']);
+    }
+  );
+
+  it('一个总存不进本机，一个上次没取到：新提交的存好以后，两个都再试一次', async () => {
+    const r = await openUnsaved();
+    const thirdId = '10000000-0000-4000-8000-000000000012';
+    vi.mocked(r.store.saveMediaResult).mockImplementation(async job => {
+      if (job.id === taskId) throw new Error('空间不足');
+      return undefined as never;
+    });
+    r.run.mockResolvedValueOnce(r.outcome);
+    r.run.mockRejectedValueOnce(new relayApi.RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。'));
+    await r.signIn(accountA);
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId]);
+    fill(r, thirdId);
+    const submissions = [taskId, nextId, thirdId].map(id => ({ key: id, idempotencyKey: id, firstSentAt: 'now' }));
+    vi.mocked(r.store.mediaSubmissions).mockResolvedValue(submissions as never);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await r.page.submit();
+    await settle();
+    await settle();
+    expect(taken(r)).toEqual([taskId, nextId, thirdId, taskId, nextId]);
+    expect((await r.savedIds()).sort()).toEqual([nextId, thirdId]);
+    expect([r.page.resultTask()?.id, r.page.saved()]).toEqual([taskId, false]);
+  });
+
+  it('结果一直没存成，过了 24 小时才重试：文件存好就算存好，不会一直说没有确认', async () => {
+    const r = await openPage({ owner: accountA });
+    vi.mocked(r.store.saveMediaResult).mockRejectedValueOnce(new Error('空间不足'));
+    await r.signIn(accountA);
+    vi.mocked(r.outcome.confirm).mockRejectedValue(
+      new ProviderFailure('平台媒体结算尚未确认（HTTP 404）。请核对平台任务，系统不会自动重发。', false, 404)
+    );
+    await r.page.retrySave();
+    await settle();
+    expect([r.page.saved(), r.page.error(), r.page.statusLabel()]).toEqual([true, '', '已保存到本机']);
+    expect((await r.store.mediaSubmissions()).map(item => item.resultHandled)).toEqual([true]);
+    expect(await r.read('relay-tasks-v1')).toEqual({});
   });
 
   it('点了重试保存马上换页：照样向平台确认，记成已保存', async () => {
@@ -1622,6 +1722,21 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       expect([r.page.saved(), r.page.error(), r.page.task()?.saved]).toEqual([true, '', true]);
       expect(r.outcome.confirm).toHaveBeenCalledOnce();
       expect(r.store.saveMediaResult).toHaveBeenCalledTimes(2);
+    });
+
+    it('没取完的被另一个标签页取好了：换页回来说明已经存好，同样的内容不再扣一次积分', async () => {
+      const r = await openPage({ owner: accountA });
+      r.run.mockRejectedValueOnce(new relayApi.RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。'));
+      await r.signIn(accountA);
+      expect(r.page.statusLabel()).toBe('等待取回结果');
+      expect((await anotherTab(r)).saved()).toBe(true);
+      await visit(r, 'text-to-music', 'text-to-speech');
+      expect(r.page.statusLabel()).toBe('已保存到本机');
+      fill(r, nextId);
+      r.page.text.set((r.page.task()!.request as { text: string }).text);
+      await r.page.submit();
+      expect(r.store.createMediaSubmission).not.toHaveBeenCalled();
+      expect(r.page.error()).toBe('同样的内容已经生成并保存到本机。要再生成一次，请改一下内容或选项。');
     });
   });
 
@@ -1912,6 +2027,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       ['没有接单', false, true, request.input.id, '已上传 录音.wav']
     ])('平台%s：音频还在不在，页面说的和平台一样', async (_name, accepted, rejected, left, message) => {
       const r = await openAsr({});
+      r.remove.mockResolvedValue(accepted);
       await r.store.savePreferences([
         {
           key: 'relay-tasks-v1',
@@ -1925,16 +2041,17 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     });
 
     it.each([
-      [402, null, used],
-      [403, null, used],
-      [400, request.input.id, '已上传 录音.wav']
-    ])('提交时平台回 %s：预占积分被拒的，平台已经删了音频，请人重新上传', async (status, left, message) => {
+      ['记下了任务、没预占成积分', async () => true, null, used],
+      ['没有记下任务', async () => false, request.input.id, '已上传 录音.wav'],
+      ['拒绝以后断了网，不知道有没有记下任务', () => Promise.reject(new TypeError('network error')), null, used]
+    ])('提交被拒，平台%s：记下过任务的，音频已经跟着删了，请人重新上传', async (_name, removed, left, message) => {
       const r = await openAsr({}, { status: 'failed', failure: { category: 'invalid_request', retryable: false } });
       await r.signIn(accountA);
       fill(r, nextId);
       r.page.capabilities.set(asrCatalog);
       r.page.language.set('');
-      r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', true, status));
+      r.remove.mockImplementation(removed);
+      r.run.mockRejectedValueOnce(new ProviderFailure('平台的说明。', true));
       await r.page.submit();
       expect([uploaded(r)()?.id ?? null, r.page.inputMessage()]).toEqual([left, message]);
     });

@@ -56,7 +56,7 @@ beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:platform-image');
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-  vi.spyOn(relay, 'deleteRelayTask').mockResolvedValue();
+  vi.spyOn(relay, 'deleteRelayTask').mockResolvedValue(true);
 });
 afterEach(() => {
   TestBed.resetTestingModule();

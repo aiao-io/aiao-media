@@ -295,7 +295,8 @@
           }
           <span class="media-progress-bar" aria-hidden="true"></span>
         </div>
-      } @else if (result(); as value) {
+      }
+      @if (shownResult()) {
         <div class="media-result-body media-result">
           @if (audioResult()) {
             @if (resultUrl(); as url) {
@@ -322,7 +323,7 @@
             <button class="secondary" [disabled]="busy()" (click)="retrySave()" type="button">重试保存到本机</button>
           }
         </div>
-      } @else {
+      } @else if (!busy()) {
         <div class="media-empty-result">
           <p class="media-result-copy">提交后会在这里预览、复制或下载结果。</p>
         </div>

@@ -247,7 +247,7 @@ beforeEach(() => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:result');
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   run = vi.spyOn(relayApi, 'runRelayTask').mockImplementation(async () => png());
-  remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue();
+  remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
 });
 afterEach(() => {
   TestBed.resetTestingModule();
@@ -1169,26 +1169,79 @@ describe('联合部署：旧平台的本机副本', () => {
     expect(confirm).toHaveBeenCalledOnce();
   });
 
-  it('询问时另一个窗口已经接入、恢复了同步：不停掉它，直接打开那一份', async () => {
-    const r = await open({ config, profiles: old() });
-    const { adoptAccount } = WorkspaceRegistry.prototype;
-    const { registry } = r.component as unknown as { registry: WorkspaceRegistry };
-    const accepted = deferred<boolean>();
-    vi.spyOn(LocalImageMvp.prototype as unknown as { ask: () => Promise<boolean> }, 'ask').mockReturnValueOnce(
-      accepted.promise
-    );
-    await r.publish(signedIn(accountA));
-    await adoptAccount.call(
-      registry,
+  /** 另一个窗口把 `local` 接入了现在的平台，还恢复了同步。 */
+  const adoptElsewhere = (r: Awaited<ReturnType<typeof open>>) =>
+    (r.component as unknown as { registry: WorkspaceRegistry }).registry.adoptAccount(
       local,
       { userId: accountA, projectOrigin: previousOrigin },
       { userId: accountA, projectOrigin: origin },
       remoteId
     );
-    accepted.resolve(true);
+  const pauseMarks = () => Object.keys(localStorage).filter(key => key.startsWith('aiao-media-sync-paused'));
+  /** 下一次询问停在窗口上，等用户回答。 */
+  function holdQuestion() {
+    const answered = deferred<boolean>();
+    const ask = vi
+      .spyOn(LocalImageMvp.prototype as unknown as { ask: () => Promise<boolean> }, 'ask')
+      .mockReturnValueOnce(answered.promise);
+    return { ask, answer: answered.resolve };
+  }
+
+  it('询问时另一个窗口已经接入、恢复了同步：不停掉它，直接打开那一份，不再说没有接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    const { answer } = holdQuestion();
+    await r.publish(signedIn(accountA));
+    await adoptElsewhere(r);
+    answer(true);
     await settle();
-    expect(Object.keys(localStorage).filter(key => key.startsWith('aiao-media-sync-paused'))).toEqual([]);
+    expect(pauseMarks()).toEqual([]);
     expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+  });
+
+  it.each([true, false])('自己来接入，询问时另一个窗口已经接入，回答 %s 都说明已经接入了', async accepted => {
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    const { answer } = holdQuestion();
+    const adopting = r.component.adoptPreviousWorkspace(local);
+    await settle();
+    await adoptElsewhere(r);
+    answer(accepted);
+    await adopting;
+    await settle();
+    expect(r.component.authMessage()).toBe('这份旧副本已经在另一个窗口接入了。');
+    expect(pauseMarks()).toEqual([]);
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+  });
+
+  it('没在询问时另一个窗口接入了：这个窗口也不再说没有接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: old() });
+    await r.publish(signedIn(accountA));
+    expect(r.component.storageMessage()).toContain('没有接入');
+    await adoptElsewhere(r);
+    await r.publish(signedIn(accountA));
+    expect([r.component.currentProfileId(), r.component.storageMessage()]).toEqual([local, '']);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('自己来接入，等着自动核对时退出了账号：不再问要不要接入', async () => {
+    remote.mockResolvedValueOnce({ id: second, owner_id: accountA });
+    const r = await open({ config, profiles: [...old(), unsynced(accountA, previousOrigin, second)] });
+    await r.publish(signedIn(accountA));
+    const asked = deferred<{ id: string; owner_id: string }>();
+    remote.mockReturnValueOnce(asked.promise);
+    const { ask } = holdQuestion();
+    await r.publish(signedIn(accountA));
+    const adopting = r.component.adoptPreviousWorkspace(second);
+    await settle();
+    await r.publish(signedOut);
+    asked.resolve({ id: remoteId, owner_id: accountA });
+    await adopting;
+    await settle();
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it.each(['换副本没换成', '核对时退出了'])('%s：对不上的说明不算说过，下次登录再说', async moment => {

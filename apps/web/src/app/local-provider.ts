@@ -48,7 +48,7 @@ export class ProviderFailure extends Error {
   constructor(
     message: string,
     readonly rejected = false,
-    /** 平台接口拒绝时的 HTTP 状态。 */
+    /** 平台接口答复的 HTTP 状态。 */
     readonly status?: number
   ) {
     super(message);

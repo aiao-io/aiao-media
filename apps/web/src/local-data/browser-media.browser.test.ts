@@ -371,8 +371,8 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
     await store.deleteAsset('audio', job.id);
     expect(await store.listAssets()).toEqual([]);
   });
-  it('导出视频只核对字节：浏览器这时解不了码也能导出，不会记成损坏', async () => {
-    // 只有外层结构的 MP4，能不能解码由替身决定
+  /** 一段能存进本机的视频，能不能解码由 `decodes` 决定：文件只有外层结构。 */
+  function decodableVideo(decodes: () => boolean) {
     const bytes = new Uint8Array(152);
     for (const [offset, size, name] of [
       [0, 32, 'ftyp'],
@@ -404,7 +404,6 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
         bytes: 152
       }
     };
-    let decodes = true;
     const create = document.createElement.bind(document);
     vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
       if (name !== 'video') return create(name);
@@ -414,16 +413,36 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
         duration: 5,
         onloadeddata: null as (() => void) | null,
         onerror: null as (() => void) | null,
-        load: () => queueMicrotask(() => (decodes ? video.onloadeddata?.() : video.onerror?.())),
+        load: () => queueMicrotask(() => (decodes() ? video.onloadeddata?.() : video.onerror?.())),
         removeAttribute: () => undefined
       };
       return video;
     }) as never);
+    return { job, blob, bytes };
+  }
+
+  it('导出视频只核对字节：浏览器这时解不了码也能导出，不会记成损坏', async () => {
+    let decodes = true;
+    const { job, blob, bytes } = decodableVideo(() => decodes);
     try {
       await store.saveMediaResult(job, blob);
       decodes = false;
       expect(new Uint8Array(await (await store.assetBlob('video', job.id)).arrayBuffer())).toEqual(bytes);
       expect((await store.listAssets('video'))[0]).toMatchObject({ jobId: job.id, status: 'saved' });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('视频已经写完、回读时没解出来：文件核对得上就读得到，不当成没有', async () => {
+    // 存之前核对一次，每次解码会 load 两回（最后一回是收尾）；写完再回读就解不出来
+    let loads = 0;
+    const { job, blob, bytes } = decodableVideo(() => ++loads <= 2);
+    try {
+      await expect(store.saveMediaResult(job, blob)).rejects.toMatchObject({ code: 'write_failed' });
+      expect(new Uint8Array(await (await store.assetBlob('video', job.id)).arrayBuffer())).toEqual(bytes);
+      expect((await store.listAssets('video'))[0]).toMatchObject({ jobId: job.id, status: 'saved' });
+      await expect(store.assetBlob('video', crypto.randomUUID())).rejects.toMatchObject({ code: 'corrupt' });
     } finally {
       vi.restoreAllMocks();
     }

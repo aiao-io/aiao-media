@@ -292,6 +292,22 @@ describe('sync confirmation and failure boundaries', () => {
     expect([pulled < collected, collected < applied]).toEqual([true, true]);
   });
 
+  it('加入别处建的工作区，刚开好副本就断网：重试时接着用这一份，不说会另开', async () => {
+    const r = await rig(false);
+    r.api.ownWorkspace.mockResolvedValue({ id: id(4), owner_id: account.userId, request_id: id(99) });
+    r.api.ensureWorkspace.mockRejectedValueOnce(new Error('offline'));
+    await r.controller.requestEnable();
+    expect(r.controller.state.confirmation).toMatchObject({ existing: true, newCopy: true });
+    await r.controller.confirmEnable();
+    const { selectedId, profiles } = await r.registry.read();
+    await r.controller.requestEnable();
+    expect(r.controller.state.confirmation).toMatchObject({ existing: true, newCopy: false });
+    await r.controller.confirmEnable();
+    const after = await r.registry.read();
+    expect([after.selectedId, after.profiles.length]).toEqual([selectedId, profiles.length]);
+    expect(r.controller.state.status).toBe('synced');
+  });
+
   it('加入到一半停下后接着写：不在后台采集，先不给选冲突；重试做完才算启用', async () => {
     vi.useFakeTimers();
     const r = await rig(false);

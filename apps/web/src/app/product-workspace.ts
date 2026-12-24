@@ -11,6 +11,7 @@ import type {
   ProductSyncStore
 } from '../local-data/product-sync-store';
 import {
+  joinsInNewCopy,
   replicaId,
   WorkspaceRegistry,
   type WorkspaceAccount,
@@ -177,11 +178,15 @@ export class ProductWorkspaceController {
     try {
       const counts = await this.port.counts();
       if (!this.current(generation) || this.plan !== plan) return;
-      if (JSON.stringify(counts) !== JSON.stringify(confirmation.counts)) {
-        this.publish({ confirmation: { ...confirmation, counts }, message: '本机数据范围已变化，请再次确认。' });
+      const newCopy = this.opensNewCopy(plan);
+      if (newCopy !== confirmation.newCopy || JSON.stringify(counts) !== JSON.stringify(confirmation.counts)) {
+        this.publish({
+          confirmation: { ...confirmation, newCopy, counts },
+          message: '本机数据范围已变化，请再次确认。'
+        });
         return;
       }
-      const binding = await this.session.bind(plan.account, this.opensNewCopy(plan));
+      const binding = await this.session.bind(plan.account, newCopy);
       if (!binding || this.generation !== generation + 1) return;
       generation++;
       this.publish({ busy: true, status: 'syncing', confirmation: null, message: '正在确认同步工作区…' });
@@ -368,12 +373,12 @@ export class ProductWorkspaceController {
     this.frame.complete();
   }
 
-  /** 远端工作区是别处建的才另开一份；这份副本自己建的、上次没加入完的，接着用它。 */
+  /** 远端工作区是别处建的才另开一份；这份副本自己建的、上次没加入完的，接着用它。确认前说的和实际做的都按这个。 */
   private opensNewCopy(plan: EnablePlan): boolean {
     const previous = this.port.profile()?.binding;
     return (
       !!plan.workspaceId &&
-      !previous?.initialized &&
+      joinsInNewCopy(previous) &&
       previous?.remoteWorkspaceId !== plan.workspaceId &&
       previous?.requestId !== plan.requestId
     );

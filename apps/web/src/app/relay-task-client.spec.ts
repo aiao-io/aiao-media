@@ -357,10 +357,13 @@ describe('设备私有任务令牌', () => {
   ])('拒绝损坏或混入私密字段的记录 %j', value => {
     expect(() => relayTickets(JSON.stringify(value))).toThrow('任务记录');
   });
-  it.each([204, 404])('删除 HTTP %i 才能忘记令牌', async status => {
+  it.each([
+    [204, true],
+    [404, false]
+  ])('删除 HTTP %i 才能忘记令牌，并说明平台上有没有这个任务', async (status, existed) => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status }));
-    await deleteRelayTask(id, t.ticket, new AbortController().signal);
+    await expect(deleteRelayTask(id, t.ticket, new AbortController().signal)).resolves.toBe(existed);
     expect(calls()).toEqual([`DELETE /api/relay/tasks/${id}`]);
   });
   it('删除失败保留令牌，以便下次重试', async () => {
