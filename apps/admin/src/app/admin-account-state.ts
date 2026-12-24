@@ -3,7 +3,7 @@ import { normalizeDisplayName, type AdminProfile } from './admin-profile';
 import { isDenied } from './ops/console-access';
 import { ProductRequestError, type ProductClient } from './product-client';
 
-/** 顶栏和账户页共享已确认的资料，异步回执受当前身份约束。 */
+/** 账户页的资料和编辑状态，异步回执受当前身份约束。 */
 export class AdminAccountState {
   private userId: string | null = null;
   private generation = 0;
