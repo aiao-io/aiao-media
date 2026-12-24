@@ -202,7 +202,9 @@ test('灵感详情打开期间从桌面缩到手机宽度，按 Esc 后仍能聚
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`切换本机工作区时按 Esc 关闭灵感详情，切换完成后焦点回到原卡片（${reducedMotion}）`, async ({ page }) => {
+  test(`核对本机工作区时页面照常，按 Esc 关闭灵感详情后焦点回到原卡片，核对完也不丢（${reducedMotion}）`, async ({
+    page
+  }) => {
     await page.emulateMedia({ reducedMotion });
     let finishLogin!: () => void;
     const login = new Promise<void>(resolve => (finishLogin = resolve));
@@ -216,7 +218,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await card.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
-    // 模拟另一标签页持有工作区锁，等弹窗关闭后才允许账号切换完成。
+    // 模拟另一标签页持有工作区锁，等弹窗关闭后才允许账号核对完成。
     await page.evaluate(
       () =>
         new Promise<void>(locked => {
@@ -231,12 +233,27 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         })
     );
     finishLogin();
-    await expect(page.getByText('正在切换本机工作区…')).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(async () =>
+          (await navigator.locks.query()).pending?.some(lock => lock.name === 'aiao-local-profile-v1')
+        )
+      )
+      .toBe(true);
+    await expect(page.getByText('正在切换本机工作区…')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
+    await expect(card).toBeFocused();
     await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
-    await expect(card).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const { held, pending } = await navigator.locks.query();
+          return [...(held ?? []), ...(pending ?? [])].some(lock => lock.name === 'aiao-local-profile-v1');
+        })
+      )
+      .toBe(false);
     await expect(card).toBeFocused();
   });
 }

@@ -11,7 +11,7 @@ import {
   prompt,
   verifyImageDownload
 } from './local-first.helpers';
-import { platformAccount, setupPlatform, taskFixture } from './platform-fixture';
+import { platformAccount, platformAuthUrl, setupPlatform, taskFixture } from './platform-fixture';
 
 const generate = async (page: Page) => {
   const result = page.getByRole('region', { name: '生成结果' }).getByRole('link', { name: '下载图片' });
@@ -416,6 +416,56 @@ test('编辑器资源失败不丢草稿、不允许提交，重试加载后可�
   await page.getByRole('button', { name: '重试输入编辑器' }).click();
   await expect(page.locator('[contenteditable=true]')).toContainText('编辑器重试后仍保留的输入');
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
+});
+
+test('账号还在核对时接着打字，一个字不少，焦点也还在输入框里', async ({ page }) => {
+  await platformAccount(page);
+  await page.getByRole('link', { name: '发现灵感', exact: true }).click();
+  await page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true }).click();
+  await page.getByRole('button', { name: '用这个灵感创作' }).click();
+  const product = page.getByRole('textbox', { name: '模板参数：产品' });
+  const draftStatus = page.locator('.draft-status');
+  await expect(draftStatus).toHaveText('输入已保存到本机');
+  let finishLogin!: () => void;
+  const login = new Promise<void>(resolve => (finishLogin = resolve));
+  await page.route(`${platformAuthUrl}/auth/v1/user`, async route => {
+    await login;
+    await route.fallback();
+  });
+  await page.reload();
+  await product.fill('');
+  await page.keyboard.type('oat ');
+  // 占着工作区锁，核对会一直停在中途，直到这里放开
+  await page.evaluate(
+    () =>
+      new Promise<void>(locked => {
+        void navigator.locks.request(
+          'aiao-local-profile-v1',
+          () =>
+            new Promise<void>(release => {
+              document.addEventListener('release-profile', () => release(), { once: true });
+              locked();
+            })
+        );
+      })
+  );
+  finishLogin();
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await navigator.locks.query()).pending?.some(lock => lock.name === 'aiao-local-profile-v1')
+      )
+    )
+    .toBe(true);
+  await page.keyboard.type('milk ');
+  await expect(product).toBeFocused();
+  await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
+  await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
+  await page.keyboard.type('latte');
+  await expect(product).toHaveValue('oat milk latte');
+  await expect(draftStatus).toHaveText('输入已保存到本机');
+  await page.reload();
+  await expect(product).toHaveValue('oat milk latte');
 });
 
 test('模板字段可撤销重做，刷新恢复画幅，换模板前先确认，换完撤销不串回旧内容', async ({ page }) => {
