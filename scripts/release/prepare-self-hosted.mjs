@@ -72,7 +72,8 @@ try {
 } catch (error) {
   if (error.code !== 'EEXIST') throw error;
 }
-let env = parseEnv(await readFile(envFile, 'utf8'));
+const existing = await readFile(envFile, 'utf8');
+let env = parseEnv(existing);
 if (env.MEDIA_PUBLIC_HOST !== origin.host) throw new Error('Existing deployment credentials belong to another origin.');
 const additions = [];
 if (!env.MEDIA_PUBLIC_HOSTS || (requestedAliases !== undefined && env.MEDIA_PUBLIC_HOSTS !== publicHosts))
@@ -82,7 +83,9 @@ if (!env.MEDIA_WORKBENCH_DB_PASSWORD) additions.push(`MEDIA_WORKBENCH_DB_PASSWOR
 if (!env.MEDIA_API_UID) additions.push(`MEDIA_API_UID=${apiUid}`);
 if (!env.MEDIA_API_GID) additions.push(`MEDIA_API_GID=${apiGid}`);
 if (additions.length) {
-  await appendFile(envFile, `${additions.join('\n')}\n`, { mode: 0o600 });
+  // 手工改过的文件末尾可能没有换行，直接接上去会弄坏最后一行
+  const separator = existing.endsWith('\n') ? '' : '\n';
+  await appendFile(envFile, `${separator}${additions.join('\n')}\n`, { mode: 0o600 });
   await chmod(envFile, 0o600);
   env = parseEnv(await readFile(envFile, 'utf8'));
 }
