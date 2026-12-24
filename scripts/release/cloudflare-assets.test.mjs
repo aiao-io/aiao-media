@@ -9,13 +9,27 @@ import { prepareCloudflareDeployment, stageCloudflareAssets } from './cloudflare
 
 const upgrades = productionUpgrades.map(({ name }) => `admin/upgrade-${name}.sql`);
 const downloads = ['admin/new-project.sql', 'admin/seed-templates.sql', ...upgrades];
-const web = ['index.html', 'main-ABC.js', '_headers', 'admin-help.js', 'wa-sqlite/wa-sqlite-async.wasm'];
+const web = [
+  'index.html',
+  'main-ABC.js',
+  '_headers',
+  'offline-worker.js',
+  'admin-help.js',
+  'wa-sqlite/wa-sqlite-async.wasm'
+];
 
 async function release(t, omit) {
   const root = await mkdtemp(join(tmpdir(), 'aiao-media-cloudflare-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'browser');
-  const files = [...web, ...downloads, 'admin/index.html', 'admin/main-XYZ.js', 'admin/sqlite-wasm/wa-sqlite.wasm'];
+  const files = [
+    ...web,
+    ...downloads,
+    'admin/index.html',
+    'admin/main-XYZ.js',
+    'admin/offline-worker.js',
+    'admin/media/wa-sqlite-async-B1B1B1B1.wasm'
+  ];
   for (const name of files) {
     if (name === omit) continue;
     await mkdir(dirname(join(source, name)), { recursive: true });
@@ -90,6 +104,26 @@ test('发布后每个后台地址都是说明页，写明不能新装；升级 S
   for (const link of links) assert.equal(await open(link), `内容：${link.slice(1)}`);
   assert.equal(await open('/'), '内容：index.html');
   assert.equal(await open('/create'), '内容：index.html');
+});
+
+test('管理端的离线脚本不上传，要它时得到的是网页：以前装过它的浏览器据此注销，不再打开旧管理端', async t => {
+  const { source, target } = await release(t);
+  await stageCloudflareAssets({ source, target });
+  const files = await contents(target);
+  const env = {
+    ASSETS: {
+      fetch: async request => {
+        const name = new URL(request.url).pathname.slice(1);
+        const found = files[name];
+        const type = found && name.endsWith('.js') ? 'text/javascript' : 'text/html';
+        return new Response(found ?? files['index.html'], { headers: { 'content-type': type } });
+      }
+    }
+  };
+  const type = async path =>
+    (await worker.fetch(new Request(`https://media.example.test${path}`), env)).headers.get('content-type');
+  assert.equal(await type('/admin/offline-worker.js'), 'text/html');
+  assert.equal(await type('/offline-worker.js'), 'text/javascript');
 });
 
 test('发布配置上传的是换过管理端的那一份，其余设置与 wrangler.json 相同', async t => {
