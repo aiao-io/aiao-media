@@ -44,12 +44,13 @@
      workbench-install init
    ```
 
-   `MEDIA_WORKBENCH_ENVIRONMENT` 只有 `local`、`test`、`production` 三种，启用以后改不了。只有前两种能清空，正式数据一律填 `production`。
+   `MEDIA_WORKBENCH_ENVIRONMENT` 只有 `local`、`test`、`production` 三种，第一次启用以后改不了，回退再启用也一样。只有前两种能清空，正式数据一律填 `production`。
 
-4. **启动命令服务，再让 Caddy 读新配置**。
+4. **启动命令服务，再让 API 和 Caddy 换上新版**。这两个容器启动时才读程序和配置，文件换了要重建才生效。
 
    ```bash
    docker compose up -d --wait workbench
+   docker compose up -d --force-recreate --wait api
    docker compose up -d --force-recreate caddy
    ```
 
@@ -57,7 +58,7 @@
 6. **换上新版静态文件**，用首名管理员登录后台，在「成员」里添加编辑者和审核者。
 7. **打开审核**。初始化时主干保护是「无需审核」，方便先整理数据。准备好以后在后台改成「需要审核」，或者执行 `docker compose run --rm workbench-install set-policy review`。
 
-工作台启用后，旧的模板页面和旧接口都不能再改模板，数据库会直接拒绝。
+工作台启用后，旧的模板页面和旧接口都不能再改模板，数据库会直接拒绝。加减管理员也只认「成员」页面和下面的应急命令，`aiao-media:admin-membership` 会被拒绝。
 
 命令服务装好之前会反复重启，日志里写着缺什么，这是正常的。Caddy 用主机网络，经固定地址 `172.31.251.2` 找到命令服务；和主机已有的网段冲突时，在 `.env` 里一起改 `MEDIA_WORKBENCH_SUBNET` 和 `MEDIA_WORKBENCH_ADDRESS`。
 
@@ -65,13 +66,19 @@
 
 ## 导入模板
 
-`init` 已经导入过。中途失败时单独补导，导入过的不会重复：
+`init` 已经导入过。中途失败时单独补导，导入过的不会重复。线上的模板没有全部导入之前，工作台里的合并会被拒绝，免得没导入的被撤下：
 
 ```bash
 docker compose run --rm workbench-install import-templates
 ```
 
 导入走和页面相同的推送与合并，所以主干保护是「需要审核」时会拒绝，先改回「无需审核」，导完再打开。
+
+导入时留意命令的输出，它会逐条列出这些模板：
+
+- 在旧页面撤下过的打包模板，导入后是「内部」的，不会重新公开。
+- 存过、但还没公开的修改不会导入，工作台里是线上正在用的版本。要保留的话先在旧页面发布，再启用工作台。
+- 线上的模板不合格时一条都不导入。先执行 `rollback`，在旧页面改好，再执行 `install` 和 `init`。
 
 ## 升级
 
@@ -92,7 +99,12 @@ docker compose run --rm workbench-install import-templates
    docker compose run --rm -e ADMIN_RELEASE_ID=<发布编号> workbench-install register-schema
    ```
 
-5. `docker compose up -d --force-recreate --wait workbench`，最后换静态文件。
+5. 重建命令服务和 API，它们启动时才读新的程序。`Caddyfile` 换过的话 Caddy 也要重建。最后换静态文件。
+
+   ```bash
+   docker compose up -d --force-recreate --wait workbench api
+   docker compose up -d --force-recreate caddy
+   ```
 
 已有的内容和成员都保留，模板不会再导入一次。
 
@@ -107,12 +119,14 @@ docker compose run --rm workbench-install rollback
 
 然后把静态文件换回上一版。
 
-- 旧页面恢复可写，能撤下工作台发布的模板；工作台里标为「内部」的模板不会重新公开。
+- 旧页面恢复可写，能撤下工作台发布的模板；工作台里标为「内部」的模板不会重新公开。旧页面自己存过的草稿都还在。
 - 协作数据和成员都留在库里，用户端的云同步照常。
 - **回退以后不要再执行[模板的种子 SQL](platform-services.md#首批提示词模板)**：它会把已经撤下的模板重新公开。
 - 命令服务保持停止。回退之后它的启动核对通不过，`up -d` 拉起来也只会反复重启。
 
-重新启用时再跑一次 `install` 和 `init`，`ADMIN_TEAM_ID` 用原来的那个，再启动命令服务。公开目录会回到工作台主干上的内容，回退期间在旧页面做的修改会被盖掉。
+重新启用时再跑一次 `install` 和 `init`，`ADMIN_TEAM_ID` 和 `MEDIA_WORKBENCH_ENVIRONMENT` 用原来的，再启动命令服务。公开目录会回到工作台主干上的内容，回退期间在旧页面做的修改会被盖掉。
+
+名称、成员和首名管理员都沿用原来的，这时 `ADMIN_INITIAL_USER_ID` 仍要填，但不起作用；当初的首名管理员停用或删掉了也不影响。回退期间加的管理员会成为成员，撤掉的不再是管理员。启用后没有管理员能登录时，用下面的应急命令指定一名。
 
 ## 应急：管理员都进不来
 
