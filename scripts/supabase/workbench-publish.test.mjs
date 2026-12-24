@@ -55,19 +55,37 @@ test('命令服务的角色没有产品表的权限，它写下的合并照样�
     assert.doesNotThrow(() => validatePublishedTemplate(payload));
   }));
 
-test('没有合并过的主干不发布，已有的目录留着；第一次合并以后以主干为准', () =>
+test('没有合并过的主干不发布；线上的模板没有全部导入之前不能合并，导入以后以主干为准', () =>
   withWorkbench(async (db, admin) => {
-    await db.exec(`
-      INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', 'old', '{"id":"old"}', 7);
-      INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', 'old', '{"id":"old"}', 7);
-    `);
+    for (const key of ['kept', 'old'])
+      await db.exec(`
+        INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', '${key}', '{"id":"${key}"}', 7);
+        INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', '${key}', '{"id":"${key}"}', 7);
+      `);
+    const before = await catalogue(db);
     assert.equal(await value(db, 'SELECT media_private.publish_workbench()'), null);
-    assert.deepEqual(Object.keys(await catalogue(db)), ['old']);
-    await merge(db, admin, { one: template('cup') });
-    assert.deepEqual(Object.keys(await catalogue(db)), ['cup']);
+    // 导入没做完就开始编辑：放行的话，没带上的都会从灵感页消失
+    for (const changes of [{ one: template('cup') }, { one: template('cup'), two: template('old') }])
+      await assert.rejects(
+        merge(db, admin, changes),
+        refused(
+          `线上还有 ${3 - Object.keys(changes).length} 条模板没有导入工作台，现在合并会把它们撤下。请部署的人先运行 import-templates`,
+          'catalogue-not-imported'
+        )
+      );
+    assert.deepEqual([await catalogue(db), await trunk(db)], [before, '[]']);
+
+    await merge(db, admin, {
+      one: template('cup'),
+      two: template('old', { visibility: 'internal' }),
+      three: template('kept')
+    });
+    assert.deepEqual(Object.keys(await catalogue(db)), ['cup', 'kept']);
     // 撤下的旧条目记住了修订号，再公开时接着加
     await merge(db, admin, { two: template('old') });
     assert.equal((await catalogue(db)).old.revision, 8);
+    await merge(db, admin, { three: null });
+    assert.deepEqual(Object.keys(await catalogue(db)), ['cup', 'old']);
   }));
 
 test('一次合并里互换标识：内容和标识对应正确，没有丢条目', () =>

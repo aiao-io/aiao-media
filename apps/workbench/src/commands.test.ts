@@ -53,6 +53,18 @@ const titles = ({ exclusive }: TestDatabase) =>
   );
 const count = ({ exclusive }: TestDatabase, table: string) =>
   exclusive(async db => Number(await fixture.value(db, `SELECT count(*) FROM ${table}`)));
+/** 旧页面发布过的一条模板。`draft` 是之后又存下、还没公开的修改。 */
+async function publish(db: PGlite, id: string, changes: object = {}, draft?: object): Promise<void> {
+  const payload = { ...starterTemplates[0], id, title: `线上的 ${id}`, ...changes };
+  await db.query(
+    "INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', $1, $2, $3)",
+    [id, JSON.stringify({ ...payload, ...draft }), draft ? 5 : 4]
+  );
+  await db.query(
+    "INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', $1, $2, 4)",
+    [id, JSON.stringify(payload)]
+  );
+}
 const starterTitles = Object.fromEntries(starterTemplates.map(({ id, title }) => [id, title]));
 
 test('安装、再安装、回退、再安装；没装时别的命令都说清楚要先装', () =>
@@ -131,19 +143,9 @@ test('初始化只收邮箱已验证、没停用的账号；被拒时什么都�
 test('初始化：旧管理员都成为成员，线上已有的和打包的模板一次合并导入，重跑不改任何东西', () =>
   withBench(openInstalled, async bench => {
     const { admin, colleague, former } = await bench.exclusive(async db => {
-      const publish = async (id: string, changes: object = {}) => {
-        await db.query(
-          "INSERT INTO public.media_content_drafts (kind, key, payload, revision) VALUES ('template', $1, '{}', 4)",
-          [id]
-        );
-        await db.query(
-          `INSERT INTO public.media_public_content (kind, key, payload, revision) VALUES ('template', $1, $2, 4)`,
-          [id, JSON.stringify({ ...starterTemplates[0], id, title: `线上的 ${id}`, ...changes })]
-        );
-      };
-      await publish('own');
-      await publish('with-fields', { fields: [{ id: 'who' }] });
-      await publish('ceramic');
+      await publish(db, 'own');
+      await publish(db, 'with-fields', { fields: [{ id: 'who' }] });
+      await publish(db, 'ceramic');
       const former = await fixture.account(db, 'former', { admin: true });
       await db.query('UPDATE public.media_admin_memberships SET enabled = false WHERE user_id = $1', [former]);
       return {
@@ -190,6 +192,53 @@ test('初始化：旧管理员都成为成员，线上已有的和打包的模�
     assert.match(await bench.refuse('init', { ...env, ADMIN_TEAM_ID: 'other' }), /已经启用了工作台 aiao-media/);
     assert.equal(await count(bench, 'rx_team.teams'), 1);
     assert.match(await bench.run('verify'), /核对全部通过/);
+  }));
+
+test('初始化停在导入之前：这时合并别的会被拒，线上的模板还在；补导以后一条不少', () =>
+  withBench(fixture.installedProject, async bench => {
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own');
+      return fixture.account(db, 'admin');
+    });
+    assert.match(await bench.refuse('init', { ADMIN_INITIAL_USER_ID: admin }), /service-password/);
+    const before = await titles(bench);
+    const merge = () => bench.exclusive(db => fixture.merge(db, admin, { new: fixture.template('new') }));
+    await assert.rejects(merge(), { code: 'ZA001', message: /线上还有 1 条模板没有导入工作台.*import-templates/ });
+    assert.deepEqual(await titles(bench), before);
+
+    await bench.run('service-password', { ADMIN_SERVICE_PASSWORD: 'correct-horse' });
+    assert.match(await bench.run('import-templates'), /导入了 12 条模板/);
+    await merge();
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '线上的 own', new: '模板 new' });
+  }));
+
+test('线上有不合格的模板：说清怎么改，照着做就能导入', () =>
+  withBench(openInstalled, async bench => {
+    const admin = await bench.exclusive(async db => {
+      await publish(db, 'own', { alt: '' });
+      return fixture.account(db, 'admin', { admin: true });
+    });
+    const env = { ADMIN_INITIAL_USER_ID: admin };
+    assert.match(
+      await bench.refuse('init', env),
+      /一条都没有导入。先运行 rollback，在旧页面改好，再运行 install 和 init：[\s\S]*「线上的 own」（own）：公开前要填写封面替代文本/
+    );
+    await bench.run('rollback');
+    await bench.exclusive(db =>
+      fixture.as(db, admin, async () => {
+        const edit = (action: string, revision: number, payload: object | null) =>
+          db.query("SELECT public.media_admin_content_self('template', 'own', $1, $2, gen_random_uuid(), $3)", [
+            action,
+            revision,
+            payload && JSON.stringify(payload)
+          ]);
+        await edit('save', 4, { ...starterTemplates[0], id: 'own', title: '改好了' });
+        await edit('publish', 5, null);
+      })
+    );
+    await bench.run('install');
+    assert.match(await bench.run('init', env), /导入了 12 条模板/);
+    assert.deepEqual(await titles(bench), { ...starterTitles, own: '改好了' });
   }));
 
 test('需要审核时不导入，并说明怎么办；主干保护能来回改', () =>

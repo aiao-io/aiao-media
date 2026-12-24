@@ -67,7 +67,12 @@ export async function importTemplates(
   const problems = [...records.values()].flatMap(fields =>
     templateProblems(fields).map(({ message }) => `「${fields['name']}」（${fields['key']}）：${message}`)
   );
-  if (problems.length > 0) throw new Refusal('有模板不合格，一条都没有导入：', problems);
+  // 打包的都合格，不合格的只会是线上的。这时工作台已经启用，旧页面改不了，要先退回去
+  if (problems.length > 0)
+    throw new Refusal(
+      '有模板不合格，一条都没有导入。先运行 rollback，在旧页面改好，再运行 install 和 init：',
+      problems
+    );
 
   for (const notice of notices) log(notice);
   await asAdministrator(env, db, workbench, async client => {
