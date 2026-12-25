@@ -78,16 +78,30 @@ $name_guard$;
 
 -- 联合部署里媒体还要独占 public 里的同步表和 rx:changes 频道：迁移 003、031 和 media-sso.sql 只让媒体的账号用，
 -- 别的应用也在用的话，它的用户会读不到变更、收不到通知。独立部署的数据库只有媒体自己，不查。
--- 平台自己的函数（platform_registry 里的和 public.platform_*）会读同步表做监控和恢复，不算占用。
+-- 平台自己的函数（platform_registry 里的和 public.platform_*）会读同步表做监控和恢复，不算占用；工作台的名字上面那段已经查过。
 DO $sync_guard$
 DECLARE
   c_synced constant text[] := ARRAY['media_sync_records', 'media_prompt_templates', 'media_provider_policies', 'media_platform_models'];
   c_tables constant text[] := ARRAY['rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history', 'rx_sync_entity'];
-  -- 平台和媒体自己在同步表、变更频道上的策略
+  -- 同步 SQL 装进 public 的全部函数，升级会换回媒体的写法。这三份名单由测试和装好的库比对
+  c_functions constant text[] := ARRAY['rx_assert_push_integrity', 'rx_assert_snapshot_filter_columns', 'rx_backend_id', 'rx_batch_delete', 'rx_batch_update',
+    'rx_batch_update_rows', 'rx_batch_upsert', 'rx_bucket_snapshot_point', 'rx_caller_buckets', 'rx_caller_can_edit',
+    'rx_caller_can_edit_default', 'rx_caller_grants', 'rx_caller_scopes', 'rx_change_broadcast', 'rx_change_serialize_append',
+    'rx_check_rls', 'rx_claim_branch', 'rx_enable_sync_for_branch', 'rx_enable_sync_for_table', 'rx_entity_history',
+    'rx_entity_sync_info', 'rx_entity_sync_infos', 'rx_execute_batch_update', 'rx_existing_ids', 'rx_id_array_type',
+    'rx_insert_changes', 'rx_jsonb_matches_filter', 'rx_jsonb_matches_rule', 'rx_jsonb_pick', 'rx_log_change_trigger',
+    'rx_mutations', 'rx_mutations_apply_group', 'rx_mutations_apply_groups', 'rx_mutations_deferred_columns',
+    'rx_mutations_depends_on', 'rx_mutations_fill_deferred', 'rx_mutations_reconcile', 'rx_mutations_replay_group',
+    'rx_pending_change_counts', 'rx_pull_bucket_changes', 'rx_pull_bucket_snapshot', 'rx_pull_changes', 'rx_record_change_history',
+    'rx_rotate_backend_id', 'rx_selectable_columns', 'rx_selectable_row_expression', 'rx_server_protocol', 'rx_server_version',
+    'rx_strip_bucket_change_payload', 'rx_sync_exchange', 'rx_update_timestamp_trigger'];
+  -- 同步 SQL、媒体和工作台自己在同步表、实时消息上的策略
   c_policies constant text[] := ARRAY['media_config_changes', 'media_config_changes_scope', 'media_main_branch', 'media_owned_changes',
     'media_sso_realtime', 'media_sso_session', 'media_sync_record_scope', 'rx_backend_read', 'rx_branch_read', 'rx_change_read_by_bucket',
-    'rx_changes_receive'];
-  c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables, '|') || ')\M|rx:changes';
+    'rx_changes_receive', 'rx_team_presence', 'rx_team_receive'];
+  -- rx_caller_grants 归上面那段查。频道只算 rx:changes 和它下面的，名字只是开头相同的是别人的
+  c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables || pg_catalog.array_remove(c_functions, 'rx_caller_grants'), '|')
+    || ')\M|(?<![[:alnum:]_:-])rx:changes(?![[:alnum:]_-])';
   v_conflicts text;
 BEGIN
   IF pg_catalog.to_regclass('platform_registry.apps') IS NULL THEN
@@ -99,6 +113,11 @@ BEGIN
       WHERE t.tgparentid = 0 AND t.tgfoid = pg_catalog.to_regprocedure('public.rx_log_change_trigger()')
         AND NOT (r.relnamespace = 'public'::regnamespace AND r.relname = ANY (c_synced))
     UNION ALL
+    SELECT '触发器 ' || t.tgname || ' on ' || r.oid::regclass::text
+      FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class r ON r.oid = t.tgrelid JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+      WHERE NOT t.tgisinternal AND r.relnamespace = 'public'::regnamespace AND r.relname = ANY (c_tables)
+        AND NOT (p.pronamespace = 'public'::regnamespace AND p.proname = ANY (c_functions || 'update_updated_at_column'::text))
+    UNION ALL
     SELECT '策略 ' || p.policyname || ' on ' || p.schemaname || '.' || p.tablename FROM pg_catalog.pg_policies p
       WHERE (p.schemaname = 'public' AND p.tablename = ANY (c_tables) OR pg_catalog.concat_ws(' ', p.qual, p.with_check) ~ c_usage)
         AND NOT (p.policyname = ANY (c_policies)
@@ -107,13 +126,15 @@ BEGIN
     SELECT '函数 ' || p.oid::regprocedure::text
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'rx_team', 'admin_private', 'media_private')
-        AND n.nspname <> 'platform_registry' AND NOT (n.nspname = 'public' AND p.proname ~ '^(rx|platform)_')
+        AND n.nspname <> 'platform_registry'
+        AND NOT (n.nspname = 'public' AND (p.proname ~ '^(platform|rx_team)_' OR p.proname = ANY (c_functions)))
         AND pg_catalog.concat_ws(' ', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid)) ~ c_usage
     UNION ALL
     SELECT '视图 ' || c.oid::regclass::text
       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('v', 'm') AND n.nspname !~ '^pg_'
         AND n.nspname NOT IN ('information_schema', 'rx_team', 'admin_private', 'media_private')
+        AND NOT (n.nspname = 'public' AND c.relname = 'rx_team_refs')
         AND pg_catalog.pg_get_viewdef(c.oid) ~ c_usage
   ) c;
   IF v_conflicts IS NOT NULL THEN
