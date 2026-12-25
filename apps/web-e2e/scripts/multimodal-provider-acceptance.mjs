@@ -174,10 +174,16 @@ async function inputFor(panel, operation, settings) {
     return prompt;
   }
   const wav = settings.asrFile ? await readFile(settings.asrFile) : wavFixture().bytes;
-  await panel
-    .locator('#media-audio-file')
-    .setInputFiles({ name: 'acceptance.wav', mimeType: 'audio/wav', buffer: wav });
-  await expect(panel.getByText('acceptance.wav', { exact: true })).toBeVisible();
+  const input = panel.locator('#media-audio-file');
+  const uploaded = panel.getByText('acceptance.wav', { exact: true });
+  const refused = panel.getByRole('alert').filter({ hasText: '请稍后再选择音频' });
+  // 登录状态还没确认时文件框也能用，选的那一刻可能正好开始核对账号：页面会说明先不能选，等一下再选一次
+  await expect(async () => {
+    await expect(input).toBeEnabled();
+    await input.setInputFiles({ name: 'acceptance.wav', mimeType: 'audio/wav', buffer: wav });
+    await expect(uploaded.or(refused).first()).toBeVisible();
+    await expect(uploaded).toBeVisible({ timeout: 1 });
+  }).toPass({ timeout: 30_000 });
   return '语音转写';
 }
 

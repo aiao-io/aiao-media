@@ -8,7 +8,7 @@ import {
   type TranscriptResult,
   type VideoResultManifest
 } from '@aiao-media/api-contracts';
-import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setupPlatform } from './platform-fixture.ts';
@@ -208,6 +208,20 @@ export function defaultMediaAnswer(request: Request): MediaFixtureAnswer {
     manifest: audioManifest(bytes),
     providerRequestId: body.operation === 'text-to-music' ? 'fixture-music-request' : 'fixture-tts-request'
   };
+}
+
+/**
+ * 点文件框选一段音频，等到 `outcome` 出现。登录状态还没确认时文件框也能点，选的那一刻可能正好开始核对账号：页面会说明先不能选，
+ * 和人一样等一下再选一次。
+ */
+export async function chooseAudio(page: Page, name: string, buffer: Buffer, outcome: Locator) {
+  const refused = page.getByRole('alert').filter({ hasText: '请稍后再选择音频' });
+  await expect(async () => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#media-audio-file').click()]);
+    await chooser.setFiles({ name, mimeType: 'audio/wav', buffer });
+    await expect(outcome.or(refused).first()).toBeVisible();
+    await expect(outcome).toBeVisible({ timeout: 1 });
+  }).toPass({ timeout: 30_000 });
 }
 
 export async function installMediaFixture(

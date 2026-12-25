@@ -111,6 +111,12 @@ function memoryStore() {
     preference$: vi.fn(() => NEVER),
     studioDraft: vi.fn(async () => null),
     studioDraft$: vi.fn(() => NEVER),
+    saveStudioDraft: vi.fn(
+      async (state: Parameters<LocalMediaStore['saveStudioDraft']>[0], revision: number | null) => ({
+        state,
+        revision: (revision ?? 0) + 1
+      })
+    ),
     works$: vi.fn(() => new BehaviorSubject([])),
     list: vi.fn(async () => []),
     workCount$: vi.fn(() => new BehaviorSubject(0)),
@@ -184,7 +190,7 @@ async function open({ state = checking, profiles = [unbound(local)], config = de
     payload: JSON.stringify({ version: 1, generation: 0, selectedId: profiles[0].id, profiles }),
     revision: 1
   };
-  vi.spyOn(WorkspaceRegistryStore, 'open').mockResolvedValue({
+  const metadata = {
     rootOf: async () => local,
     read: async () => row,
     write: async (_id: string, payload: string) => {
@@ -192,10 +198,11 @@ async function open({ state = checking, profiles = [unbound(local)], config = de
     },
     watch: () => new Subject(),
     close: async () => undefined
-  } as unknown as WorkspaceRegistryStore);
-  vi.spyOn(LocalMediaStore, 'open').mockImplementation(
-    async id => (id === profiles[0].id ? memory : other).store as unknown as LocalMediaStore
-  );
+  };
+  vi.spyOn(WorkspaceRegistryStore, 'open').mockResolvedValue(metadata as unknown as WorkspaceRegistryStore);
+  const openStore = vi
+    .spyOn(LocalMediaStore, 'open')
+    .mockImplementation(async id => (id === profiles[0].id ? memory : other).store as unknown as LocalMediaStore);
   const fixture = TestBed.createComponent(LocalImageMvp);
   fixture.changeDetectorRef.detach();
   const component = fixture.componentInstance;
@@ -206,6 +213,8 @@ async function open({ state = checking, profiles = [unbound(local)], config = de
     component,
     memory,
     other,
+    metadata,
+    openStore,
     authorize,
     restore,
     registry: () => JSON.parse(row.payload) as WorkspaceRegistryState,
@@ -254,6 +263,269 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('账号核对期间接着写', () => {
+  const unsaved = '当前输入尚未保存，请先处理草稿冲突或重试保存。';
+  /** 让目录的下一次写入停住：这时第一次检查点已经做完，还没换副本。 */
+  function holdSelection(r: Awaited<ReturnType<typeof open>>) {
+    const gate = deferred<void>();
+    const write = r.metadata.write;
+    const held = vi.spyOn(r.metadata, 'write').mockImplementationOnce(async (id, payload) => {
+      await gate.promise;
+      await write(id, payload);
+    });
+    return { held, release: () => gate.resolve() };
+  }
+  const drafts = (memory: Memory) => memory.store.saveStudioDraft.mock.calls.map(([state]) => state);
+  /** 本机副本没有账号，这个账号另有一份：登录后要换过去。 */
+  const twoCopies = () => [unbound(local), unsynced(accountA, origin, second)];
+
+  it('令牌续期后还是同一份副本：不收起页面，核对期间打的字照常存进这一份', async () => {
+    const r = await open({ state: signedIn(accountA), profiles: [unsynced(accountA, origin, local)] });
+    const gate = deferred<void>();
+    vi.mocked(navigator.locks.request).mockImplementation((async (name: string, ...rest: unknown[]) => {
+      if (name === 'aiao-local-profile-v1') await gate.promise;
+      return (rest.at(-1) as (lock: object) => unknown)({ name, mode: 'exclusive' });
+    }) as never);
+    await r.publish(signedIn(accountA));
+    expect(r.component.workspaceChecking()).toBe(true);
+    expect(r.component.workspaceSwitching()).toBe(false);
+    // 核对完之前不能提交任务，也不说成有任务没处理完
+    expect([r.component.inFlight(), r.component.taskBusy()]).toEqual([true, false]);
+    r.component.onPromptChanged(plainPrompt('核对期间写的'));
+    gate.resolve();
+    await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    expect(r.component.promptState()).toEqual(plainPrompt('核对期间写的'));
+    await vi.waitFor(() => expect(drafts(r.memory)).toEqual([expect.objectContaining(plainPrompt('核对期间写的'))]));
+    expect(r.openStore).toHaveBeenCalledOnce();
+  });
+
+  it('要换成账号自己的副本：核对期间打的字存回原来那份，不带进新的', async () => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    const selection = holdSelection(r);
+    await r.publish(signedIn(accountA));
+    expect(selection.held).toHaveBeenCalledOnce();
+    r.component.onPromptChanged(plainPrompt('登录前这份里的字'));
+    selection.release();
+    await vi.waitFor(() => expect(r.registry().selectedId).toBe(second));
+    await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    expect(drafts(r.memory).at(-1)).toMatchObject(plainPrompt('登录前这份里的字'));
+    expect(drafts(r.other)).toEqual([]);
+    expect(r.component.promptState()).toEqual(plainPrompt(''));
+    expect([r.component.workspaceSwitching(), r.component.storageMessage()]).toEqual([false, '']);
+  });
+
+  it('换副本前先让输入法结束选字，再收起页面，最后保存', async () => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    const steps: string[] = [];
+    Object.assign(r.component, {
+      promptInput: () => ({
+        finishTyping: () => {
+          steps.push(`选字结束，页面${r.component.workspaceSwitching() ? '已' : '未'}收起`);
+          r.component.onPromptChanged(plainPrompt('选到一半的字'));
+        },
+        forgetFocus: () => steps.push('换好了，不再找回焦点')
+      })
+    });
+    r.memory.store.saveStudioDraft.mockImplementation(async state => {
+      steps.push(`保存，页面${r.component.workspaceSwitching() ? '已' : '未'}收起`);
+      return { state, revision: 1 };
+    });
+    await r.publish(signedIn(accountA));
+    await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    expect(steps).toEqual(['选字结束，页面未收起', '保存，页面已收起', '换好了，不再找回焦点']);
+    expect(drafts(r.memory)).toEqual([expect.objectContaining(plainPrompt('选到一半的字'))]);
+    expect(drafts(r.other)).toEqual([]);
+  });
+
+  it('新的那份读完草稿才让人写，不会用刚打的几个字盖掉存着的草稿', async () => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    const reading = deferred<null>();
+    r.other.store.studioDraft.mockReturnValueOnce(reading.promise);
+    await r.publish(signedIn(accountA));
+    await vi.waitFor(() => expect(r.other.store.studioDraft).toHaveBeenCalled());
+    expect([r.component.workspaceSwitching(), r.component.inFlight()]).toEqual([true, true]);
+    reading.resolve(null);
+    await vi.waitFor(() => expect(r.component.workspaceSwitching()).toBe(false));
+  });
+
+  it('正在换副本时，从图片查看器复用提示词不生效并说明原因，查看器也已经关掉', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    const work = { jobId: 'fixture', prompt: '作品里的提示词' } as never;
+    r.component.viewer.set(work);
+    const opening = deferred<void>();
+    r.openStore.mockImplementationOnce(async () => {
+      await opening.promise;
+      return r.other.store as unknown as LocalMediaStore;
+    });
+    await r.publish(signedIn(accountA));
+    await vi.waitFor(() => expect(r.openStore).toHaveBeenCalledTimes(2));
+    expect([r.component.workspaceSwitching(), r.component.viewer()]).toEqual([true, null]);
+    await r.component.reuseWork(work);
+    expect(r.component.toast()).toBe('正在切换本机工作区，请稍后再试。');
+    expect(r.component.promptState()).toEqual(plainPrompt(''));
+    opening.resolve();
+    await vi.waitFor(() => expect(r.component.workspaceSwitching()).toBe(false));
+    expect([drafts(r.memory), drafts(r.other)]).toEqual([[], []]);
+  });
+
+  it('确认窗口开着时核对完了，还是同一份，点了确定就照做', async () => {
+    const r = await open({ state: signedIn(accountA), profiles: [unsynced(accountA, origin, local)] });
+    r.component.onPromptChanged(plainPrompt('原来的草稿'));
+    r.component.workspaceChecking.set(true);
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      r.component.workspaceChecking.set(false);
+      return true;
+    });
+    await r.component.newImage();
+    expect(r.component.promptState()).toEqual(plainPrompt(''));
+    expect(r.component.toast()).toBe('');
+  });
+
+  it.each([
+    ['复用提示词', (page: LocalImageMvp) => page.reuseWork({ prompt: '作品里的提示词' } as never)],
+    ['开始新的创作', (page: LocalImageMvp) => page.newImage()]
+  ])('存着的草稿还没读出来时，%s先不做并说明，不会直接盖掉它', async (_name, act) => {
+    const r = await open();
+    r.component.localStatus.set('opening');
+    await act(r.component);
+    expect(r.component.toast()).toBe('正在读取本机草稿，请稍后再试。');
+    await settle();
+    expect(drafts(r.memory)).toEqual([]);
+  });
+
+  it('刚登录、还没定下来用哪一份副本时，媒体任务先不能提交', async () => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    expect(r.component.mediaPaused()).toBe(false);
+    // 模型列表还没读完，核对要等它
+    r.component.modelBusy.set(true);
+    await r.publish(signedIn(accountA));
+    expect([r.component.workspaceChecking(), r.component.mediaPaused()]).toEqual([false, true]);
+    r.component.modelBusy.set(false);
+    await r.publish(signedIn(accountA));
+    await vi.waitFor(() => expect(r.registry().selectedId).toBe(second));
+    await vi.waitFor(() => expect(r.component.mediaPaused()).toBe(false));
+  });
+
+  it('本机数据没能完整打开、不会再核对时，不一直挡着媒体任务', async () => {
+    const r = await open({ state: signedOut });
+    Object.assign(r.component, { workspaceSession: undefined });
+    r.component.localStatus.set('unavailable');
+    await r.publish(signedIn(accountA));
+    expect(r.component.mediaPaused()).toBe(false);
+  });
+
+  it('核对没走完也不会一直挡着媒体任务', async () => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    r.memory.store.saveStudioDraft.mockRejectedValue(new Error('磁盘已满'));
+    r.component.onPromptChanged(plainPrompt('存不进去的字'));
+    await r.publish(signedIn(accountA));
+    await vi.waitFor(() => expect(r.component.storageMessage()).toBe(unsaved));
+    expect(r.component.mediaPaused()).toBe(false);
+  });
+
+  it('主区收着、核对还没开始时也有说明，已经有别的说明就不重复', async () => {
+    const r = await open({
+      state: signedOut,
+      profiles: [unsynced(accountB, origin, local), unsynced(accountA, origin, second)]
+    });
+    r.component.modelBusy.set(true);
+    await r.publish(signedIn(accountA));
+    expect([r.component.identityBlocked(), r.component.workspaceChecking()]).toEqual([true, false]);
+    expect(r.component.switchNotice()).toBe(true);
+    r.component.storageMessage.set('存不进去');
+    expect(r.component.switchNotice()).toBe(false);
+  });
+
+  it('选参考图片时正好在核对：说明原因，不说成图片格式不对', async () => {
+    const r = await open();
+    const model = { supportsImageEditing: true };
+    Object.assign(r.component, { selectedModel: () => model });
+    const pick = () => {
+      const file = new File([new Uint8Array(8)], '参考.png', { type: 'image/png' });
+      return r.component.readReferenceFile({ target: { files: [file], value: '' } } as unknown as Event);
+    };
+    const waiting = '正在核对本机工作区，请稍后再选择图片。';
+    r.component.workspaceChecking.set(true);
+    await pick();
+    expect(r.component.error()).toBe(waiting);
+    r.component.workspaceChecking.set(false);
+    r.component.error.set('');
+    vi.stubGlobal('createImageBitmap', async () => {
+      r.component.workspaceChecking.set(true);
+      return { width: 8, height: 8, close: () => undefined };
+    });
+    await pick();
+    expect([r.component.error(), r.component.referenceImage()]).toEqual([waiting, null]);
+  });
+
+  it('打开着的是别人的副本时主区一直收着，核对期间就说明正在切换', async () => {
+    const r = await open({
+      state: signedOut,
+      profiles: [unsynced(accountB, origin, local), unsynced(accountA, origin, second)]
+    });
+    const selection = holdSelection(r);
+    await r.publish(signedIn(accountA));
+    expect([r.component.identityBlocked(), r.component.workspaceSwitching()]).toEqual([true, false]);
+    expect(r.component.switchNotice()).toBe(true);
+    selection.release();
+    await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    expect([r.component.identityBlocked(), r.component.switchNotice()]).toEqual([false, false]);
+  });
+
+  it.each([
+    ['复用提示词', (page: LocalImageMvp) => page.reuseWork({ prompt: '作品里的提示词' } as never), '作品里的提示词'],
+    ['开始新的创作', (page: LocalImageMvp) => page.newImage(), '']
+  ])('核对期间%s照常生效，不会只跳到创作页', async (_name, act, text) => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    r.component.onPromptChanged(plainPrompt('原来的草稿'));
+    const selection = holdSelection(r);
+    await r.publish(signedIn(accountA));
+    expect(r.component.workspaceChecking()).toBe(true);
+    await act(r.component);
+    expect([r.component.view(), r.component.promptState()]).toEqual(['studio', plainPrompt(text)]);
+    selection.release();
+    await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    expect(drafts(r.memory).at(-1)).toMatchObject(plainPrompt(text));
+    expect(drafts(r.other)).toEqual([]);
+  });
+
+  it.each([
+    ['保存失败', new Error('磁盘已满'), 'failed'],
+    ['另一个窗口也改了草稿', { code: 'conflict' }, 'conflict']
+  ])('核对期间打的字%s时不换副本，说明原因，字还在页面上', async (_name, error, status) => {
+    const r = await open({ state: signedOut, profiles: twoCopies() });
+    const selection = holdSelection(r);
+    await r.publish(signedIn(accountA));
+    r.memory.store.saveStudioDraft.mockRejectedValue(error);
+    r.component.onPromptChanged(plainPrompt('存不进去的字'));
+    selection.release();
+    await vi.waitFor(() => expect(r.component.storageMessage()).toBe(unsaved));
+    expect(r.component.draftStatus()).toBe(status);
+    expect(r.component.promptState()).toEqual(plainPrompt('存不进去的字'));
+    expect([r.component.workspaceChecking(), r.component.workspaceSwitching()]).toEqual([false, false]);
+    expect(r.openStore).toHaveBeenCalledOnce();
+    expect(drafts(r.other)).toEqual([]);
+  });
+
+  it('关掉页面组件前先写完最后的输入，再关本机数据库', async () => {
+    const r = await open();
+    const gate = deferred<void>();
+    r.memory.store.saveStudioDraft.mockImplementationOnce(async state => {
+      await gate.promise;
+      return { state, revision: 1 };
+    });
+    r.component.onPromptChanged(plainPrompt('最后一句'));
+    r.component.ngOnDestroy();
+    await settle();
+    expect(drafts(r.memory)).toEqual([expect.objectContaining(plainPrompt('最后一句'))]);
+    expect(r.memory.store.close).not.toHaveBeenCalled();
+    gate.resolve();
+    await vi.waitFor(() => expect(r.memory.store.close).toHaveBeenCalledOnce());
+  });
 });
 
 describe('联合部署：账号核对完再接着取结果', () => {

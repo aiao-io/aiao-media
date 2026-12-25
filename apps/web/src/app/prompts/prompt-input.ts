@@ -13,6 +13,7 @@ import {
   input,
   output,
   signal,
+  untracked,
   viewChild
 } from '@angular/core';
 import type { Editor, JSONContent } from '@tiptap/core';
@@ -64,8 +65,11 @@ export class PromptInput implements AfterViewInit, OnDestroy {
   private lastState?: PromptState;
   private destroyed = false;
   private initializing = false;
-  private restoreFocusAfterDisable = false;
+  /** 停用前焦点在哪里，恢复后放回去。 */
+  private focusTarget: 'editor' | HTMLInputElement | null = null;
   private readonly focusPending = signal(false);
+  /** 每个参数框结束选字的办法：输入法选到一半的字也交给编辑器。 */
+  private readonly finishFields = new Set<() => void>();
   private historyBoundary?: () => void;
   readonly state = input.required<PromptState>();
   readonly disabled = input(false);
@@ -95,12 +99,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       const state = this.state(),
         disabled = this.disabled();
       if (!this.editor) return;
-      if (disabled && this.editor.isEditable)
-        this.restoreFocusAfterDisable = document.activeElement === this.editor.view.dom;
-      if (!disabled && this.restoreFocusAfterDisable) {
-        this.restoreFocusAfterDisable = false;
-        if (document.activeElement === document.body) this.focusPending.set(true);
-      }
+      const resumed = !disabled && !this.editor.isEditable;
+      if (disabled && this.editor.isEditable) this.focusTarget = this.focusedPart(this.editor) ?? this.focusTarget;
       this.editor.setEditable(!disabled, false);
       // ProseMirror editability does not update native inputs inside node views.
       for (const input of this.host().nativeElement.querySelectorAll<HTMLInputElement>('.prompt-field input'))
@@ -112,7 +112,24 @@ export class PromptInput implements AfterViewInit, OnDestroy {
         });
         this.historyBoundary?.();
       }
+      if (resumed) {
+        // 停用时有的浏览器不通知选字结束，不补这一次，之后打的字都不算
+        untracked(() => this.finishComposing());
+        this.restoreFocus();
+      }
     });
+  }
+  /** 要换副本了：让输入法马上结束选字，字交给现在这份，不会晚到新副本里。没换成时焦点还能放回来。 */
+  finishTyping() {
+    if (this.editor) this.focusTarget = this.focusedPart(this.editor);
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.host().nativeElement.contains(active)) active.blur();
+    // 有的浏览器失去焦点后过一会儿才通知选字结束
+    this.finishComposing();
+  }
+  /** 换好副本了：焦点不放回来，不然接着打的字会进新的那份。 */
+  forgetFocus() {
+    this.focusTarget = null;
   }
   serialized() {
     return serializePrompt(this.state());
@@ -165,7 +182,6 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             input.disabled = !editor.isEditable;
             const fieldId = node.attrs['fieldId'];
             const commit = () => {
-              if (this.disabled()) return;
               const transaction = editor.state.tr;
               editor.state.doc.descendants((current, pos) => {
                 if (
@@ -187,13 +203,17 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             input.addEventListener('compositionstart', () => {
               composing = true;
             });
-            input.addEventListener('compositionend', () => {
+            // 选字途中被停用的，字是停用前打的，照样交出来
+            const finish = () => {
+              if (!composing) return;
               composing = false;
               commit();
-            });
+            };
+            input.addEventListener('compositionend', finish);
             input.addEventListener('input', () => {
-              if (!composing) commit();
+              if (!composing && !this.disabled()) commit();
             });
+            this.finishFields.add(finish);
             input.addEventListener('keydown', event => {
               if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !composing) {
                 event.preventDefault();
@@ -211,7 +231,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
                 if (!composing && input.value !== updated.attrs['value']) input.value = updated.attrs['value'];
                 input.disabled = this.disabled();
                 return true;
-              }
+              },
+              destroy: () => this.finishFields.delete(finish)
             };
           };
         }
@@ -306,6 +327,32 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       this.preview.set(true);
       this.message.set('复制失败，请在预览中手动选择正文');
     }
+  }
+  private finishComposing() {
+    for (const finish of this.finishFields) finish();
+  }
+  private restoreFocus() {
+    const target = this.focusTarget;
+    if (!target) return;
+    if (document.activeElement !== document.body) {
+      this.focusTarget = null;
+      return;
+    }
+    schedulePromptFocus(
+      this.host().nativeElement,
+      () => {
+        // 又停用了：留到下次恢复
+        if (this.destroyed || this.disabled() || this.focusTarget !== target) return false;
+        this.focusTarget = null;
+        return document.activeElement === document.body && (target === 'editor' || target.isConnected);
+      },
+      () => (target === 'editor' ? this.editor?.view.focus() : target.focus())
+    );
+  }
+  private focusedPart(editor: Editor): 'editor' | HTMLInputElement | null {
+    const active = document.activeElement;
+    if (active === editor.view.dom) return 'editor';
+    return active instanceof HTMLInputElement && editor.view.dom.contains(active) ? active : null;
   }
   private editorDocument(state: PromptState): JSONContent {
     const doc = structuredClone(state.document);

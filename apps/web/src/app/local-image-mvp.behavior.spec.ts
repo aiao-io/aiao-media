@@ -322,7 +322,7 @@ describe('sync interaction boundaries', () => {
 
   it('preserves draft conflict choices until syncing stops', async () => {
     const r = rig();
-    const studio = { reload: vi.fn(), keepCurrent: vi.fn(), close: vi.fn() };
+    const studio = { reload: vi.fn(), keepCurrent: vi.fn(), flush: vi.fn(), close: vi.fn() };
     Object.assign(r.component, { studio });
     r.component.sync.update(state => ({ ...state, busy: true }));
 

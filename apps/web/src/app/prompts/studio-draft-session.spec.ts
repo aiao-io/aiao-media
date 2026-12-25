@@ -179,12 +179,53 @@ describe('工作区切换前的输入检查点', () => {
     expect(r.save.mock.calls[1][0]).toEqual(plainPrompt('必须保留的第二版'));
     r.session.close();
   });
+  it('保存途中一直在打字，也存到最后一个字才算完', async () => {
+    const r = rig();
+    await r.session.start();
+    const typed = ['第二版', '第三版'];
+    const save = r.save.getMockImplementation()!;
+    r.save.mockImplementation(async (state, revision) => {
+      const next = typed.shift();
+      if (next) r.session.edit(plainPrompt(next));
+      return save(state, revision);
+    });
+    r.session.edit(plainPrompt('第一版'));
+    await r.session.checkpoint();
+    expect(r.save.mock.calls.map(([state, revision]) => [state, revision])).toEqual([
+      [plainPrompt('第一版'), null],
+      [plainPrompt('第二版'), 1],
+      [plainPrompt('第三版'), 2]
+    ]);
+    r.session.close();
+  });
+  it('自动保存和检查点同时等着上一次写入时，都等到写完，不误报没保存', async () => {
+    const r = rig();
+    await r.session.start();
+    const save = r.save.getMockImplementation()!;
+    let finish!: () => void;
+    const slow = new Promise<void>(resolve => (finish = resolve));
+    r.save.mockImplementation(async (state, revision) => {
+      await slow;
+      return save(state, revision);
+    });
+    r.session.edit(plainPrompt('第一版'));
+    const writing = r.session.flush();
+    r.session.edit(plainPrompt('第二版'));
+    const automatic = r.session.flush();
+    const checkpoint = r.session.checkpoint();
+    finish();
+    await Promise.all([writing, automatic, checkpoint]);
+    expect(r.save.mock.lastCall![0]).toEqual(plainPrompt('第二版'));
+    expect(r.report).toHaveBeenLastCalledWith('saved');
+    r.session.close();
+  });
   it('保存失败或存在冲突时阻止切换，保留当前输入', async () => {
     const r = rig();
     await r.session.start();
     r.session.edit(plainPrompt('尚未持久化'));
     r.save.mockRejectedValue(new Error('磁盘已满'));
     await expect(r.session.checkpoint()).rejects.toThrow();
+    expect(r.save).toHaveBeenCalledOnce();
     expect(r.accept).not.toHaveBeenCalled();
     r.session.close();
   });

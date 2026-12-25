@@ -14,7 +14,7 @@ import {
   sealRelayAnswer,
   verifyImageDownload
 } from './local-first.helpers';
-import { platformAccount, setupPlatform, taskFixture } from './platform-fixture';
+import { holdAccountCheck, platformAccount, setupPlatform, taskFixture } from './platform-fixture';
 import {
   catalogBody,
   fixtureTemplates,
@@ -202,41 +202,24 @@ test('灵感详情打开期间从桌面缩到手机宽度，按 Esc 后仍能聚
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`切换本机工作区时按 Esc 关闭灵感详情，切换完成后焦点回到原卡片（${reducedMotion}）`, async ({ page }) => {
+  test(`核对本机工作区时页面照常，按 Esc 关闭灵感详情后焦点回到原卡片，核对完也不丢（${reducedMotion}）`, async ({
+    page
+  }) => {
     await page.emulateMedia({ reducedMotion });
-    let finishLogin!: () => void;
-    const login = new Promise<void>(resolve => (finishLogin = resolve));
-    await page.route('**/auth/v1/user', async route => {
-      await login;
-      await route.fallback();
-    });
+    const check = await holdAccountCheck(page);
     await page.goto('/');
     await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeAttached();
     const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
     await card.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
-    // 模拟另一标签页持有工作区锁，等弹窗关闭后才允许账号切换完成。
-    await page.evaluate(
-      () =>
-        new Promise<void>(locked => {
-          void navigator.locks.request(
-            'aiao-local-profile-v1',
-            () =>
-              new Promise<void>(release => {
-                document.addEventListener('release-profile', () => release(), { once: true });
-                locked();
-              })
-          );
-        })
-    );
-    finishLogin();
-    await expect(page.getByText('正在切换本机工作区…')).toBeVisible();
+    await check.start();
+    await expect(page.getByText('正在切换本机工作区…')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
-    await page.evaluate(() => document.dispatchEvent(new Event('release-profile')));
-    await expect(card).toBeVisible();
+    await expect(card).toBeFocused();
+    await check.finish();
     await expect(card).toBeFocused();
   });
 }

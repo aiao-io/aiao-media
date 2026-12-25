@@ -11,6 +11,7 @@ function rig() {
   const confirm = vi.spyOn(platform, 'confirmAction');
   const fixture = TestBed.createComponent(LocalImageMvp);
   const component = fixture.componentInstance;
+  component.localStatus.set('ready');
   component.view.set('library');
   component.promptState.set(plainPrompt('需要保留的正文'));
   return { fixture, component, confirm };

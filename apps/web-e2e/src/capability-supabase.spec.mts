@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { clearPlatformConfiguration, fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
-import { asrWav } from './multimodal-fixture.ts';
+import { asrWav, chooseAudio } from './multimodal-fixture.ts';
 
 const transcript = '隔离环境识别成功';
 
@@ -131,12 +131,10 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   await web.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: 'ASR 转写', exact: true }).click();
   await expect(web).toHaveURL(/\/asr$/);
   await expect(web.getByText('本次 3 积分')).toBeVisible();
-  await web
-    .locator('#media-audio-file')
-    .setInputFiles({ name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF') });
-  await expect(web.getByRole('alert').filter({ hasText: /重新导出完整的 PCM WAV/ })).toBeVisible();
+  const broken = web.getByRole('alert').filter({ hasText: /重新导出完整的 PCM WAV/ });
+  await chooseAudio(web, 'broken.wav', Buffer.from('RIFF'), broken);
   await expect(web.getByRole('button', { name: '生成媒体' })).toBeDisabled();
-  await web.locator('#media-audio-file').setInputFiles({ name: 'short.wav', mimeType: 'audio/wav', buffer: asrWav() });
+  await chooseAudio(web, 'short.wav', asrWav(), web.getByText('short.wav', { exact: true }));
   await generateAndConfirm();
   await expect(web.getByLabel('识别文本')).toHaveValue(transcript);
   await expect(web.getByRole('status').filter({ hasText: '已保存到本机' })).toBeVisible();
