@@ -102,6 +102,8 @@ rsync -rt --protect-args tmp/self-sso-hosted/sso.json tmp/self-sso-hosted/Caddyf
 
 ## 6. 业务准备、验收与切流
 
+动手之前，不管装不装内容工作台，都要拿到平台侧的书面确认：没有别的应用在用 `public` 里的同步表（`rx_change`、`rx_branch`、`rx_backend`、`rx_branch_owner`、`rx_change_history`、`rx_sync_entity`）、同步函数（`rx_*`），以及名字是 `rx:changes` 或以 `rx:changes:` 开头的实时频道。这些只给媒体的账号用，别的应用的用户读不到变更，也收不到通知。`database/upgrade.sql` 和工作台的安装会先查一遍，有人在用就停下，列出登记了同步的表和相关的策略、触发器、函数、视图；单独执行 `media-sso.sql` 不查。别的应用从浏览器订阅频道、直接调用函数，或者由另外的服务往频道里发消息，数据库里都看不出来，只能靠平台侧确认。
+
 完成隔离数据库、应用和租户绑定审核后，在 Media 发布目录，以 DBA 连接执行：
 
 ```bash
@@ -129,6 +131,9 @@ chown "$MEDIA_API_UID:$MEDIA_API_GID" "$MEDIA_SSO_DATABASE_FILE"
 ### 7.1 动手之前
 
 1. **拿到平台侧的书面确认**：中央数据库里没有别的应用在用 `rx_team` 这个 schema 和 `rx_caller_grants()` 这个函数，包括从浏览器直接调用。有人在用，或者确认不了，就停在这里，不在中央数据库安装。安装脚本自己也会查，但它只看得到数据库里的使用，看不到别的应用的浏览器代码。
+
+   同步表、同步函数和 `rx:changes` 频道的确认见[第 6 节](#6-业务准备验收与切流)，还没有拿到的，在这里一起补上。
+
 2. **在恢复出来的副本上完整走一遍**，包括[回退](rollback.md#回滚)，记下 7.3 第 3 步的升级用了多久。升级是一个事务，结束之前中央数据库上的登录、文件和实时消息都可能要等它，**所有应用**都受影响。按记下的用时安排维护窗口，通知其他应用。
 3. **先启用，再授权。** 工作台启用之前，平台上有 `workspace:admin` 的人都是媒体的完整管理员。准备让他当编辑、审核者或查看者的人，等 7.3 做完再授予 `workspace:admin`。
 4. **通知现在的后台用户。** 从 7.3 第 6 步到第 7 步之间，旧后台保存不了内容；除了首名管理员和旧管理员表里仍有平台权限的人，其他人会进不了后台，要等首名管理员添加。
@@ -285,9 +290,15 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 | `Refusing production upgrade: schema version does not match`          | 数据库不在 schema 30 到 37 之间，`DETAIL` 里是现在的版本。低于 30 的按第 3 节先升到 30。              |
 | `Refusing production upgrade: required product tables are missing`    | 连到了别的数据库，或者还没有执行平台迁移。                                                            |
 | `数据库里已经有别的应用在用工作台的名字，不安装`                      | 下面列出了是哪些。停下来，和平台侧一起确认，不要删别人的东西。                                        |
+| `数据库里已经有别的应用在用媒体的同步表或变更频道，不安装`            | 同上。那个应用的同步要换到自己的数据库，或者媒体不装在这个库里。                                      |
+| `Policy media_sso_session on … was not created by this file`          | 只是提醒，升级照常完成。处理办法见下面。                                                              |
 | `violates foreign key constraint "sso_binding_…"`                     | `app_id` 或 `tenant_id` 写错了，或者平台还没有登记这个应用、这个组织。                                |
 | `Media SSO requires schema 37 and the same registered app and tenant` | `app_id` 或 `tenant_id` 和上次绑定的不同；或者应用没有按共享登录登记、没有 OAuth 客户端，组织已停用。 |
 | `canceling statement due to lock timeout`                             | 有别的事务占着表，等了 5 秒没等到。换个空闲的时间再执行同一份。                                       |
+
+旧版的 `media-sso.sql` 按名字的前缀加登录限制，中央数据库里别的应用叫 `media_*`、`rx_*` 的表也会被加上，它们的用户就读不到、写不了。重跑现在的版本会自动去掉，只删和旧版写法完全一样的 `media_sso_session`。同名而写法不同的会留着，并给出上面那条提醒：请和那张表所属的应用一起看清是谁建的，确认是媒体误加的，再由数据库管理员执行 `DROP POLICY media_sso_session ON public.<表名>;`。
+
+升级因为有别的应用在用同步表而停下时，误加的限制也还在。数据库已经是 schema 37 的，可以先用同样的 `app_id` 和 `tenant_id` 单独执行 `media-sso.sql`，把别人的表放开，再处理同步的事。
 
 ## 8. 交付状态与放行证据
 
