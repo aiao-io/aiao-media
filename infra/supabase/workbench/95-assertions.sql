@@ -253,15 +253,24 @@ GRANT EXECUTE ON FUNCTION admin_private.media_startup_problems() TO admin_collab
 CREATE OR REPLACE FUNCTION media_private.workbench_problems()
 RETURNS SETOF text LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
+  -- 协作包的读取函数，各写一次参数有效的调用：$1 是团队，$2 是应用，读不了时返回 NULL。由测试与它的 install-baseline-host.json 比对
+  c_reads constant text[] := ARRAY['admin_audit_page($1, $2, NULL, 1)', 'admin_branch_overview($1, $2, NULL)',
+    'admin_commit_change_counts($1, $2, NULL)', 'admin_commit_changes($1, $2, NULL)', 'admin_commit_history($1, $2, NULL, NULL, 1)',
+    'admin_commit_lineage($1, $2, NULL)', 'admin_commit_path_page($1, $2, NULL, NULL, 1)', 'admin_notice_page($1, $2, NULL, 1)',
+    'admin_pr_page($1, $2, NULL, 1)', 'admin_review_inbox($1, $2)', 'admin_shared_records($1, $2)',
+    'admin_task_page($1, $2, '''', NULL, 1)'];
   v_workbench media_private.workbench;
   v_active boolean;
   v_merged boolean;
   v_team text;
+  v_app text;
   v_probe uuid;
   v_record record;
   -- 换成别的角色以后就调不了那个函数了，先取出来
   v_relations text[] := media_private.workbench_relations();
   v_relation text;
+  v_read text;
+  v_readable boolean;
   v_visible text[] := '{}';
   v_scopes text[];
   v_count bigint;
@@ -269,6 +278,7 @@ BEGIN
   SELECT * INTO v_workbench FROM media_private.workbench;
   v_active := FOUND;
   v_team := coalesce(v_workbench.team_id, (SELECT min(t.team_id) FROM rx_team.teams t), 'none');
+  v_app := coalesce(v_workbench.app_id, 'none');
   v_merged := v_active AND EXISTS (SELECT 1 FROM rx_team.trunk_commits t WHERE t.team_id = v_workbench.team_id
     AND t.app_id = v_workbench.app_id AND t.mainline_seq IS NOT NULL);
 
@@ -305,6 +315,14 @@ BEGIN
       EXECUTE pg_catalog.format('SELECT count(*) FROM (SELECT 1 FROM public.%I LIMIT 1) t', v_relation) INTO v_count;
       IF v_count > 0 THEN
         v_visible := v_visible || ('public.' || v_relation);
+      END IF;
+    END LOOP;
+    -- 读取函数和上面的视图不是同一个判定：视图用 caller_can_read()，函数各自问 can_read()，要分别试。
+    -- 有没有数据不影响结果，能读就不是 NULL
+    FOREACH v_read IN ARRAY c_reads LOOP
+      EXECUTE 'SELECT public.' || v_read || ' IS NOT NULL' INTO v_readable USING v_team, v_app;
+      IF v_readable THEN
+        v_visible := v_visible || ('public.' || pg_catalog.split_part(v_read, '(', 1) || '()');
       END IF;
     END LOOP;
     IF EXISTS (SELECT 1 FROM public.rx_team_members(v_team)) THEN
