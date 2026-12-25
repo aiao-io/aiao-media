@@ -51,8 +51,7 @@ test('账号还在核对时先不能选音频，核对完就能选，选好就�
   await expect(input).toBeDisabled();
   await check.finish();
   await expect(input).toBeEnabled();
-  await chooseAudio(page, 'short.wav', asrWav());
-  await expect(page.getByText('short.wav', { exact: true })).toBeVisible();
+  await chooseAudio(page, 'short.wav', asrWav(), page.getByText('short.wav', { exact: true }));
   await expect(page.getByRole('button', { name: '生成媒体', exact: true })).toBeEnabled();
 });
 
