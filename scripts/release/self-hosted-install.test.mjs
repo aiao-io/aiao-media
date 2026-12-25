@@ -160,8 +160,11 @@ step('009 AC17：准备部署文件，邮件没配好时不启动', async () => 
   await compose(['config', '--quiet']);
   env = parseEnv(await readFile(join(directory, '.env'), 'utf8'));
   const caddyfile = await readFile(join(directory, 'Caddyfile'), 'utf8');
-  const local = caddyfile.replace(/\ttls \{[\s\S]*?\n\t\}\n/, '\ttls internal\n');
-  assert.notEqual(local, caddyfile);
+  const signed = caddyfile.replace(/\ttls \{[\s\S]*?\n\t\}\n/, '\ttls internal\n');
+  assert.notEqual(signed, caddyfile);
+  // 只占 127.0.0.1：GitHub 的机器上有系统程序占着 127.0.0.2:443，占全部地址时入口起不来
+  const local = signed.replace(/^\{\n/, '{\n\tdefault_bind 127.0.0.1\n');
+  assert.notEqual(local, signed);
   await writeFile(join(directory, 'Caddyfile'), local);
   await cp(join(root, 'apps/web/dist/browser'), join(directory, 'web'), { recursive: true });
 });
