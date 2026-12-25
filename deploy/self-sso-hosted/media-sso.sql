@@ -55,17 +55,47 @@ REVOKE ALL ON FUNCTION public.media_sso_member_authorized() FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized() TO authenticated;
 
 -- 与各表现有所有者、字段和版本策略取交集；不放宽任何既有允许策略。
+-- 中央库里还有别的应用，只加在下面写明的表上，不按名字的前缀挑。新增带行级权限的媒体表要加进来，
+-- 漏了由 build-production-supabase-bundle.test.mjs 报错。media_public_content 是公开内容，不限定账号。
+-- 平台的同步表也在里面：迁移 003、031 已经把分支登记、变更历史和变更通知改成只给媒体用，别的应用本来就不能共用
+-- （name-guard.sql 会查）。不加的话，别的应用的账号能读分支和远端标识，变更日志也只剩按实体收紧的那两条策略。
 DO $$
-DECLARE rel record;
+DECLARE
+  c_tables constant text[] := ARRAY['media_accounts', 'media_admin_audit', 'media_admin_memberships', 'media_binding_requests',
+    'media_config_commit_changes', 'media_config_commits', 'media_config_projection_changes', 'media_config_projection_commits',
+    'media_config_records', 'media_content_drafts', 'media_credit_accounts', 'media_credit_ledger', 'media_credit_reservations',
+    'media_file_records', 'media_image_deletions', 'media_installation_state', 'media_pgmq_generation_poc_config',
+    'media_platform_configuration', 'media_platform_models', 'media_profiles', 'media_prompt_templates', 'media_provider_policies',
+    'media_sync_records', 'media_task_reports', 'media_workspaces',
+    'rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history'];
+  v_table text;
+  rel record;
 BEGIN
-  FOR rel IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relrowsecurity
-      AND (left(c.relname,6)='media_' OR left(c.relname,3)='rx_')
-      AND c.relname <> 'media_public_content'
-  LOOP
-    EXECUTE format('DROP POLICY IF EXISTS media_sso_session ON public.%I', rel.relname);
+  FOREACH v_table IN ARRAY c_tables LOOP
+    IF NOT (SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = format('public.%I', v_table)::regclass) THEN
+      RAISE EXCEPTION 'Row level security is off on public.%, the Media sign-in restriction would not apply', v_table;
+    END IF;
+    EXECUTE format('DROP POLICY IF EXISTS media_sso_session ON public.%I', v_table);
     EXECUTE format('CREATE POLICY media_sso_session ON public.%I AS RESTRICTIVE FOR ALL TO authenticated '
-      'USING ((SELECT media_private.account_enabled())) WITH CHECK ((SELECT media_private.account_enabled()))', rel.relname);
+      'USING ((SELECT media_private.account_enabled())) WITH CHECK ((SELECT media_private.account_enabled()))', v_table);
+  END LOOP;
+
+  -- 以前按前缀加，别的应用的 media_*、rx_* 表也被加上过，在这里去掉。只删和上面写法完全一样的；同名而写法不同的说不准是谁的，留给人判断。
+  FOR rel IN
+    SELECT c.oid::regclass AS name,
+      (p.polcmd, p.polpermissive, p.polroles, pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+        IS NOT DISTINCT FROM
+      (o.polcmd, o.polpermissive, o.polroles, pg_get_expr(o.polqual, o.polrelid), pg_get_expr(o.polwithcheck, o.polrelid)) AS ours
+    FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+      JOIN pg_policy o ON o.polname = p.polname AND o.polrelid = 'public.media_workspaces'::regclass
+    WHERE p.polname = 'media_sso_session' AND c.relnamespace = 'public'::regnamespace AND c.relname ~ '^(media|rx)_'
+      AND c.relname <> ALL (c_tables || 'media_public_content'::text)
+  LOOP
+    IF rel.ours THEN
+      EXECUTE format('DROP POLICY media_sso_session ON %s', rel.name);
+    ELSE
+      RAISE WARNING 'Policy media_sso_session on % was not created by this file, left as is', rel.name;
+    END IF;
   END LOOP;
 END $$;
 
@@ -75,10 +105,10 @@ CREATE POLICY media_sso_objects ON storage.objects AS RESTRICTIVE FOR ALL TO aut
   WITH CHECK (bucket_id <> 'aiao-media-images' OR (SELECT media_private.account_enabled()));
 
 -- 变更历史和变更通知由迁移 031 限定到工作区所有者，它用的 account_enabled() 和 media_admin_authorized() 已在上面换成联合版本。
--- 这里再把能加入的频道限定到有效的 Media 账号。
+-- 这里再把能加入的频道限定到有效的 Media 账号。只管 rx:changes 和它下面的频道，名字只是开头相同的是别人的。
 DROP POLICY IF EXISTS media_sso_realtime ON realtime.messages;
 CREATE POLICY media_sso_realtime ON realtime.messages AS RESTRICTIVE FOR SELECT TO authenticated USING (
-  (topic NOT LIKE 'rx:changes%') OR ((SELECT media_private.account_enabled())
+  (topic <> 'rx:changes' AND topic NOT LIKE 'rx:changes:%') OR ((SELECT media_private.account_enabled())
     AND topic IN ('rx:changes', 'rx:changes:bucket:public', 'rx:changes:bucket:user:' || (SELECT auth.uid())::text))
 );
 

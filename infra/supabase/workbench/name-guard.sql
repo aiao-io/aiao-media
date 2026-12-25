@@ -75,3 +75,49 @@ BEGIN
   END IF;
 END
 $name_guard$;
+
+-- 联合部署里媒体还要独占 public 里的同步表和 rx:changes 频道：迁移 003、031 和 media-sso.sql 只让媒体的账号用，
+-- 别的应用也在用的话，它的用户会读不到变更、收不到通知。独立部署的数据库只有媒体自己，不查。
+-- 平台自己的函数（platform_registry 里的和 public.platform_*）会读同步表做监控和恢复，不算占用。
+DO $sync_guard$
+DECLARE
+  c_synced constant text[] := ARRAY['media_sync_records', 'media_prompt_templates', 'media_provider_policies', 'media_platform_models'];
+  c_tables constant text[] := ARRAY['rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history', 'rx_sync_entity'];
+  -- 平台和媒体自己在同步表、变更频道上的策略
+  c_policies constant text[] := ARRAY['media_config_changes', 'media_config_changes_scope', 'media_main_branch', 'media_owned_changes',
+    'media_sso_realtime', 'media_sso_session', 'media_sync_record_scope', 'rx_backend_read', 'rx_branch_read', 'rx_change_read_by_bucket',
+    'rx_changes_receive'];
+  c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables, '|') || ')\M|rx:changes';
+  v_conflicts text;
+BEGIN
+  IF pg_catalog.to_regclass('platform_registry.apps') IS NULL THEN
+    RETURN;
+  END IF;
+  SELECT pg_catalog.string_agg(c.name, E'\n  - ' ORDER BY c.name) INTO v_conflicts FROM (
+    SELECT '表 ' || r.oid::regclass::text || '（登记了同步）' AS name
+      FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class r ON r.oid = t.tgrelid
+      WHERE t.tgparentid = 0 AND t.tgfoid = pg_catalog.to_regprocedure('public.rx_log_change_trigger()')
+        AND NOT (r.relnamespace = 'public'::regnamespace AND r.relname = ANY (c_synced))
+    UNION ALL
+    SELECT '策略 ' || p.policyname || ' on ' || p.schemaname || '.' || p.tablename FROM pg_catalog.pg_policies p
+      WHERE (p.schemaname = 'public' AND p.tablename = ANY (c_tables) OR pg_catalog.concat_ws(' ', p.qual, p.with_check) ~ c_usage)
+        AND NOT (p.policyname = ANY (c_policies)
+          AND (p.schemaname = 'public' AND p.tablename = ANY (c_tables) OR p.schemaname = 'realtime' AND p.tablename = 'messages'))
+    UNION ALL
+    SELECT '函数 ' || p.oid::regprocedure::text
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'rx_team', 'admin_private', 'media_private')
+        AND n.nspname <> 'platform_registry' AND NOT (n.nspname = 'public' AND p.proname ~ '^(rx|platform)_')
+        AND pg_catalog.concat_ws(' ', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid)) ~ c_usage
+    UNION ALL
+    SELECT '视图 ' || c.oid::regclass::text
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('v', 'm') AND n.nspname !~ '^pg_'
+        AND n.nspname NOT IN ('information_schema', 'rx_team', 'admin_private', 'media_private')
+        AND pg_catalog.pg_get_viewdef(c.oid) ~ c_usage
+  ) c;
+  IF v_conflicts IS NOT NULL THEN
+    RAISE EXCEPTION '数据库里已经有别的应用在用媒体的同步表或变更频道，不安装：%', E'\n  - ' || v_conflicts USING ERRCODE = '55000';
+  END IF;
+END
+$sync_guard$;

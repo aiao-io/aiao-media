@@ -169,3 +169,66 @@ test('名字只是相像的不受影响，工作台照样装得上、核对得�
     await initialize(db, await account(db, 'admin'));
     assert.deepEqual(await rows(db, 'SELECT * FROM media_private.workbench_problems()'), []);
   }));
+
+const sharedSync = [
+  [
+    '别人的表登记了同步，名字像媒体的也算',
+    `CREATE TABLE public.media_orders (id uuid PRIMARY KEY);
+     SELECT public.rx_enable_sync_for_table('media_orders', 'public', 'Order')`,
+    '表 media_orders（登记了同步）'
+  ],
+  [
+    '别的模式里的表登记了同步',
+    `CREATE SCHEMA shop; CREATE TABLE shop.carts (id uuid PRIMARY KEY);
+     SELECT public.rx_enable_sync_for_table('carts', 'shop', 'Cart')`,
+    '表 shop.carts（登记了同步）'
+  ],
+  [
+    '同步表上有别人的策略',
+    'CREATE POLICY shop_read ON public.rx_change FOR SELECT USING (true)',
+    '策略 shop_read on public.rx_change'
+  ],
+  [
+    '别人的表按变更日志判断权限，策略名像平台的也算',
+    `CREATE TABLE public.orders (id text); ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+     CREATE POLICY rx_branch_read ON public.orders FOR SELECT USING (EXISTS (SELECT 1 FROM public.rx_change c WHERE c."entityId" = orders.id))`,
+    '策略 rx_branch_read on public.orders'
+  ],
+  [
+    '别人的策略放行变更频道',
+    "CREATE POLICY shop_receive ON realtime.messages FOR SELECT USING (topic LIKE 'rx:changes:shop:%')",
+    '策略 shop_receive on realtime.messages'
+  ],
+  [
+    '函数往变更频道发消息，名字像媒体的也算',
+    `CREATE FUNCTION public.media_shop_notify() RETURNS void LANGUAGE sql AS $$ SELECT pg_notify('rx:changes', '') $$`,
+    '函数 media_shop_notify()'
+  ],
+  ['视图读着变更日志', 'CREATE VIEW public.shop_log AS SELECT id FROM public.rx_change', '视图 shop_log']
+];
+test('联合部署里别的应用在用媒体的同步表或变更频道时不安装，逐条写出是哪些；独立部署不查', async () => {
+  await withDatabase(jointProject, async db => {
+    await guard(db);
+    for (const [name, change, expected] of sharedSync) {
+      await db.exec(`BEGIN; ${change};`);
+      await assert.rejects(guard(db), error => {
+        assert.equal(error.code, '55000', name);
+        assert.match(error.message, /在用媒体的同步表或变更频道，不安装：/, name);
+        assert.deepEqual(error.message.split('\n  - ').slice(1), [expected], name);
+        return true;
+      });
+    }
+    // 没有用到同步的表，名字再像也不拦；平台自己的监控函数读同步表是正常的
+    await db.exec(`
+      CREATE TABLE public.media_orders (id int);
+      CREATE TABLE public.rx_notes (id int);
+      CREATE FUNCTION platform_registry.sync_backend() RETURNS uuid LANGUAGE sql AS 'SELECT id FROM public.rx_backend';
+      CREATE FUNCTION public.platform_sync_head() RETURNS bigint LANGUAGE sql AS 'SELECT max(id) FROM public.rx_change';
+    `);
+    await guard(db);
+  });
+  await withDatabase(mediaProject, async db => {
+    for (const [, change] of sharedSync) await db.exec(change);
+    await guard(db);
+  });
+});

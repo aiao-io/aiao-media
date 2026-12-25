@@ -2390,6 +2390,144 @@ test('联合部署的 SQL 装在当前版本上：账号之间照样隔离', asy
   }
 });
 
+const signInRestricted =
+  "EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'media_sso_session' AND NOT p.polpermissive)";
+const publicTables = async (db, condition) =>
+  (
+    await db.query(`SELECT c.relname AS name FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND ${condition} ORDER BY 1`)
+  ).rows.map(row => row.name);
+/** 登录限制加在哪些表上：媒体带行级权限的表一张不漏，别人的表一张不加。 */
+async function assertSignInRestriction(db, foreign = []) {
+  // 公开内容谁都能读，不限定账号
+  const open = ['media_public_content', ...foreign];
+  const secured = await publicTables(db, 'c.relrowsecurity');
+  for (const name of open) assert.ok(secured.includes(name), name);
+  assert.deepEqual(
+    await publicTables(db, signInRestricted),
+    secured.filter(name => !open.includes(name))
+  );
+  // 没开行级权限的，策略加了也不起作用：同步登记表不给客户端任何权限，tenants 是平台的替身
+  assert.deepEqual(await publicTables(db, 'NOT c.relrowsecurity'), ['rx_sync_entity', 'tenants']);
+}
+
+/** 同一个库里别的应用的表，名字和媒体的像，登录以后都能读写。 */
+const foreignTables = ['media_orders', 'rx_notes'];
+const createForeignTables = (db, names = foreignTables) =>
+  db.exec(
+    names
+      .map(
+        name => `CREATE TABLE public.${name} (id int); ALTER TABLE public.${name} ENABLE ROW LEVEL SECURITY;
+          GRANT ALL ON public.${name} TO authenticated;
+          CREATE POLICY shop_members ON public.${name} FOR ALL TO authenticated USING (true) WITH CHECK (true);`
+      )
+      .join('\n')
+  );
+/** 以前的 media-sso.sql 按名字的前缀加限制，这里执行它当时的那一段。 */
+async function restrictByPrefix(db) {
+  const original = await readFile(resolve(import.meta.dirname, 'fixtures/media-sso-schema-30.sql'), 'utf8');
+  await db.exec(/^DO \$\$\nDECLARE rel record;[\s\S]*?^END \$\$;/m.exec(original)[0]);
+}
+
+test('联合部署的登录限制：媒体带行级权限的表一张不漏，别的应用读不到', async () => {
+  const { db, sql, ...admin } = await jointProject();
+  try {
+    await assertSignInRestriction(db);
+    // 行级权限被关掉时策略不起作用，宁可停下
+    await db.exec('ALTER TABLE public.media_profiles DISABLE ROW LEVEL SECURITY');
+    await assert.rejects(apply(db, sql), /Row level security is off on public\.media_profiles/);
+    await db.exec('ALTER TABLE public.media_profiles ENABLE ROW LEVEL SECURITY');
+    const member = await admin.seed(db, ['use']);
+    await actAs(db, member.userId);
+    const visible = async () =>
+      Promise.all(
+        ['media_workspaces', 'rx_branch', 'rx_backend'].map(
+          async name => (await db.query(`SELECT * FROM public.${name}`)).rows.length
+        )
+      );
+    assert.deepEqual(await visible(), [1, 1, 1]);
+    await useClaims(db, foreignTokens.别的应用);
+    assert.deepEqual(await visible(), [0, 0, 0]);
+  } finally {
+    await db.close();
+  }
+});
+
+test('联合部署不限制别的应用的表：名字像的不加，以前误加的去掉，别人自己建的策略不动', async () => {
+  const { db, sql, ...admin } = await jointProject();
+  try {
+    const member = await admin.seed(db, ['use']);
+    await db.exec('RESET ROLE');
+    await createForeignTables(db);
+    const useForeignTables = async () => {
+      await useClaims(db, foreignTokens.别的应用);
+      await actAs(db, member.userId);
+      try {
+        for (const name of foreignTables) {
+          await db.exec(`INSERT INTO public.${name} VALUES (1)`);
+          assert.ok((await db.query(`SELECT * FROM public.${name}`)).rows.length > 0, name);
+        }
+      } finally {
+        await db.exec('RESET ROLE');
+      }
+    };
+    await apply(db, sql);
+    await assertSignInRestriction(db, foreignTables);
+    await useForeignTables();
+
+    // 装过以前的版本，再装新的
+    await restrictByPrefix(db);
+    await assert.rejects(useForeignTables(), denied);
+    await createForeignTables(db, ['media_reviews', 'orders']);
+    await db.exec(`
+      CREATE POLICY media_sso_session ON public.media_reviews AS RESTRICTIVE FOR ALL TO authenticated USING (id < 10);
+      CREATE POLICY media_sso_session ON public.orders AS RESTRICTIVE FOR ALL TO authenticated
+        USING ((SELECT media_private.account_enabled())) WITH CHECK ((SELECT media_private.account_enabled()));
+    `);
+    const warnings = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await db.exec(sql, {
+        onNotice: notice => notice.severity === 'WARNING' && warnings.push(notice.message)
+      });
+      await useForeignTables();
+      const kept = await publicTables(db, signInRestricted);
+      assert.deepEqual(
+        [...foreignTables, 'media_reviews', 'orders'].filter(name => kept.includes(name)),
+        ['media_reviews', 'orders']
+      );
+    }
+    // 像是旧版加的、写法又不一样，说出来由人判断
+    assert.equal(warnings.length, 2);
+    for (const warning of warnings)
+      assert.match(warning, /media_sso_session on media_reviews was not created by this file/);
+  } finally {
+    await db.close();
+  }
+});
+
+test('联合部署的变更频道：媒体账号只能进自己的，别的应用进不了；名字只是开头相同的频道不管', async () => {
+  const { db, ...admin } = await jointProject();
+  try {
+    const member = await admin.seed(db, ['use']);
+    const own = ['rx:changes', 'rx:changes:bucket:public', `rx:changes:bucket:user:${member.userId}`];
+    const shop = ['rx:changes-shop', 'shop:orders'];
+    await db.exec(
+      `RESET ROLE; CREATE POLICY shop_receive ON realtime.messages FOR SELECT TO authenticated USING (true);`
+    );
+    await db.query(`INSERT INTO realtime.messages SELECT 'broadcast', unnest($1::text[])`, [
+      [...own, ...shop, `rx:changes:bucket:user:${crypto.randomUUID()}`, 'rx:changes:other']
+    ]);
+    const topics = async () =>
+      (await db.query('SELECT topic FROM realtime.messages')).rows.map(row => row.topic).toSorted();
+    await actAs(db, member.userId);
+    assert.deepEqual(await topics(), [...own, ...shop].toSorted());
+    await useClaims(db, foreignTokens.别的应用);
+    assert.deepEqual(await topics(), shop);
+  } finally {
+    await db.close();
+  }
+});
+
 test('联合部署的后台函数：平台管理员都能用，只看得到、也只动得了本组织有媒体权限的账号', async t => {
   const { db } = await jointProject();
   try {
@@ -2646,8 +2784,11 @@ for (const version of [30, 32, 33, 36, 37])
     const db = await historicalJointProject(version);
     try {
       const { owner, peer, member, outsider } = await seedOrganization(db);
+      await createForeignTables(db);
+      await restrictByPrefix(db);
       const upgrade = bindVariables((await buildJointUpgrade()).sql);
       await apply(db, upgrade);
+      await assertSignInRestriction(db, foreignTables);
       const upgraded = await productState(db);
       await apply(db, upgrade);
       assert.equal(await productState(db), upgraded);
