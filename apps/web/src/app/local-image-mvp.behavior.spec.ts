@@ -2217,6 +2217,19 @@ describe('侧边栏标出平台没有开放的音视频能力', () => {
     expect(requests()).toBe(read);
   });
 
+  it('直接打开媒体页时不重复读，留给那一页', async () => {
+    history.replaceState(null, '', '/asr');
+    try {
+      serve(() => Response.json({ revision: 1, capabilities: [] }));
+      const { component } = await boot();
+      expect(component.view()).toBe('asr');
+      expect(requests()).toBe(0);
+      expect(component.closedMedia().size).toBe(0);
+    } finally {
+      history.replaceState(null, '', '/');
+    }
+  });
+
   it('自己这次读得慢，不覆盖媒体页刚读到的', async () => {
     const slow = deferred<Response>();
     serve(() => slow.promise);

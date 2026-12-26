@@ -995,7 +995,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     void this.openLocal();
     void this.refreshModels();
     void this.loadCatalog();
-    void this.readMediaCatalog();
+    // 直接打开媒体页时由那一页读，读到会通知这里，不重复请求
+    if (!this.mediaPageVisible()) void this.readMediaCatalog();
     if (!nativeBackend && 'serviceWorker' in navigator) {
       void navigator.serviceWorker
         .register('/offline-worker.js', {
