@@ -35,6 +35,7 @@ describe('工程数据', () => {
         { ...createFilmShot(id(2), id(101)), text: '同一张图片再用一次' }
       ]),
       frame: '9:16',
+      style: 'bold',
       narration: false,
       music: { jobId: id(700) }
     };
@@ -62,6 +63,7 @@ describe('工程数据', () => {
     ['缺少字段', { ...project(), music: undefined }],
     ['工程标识', { ...project(), id: 'film' }],
     ['画幅', { ...project(), frame: '4:3' }],
+    ['样式', { ...project(), style: 'fancy' }],
     ['是否配音', { ...project(), narration: 'yes' }],
     ['音乐', { ...project(), music: { jobId: 'song' } }],
     ['镜头标识重复', project([shot, shot])],

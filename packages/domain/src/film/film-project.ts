@@ -5,6 +5,9 @@ export type FilmFrame = '16:9' | '9:16' | '1:1';
 /** 图片的铺放方式：铺满画面，或完整显示。 */
 export type FilmImageFit = 'cover' | 'contain';
 
+/** 内置样式，决定图片运动、镜头切换和字幕外观。 */
+export type FilmStyle = 'gentle' | 'plain' | 'bold';
+
 /** 镜头用的那一次配音。记在工程里，平台任务的提交记录被清理后仍然对得上。 */
 export interface FilmVoice {
   /** 配音任务，也是作品库里那段音频的标识。 */
@@ -34,6 +37,7 @@ export interface FilmProject {
   version: 1;
   id: string;
   frame: FilmFrame;
+  style: FilmStyle;
   /** 是否使用配音。关掉后全部按手动时长算，已有的配音仍然留着。 */
   narration: boolean;
   shots: FilmShot[];
@@ -62,9 +66,9 @@ export function createFilmShot(id: string, imageJobId: string): FilmShot {
   return { id, imageJobId, fit: 'cover', text: '', durationMs: 3000, voice: null };
 }
 
-/** 新工程：横屏，没有音乐。 */
+/** 新工程：横屏、舒缓样式，没有音乐。 */
 export function createFilmProject(id: string, shots: FilmShot[]): FilmProject {
-  return { version: 1, id, frame: '16:9', narration: true, shots, music: null };
+  return { version: 1, id, frame: '16:9', style: 'gentle', narration: true, shots, music: null };
 }
 
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -100,10 +104,11 @@ function checkShot(value: unknown): string {
 
 /** 核对保存或读回的工程，返回副本。字段多了、少了或取值不对都拒绝，不猜也不补。 */
 export function validateFilmProject(value: unknown): FilmProject {
-  const project = record(value, ['version', 'id', 'frame', 'narration', 'shots', 'music']);
+  const project = record(value, ['version', 'id', 'frame', 'style', 'narration', 'shots', 'music']);
   const shots = project['shots'];
   check(project['version'] === 1 && isGenerationUuid(project['id']));
   check(project['frame'] === '16:9' || project['frame'] === '9:16' || project['frame'] === '1:1');
+  check(project['style'] === 'gentle' || project['style'] === 'plain' || project['style'] === 'bold');
   check(typeof project['narration'] === 'boolean');
   if (!Array.isArray(shots) || shots.length < 1 || shots.length > FILM_SHOT_LIMIT) throw new FilmProjectError();
   check(new Set(shots.map(checkShot)).size === shots.length);

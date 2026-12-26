@@ -36,6 +36,16 @@ describe('字幕断行', () => {
       expect(layout('他说"走吧"了', width).lines.some(line => /^"|"$/u.test(line))).toBe(false);
   });
 
+  it('分成两行时长短相近，不把最后一两个字单独落下', () => {
+    expect(layout('旅行带上它就足够了', 16).lines).toEqual(['旅行带上', '它就足够了']);
+    expect(layout('Fresh coffee every morning', 24).lines).toEqual(['Fresh coffee', 'every morning']);
+  });
+
+  it('附近有逗号、句号时优先在那里换行，相差太多就不迁就', () => {
+    expect(layout('拍照又快又稳，旅行带上它就足够了', 30).lines).toEqual(['拍照又快又稳，', '旅行带上它就足够了']);
+    expect(layout('看，春天的风吹过了山谷和田野', 26).lines[0]).not.toBe('看，');
+  });
+
   it('两行放不下，或一个单词比一行还宽时，说明放不下，不缩小也不截断', () => {
     const long = layout('这一句文案实在是太长了两行根本放不下', 12);
     expect(long.fits).toBe(false);
