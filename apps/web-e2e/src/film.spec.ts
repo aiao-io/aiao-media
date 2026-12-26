@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
@@ -260,11 +260,11 @@ test('工程和别的窗口冲突、存不进去时，不切换工作区；处�
 /** 一段配音要提交、取回、存进本机再结算，比一般的界面变化慢。 */
 const voiced = { timeout: 30_000 };
 
-/** 登录好的模拟平台：每个字 100 毫秒，`answers` 按文案换成别的结果。记下每次提交的文案。 */
-async function speechPlatform(page: Page) {
+/** 登录好的模拟平台：每个字 100 毫秒，`answers` 按文案换成别的结果。记下每次提交的文案。要给几个标签页共用就传 `context`。 */
+async function speechPlatform(target: Page | BrowserContext) {
   const submitted: string[] = [];
   const answers = new Map<string, () => MediaFixtureAnswer | Promise<MediaFixtureAnswer>>();
-  const platform = await installMediaFixture(page, request => {
+  const platform = await installMediaFixture(target, request => {
     const { text } = request.postDataJSON() as { text: string };
     submitted.push(text);
     return answers.get(text)?.() ?? speechAnswer(text.length * 100);
@@ -342,6 +342,45 @@ test('按镜头配音：确认后才提交，失败的单独重试，中途关�
   await page.getByRole('button', { name: '改回第 2 个镜头的文案' }).click();
   await expect(page.getByText('配音都做好了。')).toBeVisible();
   expect(submitted).toHaveLength(4);
+});
+
+test('两个标签页打开同一个工程：一边排着队，另一边先做好的直接用上，每段只扣一次，都不提示冲突', async ({
+  context,
+  page
+}) => {
+  const { platform, submitted, answers } = await speechPlatform(context);
+  let release = () => undefined as void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  answers.set('第一句话', async () => {
+    await held;
+    return speechAnswer(400);
+  });
+  await importLibrary(page);
+  await createScript(page, ['第一句话', '第二句', '最后这一句']);
+  page.on('dialog', dialog => void dialog.accept());
+  await page.getByRole('button', { name: '生成配音（3 段，共 6 积分）' }).click();
+  await expect.poll(() => submitted, voiced).toEqual(['第一句话']);
+
+  const other = await context.newPage();
+  other.on('dialog', dialog => void dialog.accept());
+  await other.goto('/film');
+  await other.getByRole('button', { name: '打开 第一句话' }).click();
+  await other.getByRole('button', { name: '只配这一段，第 3 个镜头' }).click();
+  const shots = other.getByRole('list', { name: '镜头' }).getByRole('listitem');
+  await expect(shots.nth(2)).toContainText('已有配音', voiced);
+  release();
+  await expect(page.getByText('配音都做好了。')).toBeVisible(voiced);
+  await expect(shots.nth(0)).toContainText('已有配音', voiced);
+  for (const tab of [page, other]) {
+    await expect(tab.getByText('已保存在本机', { exact: true })).toBeVisible();
+    await expect(tab.getByText('另一个窗口改过或删除了这个工程')).toHaveCount(0);
+  }
+  await other.reload();
+  await other.getByRole('button', { name: '打开 第一句话' }).click();
+  await expect(other.getByText('配音都做好了。')).toBeVisible();
+  expect(submitted).toEqual(['第一句话', '最后这一句', '第二句']);
+  expect(platform.account.entries.map(entry => entry.delta)).toEqual([-2, -2, -2]);
+  expect(platform.account.reserved).toBe(0);
 });
 
 test('刚提交就关页：平台收到了就接着取回，没收到就能再提交，都不重复扣积分', async ({ page }) => {
