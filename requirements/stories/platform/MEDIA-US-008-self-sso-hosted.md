@@ -54,7 +54,7 @@ tags: [deployment, self-hosted, sso]
 
 登录往返、旧副本的接入与导出在 [sso-preview.spec.ts](../../../apps/web-e2e/src/sso-preview.spec.ts) 里用真浏览器走完：「在配音页去统一登录，回来还是配音页，写了一半的文字还在；刷新以后不会再冒出来」「在旧平台首次启用同步没做完，换平台以后那份草稿可以导出，也可以再接入，内容还在」。同步过的副本、后台询问和各种失败由 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts) 覆盖，账号服务和本机数据库是替身；导出的文件能读回由 [previous-copy.browser.test.ts](../../../apps/web/src/app/previous-copy.browser.test.ts) 用真实文件后端核对。真的平台账号和真的旧数据还没有试过。
 
-验收 5：换 API 之前先等在途任务做完，期间查询照常、新任务返回 429，见 [node-runtime.test.ts](../../../apps/api/test/node-runtime.test.ts)「退出前等在途任务做完」和 [node-server.test.ts](../../../apps/api/test/node-server.test.ts)「优雅退出等待长轮询后才关闭数据库」；tag 和版本号的规则见 [release.test.mjs](../../../deploy/self-sso-hosted/release/release.test.mjs)。整个过程在平台仓库的演练服务器上走过（`MEDIA_PACKAGE=<发布包> node deploy/self-hosted/rehearsal/rehearsal.mjs`），真实服务器上还没有记录。
+验收 5：换 API 之前先等在途任务做完，期间查询照常、新任务返回 429，见 [node-runtime.test.ts](../../../apps/api/test/node-runtime.test.ts)「退出前等在途任务做完」和 [node-server.test.ts](../../../apps/api/test/node-server.test.ts)「优雅退出等待长轮询后才关闭数据库」；tag 和版本号的规则见 [release.test.mjs](../../../deploy/self-sso-hosted/release/release.test.mjs)。整个过程在平台仓库的演练服务器上走过（`MEDIA_PACKAGE=<发布包> node deploy/self-hosted/rehearsal/rehearsal.mjs`）。2026-12-26 在真实服务器上装好并升级过一次，升级期间持续发请求，失败 0 个，升级后真实登录、换票、积分、原图、Realtime 和续期通过；那次 API 没有变化、没有重启，所以真实服务器上还差一次 API 换版本和一次回滚。
 
 ## 实现文件
 
