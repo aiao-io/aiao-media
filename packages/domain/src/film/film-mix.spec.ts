@@ -11,7 +11,8 @@ const timeline = (...shots: Partial<FilmShot>[]) =>
       shots.map((shot, n) => ({ ...createFilmShot(id(n + 1), id(101)), ...shot }))
     )
   );
-const said = (durationMs: number) => ({ text: '话', voice: { jobId: id(900), text: '话', durationMs } });
+const speaker = { providerInstanceId: id(800), modelId: 'speech-1', language: 'zh-CN', voiceId: 'warm', speed: 1 };
+const said = (durationMs: number) => ({ text: '话', voice: { jobId: id(900), text: '话', durationMs, speaker } });
 const silent = (durationMs: number) => ({ durationMs });
 const musicAt = (mix: ReturnType<typeof filmMix>, ms: number) => gainAt(mix.musicDuck, ms) * gainAt(mix.musicFade, ms);
 

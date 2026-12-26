@@ -21,7 +21,8 @@ describe('编辑镜头', () => {
   });
 
   it('复制出来的紧跟在后面，内容和配音一样，只有标识不同', () => {
-    const voice = { jobId: id(900), text: '一句话', durationMs: 1200 };
+    const speaker = { providerInstanceId: id(800), modelId: 'speech-1', language: 'zh-CN', voiceId: 'warm', speed: 1 };
+    const voice = { jobId: id(900), text: '一句话', durationMs: 1200, speaker };
     const project = updateFilmShot(film(2), id(1), { text: '一句话', fit: 'contain', voice });
     const copied = duplicateFilmShot(project, id(1), id(50));
     expect(ids(copied)).toEqual([1, 50, 2]);

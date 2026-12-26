@@ -4,15 +4,24 @@ import {
   createFilmShot,
   FILM_SHOT_LIMIT,
   FilmProjectError,
+  filmVoiceRequest,
   filmVoiceState,
   missingFilmSources,
   validateFilmProject,
   type FilmProject,
-  type FilmShot
+  type FilmShot,
+  type FilmSpeaker
 } from './film-project.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
-const voice = (text: string, n = 900) => ({ jobId: id(n), text, durationMs: 1234.5 });
+const speaker: FilmSpeaker = {
+  providerInstanceId: id(800),
+  modelId: 'speech-1',
+  language: 'zh-CN',
+  voiceId: 'warm_female',
+  speed: 1
+};
+const voice = (text: string, n = 900) => ({ jobId: id(n), text, durationMs: 1234.5, speaker });
 const project = (shots: FilmShot[] = [createFilmShot(id(1), id(101))]): FilmProject => createFilmProject(id(0), shots);
 
 describe('工程数据', () => {
@@ -37,6 +46,7 @@ describe('工程数据', () => {
       frame: '9:16',
       style: 'bold',
       narration: false,
+      speaker: { ...speaker, speed: 1.25 },
       music: { jobId: id(700) }
     };
     expect(validateFilmProject(JSON.parse(JSON.stringify(value)))).toEqual(value);
@@ -65,6 +75,8 @@ describe('工程数据', () => {
     ['画幅', { ...project(), frame: '4:3' }],
     ['样式', { ...project(), style: 'fancy' }],
     ['是否配音', { ...project(), narration: 'yes' }],
+    ['声音没写全', { ...project(), speaker: { ...speaker, modelId: undefined } }],
+    ['声音不能用来配音', { ...project(), speaker: { ...speaker, voiceId: '温柔 女声' } }],
     ['音乐', { ...project(), music: { jobId: 'song' } }],
     ['镜头标识重复', project([shot, shot])],
     ['镜头标识', project([{ ...shot, id: '1' }])],
@@ -77,7 +89,8 @@ describe('工程数据', () => {
     ['配音没有文案', project([{ ...shot, voice: voice('  ') }])],
     ['配音时长', project([{ ...shot, voice: { ...voice('你好'), durationMs: 0 } }])],
     ['配音时长不是数', project([{ ...shot, voice: { ...voice('你好'), durationMs: Number.NaN } }])],
-    ['配音任务', project([{ ...shot, voice: { ...voice('你好'), jobId: 'tts' } }])]
+    ['配音任务', project([{ ...shot, voice: { ...voice('你好'), jobId: 'tts' } }])],
+    ['配音没有记声音', project([{ ...shot, voice: { ...voice('你好'), speaker: null as never } }])]
   ])('拒绝无效数据：%s', (_name, value) => {
     expect(() => validateFilmProject(value)).toThrow(FilmProjectError);
   });
@@ -85,18 +98,47 @@ describe('工程数据', () => {
 
 describe('镜头与配音的对应', () => {
   const said = { ...createFilmShot(id(1), id(101)), text: '春天来了。', voice: voice('春天来了。') };
+  const states = (...shots: FilmShot[]) => {
+    const film = { ...project(shots), speaker };
+    return shots.map(shot => filmVoiceState(film, shot));
+  };
 
   it('改了文案的镜头要重新配音，改回来又对上；别的镜头不受影响', () => {
     const other = { ...said, id: id(2) };
-    expect([said, other].map(filmVoiceState)).toEqual(['ready', 'ready']);
-    expect([{ ...said, text: '夏天来了。' }, other].map(filmVoiceState)).toEqual(['stale', 'ready']);
-    expect(filmVoiceState({ ...said, text: ' 春天来了。\n' })).toBe('ready');
+    expect(states(said, other)).toEqual(['ready', 'ready']);
+    expect(states({ ...said, text: '夏天来了。' }, other)).toEqual(['reworded', 'ready']);
+    expect(states({ ...said, text: ' 春天来了。\n' })).toEqual(['ready']);
   });
 
   it('有文案没配音是待配音，没有文案的镜头不用配音', () => {
-    expect(filmVoiceState({ ...said, voice: null })).toBe('missing');
-    expect(filmVoiceState({ ...said, text: ' ', voice: null })).toBe('silent');
-    expect(filmVoiceState({ ...said, text: '' })).toBe('silent');
+    expect(states({ ...said, voice: null }, { ...said, text: ' ', voice: null }, { ...said, text: '' })).toEqual([
+      'missing',
+      'silent',
+      'silent'
+    ]);
+  });
+
+  it('全片换了声音或语速，原来的配音都要重做，换回来又对上；文案也改过时先说文案', () => {
+    const film = {
+      ...project([said, { ...said, id: id(2), text: '夏天来了。' }]),
+      speaker: { ...speaker, speed: 1.25 }
+    };
+    expect(film.shots.map(shot => filmVoiceState(film, shot))).toEqual(['recast', 'reworded']);
+    expect(filmVoiceState({ ...film, speaker: { ...speaker } }, said)).toBe('ready');
+  });
+
+  it('提交给平台的配音请求：去掉首尾空白，带上当前的修订号', () => {
+    expect(filmVoiceRequest(speaker, 3, ' 春天来了。\n')).toEqual({
+      kind: 'audio',
+      operation: 'text-to-speech',
+      providerInstanceId: id(800),
+      providerRevision: 3,
+      modelId: 'speech-1',
+      language: 'zh-CN',
+      voiceId: 'warm_female',
+      speed: 1,
+      text: '春天来了。'
+    });
   });
 });
 

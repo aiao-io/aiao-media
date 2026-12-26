@@ -13,9 +13,14 @@ interface Rule {
 const id = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
 const profile = id(1);
 const marker = `aiao-local-schema-${profile}`;
+const speaker = { providerInstanceId: id(800), modelId: 'speech', language: 'zh-CN', voiceId: 'voice', speed: 1 };
 const film = (projectId = id(10)): FilmProject => ({
   ...createFilmProject(projectId, [
-    { ...createFilmShot(id(21), id(101)), text: '一', voice: { jobId: id(901), text: '一', durationMs: 900.5 } },
+    {
+      ...createFilmShot(id(21), id(101)),
+      text: '一',
+      voice: { jobId: id(901), text: '一', durationMs: 900.5, speaker }
+    },
     createFilmShot(id(22), id(102))
   ]),
   music: { jobId: id(902) }
