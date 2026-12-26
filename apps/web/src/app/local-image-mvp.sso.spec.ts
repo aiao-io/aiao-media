@@ -301,6 +301,21 @@ describe('账号核对期间接着写', () => {
     expect(r.openStore).toHaveBeenCalledOnce();
   });
 
+  it('换了账号，马上不再显示上一个账号的积分', async () => {
+    const credits = vi.spyOn(ProductClient.prototype, 'credits').mockResolvedValue({
+      account: { balance: 10, reserved: 0, available: 10 },
+      entries: []
+    });
+    const r = await open({ state: signedIn(accountA), profiles: [unsynced(accountA, origin, local)] });
+    await vi.waitFor(() => expect(r.component.creditAccount()?.available).toBe(10));
+    credits.mockReturnValue(new Promise(() => undefined));
+    // 只是续期，留着
+    await r.publish(signedIn(accountA));
+    expect(r.component.creditAccount()?.available).toBe(10);
+    await r.publish(signedIn(accountB));
+    expect(r.component.creditAccount()).toBeNull();
+  });
+
   it('要换成账号自己的副本：核对期间打的字存回原来那份，不带进新的', async () => {
     const r = await open({ state: signedOut, profiles: twoCopies() });
     const selection = holdSelection(r);

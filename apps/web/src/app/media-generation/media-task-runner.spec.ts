@@ -2,6 +2,7 @@ import { createRelayTaskToken, validateAudioJobRequest } from '@aiao-media/api-c
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
+import { spoken } from '../film/film-fixture';
 import { ProviderFailure } from '../local-provider';
 import * as relayApi from '../relay-task-client';
 import type { ProductAuthorization } from '../supabase-auth';
@@ -37,8 +38,10 @@ function rig() {
         throw new LocalMediaError('conflict', '另一标签页已修改设置');
       for (const { key, payload, revision } of changes) write(key, payload, revision);
     }),
-    mediaSubmissions: vi.fn(async () => []),
+    mediaSubmissions: vi.fn(async () => [{ key: 'key', idempotencyKey: id }]),
+    confirmMediaSubmission: vi.fn(async () => undefined),
     markMediaSubmissionSent: vi.fn(async () => undefined),
+    saveMediaResult: vi.fn(async () => undefined),
     discardUnsentMediaSubmission: vi.fn(async () => undefined)
   };
   const host = {
@@ -58,14 +61,8 @@ function rig() {
     releaseInput: vi.fn(async () => undefined)
   };
   const runner = new MediaTaskRunner(host as unknown as MediaTaskHost);
-  const generate = () =>
-    runner.generate(
-      store as unknown as LocalMediaStore,
-      request,
-      { key: 'key', idempotencyKey: id },
-      access,
-      new AbortController().signal
-    );
+  const generate = (signal = new AbortController().signal) =>
+    runner.generate(store as unknown as LocalMediaStore, request, { key: 'key', idempotencyKey: id }, access, signal);
   return { rows, write, store, host, runner, generate };
 }
 
@@ -111,5 +108,28 @@ describe('音视频任务的提交和续接', () => {
     expect(await rig().generate()).toBe('rejected');
     run.mockRejectedValueOnce(new ProviderFailure('没有确定结果', false));
     expect(await rig().generate()).toBeNull();
+  });
+
+  it('存好以后等确认时被叫停：不说没做成，记录和令牌留着，以后接着取', async () => {
+    const { rows, store, host, generate } = rig();
+    const stop = new AbortController();
+    vi.spyOn(relayApi, 'runMediaRelayTask').mockImplementation(async ({ accepted }) => {
+      await accepted();
+      return {
+        kind: 'audio',
+        blob: new Blob(['fixture'], { type: 'audio/mpeg' }),
+        manifest: spoken('测试文本'),
+        confirm: async () => {
+          stop.abort();
+          throw stop.signal.reason;
+        }
+      } as never;
+    });
+    await generate(stop.signal);
+    expect(store.saveMediaResult).toHaveBeenCalledOnce();
+    expect(host.failed).not.toHaveBeenCalled();
+    expect(host.saved).not.toHaveBeenCalled();
+    expect(JSON.parse(rows.get('tasks-v1')!.payload)).toMatchObject([{ id, status: 'completed' }]);
+    expect(JSON.parse(rows.get('relay-tasks-v1')!.payload)).toMatchObject({ [id]: { accepted: true } });
   });
 });

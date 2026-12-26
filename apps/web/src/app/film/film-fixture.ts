@@ -64,7 +64,7 @@ export const speechCatalog = (...capabilities: TextToSpeechCapability[]): MediaC
 });
 
 /** 一段文案的配音结果，每个字 100 毫秒。 */
-const spoken = (text: string): AudioResultManifest => ({
+export const spoken = (text: string): AudioResultManifest => ({
   kind: 'audio',
   mediaType: 'audio/wav',
   format: 'wav',
@@ -94,7 +94,10 @@ export function fakePlatform() {
     const accept = async () => {
       if (!run.ticket.accepted) await run.accepted();
     };
-    await (answers.get(text) ?? (accept => accept()))(accept);
+    const cancelled = new Promise<never>((_resolve, reject) =>
+      run.signal.addEventListener('abort', () => reject(run.signal.reason))
+    );
+    await Promise.race([(answers.get(text) ?? (accept => accept()))(accept), cancelled]);
     run.signal.throwIfAborted();
     return {
       kind: 'audio',
