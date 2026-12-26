@@ -147,6 +147,7 @@ export function fakeStore(images: number) {
     }),
     release: vi.fn(),
     assets$: () => audio,
+    listAssets: vi.fn(async () => audio.value),
     preference: vi.fn(async (key: string) => preferences.get(key) ?? null),
     savePreference: vi.fn(async (key: string, payload: string, revision: number | null) => {
       checkRevision(key, revision);
@@ -199,7 +200,10 @@ export function fakeStore(images: number) {
     ]),
     filmProject: vi.fn(async (id: string) => saved.get(id) ?? null),
     saveFilmProject: vi.fn(async (project: FilmProject, revision: number | null) => {
-      if ((saved.get(project.id)?.revision ?? null) !== revision) throw new LocalMediaError('conflict', '别的窗口改过');
+      const old = saved.get(project.id);
+      if ((old?.revision ?? null) !== revision) throw new LocalMediaError('conflict', '别的窗口改过');
+      // 和真的一样：内容没有变就不写，版本也不变
+      if (old && JSON.stringify(old.project) === JSON.stringify(project)) return old;
       const snapshot = { project, revision: (revision ?? 0) + 1 };
       saved.set(project.id, snapshot);
       return snapshot;

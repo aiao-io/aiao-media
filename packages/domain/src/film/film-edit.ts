@@ -85,3 +85,30 @@ export function attachFilmVoice(
     project.shots.map(shot => (takes(shot) ? { ...shot, voice } : shot))
   );
 }
+
+/** 除了配音和声音以外的内容，用来看有没有改过。 */
+const contentOf = (project: FilmProject): string =>
+  JSON.stringify({ ...project, speaker: null, shots: project.shots.map(shot => ({ ...shot, voice: null })) });
+
+/**
+ * 别的窗口只是给工程挂了配音、补了默认的声音时，把这些并进这里改过的工程。
+ *
+ * @param base 两边分开之前的工程
+ * @param theirs 别的窗口存的
+ * @param mine 这里改过的
+ * @returns 别的窗口还改过内容、换过声音，或者两边选了不同的声音时是空的，要由用户决定留哪一份
+ */
+export function mergeFilmVoices(base: FilmProject, theirs: FilmProject, mine: FilmProject): FilmProject | null {
+  const { speaker } = theirs;
+  // 原来就选过声音，那边不一样就是换过；原来没有选过，看和这边选的是不是同一个
+  const agreed = !speaker || sameSpeaker(base.speaker ?? mine.speaker ?? speaker, speaker);
+  if (!agreed || contentOf(base) !== contentOf(theirs)) return null;
+  const voiceOf = (project: FilmProject, shotId: string) =>
+    project.shots.find(shot => shot.id === shotId)?.voice ?? null;
+  const shots = mine.shots.map(shot => {
+    const voice = voiceOf(theirs, shot.id);
+    // 这边也换过配音的，用这边的
+    return voice && shot.voice?.jobId === voiceOf(base, shot.id)?.jobId ? { ...shot, voice } : shot;
+  });
+  return withShots({ ...mine, speaker: mine.speaker ?? speaker }, shots);
+}

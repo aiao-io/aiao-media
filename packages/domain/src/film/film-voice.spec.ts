@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachFilmVoice } from './film-edit.ts';
+import { attachFilmVoice, mergeFilmVoices, updateFilmShot } from './film-edit.ts';
 import {
   createFilmProject,
   createFilmShot,
@@ -59,5 +59,46 @@ describe('给镜头换上配音', () => {
     const project = attachFilmVoice(film('甲'), voice(50, '甲'));
     expect(jobs(attachFilmVoice(project, voice(51, '甲'), new Set([uuid(10)])))).toEqual([uuid(51)]);
     expect(attachFilmVoice(project, voice(51, '以前的文案'), new Set([uuid(10)]))).toBe(project);
+  });
+});
+
+describe('并进另一个窗口挂上的配音', () => {
+  const base = { ...film('甲', '乙'), speaker: null };
+  const theirs = attachFilmVoice({ ...base, speaker }, voice(50, '甲'));
+  const onyx = { ...speaker, voiceId: 'onyx' };
+
+  it('那边只挂了配音、补了默认的声音：这边改过的都留着', () => {
+    const mine = updateFilmShot({ ...base, frame: '9:16' as const }, uuid(11), { text: '改过的乙' });
+    const merged = mergeFilmVoices(base, theirs, mine)!;
+    expect([merged.frame, merged.speaker, merged.shots.map(shot => shot.text)]).toEqual([
+      '9:16',
+      speaker,
+      ['甲', '改过的乙']
+    ]);
+    expect(jobs(merged)).toEqual([uuid(50), null]);
+  });
+
+  it('镜头换过顺序、删掉、新加的，按标识对上；两边都挂了就用这边的', () => {
+    const [first, second] = attachFilmVoice({ ...base, speaker }, voice(51, '甲')).shots;
+    const mine = { ...base, speaker, shots: [second, { ...first, id: uuid(12) }, first] };
+    const both = attachFilmVoice(theirs, voice(52, '乙'));
+    expect(jobs(mergeFilmVoices(base, both, mine)!)).toEqual([uuid(52), uuid(51), uuid(51)]);
+    expect(jobs(mergeFilmVoices(base, both, { ...base, shots: [second] })!)).toEqual([uuid(52)]);
+  });
+
+  it('那边也改过内容：不合并', () => {
+    const mine = { ...base, frame: '9:16' as const };
+    for (const edited of [
+      updateFilmShot(theirs, uuid(11), { text: '那边改的' }),
+      { ...theirs, narration: false },
+      { ...theirs, shots: [theirs.shots[1], theirs.shots[0]] }
+    ])
+      expect(mergeFilmVoices(base, edited, mine)).toBeNull();
+  });
+
+  it('那边换过声音，或者两边选了不同的声音：不合并；只有这边换过就用这边的', () => {
+    expect(mergeFilmVoices({ ...base, speaker }, { ...base, speaker: onyx }, { ...base, speaker })).toBeNull();
+    expect(mergeFilmVoices(base, theirs, { ...base, speaker: onyx })).toBeNull();
+    expect(mergeFilmVoices({ ...base, speaker }, theirs, { ...base, speaker: onyx })?.speaker).toEqual(onyx);
   });
 });

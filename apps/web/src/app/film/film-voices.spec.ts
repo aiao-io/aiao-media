@@ -6,6 +6,7 @@ import {
   type FilmProject
 } from '@aiao-media/domain/film';
 import { signal } from '@angular/core';
+import { BehaviorSubject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProviderFailure } from '../local-provider';
 import { freeLocks } from '../media-generation/queued-locks.fixture';
@@ -57,6 +58,7 @@ describe('按镜头配音', () => {
       userId: 'user',
       /** 存工程，和页面一样在提交之前调用。 */
       checkpoint: vi.fn(async () => void (stored = current()!)),
+      explain: vi.fn(),
       creditsChanged: vi.fn()
     };
 
@@ -75,6 +77,7 @@ describe('按镜头配音', () => {
       change: edit => current.update(value => value && edit(value)),
       attach: edit => current.update(value => value && edit(value)),
       checkpoint: page.checkpoint,
+      explain: page.explain,
       creditsChanged: page.creditsChanged
     });
     opened.push(voices);
@@ -630,6 +633,137 @@ describe('按镜头配音', () => {
     });
   });
 
+  it('后台标签页的音频列表晚到：照本机现在存着的用，不再买一次', async () => {
+    const platform = fakePlatform();
+    const source = fakeStore(5);
+    const a = await open(film(1, '甲', '乙'), source);
+    // 这个标签页的列表一直停在打开的时候
+    Object.assign(source.store, { assets$: () => new BehaviorSubject([]) });
+    const b = await open(film(1, '甲', '乙'), source);
+    await a.voices.generate();
+    await b.voices.generate();
+    expect(platform.submitted()).toEqual(['甲', '乙']);
+    expect(platform.confirmed).toEqual(['甲', '乙']);
+    expect(b.states()).toEqual(['ready', 'ready']);
+    expect(b.voices.notice()).toContain('没有扣积分');
+  });
+
+  describe('点生成时发现别处正在做其中一段', () => {
+    it.each([
+      ['只配这一段', 2, ['丙']],
+      ['全部生成', undefined, ['丙', '甲', '乙']]
+    ])('%s：那边做好以后自己取回来，不用再点', async (_name, only, submitted) => {
+      const platform = fakePlatform();
+      const elsewhere = hold(platform, '丙');
+      const a = await open(film(1, '甲', '乙', '丙'));
+      const b = await open(film(1, '甲', '乙', '丙'), a.source);
+      const other = a.voices.generate(a.current()!.shots[2].id);
+      await elsewhere.started;
+      await b.voices.generate(only === undefined ? undefined : b.current()!.shots[only].id);
+      await vi.waitFor(() => expect(b.states()[2]).toBe('working'));
+      elsewhere.release();
+      await other;
+      await vi.waitFor(() => expect(b.states()[2]).toBe('ready'));
+      expect(platform.submitted()).toEqual(submitted);
+      expect(platform.confirmed).toHaveLength(submitted.length);
+    });
+  });
+
+  describe('读能力目录的请求一直没有回应', () => {
+    /** 和真的一样，只有取消才会结束。 */
+    const stall = () =>
+      fetcher.mockImplementation(
+        (_url: string, { signal }: RequestInit) =>
+          new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
+      );
+    afterEach(() => void vi.useRealTimers());
+
+    it('问价格之前：15 秒以后说明没有提交，可以重试', async () => {
+      const platform = fakePlatform();
+      const { voices } = await open(film(1, '甲'));
+      vi.useFakeTimers();
+      stall();
+      const generating = voices.generate();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect([voices.generating(), voices.stoppable()]).toEqual([true, true]);
+      await vi.advanceTimersByTimeAsync(1);
+      await generating;
+      expect(voices.busy()).toBe(false);
+      expect(voices.problem()).toContain('没有读到现在的价格，没有提交');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(platform.calls).toEqual([]);
+    });
+
+    /** 第一段没有接单，接着读目录时卡住。 */
+    async function refused() {
+      const platform = fakePlatform();
+      platform.answer('甲', async () => {
+        stall();
+        throw new ProviderFailure('可用积分不足。', true);
+      });
+      const opened = await open(film(1, '甲', '乙'));
+      return { ...opened, platform };
+    }
+
+    it('平台没有接单之后：可以马上停下，仍然说明平台的原因', async () => {
+      const { voices, platform } = await refused();
+      const generating = voices.generate();
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+      voices.stop();
+      await generating;
+      expect(voices.busy()).toBe(false);
+      expect(voices.problem()).toContain('可用积分不足');
+      expect(voices.notice()).toContain('还有 2 段没有生成，也没有扣积分');
+      expect(platform.submitted()).toEqual(['甲']);
+    });
+
+    it('平台没有接单之后：15 秒以后照平台的原因说', async () => {
+      const { voices, platform } = await refused();
+      vi.useFakeTimers();
+      const generating = voices.generate();
+      await vi.advanceTimersByTimeAsync(15_001);
+      await generating;
+      expect(voices.busy()).toBe(false);
+      expect(voices.problem()).toContain('可用积分不足');
+      expect(platform.submitted()).toEqual(['甲']);
+    });
+  });
+
+  it('别的工程在生成时记录核查没有写进去：说明原因，还能再点', async () => {
+    const platform = fakePlatform();
+    platform.answer('子', uncertain);
+    const { voices, current, states, source } = await open(film(2, '子'));
+    await voices.generate();
+    const reviewing = current()!;
+    current.set(film(1, '甲'));
+    await voices.resume();
+    const first = hold(platform, '甲');
+    const generating = voices.generate();
+    await first.started;
+    current.set(reviewing);
+    source.calls.savePreferences.mockRejectedValueOnce(new Error('写不进本机'));
+    await voices.acknowledge('子');
+    expect([voices.problem(), voices.notice(), states()]).toEqual(['写不进本机', '', ['review']]);
+    await voices.acknowledge('子');
+    expect([voices.problem(), states()]).toEqual(['', ['reviewed']]);
+    first.release();
+    await generating;
+    expect(platform.submitted()).toEqual(['子', '甲']);
+  });
+
+  it('问价格的时候停下：一段都不提交', async () => {
+    const platform = fakePlatform();
+    const { voices, client, states } = await open(film(1, '甲'));
+    client.credits.mockImplementationOnce(async () => {
+      voices.stop();
+      return { account: { available: 1000 } };
+    });
+    await voices.generate();
+    expect(platform.calls).toEqual([]);
+    expect(states()).toEqual(['missing']);
+    expect(voices.notice()).toBe('已停下，没有提交，也没有扣积分。');
+  });
+
   it('问之前重新读一次价格，按最新的问；读不到就不问', async () => {
     const platform = fakePlatform();
     const { voices } = await open(film(1, '甲', '乙'));
@@ -649,7 +783,7 @@ describe('按镜头配音', () => {
     ['改成不用配音', { narration: false }, '不用配音']
   ])('途中读了最新内容，%s：剩下的不再提交，说明还有几段', async (_name, change, reason) => {
     const platform = fakePlatform();
-    const { voices, current } = await open(film(1, '甲', '乙', '丙'));
+    const { voices, current, page } = await open(film(1, '甲', '乙', '丙'));
     platform.answer('甲', async accept => {
       await accept();
       current.update(project => {
@@ -659,8 +793,11 @@ describe('按镜头配音', () => {
     });
     await voices.generate();
     expect(platform.submitted()).toEqual(['甲']);
-    expect(voices.problem()).toContain(reason);
-    expect(voices.problem()).toMatch(/还有 [23] 段没有生成，也没有扣积分/);
+    // 不用配音以后面板不在了，由页面来说
+    const said = current()!.narration ? voices.problem() : page.explain.mock.lastCall![0];
+    expect(said).toContain(reason);
+    expect(said).toMatch(/还有 [23] 段没有生成，也没有扣积分/);
+    expect(voices.problem() === '').toBe(!current()!.narration);
   });
 
   describe('取回以前提交的', () => {
@@ -692,6 +829,7 @@ describe('按镜头配音', () => {
       platform.answer('甲', accept => accept());
       await voices.resume();
       expect(states()).toEqual(['ready']);
+      expect(voices.notice()).toBe('');
       expect(platform.submitted()).toEqual(['甲']);
       expect(platform.confirmed).toEqual(['甲']);
     });

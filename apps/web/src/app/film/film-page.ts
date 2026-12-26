@@ -313,6 +313,7 @@ export class FilmPage implements OnDestroy {
   }
 
   setNarration(narration: boolean): void {
+    this.problem.set('');
     this.change(project => ({ ...project, narration }));
   }
 
@@ -430,7 +431,8 @@ export class FilmPage implements OnDestroy {
           project: this.project,
           change: edit => this.change(edit),
           attach: edit => this.attachVoice(edit),
-          checkpoint: async () => this.session()?.checkpoint(),
+          checkpoint: async () => this.session()?.catchUp(),
+          explain: text => this.problem.set(text),
           creditsChanged: () => this.creditsChanged.emit()
         })
     );
@@ -441,6 +443,7 @@ export class FilmPage implements OnDestroy {
     this.session()?.close();
     this.session.set(null);
     this.project.set(null);
+    this.problem.set('');
     this.notice.set('');
     await this.loadList();
   }
