@@ -80,6 +80,18 @@
       </svg>
       生成视频
     </a>
+    <a
+      [attr.aria-current]="view() === 'film' ? 'page' : null"
+      [class.active]="view() === 'film'"
+      (click)="navigate('film', $event)"
+      href="/film"
+    >
+      <svg class="icon" aria-hidden="true" viewBox="0 0 20 20">
+        <rect height="14" rx="2" width="16" x="2" y="3" />
+        <path d="M6 3v14M14 3v14M2 7h4M2 13h4M14 7h4M14 13h4" />
+      </svg>
+      图文成片
+    </a>
     <span class="nav-section">我的空间</span>
     <a
       [attr.aria-current]="view() === 'library' ? 'page' : null"
@@ -708,6 +720,25 @@
       <p class="notice" role="status">正在准备媒体工作台…</p>
     }
   }
+  <!-- 打开过以后一直留着：没写完的工程不会因为去别的页面而丢 -->
+  <div [hidden]="view() !== 'film'">
+    @defer (when view() === 'film') {
+      <section class="page-heading">
+        <div>
+          <h1>图文成片</h1>
+          <p>把图库里的图片排成一条带字幕的视频。</p>
+        </div>
+      </section>
+      <app-film-page
+        #film
+        [active]="view() === 'film'"
+        [store]="mediaStore()"
+        (openStudio)="navigate('studio', $event)"
+      />
+    } @placeholder {
+      <p class="notice" role="status">正在准备图文成片…</p>
+    }
+  </div>
   @if (view() === 'library') {
     <section class="page-heading">
       <div>
@@ -1328,7 +1359,7 @@
         </dl>
         <p>
           导出 ZIP 备份，包含当前工作区全部已保存的 PNG/JPEG 原图文件，以及记录提示词、草稿、历史配置和任务的
-          backup.json，不含 API Key。单个备份最多 64 MiB。支持导入 ZIP 和旧版 JSON
+          backup.json，不含 API Key。音频、视频和成片工程不在备份里。单个备份最多 64 MiB。支持导入 ZIP 和旧版 JSON
           备份；恢复会切换到独立工作区，原工作区保留；校验失败不切换。
         </p>
         <div class="provider-actions">

@@ -1,0 +1,166 @@
+:host {
+  display: block;
+  padding-bottom: 48px;
+}
+p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+h2 {
+  overflow: hidden;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  outline: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.film-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.film-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+.film-status.attention,
+.film-warning {
+  color: var(--danger);
+}
+.film-warning {
+  margin: 0;
+  font-size: 13px;
+}
+.film-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.film-side {
+  position: sticky;
+  top: calc(var(--header-height) + 16px);
+  align-self: start;
+}
+.film-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.film-options p {
+  flex-basis: 100%;
+  margin: 0;
+}
+label {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.film-options label {
+  flex: 1 1 120px;
+}
+.film-options .field {
+  margin-top: 6px;
+}
+textarea {
+  resize: vertical;
+}
+ol,
+ul {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+}
+.film-shot,
+.film-projects li {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.film-shot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.film-shot-head span {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.film-shot-body {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 16px;
+}
+.film-thumb {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.film-thumb img,
+.film-thumb span {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  object-fit: cover;
+}
+.film-fields {
+  display: grid;
+  gap: 8px;
+}
+.film-empty {
+  padding: 40px 0;
+  text-align: center;
+}
+.film-projects li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.film-projects div {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.film-projects strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-projects span {
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 1000px) {
+  .film-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .film-side {
+    position: static;
+    order: -1;
+  }
+}
+@media (max-width: 480px) {
+  .film-shot-body {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+}

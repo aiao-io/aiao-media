@@ -7,7 +7,8 @@ export default defineConfig({
     'local-reliability.spec.ts',
     'supabase-auth.spec.ts',
     'platform-generation.spec.ts',
-    'library.spec.ts'
+    'library.spec.ts',
+    'film.spec.ts'
   ],
   timeout: 60000,
   workers: 1,

@@ -1,0 +1,290 @@
+import { createFilmProject, createFilmShot, type FilmProject } from '@aiao-media/domain/film';
+import { TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkVisibleDirective } from '../work-visible.directive';
+import { fakeStore, stubCanvas, uuid } from './film-fixture';
+import { FilmPage } from './film-page';
+
+const film = (id: number, ...texts: string[]): FilmProject =>
+  createFilmProject(
+    uuid(id),
+    texts.map((text, n) => ({ ...createFilmShot(uuid(id * 100 + n + 1), uuid(100 + n)), text }))
+  );
+
+describe('成片工程页面', () => {
+  beforeEach(() => {
+    stubCanvas();
+    vi.spyOn(WorkVisibleDirective.prototype, 'ngAfterViewInit').mockImplementation(() => undefined);
+    // 顺序固定的新标识，从 1 开始
+    let next = 0;
+    vi.spyOn(crypto, 'randomUUID').mockImplementation(() => uuid(++next) as ReturnType<Crypto['randomUUID']>);
+    HTMLImageElement.prototype.decode = async () => undefined;
+  });
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
+  });
+
+  async function rig(source: ReturnType<typeof fakeStore>) {
+    const fixture = TestBed.createComponent(FilmPage);
+    document.body.append(fixture.nativeElement);
+    const element: HTMLElement = fixture.nativeElement;
+    const settle = async () => {
+      for (let round = 0; round < 4; round++) {
+        fixture.detectChanges();
+        await new Promise<void>(resolve => setTimeout(resolve));
+      }
+      fixture.detectChanges();
+    };
+    fixture.componentRef.setInput('store', source.store);
+    await settle();
+    const button = (name: string, within: ParentNode = element) => {
+      const found = [...within.querySelectorAll<HTMLButtonElement>('button')].find(
+        item => (item.getAttribute('aria-label') ?? item.textContent)?.trim() === name
+      );
+      if (!found) throw new Error(`没有「${name}」按钮：${element.textContent}`);
+      return found;
+    };
+    const press = async (name: string, within?: ParentNode) => {
+      button(name, within).click();
+      await settle();
+    };
+    const shots = () => [...element.querySelectorAll<HTMLElement>('.film-shot')];
+    const texts = () => shots().map(shot => shot.querySelector('textarea')!.value);
+    const change = async (field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event(field instanceof HTMLTextAreaElement ? 'input' : 'change'));
+      await settle();
+    };
+    const save = async () => {
+      await fixture.componentInstance.flush();
+      await settle();
+    };
+    return {
+      fixture,
+      component: fixture.componentInstance,
+      element,
+      settle,
+      button,
+      press,
+      shots,
+      texts,
+      change,
+      save
+    };
+  }
+
+  it('按点选顺序建镜头；写文案、排序、换画幅后重新打开都还在', async () => {
+    const source = fakeStore(5);
+    const page = await rig(source);
+    await page.press('新建成片');
+    for (const name of ['图片 3', '图片 1', '图片 2']) await page.press(`选择 ${name}`);
+    await page.press('用 3 张图片新建');
+    expect(page.shots()).toHaveLength(3);
+
+    await page.change(page.shots()[0].querySelector('textarea')!, '第三张');
+    await page.press('后移第 1 个镜头');
+    await page.change(page.element.querySelector<HTMLSelectElement>('#film-frame')!, '9:16');
+    await page.save();
+    const [{ project }] = [...source.saved.values()];
+    expect(project.frame).toBe('9:16');
+    expect(project.shots.map(shot => [shot.imageJobId, shot.text])).toEqual([
+      [uuid(100), ''],
+      [uuid(102), '第三张'],
+      [uuid(101), '']
+    ]);
+    page.fixture.destroy();
+
+    const again = await rig(source);
+    expect(again.element.textContent).toContain('第三张');
+    expect(again.element.textContent).toContain('3 个镜头');
+    await again.press('打开 第三张');
+    expect(again.texts()).toEqual(['', '第三张', '']);
+    expect(again.element.querySelector<HTMLSelectElement>('#film-frame')!.value).toBe('9:16');
+    expect(source.calls.deleteFilmProject).not.toHaveBeenCalled();
+  });
+
+  it('取消选图不会留下空工程', async () => {
+    const source = fakeStore(2);
+    const page = await rig(source);
+    await page.press('新建成片');
+    expect(page.button('用 0 张图片新建').disabled).toBe(true);
+    await page.press('取消');
+    expect(source.saved.size).toBe(0);
+    expect(page.button('新建成片')).toBeTruthy();
+  });
+
+  it('图库里没有图片时说明先去生成', async () => {
+    const page = await rig(fakeStore(0));
+    const studio = vi.fn();
+    page.component.openStudio.subscribe(studio);
+    await page.press('新建成片');
+    expect(page.element.textContent).toContain('图库里还没有图片');
+    await page.press('去生成图片');
+    expect(studio).toHaveBeenCalledOnce();
+  });
+
+  it('移动镜头后焦点还在原来的按钮上，到头了换到能用的那个', async () => {
+    const source = fakeStore(3);
+    source.saved.set(uuid(9), { project: film(9, '甲', '乙', '丙'), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    await page.press('后移第 1 个镜头');
+    expect(page.texts()).toEqual(['乙', '甲', '丙']);
+    expect(document.activeElement).toBe(page.button('后移第 2 个镜头'));
+    await page.press('后移第 2 个镜头');
+    expect(page.button('后移第 3 个镜头').disabled).toBe(true);
+    expect(document.activeElement).toBe(page.button('前移第 3 个镜头'));
+    expect(page.element.textContent).toContain('已移到第 3 个');
+  });
+
+  it('可以复制和删除镜头，最后一个不能删', async () => {
+    const source = fakeStore(2);
+    source.saved.set(uuid(9), { project: film(9, '甲', '乙'), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    await page.press('复制第 1 个镜头');
+    expect(page.texts()).toEqual(['甲', '甲', '乙']);
+    await page.press('删除第 1 个镜头');
+    await page.press('删除第 2 个镜头');
+    expect(page.texts()).toEqual(['甲']);
+    expect(page.button('删除第 1 个镜头').disabled).toBe(true);
+  });
+
+  it('手动时长超出范围或写错时改成能用的值，并说明', async () => {
+    const source = fakeStore(1);
+    source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    const input = () => page.shots()[0].querySelector<HTMLInputElement>('input[type="number"]')!;
+    await page.change(input(), '4.56');
+    expect(input().value).toBe('4.6');
+    await page.change(input(), '90');
+    expect([input().value, page.element.textContent?.includes('镜头时长要在 1～60 秒之间，已改为 60 秒')]).toEqual([
+      '60',
+      true
+    ]);
+    await page.change(input(), '');
+    expect(input().value).toBe('60');
+    await page.save();
+    expect(source.saved.get(uuid(9))?.project.shots[0].durationMs).toBe(60_000);
+  });
+
+  it('字幕放不下时只在那个镜头提示拆分，换画幅后重新判断', async () => {
+    const source = fakeStore(2);
+    source.saved.set(uuid(9), { project: film(9, '短句', '春天的风吹过山谷，'.repeat(5)), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 短句');
+    const warned = () => page.shots().map(shot => shot.textContent!.includes('拆成两个镜头'));
+    expect(warned()).toEqual([false, false]);
+    await page.change(page.element.querySelector<HTMLSelectElement>('#film-frame')!, '9:16');
+    expect(warned()).toEqual([false, true]);
+    const field = page.shots()[1].querySelector('textarea')!;
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toContain('拆成两个镜头');
+  });
+
+  it('图片已经不在本机时指出是哪个镜头，换一张就好', async () => {
+    const source = fakeStore(2);
+    const project = film(9, '甲', '乙');
+    project.shots[1].imageJobId = uuid(777);
+    source.saved.set(uuid(9), { project, revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    const gone = () => page.shots().map(shot => shot.textContent!.includes('这张图片已经不在本机'));
+    expect(gone()).toEqual([false, true]);
+    await page.press('更换第 2 个镜头的图片');
+    await page.press('选择 图片 1');
+    expect(gone()).toEqual([false, false]);
+    await page.save();
+    expect(source.saved.get(uuid(9))?.project.shots[1]).toMatchObject({ imageJobId: uuid(100), text: '乙' });
+  });
+
+  it('最多 20 个镜头：满了不能再加，选图时也不能超过', async () => {
+    const source = fakeStore(22);
+    source.saved.set(uuid(9), { project: film(9, ...Array.from({ length: 19 }, (_, n) => `第${n}句`)), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 第0句');
+    await page.press('添加镜头');
+    await page.press('选择 图片 1');
+    expect(page.button('选择 图片 2').disabled).toBe(true);
+    await page.press('加入 1 张图片');
+    expect(page.shots()).toHaveLength(20);
+    expect(page.button('添加镜头').disabled).toBe(true);
+    expect(page.button('复制第 1 个镜头').disabled).toBe(true);
+    expect(page.element.textContent).toContain('最多 20 个镜头');
+  });
+
+  it('别的窗口改过时让用户选：读取最新，或保留这里的内容', async () => {
+    const source = fakeStore(1);
+    source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    source.saved.set(uuid(9), { project: film(9, '别处改的'), revision: 2 });
+    await page.change(page.shots()[0].querySelector('textarea')!, '这里改的');
+    await page.save();
+    expect(page.element.textContent).toContain('另一个窗口改过或删除了这个工程');
+    await expect(page.component.checkpoint()).rejects.toThrow('还没有保存');
+    await page.press('读取最新内容');
+    expect(page.texts()).toEqual(['别处改的']);
+
+    source.saved.set(uuid(9), { project: film(9, '又改了'), revision: 3 });
+    await page.change(page.shots()[0].querySelector('textarea')!, '以这里为准');
+    await page.save();
+    await page.press('保留这里的内容');
+    expect(source.saved.get(uuid(9))).toMatchObject({ revision: 4, project: { shots: [{ text: '以这里为准' }] } });
+  });
+
+  it('删除工程先确认，只删工程；读不出来的也能删，不能打开', async () => {
+    const source = fakeStore(1);
+    source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+    source.broken.add(uuid(8));
+    const page = await rig(source);
+    expect(page.element.textContent).toContain('这个工程读不出来');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    await page.press('删除 甲');
+    expect(source.saved.size).toBe(1);
+    await page.press('删除 甲');
+    expect(confirm.mock.calls[1][0]).toContain('图片仍留在图库');
+    await page.press('删除 读不出来的工程');
+    expect([source.saved.size, source.broken.size]).toEqual([0, 0]);
+    expect(page.element.textContent).toContain('还没有成片工程');
+  });
+
+  it('换了工作区就收起打开的工程，只列新工作区里的', async () => {
+    const first = fakeStore(1);
+    first.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+    const second = fakeStore(1);
+    second.saved.set(uuid(8), { project: film(8, '乙'), revision: 1 });
+    const page = await rig(first);
+    await page.press('打开 甲');
+    page.fixture.componentRef.setInput('store', second.store);
+    await page.settle();
+    expect(page.shots()).toHaveLength(0);
+    expect(page.element.textContent).toContain('乙');
+    expect(page.element.textContent).not.toContain('甲');
+    expect(first.calls.release).toHaveBeenCalledWith(`blob:${uuid(100)}`);
+  });
+
+  it('离开这一页时释放图片，没写完的内容留着，回来接着写', async () => {
+    const source = fakeStore(1);
+    source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+    const page = await rig(source);
+    await page.press('打开 甲');
+    await page.change(page.shots()[0].querySelector('textarea')!, '写到一半');
+    page.fixture.componentRef.setInput('active', false);
+    await page.settle();
+    expect(source.calls.release).toHaveBeenCalledWith(`blob:${uuid(100)}`);
+    page.fixture.componentRef.setInput('active', true);
+    await page.settle();
+    expect(page.texts()).toEqual(['写到一半']);
+    expect(source.calls.previewImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('说明工程不同步、不在备份里，还不能导出', async () => {
+    const page = await rig(fakeStore(1));
+    expect(page.element.textContent).toContain('不会同步');
+    expect(page.element.textContent).toContain('不在本机备份里');
+    expect(page.element.textContent).toContain('还不能导出');
+  });
+});

@@ -90,6 +90,7 @@ import {
   type DisplayPreferences
 } from './display-preferences';
 import { ElementWidthDirective } from './element-width.directive';
+import { FilmPage } from './film/film-page';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
@@ -146,7 +147,7 @@ import { WorkVisibleDirective } from './work-visible.directive';
 import { WorkspaceSession } from './workspace-session';
 
 type MediaView = 'tts' | 'asr' | 'music' | 'video';
-type View = 'discover' | 'studio' | 'library' | 'providers' | MediaView;
+type View = 'discover' | 'studio' | 'library' | 'providers' | 'film' | MediaView;
 type SettingsTab = 'providers' | 'sync' | 'data' | 'display';
 type Work = LibraryWork;
 type WorkViewer = { work: Work; image: { url: string; mimeType: ImageMimeType } | null; failed: boolean };
@@ -195,6 +196,7 @@ const paths: Record<View, string> = {
   studio: '/images',
   library: '/library',
   providers: '/providers',
+  film: '/film',
   tts: '/tts',
   asr: '/asr',
   music: '/music',
@@ -206,6 +208,7 @@ const routeViews: Record<string, View> = {
   '/images': 'studio',
   '/library': 'library',
   '/providers': 'providers',
+  '/film': 'film',
   '/tts': 'tts',
   '/asr': 'asr',
   '/music': 'music',
@@ -350,6 +353,7 @@ class PageInBackground extends CopyCheckFailure {
     ElementWidthDirective,
     SyncTargetSettings,
     CreditsPanel,
+    FilmPage,
     MediaGeneration
   ],
   templateUrl: './local-image-mvp.html',
@@ -552,6 +556,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   });
   readonly nativeMode = nativeBackend;
   readonly view = signal<View>('discover');
+  /** 打开过图文成片页才有。只用到类型，页面的代码仍然按需加载。 */
+  readonly film = viewChild<FilmPage>('film');
   readonly mediaPageVisible = computed(() => isMediaView(this.view()));
   readonly mediaOperation = computed<MediaOperation>(() => {
     const view = this.view();
@@ -570,6 +576,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (view === 'discover') return '发现灵感';
     if (view === 'studio') return '图片创作';
     if (view === 'library') return '我的图片';
+    if (view === 'film') return '图文成片';
     if (isMediaView(view)) return mediaPages[view].title;
     return '设置';
   });
@@ -1045,7 +1052,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.cancelImageDelete();
   }
   @HostListener('document:visibilitychange') onVisibility() {
-    if (document.visibilityState === 'hidden') void this.studio?.flush();
+    if (document.visibilityState !== 'hidden') return;
+    void this.studio?.flush();
+    void this.film()?.flush();
   }
   /** 其他标签页改了排版偏好（或清空了站点数据）时，本页跟着更新。 */
   onStorage(event: StorageEvent) {
@@ -1955,6 +1964,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           if (localStorage.getItem('aiao-local-profile-v1') !== this.profileId)
             throw new Error('工作区已变化，请刷新后重试。');
           await this.studio?.flush();
+          await this.film()?.checkpoint();
           const { LocalMediaStore } = await import('../local-data/index');
           const stagingKey = 'aiao-local-import-staging-v1';
           const previous = JSON.parse(localStorage.getItem(stagingKey) || 'null') as {
@@ -2673,6 +2683,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (!profile || !this.canActivate(profile))
         throw new Error('请先退出当前账号，或登录此工作区绑定的账号后再切换。');
       await this.studio?.flush();
+      await this.film()?.checkpoint();
       const { LocalMediaStore } = await import('../local-data/index');
       const target = await LocalMediaStore.open(workspace.id);
       await target.close();
@@ -3049,6 +3060,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
   private async readyToLeave(): Promise<boolean> {
     await this.studio?.flush();
+    await this.film()?.flush();
     const text = this.mediaText();
     const kept = keepReturnPage({
       path: location.pathname,
@@ -3061,6 +3073,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.mediaAudio() && '上传的音频',
       (['dirty', 'saving', 'failed', 'conflict'].includes(this.draftStatus()) || (!this.studio && this.dirtyInput)) &&
         '没有保存成功的生图草稿',
+      this.film()?.unsaved() && '没有保存成功的成片工程',
       !kept && text && '媒体页里的文字'
     ].filter(Boolean);
     if (!lost.length) return true;
@@ -3514,6 +3527,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.attachment;
     if (this.sending() || this.dataBusy() || this.modelBusy()) throw new Error('当前操作尚未完成，请稍后切换。');
     await this.studio?.checkpoint();
+    await this.film()?.checkpoint();
   }
   /** 要换成另一份副本：收起页面，把刚写的存回现在这份。存不进去就抛错，留在现在这份。 */
   private async leaveWorkspace(): Promise<void> {
@@ -3527,6 +3541,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     // 立刻画出来，等到下一帧的话这中间还能打字
     this.application.tick();
     await this.studio?.checkpoint();
+    await this.film()?.checkpoint();
   }
   /** 换好了，或者没换成：新的那份读完草稿再让人写，不然刚打的几个字会盖掉存着的草稿。 */
   private async showWorkspace(): Promise<void> {
@@ -3537,7 +3552,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 自动保存要等一会儿才写，关库前先把最后的输入写完。 */
   private async closeStore(): Promise<void> {
     const { studio, store } = this;
-    await studio?.flush();
+    await Promise.all([studio?.flush(), this.film()?.flush()]);
     studio?.close();
     await store?.close();
   }

@@ -144,6 +144,73 @@ describe('多媒体侧边栏导航', () => {
   });
 });
 
+describe('图文成片入口', () => {
+  async function filmRig() {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as never);
+    const r = rig();
+    const settle = async () => {
+      r.text();
+      await r.fixture.whenStable();
+      return r.text();
+    };
+    return { ...r, settle };
+  }
+
+  it('侧边栏能进入，地址和标题对应；去别的页面再回来，还是原来那个', async () => {
+    const r = await filmRig();
+    r.element.querySelector<HTMLAnchorElement>('.app-sidebar a[href="/film"]')!.click();
+    expect(await r.settle()).toContain('全部成片');
+    expect([location.pathname, r.component.headerTitle()]).toEqual(['/film', '图文成片']);
+    expect(r.element.querySelector('.app-sidebar a[href="/film"].active')).not.toBeNull();
+    const page = r.element.querySelector('app-film-page')!;
+    r.component.navigate('library');
+    await r.settle();
+    expect(r.element.querySelector('app-film-page')).toBe(page);
+    expect(page.closest('[hidden]')).not.toBeNull();
+    r.component.navigate('film');
+    await r.settle();
+    expect(page.closest('[hidden]')).toBeNull();
+    r.session.close();
+  });
+
+  it('工程没存进去时不能换工作区；页面关闭前先写完再关库', async () => {
+    const r = await filmRig();
+    r.component.navigate('film');
+    await r.settle();
+    const page = r.component.film()!;
+    const order: string[] = [];
+    vi.spyOn(page, 'checkpoint').mockRejectedValueOnce(new Error('成片工程还没有保存'));
+    vi.spyOn(page, 'flush').mockImplementation(async () => {
+      await Promise.resolve();
+      order.push('写完');
+    });
+    const inner = r.component as unknown as {
+      checkpoint(): Promise<void>;
+      closeStore(): Promise<void>;
+      store: unknown;
+    };
+    await expect(inner.checkpoint()).rejects.toThrow('成片工程还没有保存');
+    inner.store = { close: async () => void order.push('关库') };
+    await inner.closeStore();
+    expect(order).toEqual(['写完', '关库']);
+    r.session.close();
+  });
+
+  it('去统一登录前，没存进去的工程会先问一声', async () => {
+    const r = await filmRig();
+    r.component.navigate('film');
+    await r.settle();
+    const leave = (r.component as unknown as { readyToLeave(): Promise<boolean> }).readyToLeave.bind(r.component);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    expect(await leave()).toBe(true);
+    vi.spyOn(r.component.film()!, 'unsaved').mockReturnValue(true);
+    expect(await leave()).toBe(false);
+    expect(confirm.mock.calls).toEqual([[expect.stringContaining('没有保存成功的成片工程')]]);
+    r.session.close();
+  });
+});
+
 describe('远端预览可见性重建', () => {
   it('删除状态变化后保留当前卡片操作按钮的键盘焦点', () => {
     const r = rig();

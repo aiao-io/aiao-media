@@ -1,0 +1,357 @@
+import { AUDIO_TEXT_MAX_LENGTH } from '@aiao-media/api-contracts';
+import {
+  addFilmShots,
+  createFilmProject,
+  createFilmShot,
+  duplicateFilmShot,
+  FILM_FPS,
+  FILM_SHOT_LIMIT,
+  FILM_SHOT_MAX_MS,
+  FILM_SHOT_MIN_MS,
+  FILM_SHOT_STEP_MS,
+  FILM_STYLES,
+  filmTimeline,
+  moveFilmShot,
+  removeFilmShot,
+  updateFilmShot,
+  type FilmFrame,
+  type FilmImageFit,
+  type FilmProject,
+  type FilmShot,
+  type FilmStyle
+} from '@aiao-media/domain/film';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  Injector,
+  input,
+  OnDestroy,
+  output,
+  signal,
+  untracked,
+  viewChild
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import type { LocalFilmProjectSummary, LocalMediaStore } from '../../local-data';
+import { confirmAction } from '../../platform/local-backend';
+import { filmContext, filmSubtitleLayout } from './film-canvas';
+import { FilmImages, type FilmImage } from './film-images';
+import { FilmPicker, type FilmPickPurpose } from './film-picker';
+import { FilmPreview } from './film-preview';
+import { FilmProjectSession, type FilmSaveStatus } from './film-project-session';
+
+const saveLabels: Record<FilmSaveStatus, string> = {
+  saved: '已保存在本机',
+  dirty: '正在保存…',
+  saving: '正在保存…',
+  conflict: '还没有保存',
+  failed: '还没有保存'
+};
+const noImages: ReadonlyMap<string, FilmImage> = new Map();
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const seconds = (ms: number): string => (ms / 1000).toFixed(1);
+
+/** 图文成片：工程列表、镜头编辑和预览。离开这一页后组件还在，没写完的内容不会丢。 */
+@Component({
+  selector: 'app-film-page',
+  imports: [FilmPicker, FilmPreview, FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './film-page.html',
+  styleUrl: './film-page.css'
+})
+export class FilmPage implements OnDestroy {
+  private readonly injector = inject(Injector);
+  private readonly preview = viewChild(FilmPreview);
+  private readonly measure = filmContext(document.createElement('canvas'));
+  private readonly session = signal<FilmProjectSession | null>(null);
+  private readonly images = signal<FilmImages | null>(null);
+
+  readonly store = input<LocalMediaStore | null>(null);
+  /** 正在看这一页。离开时暂停播放，并释放图片。 */
+  readonly active = input(true);
+  readonly openStudio = output<Event>();
+
+  /** 还没读到时为空。 */
+  readonly projects = signal<LocalFilmProjectSummary[] | null>(null);
+  readonly project = signal<FilmProject | null>(null);
+  /** 正在选图。替换时记着是哪个镜头。 */
+  readonly picking = signal<{ purpose: FilmPickPurpose; shotId: string } | null>(null);
+  readonly problem = signal('');
+  /** 刚做完什么，由读屏播报。 */
+  readonly notice = signal('');
+
+  readonly status = computed(() => this.session()?.status() ?? 'saved');
+  readonly unsaved = computed(() => this.status() !== 'saved');
+  readonly statusLabel = computed(() => saveLabels[this.status()]);
+  readonly states = computed(() => this.images()?.states() ?? noImages);
+  readonly timeline = computed(() => {
+    const project = this.project();
+    return project && filmTimeline(project);
+  });
+  readonly full = computed(() => (this.project()?.shots.length ?? 0) >= FILM_SHOT_LIMIT);
+  readonly pickLimit = computed(() => FILM_SHOT_LIMIT - (this.project()?.shots.length ?? 0));
+  /** 字幕放不下的镜头。 */
+  readonly crowded = computed(() => {
+    const project = this.project();
+    const shots = project?.shots.filter(shot => !filmSubtitleLayout(this.measure, project, shot.text).fits);
+    return new Set(shots?.map(shot => shot.id));
+  });
+
+  readonly styles = Object.entries(FILM_STYLES).map(([id, style]) => ({ id: id as FilmStyle, ...style }));
+  readonly styleDescription = computed(() => FILM_STYLES[this.project()?.style ?? 'gentle'].description);
+  readonly textLimit = AUDIO_TEXT_MAX_LENGTH;
+  readonly shotLimit = FILM_SHOT_LIMIT;
+  readonly seconds = seconds;
+
+  constructor() {
+    effect(onCleanup => {
+      const store = this.store();
+      untracked(() => this.attach(store));
+      onCleanup(() => untracked(() => this.images()?.use([])));
+    });
+    effect(() => {
+      const images = this.images();
+      const shots = this.active() && this.project()?.shots;
+      untracked(() => images?.use(shots ? shots.map(shot => shot.imageJobId) : []));
+    });
+    effect(() => {
+      if (this.active()) return;
+      untracked(() => {
+        this.preview()?.pause();
+        void this.flush();
+      });
+    });
+  }
+
+  ngOnDestroy(): void {
+    const session = this.session();
+    void session?.flush().finally(() => session.close());
+    this.images()?.use([]);
+  }
+
+  /** 把没写的写完，写不进去不抛错。 */
+  async flush(): Promise<void> {
+    await this.session()?.flush();
+  }
+
+  /** 换到另一份本机副本之前调用，还有没存进去的就抛错。 */
+  async checkpoint(): Promise<void> {
+    await this.session()?.checkpoint();
+  }
+
+  title(project: FilmProject | null): string {
+    if (!project) return '读不出来的工程';
+    return project.shots.find(shot => shot.text.trim())?.text.trim() ?? '还没写文案的成片';
+  }
+
+  facts(item: LocalFilmProjectSummary): string {
+    const changed = `${timeFormat.format(new Date(item.updatedAt))} 改过`;
+    if (!item.project) return changed;
+    const { shots, frame } = item.project;
+    return `${shots.length} 个镜头 · ${seconds(filmTimeline(item.project).durationMs)} 秒 · ${frame} · ${changed}`;
+  }
+
+  shotSeconds(index: number): string {
+    return seconds(((this.timeline()?.shots[index].frameCount ?? 0) * 1000) / FILM_FPS);
+  }
+
+  async open(id: string): Promise<void> {
+    const store = this.store();
+    if (!store) return;
+    this.problem.set('');
+    try {
+      const snapshot = await store.filmProject(id);
+      if (store !== this.store()) return;
+      if (!snapshot) {
+        await this.showList();
+        this.problem.set('这个工程已经在别的窗口删除了。');
+        return;
+      }
+      this.session()?.close();
+      this.session.set(new FilmProjectSession(store, snapshot));
+      this.project.set(snapshot.project);
+      this.focus('film-heading');
+    } catch {
+      if (store === this.store()) this.problem.set('这个工程读不出来，原数据没有改动。');
+    }
+  }
+
+  /** 回到列表。还有没存进去的就留在这里。 */
+  async close(): Promise<void> {
+    try {
+      await this.checkpoint();
+    } catch {
+      return;
+    }
+    await this.showList();
+    this.focus('film-heading');
+  }
+
+  async remove(item: LocalFilmProjectSummary): Promise<void> {
+    const store = this.store();
+    if (!store) return;
+    const name = this.title(item.project);
+    if (!(await confirmAction(`删除成片工程「${name}」？不能恢复。用到的图片仍留在图库。`))) return;
+    try {
+      await store.deleteFilmProject(item.id);
+      this.notice.set(`已删除「${name}」。`);
+    } catch {
+      this.problem.set('没有删除成功，工程还在，请重试。');
+      return;
+    }
+    await this.loadList();
+    this.focus('film-heading');
+  }
+
+  pick(purpose: FilmPickPurpose, shotId = ''): void {
+    this.notice.set('');
+    this.picking.set({ purpose, shotId });
+  }
+
+  cancelPick(): void {
+    const picking = this.picking();
+    this.picking.set(null);
+    this.focus(picking?.purpose === 'replace' ? `film-image-${picking.shotId}` : 'film-pick');
+  }
+
+  async use(jobIds: readonly string[]): Promise<void> {
+    const picking = this.picking();
+    const store = this.store();
+    const project = this.project();
+    if (!picking || !store) return;
+    const shots = jobIds.map(jobId => createFilmShot(crypto.randomUUID(), jobId));
+    this.picking.set(null);
+    if (picking.purpose === 'replace') {
+      this.change(current => updateFilmShot(current, picking.shotId, { imageJobId: jobIds[0] }));
+      this.focus(`film-image-${picking.shotId}`);
+    } else if (project) {
+      this.change(current => addFilmShots(current, shots));
+      this.focus(`film-text-${shots[0].id}`);
+    } else {
+      const created = createFilmProject(crypto.randomUUID(), shots);
+      const session = new FilmProjectSession(store, { project: created, revision: null });
+      session.edit(created);
+      this.session.set(session);
+      this.project.set(created);
+      this.focus(`film-text-${shots[0].id}`);
+      await this.flush();
+    }
+  }
+
+  setFrame(frame: FilmFrame): void {
+    this.change(project => ({ ...project, frame }));
+  }
+
+  setStyle(style: FilmStyle): void {
+    this.change(project => ({ ...project, style }));
+  }
+
+  setText(shot: FilmShot, text: string): void {
+    this.change(project => updateFilmShot(project, shot.id, { text }));
+  }
+
+  setFit(shot: FilmShot, fit: FilmImageFit): void {
+    this.change(project => updateFilmShot(project, shot.id, { fit }));
+  }
+
+  /** 时长只能是 0.1 秒的整数倍。写错的改回原来的，超出范围的改成最近的。 */
+  setDuration(shot: FilmShot, field: HTMLInputElement): void {
+    const typed = field.valueAsNumber;
+    const rounded = Math.round((typed * 1000) / FILM_SHOT_STEP_MS) * FILM_SHOT_STEP_MS;
+    const durationMs =
+      Number.isFinite(rounded) ? Math.min(FILM_SHOT_MAX_MS, Math.max(FILM_SHOT_MIN_MS, rounded)) : shot.durationMs;
+    field.value = String(durationMs / 1000);
+    this.notice.set(durationMs === rounded ? '' : `镜头时长要在 1～60 秒之间，已改为 ${durationMs / 1000} 秒。`);
+    this.change(project => updateFilmShot(project, shot.id, { durationMs }));
+  }
+
+  move(shot: FilmShot, offset: -1 | 1): void {
+    this.change(project => moveFilmShot(project, shot.id, offset));
+    const shots = this.project()?.shots ?? [];
+    const index = shots.findIndex(item => item.id === shot.id);
+    this.notice.set(`已移到第 ${index + 1} 个。`);
+    // 到头以后原来的按钮不能用了，换到另一个
+    const up = index > 0 && (offset < 0 || index === shots.length - 1);
+    this.focus(`film-${up ? 'up' : 'down'}-${shot.id}`);
+  }
+
+  duplicate(shot: FilmShot, index: number): void {
+    const id = crypto.randomUUID();
+    this.change(project => duplicateFilmShot(project, shot.id, id));
+    this.notice.set(`已复制为第 ${index + 2} 个镜头。`);
+    this.focus(`film-text-${id}`);
+  }
+
+  removeShot(shot: FilmShot, index: number): void {
+    this.change(project => removeFilmShot(project, shot.id));
+    const shots = this.project()?.shots ?? [];
+    this.notice.set(`已删除第 ${index + 1} 个镜头。`);
+    this.focus(`film-text-${shots[Math.min(index, shots.length - 1)].id}`);
+  }
+
+  show(shot: FilmShot): void {
+    this.preview()?.show(shot.id);
+  }
+
+  retry(): void {
+    void this.flush();
+  }
+
+  overwrite(): void {
+    void this.session()?.overwrite();
+  }
+
+  /** 放弃这里的改动，换成别的窗口存的。 */
+  reload(): void {
+    const id = this.project()?.id;
+    if (id) void this.open(id);
+  }
+
+  private change(edit: (project: FilmProject) => FilmProject): void {
+    const current = this.project();
+    const next = current && edit(current);
+    if (!next || next === current) return;
+    this.project.set(next);
+    this.session()?.edit(next);
+  }
+
+  /** 换了本机副本：收起打开的工程，读新的这份。换之前外层已经存好了。 */
+  private attach(store: LocalMediaStore | null): void {
+    this.session()?.close();
+    this.session.set(null);
+    this.project.set(null);
+    this.picking.set(null);
+    this.projects.set(null);
+    this.problem.set('');
+    this.notice.set('');
+    this.images.set(store && new FilmImages(store));
+    if (store) void this.loadList();
+  }
+
+  private async showList(): Promise<void> {
+    this.session()?.close();
+    this.session.set(null);
+    this.project.set(null);
+    this.notice.set('');
+    await this.loadList();
+  }
+
+  private async loadList(): Promise<void> {
+    const store = this.store();
+    if (!store) return;
+    try {
+      const projects = await store.filmProjects();
+      if (store === this.store()) this.projects.set(projects);
+    } catch {
+      if (store === this.store()) this.problem.set('读取成片工程失败，请刷新后重试。');
+    }
+  }
+
+  private focus(id: string): void {
+    afterNextRender(() => document.getElementById(id)?.focus(), { injector: this.injector });
+  }
+}
