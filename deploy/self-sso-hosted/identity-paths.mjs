@@ -126,6 +126,10 @@ export function mediaIdentityRoutes(port) {
   const proxy = `reverse_proxy 127.0.0.1:${port} {
 			header_up CF-Connecting-IP {client_ip}
 			header_up X-Forwarded-Proto https
+			lb_try_duration 15s
+			lb_try_interval 100ms
+			# 入口重新载入配置时，实时频道的长连接再留一会儿，不一起断开
+			stream_close_delay 5m
 		}`;
   return `	@media_product path ${[
     ...tables.map(name => `/rest/v1/${name}`),

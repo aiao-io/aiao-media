@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-12-21
-updated: 2026-12-24
+updated: 2026-12-26
 dependsOn: [MEDIA-US-006, MEDIA-US-007]
 tags: [deployment, self-hosted, sso]
 ---
@@ -30,6 +30,7 @@ tags: [deployment, self-hosted, sso]
 - 从密码登录换过来时，旧平台账号留在本机的副本可以接入，也可以导出，规则见[工作区接管](../../../deploy/self-sso-hosted/workspace-adoption.md)。
 - 平台撤销会话以后，用户端说明要重新登录；晚到的旧核对不影响刚换好的新会话。
 - 演练账号 UUID、工作区、积分、原图和任务恢复；发布、回滚不能产生双写。
+- 打 tag 发布到指定的自托管环境，由 GitHub 或本机部署；换版本时用户端和后台不中断，正在进行的生成任务做完才停旧版本。服务器端的程序由平台仓库负责。
 
 ### Out of Scope
 
@@ -45,6 +46,7 @@ tags: [deployment, self-hosted, sso]
 | 2   | 普通平台成员及独立预发 API | 进入 Admin、请求旧安装 POST 和旧后台登录 | Admin 拒绝普通成员；预发不创建账号、不接收旧凭据                      | ✅   |
 | 3   | 真实身份网关和隔离产品库   | 访问受保护 API、同步、原图及 Realtime    | 拒绝中央会话、其他应用、跨用户及撤权访问；子应用无中央 `service_role` | ⚠️   |
 | 4   | 可恢复的现网数据副本       | 演练切换、写入并回滚                     | UUID、工作区、原图、积分及任务保留，回滚不丢写入                      | ⬜   |
+| 5   | 已部署的自托管环境         | 打 tag 发布新版本，期间持续访问          | 请求没有失败；新版本起不来时线上仍是原来的版本；能一条命令退回        | ⚠️   |
 
 ## 技术笔记
 
@@ -52,9 +54,12 @@ tags: [deployment, self-hosted, sso]
 
 登录往返、旧副本的接入与导出在 [sso-preview.spec.ts](../../../apps/web-e2e/src/sso-preview.spec.ts) 里用真浏览器走完：「在配音页去统一登录，回来还是配音页，写了一半的文字还在；刷新以后不会再冒出来」「在旧平台首次启用同步没做完，换平台以后那份草稿可以导出，也可以再接入，内容还在」。同步过的副本、后台询问和各种失败由 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts) 覆盖，账号服务和本机数据库是替身；导出的文件能读回由 [previous-copy.browser.test.ts](../../../apps/web/src/app/previous-copy.browser.test.ts) 用真实文件后端核对。真的平台账号和真的旧数据还没有试过。
 
+验收 5：换 API 之前先等在途任务做完，期间查询照常、新任务返回 429，见 [node-runtime.test.ts](../../../apps/api/test/node-runtime.test.ts)「退出前等在途任务做完」和 [node-server.test.ts](../../../apps/api/test/node-server.test.ts)「优雅退出等待长轮询后才关闭数据库」；tag 和版本号的规则见 [release.test.mjs](../../../deploy/self-sso-hosted/release/release.test.mjs)。整个过程在平台仓库的演练服务器上走过（`MEDIA_PACKAGE=<发布包> node deploy/self-hosted/rehearsal/rehearsal.mjs`），真实服务器上还没有记录。
+
 ## 实现文件
 
-- [运行时配置和预发部署](../../../deploy/self-sso-hosted/README.md)
+- [发布命令](../../../deploy/self-sso-hosted/release.mjs)、[tag 部署工作流](../../../.github/workflows/deploy-self-sso-hosted.yml)
+- [发布说明和运行时配置](../../../deploy/self-sso-hosted/README.md)
 - [联合部署的授权 SQL](../../../deploy/self-sso-hosted/media-sso.sql)、[真实服务验证](../../../deploy/self-sso-hosted/verify-database.mjs)
 - [后台登录会话](../../../apps/admin/src/app/console/console-session.ts)
 - [浏览器预发测试](../../../apps/web-e2e/src/sso-preview.spec.ts)

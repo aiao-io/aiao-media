@@ -25,6 +25,8 @@ vitest.config.*.timestamp*
 .env*
 .dev.vars
 !infra/supabase/.env.example
+deploy/self-sso-hosted/environments/*.yml
+!deploy/self-sso-hosted/environments/example.yml
 
 # Wrangler 本地数据、桌面构建产物和前端生成文件
 **/.wrangler/

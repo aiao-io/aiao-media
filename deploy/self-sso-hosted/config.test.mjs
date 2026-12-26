@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { mediaDeployment, mediaIngress, mediaProductIngress } from './config.mjs';
+import { deploymentTemplates, mediaDeployment, mediaIngress, mediaProductIngress } from './config.mjs';
 
 const env = {
   MEDIA_PUBLIC_ORIGIN: 'https://media.example.test',
@@ -164,6 +164,39 @@ test('命令服务要单独启用，只从只读文件拿自己的连接串，�
     ADMIN_API_PORT: business.MEDIA_WORKBENCH_PORT
   });
   assert.ok(!JSON.stringify(media).includes(settings.MEDIA_WORKBENCH_DATABASE_FILE));
+});
+
+test('发布包里的入口模板填好变量以后，和按环境变量生成的一样', () => {
+  const variables = {
+    MEDIA_SITE: 'media.example.test',
+    MEDIA_ORIGIN: env.MEDIA_PUBLIC_ORIGIN,
+    MEDIA_ROOT: business.MEDIA_STATIC_ROOT,
+    MEDIA_API_PORT: business.MEDIA_API_PORT,
+    MEDIA_WORKBENCH_PORT: business.MEDIA_WORKBENCH_PORT,
+    IDENTITY_PORT: business.IDENTITY_GATEWAY_PORT,
+    IDENTITY_SITE: 'identity.example.test',
+    IDENTITY_ORIGIN: env.IDENTITY_PUBLIC_ORIGIN,
+    API_ORIGIN: env.PLATFORM_API_PUBLIC_ORIGIN,
+    LOGIN_ORIGIN: env.AUTH_PUBLIC_ORIGIN,
+    MEDIA_APP_ID: env.MEDIA_PLATFORM_APP_ID,
+    MEDIA_OAUTH_CLIENT_ID: env.MEDIA_OAUTH_CLIENT_ID,
+    SUPABASE_PUBLISHABLE_KEY: env.SUPABASE_PUBLISHABLE_KEY
+  };
+  const used = new Set();
+  const rendered = Object.fromEntries(
+    Object.entries(deploymentTemplates()).map(([name, template]) => [
+      name,
+      template.replaceAll(/\{\{(\w+)\}\}/g, (_, variable) => {
+        used.add(variable);
+        return variables[variable];
+      })
+    ])
+  );
+  const deployment = mediaDeployment(env);
+  assert.equal(rendered['site.caddy'], mediaIngress(deployment, { ...env, ...business }));
+  assert.equal(rendered['identity.caddy'], mediaProductIngress(business));
+  assert.deepEqual(JSON.parse(rendered['sso.json']), deployment.browser);
+  assert.deepEqual([...used].sort(), Object.keys(variables).sort());
 });
 
 test('业务身份网关只公开明确的媒体资源和同步协议，不开放项目管理', () => {

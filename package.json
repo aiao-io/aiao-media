@@ -11,7 +11,8 @@
     "e2e": "nx run-many -t e2e",
     "format": "nx format:write",
     "format:check": "nx format:check --all",
-    "graph": "nx graph"
+    "graph": "nx graph",
+    "release": "node deploy/self-sso-hosted/release.mjs"
   },
   "dependencies": {
     "@aiao/rx": "0.0.31",

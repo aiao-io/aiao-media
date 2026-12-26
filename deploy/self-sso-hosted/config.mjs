@@ -19,6 +19,18 @@ function isHttpsOrigin(value) {
   return url?.protocol === 'https:' && url.origin === value && hostname.test(url.hostname);
 }
 
+/** 浏览器读的公开配置 `sso.json`。 */
+const browserSettings = ({ media, auth, api, url, appId, oauthClientId, anonKey }) => ({
+  mode: 'platform-sso',
+  appId,
+  loginUrl: `${auth}/`,
+  exchangeUrl: `${api}/v1/apps/${appId}/exchange`,
+  oauthClientId,
+  url,
+  anonKey,
+  redirectUris: mediaSsoCallbacks.map(path => `${media}${path}`)
+});
+
 export function mediaDeployment(env) {
   const media = setting(env, 'MEDIA_PUBLIC_ORIGIN', isHttpsOrigin);
   const auth = setting(env, 'AUTH_PUBLIC_ORIGIN', isHttpsOrigin);
@@ -28,16 +40,8 @@ export function mediaDeployment(env) {
   const appId = setting(env, 'MEDIA_PLATFORM_APP_ID', value => appIdPattern.test(value));
   const oauthClientId = setting(env, 'MEDIA_OAUTH_CLIENT_ID', value => oauthIdPattern.test(value));
   const anonKey = setting(env, 'SUPABASE_PUBLISHABLE_KEY', value => /^sb_publishable_[\w-]+$/.test(value));
-  const redirectUris = mediaSsoCallbacks.map(path => `${media}${path}`);
   const browser = readMediaPlatformSso({
-    mode: 'platform-sso',
-    appId,
-    loginUrl: `${auth}/`,
-    exchangeUrl: `${api}/v1/apps/${appId}/exchange`,
-    oauthClientId,
-    url,
-    anonKey,
-    redirectUris,
+    ...browserSettings({ media, auth, api, url, appId, oauthClientId, anonKey }),
     ...(env.MEDIA_PREVIOUS_DATA_ORIGIN ? { previousDataOrigin: env.MEDIA_PREVIOUS_DATA_ORIGIN } : {})
   });
   const registration = {
@@ -45,17 +49,13 @@ export function mediaDeployment(env) {
     auth_mode: 'shared',
     oauth_client_id: oauthClientId,
     allowed_origins: [media],
-    redirect_uris: redirectUris
+    redirect_uris: browser.redirectUris
   };
   return { browser, registration };
 }
 
-/** 只转发管理端用到的三类路径。健康检查和以后新增的路径外部都访问不到。 */
-function commandRoutes(env, apiPort) {
-  const port = portSetting(env, 'MEDIA_WORKBENCH_PORT');
-  if ([apiPort, env.IDENTITY_GATEWAY_PORT].includes(port))
-    throw new Error('Workbench, identity gateway and Media API ports must be distinct');
-  return `\thandle /collaboration-api/* {
+/** 只转发管理端用到的三类路径。健康检查和以后新增的路径外部都访问不到。没启用时马上回 502，不让页面等。 */
+const commandRoutes = port => `\thandle /collaboration-api/* {
 \t\t@commands path /collaboration-api/config /collaboration-api/teams /collaboration-api/teams/* /collaboration-api/workspaces /collaboration-api/workspaces/*
 \t\thandle @commands {
 \t\t\trequest_body {
@@ -68,18 +68,33 @@ function commandRoutes(env, apiPort) {
 \t\t}
 \t}
 `;
+
+function commandPort(env, apiPort) {
+  const port = portSetting(env, 'MEDIA_WORKBENCH_PORT');
+  if ([apiPort, env.IDENTITY_GATEWAY_PORT].includes(port))
+    throw new Error('Workbench, identity gateway and Media API ports must be distinct');
+  return port;
 }
 
-/** Media 站点的入口片段。登录预发没有命令服务，也不转发；后台的缓存规则和 deploy/self-hosted/Caddyfile 一致。 */
+/** Media 站点的入口片段。登录预发没有命令服务，也不转发。 */
 export function mediaIngress({ browser }, env) {
   const port = portSetting(env, 'MEDIA_API_PORT');
   const root = setting(env, 'MEDIA_STATIC_ROOT', value =>
     /^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(value)
   );
-  const media = new URL(browser.redirectUris[0]).host;
-  const identity = new URL(browser.url);
-  const exchange = new URL(browser.exchangeUrl);
-  const csp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' ${identity.origin} ${exchange.origin} wss://${identity.host}; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`;
+  return mediaSite({
+    media: new URL(browser.redirectUris[0]).host,
+    identity: new URL(browser.url).host,
+    exchange: new URL(browser.exchangeUrl).origin,
+    root,
+    port,
+    commands: env.MEDIA_SSO_BUSINESS === '1' ? commandPort(env, port) : undefined
+  });
+}
+
+/** 后台的缓存规则和 deploy/self-hosted/Caddyfile 一致。 */
+function mediaSite({ media, identity, exchange, root, port, commands }) {
+  const csp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https://${identity} ${exchange} wss://${identity}; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`;
   return `${media} {
 \tencode zstd gzip
 \theader {
@@ -92,8 +107,15 @@ export function mediaIngress({ browser }, env) {
 \t@offline path /offline-worker.js /offline-shell.html /offline-manifest.json /app-config*.js
 \theader @offline Cache-Control no-cache
 \tredir /admin /admin/ 308
-${env.MEDIA_SSO_BUSINESS === '1' ? commandRoutes(env, port) : ''}\thandle /api/* {
-\t\treverse_proxy 127.0.0.1:${port}
+${commands ? commandRoutes(commands) : ''}\thandle /api/* {
+\t\t# 换版本时 API 会停一两秒，请求等着而不是失败；每个请求新建连接，不会落到正在退出的那个进程上
+\t\treverse_proxy 127.0.0.1:${port} {
+\t\t\tlb_try_duration 30s
+\t\t\tlb_try_interval 100ms
+\t\t\ttransport http {
+\t\t\t\tkeepalive off
+\t\t\t}
+\t\t}
 \t}
 \thandle_path /admin/* {
 \t\troot * ${root}/admin
@@ -131,4 +153,32 @@ export function mediaProductIngress(env) {
   const port = portSetting(env, 'IDENTITY_GATEWAY_PORT');
   if (port === env.MEDIA_API_PORT) throw new Error('Identity gateway and Media API ports must be distinct');
   return mediaIdentityRoutes(port);
+}
+
+/**
+ * 随发布包提供的入口模板和公开配置。发布包和环境无关，域名、端口和应用登记由服务器上的部署程序填进 `{{变量}}`。
+ */
+export function deploymentTemplates() {
+  const value = name => `{{${name}}}`;
+  const settings = browserSettings({
+    media: value('MEDIA_ORIGIN'),
+    auth: value('LOGIN_ORIGIN'),
+    api: value('API_ORIGIN'),
+    url: value('IDENTITY_ORIGIN'),
+    appId: value('MEDIA_APP_ID'),
+    oauthClientId: value('MEDIA_OAUTH_CLIENT_ID'),
+    anonKey: value('SUPABASE_PUBLISHABLE_KEY')
+  });
+  return {
+    'site.caddy': mediaSite({
+      media: value('MEDIA_SITE'),
+      identity: value('IDENTITY_SITE'),
+      exchange: value('API_ORIGIN'),
+      root: value('MEDIA_ROOT'),
+      port: value('MEDIA_API_PORT'),
+      commands: value('MEDIA_WORKBENCH_PORT')
+    }),
+    'identity.caddy': mediaIdentityRoutes(value('IDENTITY_PORT')),
+    'sso.json': JSON.stringify(settings, null, 2) + '\n'
+  };
 }

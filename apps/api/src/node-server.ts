@@ -86,7 +86,9 @@ export async function startNodeServer(environment: NodeJS.ProcessEnv = process.e
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
   server.listen(Number(environment['PORT'] ?? 8787), sso ? '127.0.0.1' : (environment['LISTEN_HOST'] ?? '127.0.0.1'));
+  // 先把在途任务做完再关端口：换版本时浏览器还在查进度，端口先关就会报错
   const close = async () => {
+    await runtime.drain();
     const closed = new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
     await closed;
     await runtime.close();

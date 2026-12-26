@@ -144,9 +144,14 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   async settled() {
     while (this.pending.size) await Promise.allSettled([...this.pending]);
   }
-  async close() {
+  /** 退出前的收尾：不再接新任务，等在途任务做完；这段时间查询和取结果照常。 */
+  async drain() {
     this.closing = true;
     await this.settled();
+    for (const entry of this.entries.values()) entry.task.leave();
+  }
+  async close() {
+    await this.drain();
     for (const entry of this.entries.values()) {
       clearTimeout(entry.timer);
       entry.db.close();

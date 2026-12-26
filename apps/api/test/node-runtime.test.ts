@@ -112,6 +112,30 @@ test('国内任务持久化密文与状态，重启后可取回，同标识重�
   }
 });
 
+test('退出前等在途任务做完：期间查询照常，新任务不再接收', async context => {
+  let respond!: (response: Response) => void;
+  const upstream = new Promise<Response>(resolve => (respond = resolve));
+  const t = await fixture(context, () => upstream);
+  try {
+    assert.equal((await t.send('PUT')).status, 202);
+    let drained = false;
+    const draining = t.runtime.drain().then(() => {
+      drained = true;
+    });
+    assert.equal(((await (await t.send('GET')).json()) as { status: string }).status, 'dispatched');
+    const refused = await t.runtime
+      .get(crypto.randomUUID())
+      .fetch('https://relay.internal/dispatch', { method: 'PUT', body: '{}' });
+    assert.equal(refused.status, 429);
+    assert.equal(drained, false);
+    respond(Response.json({ data: [{ b64_json: 'image' }] }));
+    await draining;
+    assert.equal(((await (await t.send('GET')).json()) as { status: string }).status, 'received');
+  } finally {
+    await t.dispose();
+  }
+});
+
 test('启动恢复逾期在途任务为待核对，不重新调用供应商', async context => {
   const t = await fixture(context);
   try {
