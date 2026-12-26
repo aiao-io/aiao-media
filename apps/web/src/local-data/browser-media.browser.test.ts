@@ -2,6 +2,7 @@ import type {
   AudioGenerationJobSummary,
   AudioJobRequest,
   GenerationJobSummary,
+  MusicGenerationJobSummary,
   SyncedDraft,
   VideoGenerationJobSummary,
   VideoJobRequest
@@ -360,7 +361,7 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
     const decoded = await new OfflineAudioContext(1, 1, 32000).decodeAudioData(preview);
     expect(decoded.length).toBe(27121);
     store.release(url);
-    expect((await store.listAssets('audio'))[0]).toMatchObject({ kind: 'audio', status: 'saved' });
+    expect((await store.listAssets('audio'))[0]).toMatchObject({ kind: 'audio', status: 'saved', music: false });
     await expect(
       store.saveMediaResult({ ...job, request: { ...audioRequest, prompt: '不一致' } }, blob)
     ).rejects.toMatchObject({ code: 'conflict' });
@@ -370,6 +371,37 @@ describe('真实 AiaoRx、WASM、IndexedDB、OPFS 的本机数据事务', () => 
     await store.deleteAsset('audio', job.id);
     await store.deleteAsset('audio', job.id);
     expect(await store.listAssets()).toEqual([]);
+  });
+  it('本机音频分得出是音乐还是配音，重新打开也一样', async () => {
+    const fixture = await fetch(
+      new URL('../../../../packages/api-contracts/tests/fixtures/minimax-tts.wav', import.meta.url)
+    );
+    const blob = new Blob([await fixture.arrayBuffer()], { type: 'audio/wav' });
+    const speech = audioJob();
+    const music = {
+      ...audioJob(),
+      id: crypto.randomUUID(),
+      request: {
+        kind: 'audio',
+        operation: 'text-to-music',
+        providerInstanceId: providerId,
+        providerRevision: 1,
+        modelId: 'music',
+        prompt: '轻快的钢琴',
+        parameters: { durationSeconds: 30, instrumental: true }
+      }
+    } as MusicGenerationJobSummary;
+    await store.saveMediaResult(speech, blob);
+    await store.saveMediaResult(music, blob);
+    await store.close();
+    store = await LocalMediaStore.open(profileId);
+    const kinds = new Map((await store.listAssets('audio')).map(work => [work.prompt, 'music' in work && work.music]));
+    expect(kinds).toEqual(
+      new Map([
+        [audioRequest.prompt, false],
+        ['轻快的钢琴', true]
+      ])
+    );
   });
   /** 一段能存进本机的视频，能不能解码由 `decodes` 决定：文件只有外层结构。 */
   function decodableVideo(decodes: () => boolean) {

@@ -384,7 +384,10 @@ export class LocalTranscript extends EntityBase {
   stage!: 'saving' | 'ready' | 'deleting' | 'broken';
 }
 export type LocalAssetSummary = LocalWorkSummary &
-  ({ kind: 'audio'; result: AudioResultMetadata | null } | { kind: 'video'; result: VideoResultMetadata | null });
+  (
+    | { kind: 'audio'; result: AudioResultMetadata | null; /** 是音乐，不是配音。 */ music: boolean }
+    | { kind: 'video'; result: VideoResultMetadata | null }
+  );
 export interface LocalTranscriptSummary {
   jobId: string;
   text: string;
@@ -2358,7 +2361,11 @@ export class LocalMediaStore {
       modelId: asset.modelId,
       bytes: asset.bytes,
       result,
-      status: asset.stage === 'ready' && result ? 'saved' : 'broken'
+      status: asset.stage === 'ready' && result ? 'saved' : 'broken',
+      // 能读出格式，说明请求也核对过
+      ...(asset.kind === 'audio' && {
+        music: !!result && JSON.parse(asset.request).operation === 'text-to-music'
+      })
     } as LocalAssetSummary;
   }
   private async readAssetVerified(asset: LocalMediaAsset, decode = true): Promise<Blob> {
