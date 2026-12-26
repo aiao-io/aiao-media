@@ -103,7 +103,11 @@ export class FilmSounds {
     const context = (this.context ??= this.create());
     let timer = 0;
     const allowed = Promise.race([
-      context.resume().then(() => true),
+      // 没有能用的输出设备时，有的浏览器会直接报错
+      context.resume().then(
+        () => true,
+        () => false
+      ),
       new Promise<boolean>(resolve => (timer = window.setTimeout(() => resolve(false), RESUME_LIMIT_MS)))
     ]).finally(() => clearTimeout(timer));
     for (const jobId of this.buffers.keys()) if (!jobIds.includes(jobId)) this.buffers.delete(jobId);
@@ -146,6 +150,7 @@ export class FilmSounds {
   release(): void {
     this.stop();
     this.buffers.clear();
+    this.missing.set(new Set());
     void this.context?.close();
     this.context = null;
   }

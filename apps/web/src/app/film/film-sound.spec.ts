@@ -52,6 +52,10 @@ describe('成片用到的声音', () => {
       expect([...sounds.missing()]).toEqual([uuid(1)]);
       await sounds.prepare([uuid(1), uuid(2)]);
       expect(sounds.missing().size).toBe(0);
+      port.assetBlob.mockRejectedValueOnce(new Error('gone'));
+      await sounds.prepare([uuid(3)]);
+      sounds.release();
+      expect(sounds.missing().size).toBe(0);
     });
 
     it('位置按实际听到的算，扣掉输出的延迟；停下以后不再出声', async () => {
@@ -75,6 +79,15 @@ describe('成片用到的声音', () => {
       const result = rig().prepare([uuid(3)]);
       await vi.advanceTimersByTimeAsync(3000);
       expect(await result).toBe(false);
+    });
+
+    it('浏览器直接说打不开声音时也算不行，不一直停在准备', async () => {
+      const context = audio.create();
+      vi.mocked(context.resume).mockRejectedValue(
+        new DOMException('Failed to start the audio device', 'InvalidStateError')
+      );
+      const sounds = new FilmSounds(port, () => context);
+      expect(await sounds.prepare([uuid(3)])).toBe(false);
     });
 
     it('离开以后关掉，读到一半的不留下；再放时重新打开', async () => {

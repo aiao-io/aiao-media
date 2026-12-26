@@ -12,6 +12,7 @@ import {
   type AfterViewInit
 } from '@angular/core';
 import type { LocalAssetSummary } from '../../local-data';
+import { keepFocus } from './keep-focus';
 
 /** 本机的一段音频。 */
 export type FilmAudioWork = Extract<LocalAssetSummary, { kind: 'audio' }>;
@@ -108,7 +109,14 @@ export class FilmMusicPanel {
             <span>{{ describe(work) }}</span>
           </div>
           @if (heard()?.jobId === work.jobId) {
-            <audio [attr.aria-label]="'播放音频：' + work.prompt" [src]="heard()!.url" autoplay controls></audio>
+            <audio
+              #player
+              [attr.aria-label]="'播放音频：' + work.prompt"
+              [src]="heard()!.url"
+              autoplay
+              controls
+              tabindex="0"
+            ></audio>
           } @else {
             <button
               class="secondary sm"
@@ -203,8 +211,9 @@ export class FilmMusicPanel {
 })
 export class FilmMusicPicker implements AfterViewInit, OnDestroy {
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
-  /** 最后点了试听的那一段。 */
-  private wanted = '';
+  private readonly player = viewChild<ElementRef<HTMLElement>>('player');
+  /** 第几次点试听，只有最后一次算数。 */
+  private turns = 0;
   private readonly turned = signal(1);
   readonly store = input.required<FilmMusicPort>();
   readonly works = input.required<readonly FilmAudioWork[] | null>();
@@ -225,6 +234,14 @@ export class FilmMusicPicker implements AfterViewInit, OnDestroy {
   });
   readonly describe = facts;
 
+  constructor() {
+    // 试听按钮会换成播放器
+    keepFocus(
+      () => this.heard(),
+      () => this.player()?.nativeElement
+    );
+  }
+
   ngAfterViewInit(): void {
     this.heading().nativeElement.focus();
   }
@@ -240,20 +257,20 @@ export class FilmMusicPicker implements AfterViewInit, OnDestroy {
 
   async listen(jobId: string): Promise<void> {
     this.hush();
-    this.wanted = jobId;
+    const turn = this.turns;
     this.problem.set('');
     const store = this.store();
     try {
       const url = await store.previewAsset('audio', jobId);
-      if (this.wanted === jobId) this.heard.set({ jobId, url });
+      if (turn === this.turns) this.heard.set({ jobId, url });
       else store.release(url);
     } catch {
-      if (this.wanted === jobId) this.problem.set('这段音频读不出来，请选别的。');
+      if (turn === this.turns) this.problem.set('这段音频读不出来，请选别的。');
     }
   }
 
   private hush(): void {
-    this.wanted = '';
+    this.turns++;
     const heard = this.heard();
     if (heard) this.store().release(heard.url);
     this.heard.set(null);

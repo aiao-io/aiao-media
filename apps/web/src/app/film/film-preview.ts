@@ -139,12 +139,16 @@ export class FilmPreview implements OnDestroy {
 
   readonly playing = signal(false);
   readonly preparing = signal(false);
-  readonly soundProblem = computed(() => {
-    if (this.refused()) return '这个浏览器现在放不出声音，预览只有画面。';
-    const missing = this.sounds()?.missing().size ?? 0;
-    return missing ? `有 ${missing} 段声音读不出来，预览里没有。` : '';
-  });
   readonly timeline = computed(() => filmTimeline(this.project()));
+  /** 上次播放时发现的问题。只说现在还要用的声音，换掉、不用了就不提。 */
+  readonly soundProblem = computed(() => {
+    const jobIds = filmSoundIds(this.project(), this.timeline());
+    if (!jobIds.length) return '';
+    if (this.refused()) return '这个浏览器现在放不出声音，预览只有画面。';
+    const missing = this.sounds()?.missing();
+    const lost = jobIds.filter(jobId => missing?.has(jobId)).length;
+    return lost ? `有 ${lost} 段声音读不出来，预览里没有。` : '';
+  });
   readonly size = computed(() => filmFrameSize(this.project().frame));
   /** 镜头变少、变短时，位置退到片尾。 */
   readonly frame = computed(() => Math.min(this.position(), this.timeline().frameCount - 1));

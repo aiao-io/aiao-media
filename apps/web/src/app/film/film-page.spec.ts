@@ -360,6 +360,17 @@ describe('成片工程页面', () => {
       const panel = () => page.element.querySelector('app-film-music-panel')!.textContent!;
       return { ...page, source, panel };
     }
+    /** 让浏览器放得出声音。 */
+    function playable() {
+      const audio = fakeAudio();
+      vi.stubGlobal('AudioContext', function () {
+        return audio.create();
+      });
+      return audio;
+    }
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
 
     it('先列音乐再列配音，试听以后选用，重新打开还在；可以换也可以不用', async () => {
       const page = await openFilm();
@@ -457,10 +468,7 @@ describe('成片工程页面', () => {
     });
 
     it('预览带着音乐放；离开这一页就停下，并放掉读好的声音', async () => {
-      const audio = fakeAudio();
-      vi.stubGlobal('AudioContext', function () {
-        return audio.create();
-      });
+      const audio = playable();
       const page = await openFilm({ music: { jobId: uuid(302) } });
       await page.press('播放');
       await vi.waitFor(() => expect(audio.sources).toHaveLength(1));
@@ -469,7 +477,71 @@ describe('成片工程页面', () => {
       await page.settle();
       expect(audio.sources[0].stopped).toBe(true);
       expect(audio.contexts[0].close).toHaveBeenCalledOnce();
-      vi.unstubAllGlobals();
+    });
+
+    it('声音读不出来的提示只说这部成片现在要用的，不留到别处', async () => {
+      playable();
+      const page = await openFilm({ music: { jobId: uuid(302) } }, [songs[0]]);
+      page.source.saved.set(uuid(8), { project: film(8, '没有声音的'), revision: 1 });
+      const warning = () => page.element.querySelector('.film-sound-problem')?.textContent ?? '';
+      await page.press('播放');
+      expect(warning()).toContain('有 1 段声音读不出来');
+      await page.press('不用音乐');
+      expect(warning()).toBe('');
+      await page.press('暂停');
+      await page.press('返回全部成片');
+      await page.press('打开 没有声音的');
+      expect(warning()).toBe('');
+      await page.press('播放');
+      expect(warning()).toBe('');
+    });
+
+    it('点了试听，焦点到播放器上', async () => {
+      const page = await openFilm();
+      await page.press('选择音乐');
+      page.button('试听 轻快的钢琴').focus();
+      await page.press('试听 轻快的钢琴');
+      const player = page.element.querySelector('audio');
+      expect(player).not.toBeNull();
+      expect(document.activeElement).toBe(player);
+    });
+
+    it('试听还没读完，焦点已经去了别处，就不抢过来', async () => {
+      const page = await openFilm();
+      await page.press('选择音乐');
+      let release = () => undefined as void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      page.source.calls.previewAsset.mockImplementationOnce(async (_kind, jobId) => {
+        await held;
+        return `blob:${jobId}`;
+      });
+      await page.press('试听 轻快的钢琴');
+      page.button('取消').focus();
+      release();
+      await page.settle();
+      expect(page.element.querySelector('audio')).not.toBeNull();
+      expect(document.activeElement).toBe(page.button('取消'));
+    });
+
+    it('连点两下同一段的试听，多读的那一份也放掉', async () => {
+      const page = await openFilm();
+      await page.press('选择音乐');
+      let made = 0;
+      const urls: ((url: string) => void)[] = [];
+      page.source.calls.previewAsset.mockImplementation(() => new Promise<string>(resolve => urls.push(resolve)));
+      const listen = page.button('试听 轻快的钢琴');
+      listen.click();
+      listen.click();
+      for (const resolve of urls) resolve(`blob:copy-${++made}`);
+      await page.settle();
+      await page.press('取消');
+      expect(made).toBe(2);
+      expect(
+        page.source.calls.release.mock.calls
+          .flat()
+          .filter(url => String(url).includes('copy'))
+          .sort()
+      ).toEqual(['blob:copy-1', 'blob:copy-2']);
     });
   });
 
