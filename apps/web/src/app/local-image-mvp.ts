@@ -108,7 +108,6 @@ import {
   relayAccess,
   relayAuthorization,
   RelayContinuationFailure,
-  relayOwnerChange,
   relayOwners,
   relayOwnersKey,
   relaySubmittersKey,
@@ -138,7 +137,7 @@ import {
   verifySyncTarget,
   type SyncTarget
 } from './sync-target';
-import { trimJournal, unfinishedTask } from './task-journal';
+import { unfinishedTask, writeTaskJournal } from './task-journal';
 import { foreignTask, reviewRefusal, type SignInState } from './task-review';
 import { parseCatalog, readCachedCatalog, saveCachedCatalog, type CatalogEntry } from './template-catalog';
 import { WorkLibrarySession, type LibraryState, type LibraryWork } from './work-library-session';
@@ -1405,9 +1404,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   async refreshCredits(): Promise<void> {
     const version = ++this.creditVersion,
       identity = this.authUser()?.id;
-    this.creditAccount.set(null);
     this.creditMessage.set('');
     if (this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform' || !identity) {
+      this.creditAccount.set(null);
       this.creditBusy.set(false);
       return;
     }
@@ -1416,8 +1415,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       const snapshot = await this.adminApi.credits();
       if (version === this.creditVersion && identity === this.authUser()?.id) this.creditAccount.set(snapshot.account);
     } catch (error) {
-      if (version === this.creditVersion)
+      if (version === this.creditVersion) {
+        // 读的时候留着原来的数，读不到就不能再当真
+        this.creditAccount.set(null);
         this.creditMessage.set(error instanceof Error ? error.message : '积分暂不可读，请重试。');
+      }
     } finally {
       if (version === this.creditVersion) this.creditBusy.set(false);
     }
@@ -3125,6 +3127,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (state.status !== 'signed-in' || state.user?.id !== this.authUser()?.id) {
         this.resetSyncScope();
         this.imageSyncEnabled.set(false);
+        this.creditAccount.set(null);
       }
       this.syncReady.set(false);
       if (state.user?.id !== this.relayAccount()) {
@@ -4114,31 +4117,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       [key, known] =
         this.usesPlatformSso() ? [relayOwnersKey, this.taskOwners] : [relaySubmittersKey, this.taskSubmitters];
     if (!store) throw new Error('本机记录不可用，未发送请求。');
-    const [row, relay, submitters] = await Promise.all([
-      store.preference('tasks-v1'),
-      store.preference('relay-tasks-v1'),
-      submitter ? store.preference(key) : null
-    ]);
-    const tickets = relayTickets(relay?.payload ?? null);
-    const tasks: LocalTask[] = row ? JSON.parse(row.payload) : [];
-    const next = trimJournal([task, ...tasks.filter(t => t.id !== task.id)], tickets);
-    await store.savePreferences(
-      [
-        { key: 'tasks-v1', payload: JSON.stringify(next), revision: row?.revision ?? null },
-        // Written with the task, so a reload never finds a relay task without its ticket.
-        ...(ticket ?
-          [
-            {
-              key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
-              revision: relay?.revision ?? null
-            }
-          ]
-        : []),
-        ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter, key)] : [])
-      ],
-      true
-    );
+    const next = await writeTaskJournal<LocalTask>(store, task, ticket, submitter ? { key, id: submitter } : null);
     if (!this.disposed && epoch === this.epoch && store === this.store) {
       if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
       if (submitter) known.update(submitters => ({ ...submitters, [task.id]: submitter }));

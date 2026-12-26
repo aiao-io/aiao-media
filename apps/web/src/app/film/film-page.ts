@@ -1,4 +1,4 @@
-import { AUDIO_TEXT_MAX_LENGTH } from '@aiao-media/api-contracts';
+import { AUDIO_TEXT_MAX_LENGTH, type CreditAccount } from '@aiao-media/api-contracts';
 import {
   addFilmShots,
   createFilmProject,
@@ -12,6 +12,7 @@ import {
   FILM_STYLES,
   filmTimeline,
   moveFilmShot,
+  playedVoice,
   removeFilmShot,
   updateFilmShot,
   type FilmFrame,
@@ -38,11 +39,15 @@ import {
 import { FormsModule } from '@angular/forms';
 import type { LocalFilmProjectSummary, LocalMediaStore } from '../../local-data';
 import { confirmAction } from '../../platform/local-backend';
+import type { ProductClient } from '../product-client';
+import type { SignInState } from '../task-review';
 import { filmContext, filmSubtitleLayout } from './film-canvas';
 import { FilmImages, type FilmImage } from './film-images';
 import { FilmPicker, type FilmPickPurpose } from './film-picker';
 import { FilmPreview } from './film-preview';
-import { FilmProjectSession, type FilmSaveStatus } from './film-project-session';
+import { FilmProjectSession, type FilmEdit, type FilmSaveStatus } from './film-project-session';
+import { FilmShotVoicePanel, FilmVoicePanel } from './film-voice-panel';
+import { FilmVoices } from './film-voices';
 
 const saveLabels: Record<FilmSaveStatus, string> = {
   saved: '已保存在本机',
@@ -58,7 +63,7 @@ const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 /** 图文成片：工程列表、镜头编辑和预览。离开这一页后组件还在，没写完的内容不会丢。 */
 @Component({
   selector: 'app-film-page',
-  imports: [FilmPicker, FilmPreview, FormsModule],
+  imports: [FilmPicker, FilmPreview, FilmShotVoicePanel, FilmVoicePanel, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './film-page.html',
   styleUrl: './film-page.css'
@@ -69,15 +74,37 @@ export class FilmPage implements OnDestroy {
   private readonly measure = filmContext(document.createElement('canvas'));
   private readonly session = signal<FilmProjectSession | null>(null);
   private readonly images = signal<FilmImages | null>(null);
+  /** 第几次打开，只有最后一次算数。 */
+  private turn = 0;
 
   readonly store = input<LocalMediaStore | null>(null);
   /** 正在看这一页。离开时暂停播放，并释放图片。 */
   readonly active = input(true);
+  /** 平台的接口，只有配音要用。 */
+  readonly client = input.required<ProductClient>();
+  readonly appSessionRequired = input(false);
+  readonly authReady = input(false);
+  /** 正在核对本机工作区，先不能提交配音。 */
+  readonly paused = input(false);
+  /** 已经核对完的账号。 */
+  readonly relayAccount = input<string | null>(null);
+  readonly accountNotice = input('');
+  readonly credits = input<CreditAccount | null>(null);
+  readonly signInState = input<SignInState>({
+    available: false,
+    disconnected: false,
+    joint: false,
+    signedOut: true,
+    refusal: ''
+  });
   readonly openStudio = output<Event>();
+  /** 配音提交过或者扣过积分，可用的积分要重新读。 */
+  readonly creditsChanged = output<void>();
 
   /** 还没读到时为空。 */
   readonly projects = signal<LocalFilmProjectSummary[] | null>(null);
   readonly project = signal<FilmProject | null>(null);
+  readonly voices = signal<FilmVoices | null>(null);
   /** 正在选图。替换时记着是哪个镜头。 */
   readonly picking = signal<{ purpose: FilmPickPurpose; shotId: string } | null>(null);
   readonly problem = signal('');
@@ -101,6 +128,12 @@ export class FilmPage implements OnDestroy {
     return new Set(shots?.map(shot => shot.id));
   });
 
+  /** 跟着配音走的镜头，时长不能手动改。 */
+  readonly voiced = computed(() => {
+    const project = this.project();
+    return new Set(project?.shots.filter(shot => playedVoice(project, shot)).map(shot => shot.id));
+  });
+
   readonly styles = Object.entries(FILM_STYLES).map(([id, style]) => ({ id: id as FilmStyle, ...style }));
   readonly styleDescription = computed(() => FILM_STYLES[this.project()?.style ?? 'gentle'].description);
   readonly textLimit = AUDIO_TEXT_MAX_LENGTH;
@@ -118,6 +151,24 @@ export class FilmPage implements OnDestroy {
       const shots = this.active() && this.project()?.shots;
       untracked(() => images?.use(shots ? shots.map(shot => shot.imageJobId) : []));
     });
+    // 要配音的工程，不配音时不碰平台
+    const narrated = computed(() => (this.project()?.narration ? this.project()?.id : undefined));
+    effect(() => {
+      const voices = this.voices();
+      // 账号核对完、工作区核对完、重新读了工程，都再接着取一次
+      this.relayAccount();
+      this.session();
+      const id = narrated();
+      const paused = this.paused();
+      untracked(() => {
+        if (!id) voices?.setAside();
+        else if (!paused) void voices?.resume();
+      });
+    });
+    effect(() => {
+      const voices = this.voices();
+      if (narrated() && this.active() && this.authReady()) untracked(() => void voices?.loadCatalog());
+    });
     effect(() => {
       if (this.active()) return;
       untracked(() => {
@@ -131,6 +182,7 @@ export class FilmPage implements OnDestroy {
     const session = this.session();
     void session?.flush().finally(() => session.close());
     this.images()?.use([]);
+    this.voices()?.close();
   }
 
   /** 把没写的写完，写不进去不抛错。 */
@@ -138,9 +190,15 @@ export class FilmPage implements OnDestroy {
     await this.session()?.flush();
   }
 
-  /** 换到另一份本机副本之前调用，还有没存进去的就抛错。 */
+  /** 换到另一份本机副本之前调用，还有没存进去的就抛错。错误显示在别的页面上，要说清是哪一页的哪个工程。 */
   async checkpoint(): Promise<void> {
-    await this.session()?.checkpoint();
+    try {
+      await this.session()?.checkpoint();
+    } catch {
+      const title = this.title(this.project());
+      const name = title.length > 20 ? `${title.slice(0, 20)}…` : title;
+      throw new Error(`「图文成片」页面里的工程「${name}」还没有保存，请先回到那一页处理。`);
+    }
   }
 
   title(project: FilmProject | null): string {
@@ -163,20 +221,23 @@ export class FilmPage implements OnDestroy {
     const store = this.store();
     if (!store) return;
     this.problem.set('');
+    const turn = ++this.turn;
+    // 读的时候又打开了别的、去新建了，或者换了本机副本
+    const outdated = () => turn !== this.turn || store !== this.store();
     try {
       const snapshot = await store.filmProject(id);
-      if (store !== this.store()) return;
+      if (outdated()) return;
       if (!snapshot) {
         await this.showList();
         this.problem.set('这个工程已经在别的窗口删除了。');
         return;
       }
       this.session()?.close();
-      this.session.set(new FilmProjectSession(store, snapshot));
+      this.session.set(new FilmProjectSession(store, snapshot, this.replaced));
       this.project.set(snapshot.project);
       this.focus('film-heading');
     } catch {
-      if (store === this.store()) this.problem.set('这个工程读不出来，原数据没有改动。');
+      if (!outdated()) this.problem.set('这个工程读不出来，原数据没有改动。');
     }
   }
 
@@ -208,6 +269,7 @@ export class FilmPage implements OnDestroy {
   }
 
   pick(purpose: FilmPickPurpose, shotId = ''): void {
+    this.turn++;
     this.notice.set('');
     this.picking.set({ purpose, shotId });
   }
@@ -233,7 +295,7 @@ export class FilmPage implements OnDestroy {
       this.focus(`film-text-${shots[0].id}`);
     } else {
       const created = createFilmProject(crypto.randomUUID(), shots);
-      const session = new FilmProjectSession(store, { project: created, revision: null });
+      const session = new FilmProjectSession(store, { project: created, revision: null }, this.replaced);
       session.edit(created);
       this.session.set(session);
       this.project.set(created);
@@ -248,6 +310,18 @@ export class FilmPage implements OnDestroy {
 
   setStyle(style: FilmStyle): void {
     this.change(project => ({ ...project, style }));
+  }
+
+  setNarration(narration: boolean): void {
+    this.problem.set('');
+    this.change(project => ({ ...project, narration }));
+  }
+
+  /** 改回配音时的文案，就不用重做。 */
+  restoreText(shot: FilmShot, text: string): void {
+    this.setText(shot, text);
+    this.notice.set('已改回配音时的文案。');
+    this.focus(`film-text-${shot.id}`);
   }
 
   setText(shot: FilmShot, text: string): void {
@@ -311,12 +385,27 @@ export class FilmPage implements OnDestroy {
     if (id) void this.open(id);
   }
 
-  private change(edit: (project: FilmProject) => FilmProject): void {
+  /** 自动保存换成了别的窗口存的最新内容。 */
+  private readonly replaced = (project: FilmProject): void => this.project.set(project);
+
+  private change(edit: FilmEdit): void {
+    const next = this.edited(edit);
+    if (next) this.session()?.edit(next);
+  }
+
+  /** 自动挂上的配音和默认的声音，不算用户改的。 */
+  private attachVoice(edit: FilmEdit): void {
+    const next = this.edited(edit);
+    if (next) this.session()?.attach(next, edit);
+  }
+
+  /** 改打开着的工程，没有要改的返回空。 */
+  private edited(edit: FilmEdit): FilmProject | null {
     const current = this.project();
     const next = current && edit(current);
-    if (!next || next === current) return;
+    if (!next || next === current) return null;
     this.project.set(next);
-    this.session()?.edit(next);
+    return next;
   }
 
   /** 换了本机副本：收起打开的工程，读新的这份。换之前外层已经存好了。 */
@@ -329,6 +418,24 @@ export class FilmPage implements OnDestroy {
     this.problem.set('');
     this.notice.set('');
     this.images.set(store && new FilmImages(store));
+    this.voices()?.close();
+    this.voices.set(
+      store &&
+        new FilmVoices(store, {
+          client: this.client,
+          appSessionRequired: this.appSessionRequired,
+          authReady: this.authReady,
+          paused: this.paused,
+          account: this.relayAccount,
+          signInState: this.signInState,
+          project: this.project,
+          change: edit => this.change(edit),
+          attach: edit => this.attachVoice(edit),
+          checkpoint: async () => this.session()?.catchUp(),
+          explain: text => this.problem.set(text),
+          creditsChanged: () => this.creditsChanged.emit()
+        })
+    );
     if (store) void this.loadList();
   }
 
@@ -336,6 +443,7 @@ export class FilmPage implements OnDestroy {
     this.session()?.close();
     this.session.set(null);
     this.project.set(null);
+    this.problem.set('');
     this.notice.set('');
     await this.loadList();
   }

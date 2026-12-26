@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { webcrypto } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../local-data/index';
+import { LocalMediaError } from '../local-data/local-media-error';
 import { LocalImageMvp } from './local-image-mvp';
 import { plainPrompt } from './prompts/prompt-state';
 import * as relay from './relay-task-client';
@@ -370,6 +371,35 @@ describe('平台生图交互', () => {
     await (next.component as unknown as { readTasks(): Promise<void> }).readTasks();
     await vi.waitFor(() => expect(next.component.saved()).toBe(true));
     expect(next.run.mock.calls.at(-1)?.[0].dispatch).toBeNull();
+  });
+  it('记任务时别的页面刚好也记了一个：照最新的再写一次，两个都在，只接单一次', async () => {
+    const r = rig();
+    const other = { id: '10000000-0000-4000-8000-000000000077', status: 'completed', saved: true };
+    r.store.savePreferences.mockImplementationOnce(async () => {
+      r.preferences.set('tasks-v1', { payload: JSON.stringify([other]), revision: 1 });
+      throw new LocalMediaError('conflict', '另一标签页已修改设置');
+    });
+    await r.component.generate();
+    expect(r.component.error()).toBe('');
+    expect(r.component.saved()).toBe(true);
+    expect(r.run).toHaveBeenCalledOnce();
+    const tasks: { id: string }[] = JSON.parse(r.preferences.get('tasks-v1')!.payload);
+    expect(tasks.map(task => task.id)).toEqual([r.component.job()!.id, other.id]);
+  });
+  it('重新读积分的时候留着原来的数；读不到就不再显示', async () => {
+    const r = rig(),
+      reading = deferred<CreditSnapshot>();
+    await r.component.refreshCredits();
+    r.credits.mockReturnValueOnce(reading.promise);
+    const loading = r.component.refreshCredits();
+    expect(r.component.creditAccount()?.available).toBe(10);
+    reading.resolve(snapshot(4));
+    await loading;
+    expect(r.component.creditAccount()?.available).toBe(4);
+    r.credits.mockRejectedValueOnce(new Error('积分服务暂不可用'));
+    await r.component.refreshCredits();
+    expect(r.component.creditAccount()).toBeNull();
+    expect(r.component.creditMessage()).toBe('积分服务暂不可用');
   });
   it('账号切换后丢弃前一账号迟到的积分余额', async () => {
     const r = rig(),

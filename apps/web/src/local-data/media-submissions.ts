@@ -43,6 +43,8 @@ export class MediaSubmissionError extends Error {
 /** 提交过的结果还不知道。可能是另一个账号提交的，所以不叫人去核对。 */
 export const duplicateSubmission =
   '同样的内容已经提交过，还不知道有没有结果，不会再提交一次。要生成，请改一下内容再提交。';
+/** 登记以后、发送之前被另一个窗口换掉了，什么都没有发出去。 */
+export const replacedSubmission = '媒体意图已变化；请重新读取日志，不发送新请求。';
 const timestamp = (value: unknown): value is string =>
   typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const object = (value: unknown): Record<string, unknown> => {
@@ -182,7 +184,7 @@ export function markMediaSubmissionSent(
   now = new Date()
 ): LocalMediaSubmission {
   const submission = book.submissions.find(item => item.key === key);
-  if (!submission) throw new MediaSubmissionError('媒体意图已变化；请重新读取日志，不发送新请求。');
+  if (!submission) throw new MediaSubmissionError(replacedSubmission);
   const sent = submission.firstSentAt === null ? null : Date.parse(submission.firstSentAt);
   if (sent !== null && (now.getTime() < sent || now.getTime() >= sent + 24 * 60 * 60 * 1000))
     throw new MediaSubmissionError('原提交已超出安全核对期限或本机时钟回退；请核对任务及账单，不再次提交。');

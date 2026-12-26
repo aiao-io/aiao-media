@@ -183,6 +183,16 @@ describe('图文成片页面', () => {
     r.session.close();
   });
 
+  it('配音扣过积分以后重新读可用积分', async () => {
+    const r = await filmRig();
+    r.component.navigate('film');
+    await r.settle();
+    const refresh = vi.spyOn(r.component, 'refreshCredits').mockResolvedValue();
+    r.component.film()!.creditsChanged.emit();
+    expect(refresh).toHaveBeenCalledOnce();
+    r.session.close();
+  });
+
   it('工程没存进去时不能换工作区；页面关闭前先写完再关库', async () => {
     const r = await filmRig();
     r.component.navigate('film');
