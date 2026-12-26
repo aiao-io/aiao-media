@@ -180,7 +180,7 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   await web.goto('/asr');
   await expect(web.getByRole('alert').filter({ hasText: /目录读取失败/ })).toBeVisible();
   await web.getByRole('button', { name: '重新读取' }).click();
-  await expect(web.getByRole('status').filter({ hasText: /尚未配置语音转文字能力/ })).toBeVisible();
+  await expect(web.getByRole('status').filter({ hasText: /平台还没有开放「ASR 转写」/ })).toBeVisible();
   await web.goto('/tts');
   await web.locator('#media-prompt').fill('检验原有配音');
   await generateAndConfirm();

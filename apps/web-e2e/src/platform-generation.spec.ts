@@ -75,6 +75,29 @@ for (const [width, height, columns] of [
     expect(layout.modelRoom).toBeGreaterThan(40);
   });
 
+test('平台没有开放的音视频能力在入口和页面都写明；断网时说的是网络', async ({ context, page }) => {
+  await setupPlatform(context, { signedIn: false });
+  await context.route('**/api/media/capabilities', route => route.fulfill({ status: 404 }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const video = nav.getByRole('link', { name: '生成视频 未开放', exact: true });
+  await expect(nav.getByText('未开放', { exact: true })).toHaveCount(4);
+  // 标签不能把入口名挤成两行，也不能超出入口
+  const plain = (await nav.getByRole('link', { name: '发现灵感' }).boundingBox())!;
+  expect((await video.boundingBox())!.height).toBe(plain.height);
+  expect(await video.evaluate(link => link.scrollWidth - link.clientWidth)).toBe(0);
+  await video.click();
+  const notice = page.getByRole('status').filter({ hasText: '平台还没有开放「生成视频」' });
+  await expect(notice).toBeVisible();
+  await expect(page.locator('.media-form')).toHaveCount(0);
+
+  await context.route('**/api/media/capabilities', route => route.abort('internetdisconnected'));
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: '请检查网络后重新读取' })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(nav.getByText('未开放', { exact: true })).toHaveCount(0);
+});
+
 test('积分为零明确阻止接单且不创建任务', async ({ context, page }) => {
   await setupPlatform(context, { balance: 0 });
   const relay = await taskFixture(context, () => {

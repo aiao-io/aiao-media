@@ -2193,6 +2193,43 @@ describe('account form and credential lifetime', () => {
   });
 });
 
+describe('侧边栏标出平台没有开放的音视频能力', () => {
+  const serve = (answer: () => Response | Promise<Response>) =>
+    vi
+      .mocked(fetch)
+      .mockImplementation(async input =>
+        String(input).endsWith('/api/media/capabilities') ? answer() : Promise.reject(new Error('测试禁止真实网络'))
+      );
+  const requests = () =>
+    vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/api/media/capabilities')).length;
+
+  it('打开时读一次；断网时不标，恢复以后再读，读到了就不再读', async () => {
+    serve(() => Promise.reject(new TypeError('Failed to fetch')));
+    const { component } = await boot();
+    await vi.waitFor(() => expect(requests()).toBe(1));
+    expect(component.closedMedia().size).toBe(0);
+
+    serve(() => new Response('Not Found', { status: 404 }));
+    component.onOnline();
+    await vi.waitFor(() => expect([...component.closedMedia()]).toEqual(['tts', 'asr', 'music', 'video']));
+    const read = requests();
+    component.onOnline();
+    expect(requests()).toBe(read);
+  });
+
+  it('自己这次读得慢，不覆盖媒体页刚读到的', async () => {
+    const slow = deferred<Response>();
+    serve(() => slow.promise);
+    const { component } = await boot();
+    const latest = { revision: 2, capabilities: [] };
+    component.mediaCatalog.set(latest);
+    slow.resolve(Response.json({ revision: 1, capabilities: [] }));
+    await slow.promise;
+    await new Promise(resolve => setTimeout(resolve));
+    expect(component.mediaCatalog()).toBe(latest);
+  });
+});
+
 describe('线上灵感目录', () => {
   /** 只应答模板目录，其他请求照常失败。 */
   const serve = (answer: () => Response | Promise<Response>) =>

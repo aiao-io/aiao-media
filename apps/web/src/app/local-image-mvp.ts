@@ -2,6 +2,7 @@ import type {
   GenerationJobSummary,
   ImageAspectRatio,
   ImageJobRequest,
+  MediaCapabilityCatalog,
   MediaGenerationJobSummary
 } from '@aiao-media/api-contracts';
 import {
@@ -94,6 +95,7 @@ import { FilmPage } from './film/film-page';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
+import { readMediaCapabilities } from './media-generation/media-capabilities';
 import { MediaGeneration, type MediaOperation } from './media-generation/media-generation';
 import { ProductClient, type RemoteWorkspace } from './product-client';
 import { ProductWorkspaceController, type ProductWorkspaceState } from './product-workspace';
@@ -570,6 +572,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const view = this.view();
     return isMediaView(view) ? mediaPages[view].intro : '';
   });
+  /** 上次读到的音视频能力目录，还没有读到时是空的。 */
+  readonly mediaCatalog = signal<MediaCapabilityCatalog | null>(null);
+  /** 平台没有开放的音视频入口。目录还没有读到时不知道，不标。 */
+  readonly closedMedia = computed<ReadonlySet<View>>(() => {
+    const open = this.mediaCatalog()?.capabilities.map(item => item.operation);
+    const pages = Object.keys(mediaPages) as MediaView[];
+    return new Set(open && pages.filter(view => !open.includes(mediaPages[view].operation)));
+  });
+  readonly mediaClosed = computed(() => this.closedMedia().has(this.view()));
   readonly headerTitle = computed(() => {
     const view = this.view();
     if (view === 'discover') return '发现灵感';
@@ -984,6 +995,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     void this.openLocal();
     void this.refreshModels();
     void this.loadCatalog();
+    void this.readMediaCatalog();
     if (!nativeBackend && 'serviceWorker' in navigator) {
       void navigator.serviceWorker
         .register('/offline-worker.js', {
@@ -1065,6 +1077,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.recheckAuth();
     if (this.catalogBusy()) this.catalogReloadPending = true;
     else if (this.catalogFailed()) void this.loadCatalog();
+    if (!this.mediaCatalog()) void this.readMediaCatalog();
   }
   navigate(view: View, event?: Event) {
     if (
@@ -2640,6 +2653,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } catch (error) {
       this.mediaLibraryError.set(error instanceof Error ? error.message : '媒体删除失败，本机文件保留。');
     }
+  }
+  /** 只用来标出侧边栏里没有开放的入口。读不到就先不标，媒体页自己会读，读不到会说明。 */
+  private async readMediaCatalog(): Promise<void> {
+    const catalog = await readMediaCapabilities(this.lifetime.signal).catch(() => null);
+    // 等的时候媒体页可能已经读到更新的
+    if (catalog && !this.mediaCatalog()) this.mediaCatalog.set(catalog);
   }
   private clearAuthPassword() {
     this.authPassword.set('');

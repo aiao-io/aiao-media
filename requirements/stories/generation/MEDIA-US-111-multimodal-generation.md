@@ -6,7 +6,7 @@ status: In Review
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-20
-updated: 2026-12-26
+updated: 2026-12-27
 dependsOn: [MEDIA-US-108, MEDIA-US-109, MEDIA-US-202, MEDIA-US-301]
 tags: [tts, asr, music, video, generation, local-first, credits]
 ---
@@ -28,6 +28,7 @@ tags: [tts, asr, music, video, generation, local-first, credits]
 - 通过平台目录声明四类能力、模型、输入输出限制、参数和单次积分消耗；界面只展示当前模型支持的选项，服务端再次校验能力和参数。
 - TTS 将文本按所选语言、声音和语速生成可播放音频；结果记录真实 MIME、字节大小和时长，并支持下载。
 - MiniMax 原生转写使用 `asr-1.0` 和 `/v1/speech_to_text`。公开目录声明可用的 WAV 限制和语言。空目录、读取失败及无法识别的 WAV 给出独立提示和恢复动作。
+- 平台没有开放的能力，侧边栏入口标「未开放」，页面写明没有开放并可以重新读取，不显示填写和提交的部分；以前提交的任务、结果和核对入口照常显示。目录里没有这一项，或者平台还没有目录接口（HTTP 404），都算没有开放；断网、服务器出错和内容无效仍按读取失败提示。
 - ASR 接受平台目录允许的音频输入，按用户选择或服务端识别的语言生成可复制、可下载的文本结果；识别失败时保留明确失败原因。
 - 音乐生成接受文本提示词和目录允许的音乐参数，生成可播放、可下载的音频；结果记录真实 MIME、字节大小和时长。
 - 视频生成接受文本提示词和目录允许的画幅、时长等参数，生成可播放、可下载的视频；结果记录真实 MIME、字节大小、时长和实际画幅。
@@ -73,6 +74,7 @@ tags: [tts, asr, music, video, generation, local-first, credits]
 - 2026-12-06，`pnpm nx run aiao-media-e2e:multimodal-e2e` 的 7 项浏览器用例通过。TTS、ASR、音乐、视频分别从产品入口提交一次，逐项核对单笔积分（2、1、4、8）、下载字节和作品库重开。WAV 与 MP4 在浏览器解码并播放，视频尺寸与 manifest 一致；ASR 导出等于原文加一个换行符，作品库可读回原文。四项均使用本地模拟供应商。
 - ⚠️ AC5、AC6 目前不能用直连 MiniMax 或 Seedance 的方式验收。视频接口只返回任务号，音乐接口的字段和返回编码也与现有实现不符，见[调研](../../plans/media-production-research-20261224.md#与现有实现的差距)。以上由代码与官方文档对照得出，没有发起真实调用。补齐方案见 [MEDIA-US-112](MEDIA-US-112-async-video-providers.md) 和 [MEDIA-US-114](MEDIA-US-114-music-and-sound-effects.md)。
 - 2026-12-26 AC13：本人、别人、没登录、账号核对中和旧任务由 [media-generation.spec.ts](../../../apps/web/src/app/media-generation/media-generation.spec.ts) 在两种部署下验证，和图片页共用的判断与说明由 [task-review.spec.ts](../../../apps/web/src/app/task-review.spec.ts) 验证，提交、退出、刷新、重新登录再记录由 [multimodal-generation.spec.mts](../../../apps/web-e2e/src/multimodal-generation.spec.mts) 的「结果说不准的媒体任务」在浏览器里走完。都用替身账号服务，没有在真实平台账号上验过。
+- 2026-12-27 没有开放的能力：空目录、目录里没有这一项、HTTP 404、断网、503 和无效内容，以及能力关掉后仍能核对旧任务，由 [media-generation.spec.ts](../../../apps/web/src/app/media-generation/media-generation.spec.ts) 验证；侧边栏标记和页面说明由 [platform-generation.spec.ts](../../../apps/web-e2e/src/platform-generation.spec.ts) 在浏览器里验证。正式站的目录接口仍返回 404，发布新版后四个入口会显示「未开放」。
 - ⬜ T065 所需的评审账号、正式 release UUID 和审核过的离线资源摘要尚未提供，因此不把本故事标记为 Done。
 
 ## 交付阶段
