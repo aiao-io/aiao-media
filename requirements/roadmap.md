@@ -30,7 +30,7 @@
 | Supabase 后台权限边界（MEDIA-US-208）    | 12/12 条 AC 在隔离环境通过。用户、积分、操作记录和账户信息改走数据库函数，不再依赖 Edge Function。下一步按 D-22 阶段 0 升级各部署的数据库，再发布新版后台                                        | 依赖 MEDIA-US-201/203。国内与海外正式切换及旧 Worker 下线待验，见[故事验收证据](stories/account/MEDIA-US-208-supabase-admin-boundary.md#当前实现证据) |
 | PGMQ 任务队列 PoC（MEDIA-US-110）        | 7/10 条 AC 通过。隔离 PoC 已验证事务回滚、三处硬退出、并发、私有结果领取/回收与 180 秒 Node 续租。正式长任务、双区域与切换评审待验，线上继续使用 Durable Object                                  | 依赖 MEDIA-US-108/109；消息只放 taskId、kind 和版本，切生产仍需双区域和正式容量评审                                                                   |
 | TTS、ASR、音乐与视频生成（MEDIA-US-111） | 本地与 fixture 链路已完成（TTS、ASR、音乐、视频），12 条 AC 中 8 条通过，进入 In Review；4 类均已补验本地下载与作品回读，4 条保留正式 provider 验收，T065 正式账号、release 与离线资源摘要待提供 | 依赖 MEDIA-US-108/109/202/301；首阶段不包含图生视频、实时语音、音视频跨设备原文件同步和高级编辑                                                       |
-| 图文成片（MEDIA-US-116）                 | 已按 [D-26](decisions.md#d-26图文成片在浏览器本机合成) 确认提前做，尚未开工。先做阶段 A：带声音的一分钟成片技术验证                                                                              | 依赖 MEDIA-US-102/109/202/301 和 111 的 TTS 链路；不达标就停止，回到 D-26 重新评审                                                                    |
+| 图文成片（MEDIA-US-116）                 | 已按 [D-26](decisions.md#d-26图文成片在浏览器本机合成) 确认提前做。阶段 A 技术验证已达标。阶段 B 完成了工程数据、规则和本机保存，还没有界面，下一步是工程页面                                    | 依赖 MEDIA-US-102/109/202/301 和 111 的 TTS 链路；拆分和顺序见[阶段 B 拆分](stories/generation/MEDIA-US-116-image-text-video.md#阶段-b-拆分)          |
 
 桌面安装版（MEDIA-US-005）已在开发 Mac 验通新资料启动、升级、重装与损坏包回退。AC1 和 AC5 仍需干净 macOS 与正式签名公证，见[桌面安装验收](stories/platform/MEDIA-US-005-tauri-desktop.md#2026-12-06-本地安装与重装)。
 
