@@ -1,0 +1,75 @@
+name: Deploy self-hosted
+
+# 推送 self-hosted/<环境>/v1.2.3 就把 Media 部署到那套自托管环境。tag 由 `pnpm release <环境> patch` 打，不用手写。
+# 说明见 deploy/self-sso-hosted/README.md。
+#
+# 服务器地址和密钥都在仓库的 Secret 里：DEPLOY_TARGET_<环境大写>、DEPLOY_KEY_<环境大写>。
+# 密钥只能调用服务器上的部署程序，而且只能发布 Media。
+#
+# 同一套环境一次只部署一个，后来的排队；不取消正在进行的部署。
+# 要重新部署同一个版本，重跑那一次的工作流。
+
+on:
+  push:
+    tags:
+      - 'self-hosted/*/v*'
+
+permissions:
+  contents: read
+
+env:
+  CI: true
+  NX_NO_CLOUD: true
+  NX_DAEMON: false
+  NX_TUI: false
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  # 先核对再动手：tag 写法、提交在 main 上、ci.yml 的 gate 已通过。这一步拿不到部署密钥。
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+      environment: ${{ steps.plan.outputs.environment }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Check the release tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # checkout 只留下提交，附注 tag 的说明要重新取：由谁部署写在里面
+        run: |
+          git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          node deploy/self-sso-hosted/release.mjs plan "$TAG"
+
+  deploy:
+    name: deploy
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: deploy-self-sso-hosted-${{ needs.plan.outputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-workspace
+      - name: Package and deploy
+        env:
+          DEPLOY_TARGET: ${{ secrets[format('DEPLOY_TARGET_{0}', needs.plan.outputs.name)] }}
+          DEPLOY_KEY: ${{ secrets[format('DEPLOY_KEY_{0}', needs.plan.outputs.name)] }}
+        run: node deploy/self-sso-hosted/release.mjs publish "$TAG"

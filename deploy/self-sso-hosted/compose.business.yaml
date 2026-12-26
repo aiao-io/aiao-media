@@ -44,6 +44,9 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+      # 刚启动时问得勤一点，换版本时早点知道它好了
+      start_period: 30s
+      start_interval: 1s
     restart: unless-stopped
 
   # 管理端的协作命令，只监听本机。先装好工作台并初始化，再用 --profile workbench 启动；没装好时它拒绝启动并写明缺什么。

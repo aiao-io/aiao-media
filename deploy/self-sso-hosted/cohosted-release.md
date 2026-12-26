@@ -1,110 +1,64 @@
 # 平台与 Media 同机交付手册
 
+全新的环境不用看这份手册：安装和发布都是 `pnpm release`，见[说明](README.md#发布)。这里只讲自动发布管不到的三件事：已有的 Media 数据怎么接进来（第 3 节）、切流前要验什么（第 6 节）、内容工作台怎么安装（第 7 节）。
+
 ## 1. 部署决策
 
-**只有一套身份：平台。** 新部署共用一套中央 Supabase，不为 Media 创建第二个 Auth 服务。平台统一登录和换票独立运行；Media Web/Admin 使用独立的 public OAuth 客户端，业务 Node API 只监听回环地址，所有公网入口复用宿主现有的反向代理。
+**只有一套身份：平台。** 平台和 Media 共用一套中央 Supabase，不为 Media 创建第二个登录服务。Media Web/Admin 使用独立的 public OAuth 客户端，业务 API 只监听本机，公网入口由平台仓库的部署程序统一管理。
 
-| 组件           | 发布与持久化边界                                                              |
-| -------------- | ----------------------------------------------------------------------------- |
-| 平台登录与换票 | 独立发布目录、平台服务账号和私有环境文件；仅平台持有服务端身份 Key            |
-| 中央 Supabase  | 独立数据库、原图卷、签发密钥、SMTP；不随应用发布包重建                        |
-| Media          | 独立发布目录及 Compose 项目；浏览器运行配置可公开，后台专用数据库连接文件私有 |
-| 持久任务       | 独立于版本目录，仅一个 Media 业务实例持有写权限                               |
+| 组件                 | 发布与持久化边界                                                                |
+| -------------------- | ------------------------------------------------------------------------------- |
+| 公共服务             | 数据库等单独部署，可以在别的机器上；不随任何一个应用发布                        |
+| 平台登录、换票和网关 | 平台仓库负责；只有平台持有服务端身份 Key                                        |
+| Media                | 独立的版本目录及 Compose 项目；浏览器运行配置可公开，后台专用数据库连接文件私有 |
+| 持久任务             | 独立于版本目录，只有一个 Media 业务实例持有写权限                               |
 
-旧 `self-hosted` 和 Cloudflare 部署保持原样。迁移既有数据时使用原 Media 公网来源，预发使用另一套隔离环境。上线操作不自动修改 DNS、不替换旧目录、不清除旧浏览器存储、不删除数据卷。
+旧的 `self-hosted` 和 Cloudflare 部署方式保持原样，互不影响。
 
-## 2. 动态配置清单
+## 2. 变量从哪里来
 
-以下名称仅是环境变量约定，值由部署维护者保存在 Git 之外。两个项目使用同一个 `DEPLOY_SSH_TARGET`，不能从域名猜测目标机器。分开部署机连接配置、公共拓扑、平台私密环境和 Media 私密环境，不把平台的全量环境导入 Media 容器。
+服务器上的部署程序按环境配置生成全部变量，写在 `private/media.env`，不用手工准备。手动执行第 6、7 节的命令时，先载入它：
 
-| 配置             | 必须确定的变量                                                                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| SSH 与版本目录   | `DEPLOY_SSH_TARGET`、`PLATFORM_RELEASE_DIR`、`MEDIA_RELEASE_DIR`                                                                             |
-| 公开来源         | `AUTH_PUBLIC_ORIGIN`、`PLATFORM_API_PUBLIC_ORIGIN`、`IDENTITY_PUBLIC_ORIGIN`、`MEDIA_PUBLIC_ORIGIN`；均为规范 HTTPS origin，四者互不相同     |
-| 回环监听         | `AUTH_PORT`、`PLATFORM_API_PORT`、`IDENTITY_GATEWAY_PORT`、`MEDIA_API_PORT`、`MEDIA_WORKBENCH_PORT`；互不相同、未被占用                      |
-| 私有网关         | `SUPABASE_UPSTREAM`、`MEDIA_SSO_GATEWAY_URL`；指向同一个中央网关                                                                             |
-| 子应用           | `MEDIA_PLATFORM_APP_ID`、`MEDIA_OAUTH_CLIENT_ID`、`MEDIA_TENANT_ID`（迁移参数）、`SUPABASE_PUBLISHABLE_KEY`                                  |
-| 入口文件         | `MEDIA_STATIC_ROOT`、业务模式下的 `MEDIA_IDENTITY_ROUTES`、`AUTH_FORM_ACTION_ORIGINS`                                                        |
-| 运行账户及卷     | `MEDIA_API_UID`、`MEDIA_API_GID`、`COMPOSE_PROJECT_NAME`、`MEDIA_TASK_DIRECTORY`、`MEDIA_SSO_DATABASE_FILE`、`MEDIA_WORKBENCH_DATABASE_FILE` |
-| 平台私密配置     | `SUPABASE_SECRET_KEY`、`MAGIC_LINK_KEY`、`AUTH_EXCHANGE_KEY`；中央 SMTP 与签发端配置由身份服务单独保管                                       |
-| 一次性数据库操作 | DBA 的 `PGSERVICE` 或等效连接配置；`MEDIA_SSO_ADMIN_DATABASE_FILE` 只提供给角色准备命令                                                      |
+```bash
+cd /srv/aiao                       # 部署根目录，环境配置里的 server.root
+set -a; . private/media.env; set +a
+export MEDIA_RELEASE_DIR="$(readlink -f media/current)" PRIVATE_DIR="$PWD/private"
+export MEDIA_PLATFORM_APP_ID=aiao-media
+```
 
-`MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。后两个是公开的值，上一版只在构建机上用到，升级时记得加到部署机上。
+`MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。
 
-版本目录必须是新目录，绝不指向旧生产发布目录。运行账户只读应用产物；只读挂载的连接文件保持 `0600`，并由 Media 运行 UID 持有。任务与数据库、Storage 卷均设独立持久化与恢复点。
+组织 ID 和 OAuth 客户端 ID 在 `private/registration.json`。数据库属主的连接不在 `media.env` 里，它只给一次性的命令用，自己写一个只有 root 能读的文件，用 `MEDIA_SSO_ADMIN_DATABASE_FILE` 指过去，用完删掉。
 
 ## 3. 决定身份主档与数据库准备方式
 
 必须先审核唯一的账号主档，不按邮箱自动合并旧账号，不继承旧刷新令牌。
 
-- **全新联合环境**：只在全新的 Supabase 实例（无产品数据）中先应用 Media 发布包的 `database/bootstrap-empty.sql`，再应用平台发布包的 `database/migrate.sql`。Media bootstrap 原有空库保护不变。隔离集成测试使用这一顺序；它不创建独立 Media 身份服务。
+- **全新联合环境**：自动发布会处理。它强制先发布 Media（执行 `database/bootstrap-empty.sql`），再发布平台（执行平台的迁移），顺序反了会直接拒绝。
 - **已有 Media 数据的环境**：先在备份恢复出来的副本里做。低于 Media schema 30 的，用各版本自己的升级文件升到 30；然后准备中央平台迁移，登记应用和组织；最后执行发布包的 `database/upgrade.sql`，它把 schema 30 以后的版本一次升完，见第 6 节。全程保留 `auth.users.id`、工作区与原图路径。只有审核确认该身份源为主档后，才能将它用于平台。
 - **已有平台数据的环境**：不得执行 Media 空库 bootstrap。先针对现有平台 schema 和旧 Media 数据设计独立的合并/导入迁移，核对 UUID 与外键；本版本不提供通用双库自动合并。
 
 将以下数据库准备操作纳入上传后、启动前的审核清单，不在本地构建时执行。数据库变更使用目标环境专用 DBA 会话执行 `psql -X -v ON_ERROR_STOP=1 -f <approved-sql-file>`。平台 migration ledger 不允许无账本的历史数据库直接套用或篡改已执行迁移。两套身份源未完成主档审核时停在本步骤。
 
-数据库准备好之后、启动新版 Web 之前，用同一个会话执行发布包的 `database/seed-templates.sql`，写入灵感页的首批模板；库里已有的模板不会改动，工作台已启用时它会拒绝执行，见[首批提示词模板](../supabase/platform-services.md#首批提示词模板)。
+灵感页的首批模板在 `database/seed-templates.sql`，自动发布第一次启用时会写入。手动准备数据库的，在启动新版 Web 之前用同一个会话执行它；库里已有的模板不会改动，工作台已启用时它会拒绝执行，见[首批提示词模板](../supabase/platform-services.md#首批提示词模板)。
 
-中央网关须实际兼容 publishable/secret key、用户 Bearer JWT、精确 CORS、私有 Storage/TUS 和 Realtime。平台发布包的 `identity-stack/` 包含新库身份栈、双回环 Key 适配器、初次登记和运维脚本。未上线且尚无公网 DNS 或 SMTP 时，使用私有 HTTPS 入口及本机测试邮件箱。根据平台 `deploy/self-hosted/README.md` 配好 GoTrue OAuth、claims hook、SMTP 与登录模板。不要将测试网关的 Key 映射作为正式网关配置。
+已有数据的库准备好以后，仍然用 `pnpm release` 发布：部署程序看到库里已经有 Media 的表，就不再做空库初始化，只执行升级。
 
-## 4. 注册 Media、构建及上传
+## 4. 登记和上传
 
-先在一次性身份环境用平台管理员的正式管理链路创建 public OAuth 客户端，回调精确为 `${MEDIA_PUBLIC_ORIGIN}/auth/callback` 和 `${MEDIA_PUBLIC_ORIGIN}/admin/auth/callback`；平台注册记录采用 `auth_mode=shared`，使用相同客户端 ID、回调与来源。登记时补齐应用名称、负责人和审计信息；不要用直接插入平台注册表代替管理操作。正式应用先以 disabled 状态登记，通过审批后启用。中央公开入口只允许换票，管理操作须经私有管理链路。
+都由自动发布完成：平台第一次发布时登记 Media 应用、组织、OAuth 客户端和两个角色（`aiao-media:workspace:use`、`aiao-media:workspace:admin`），回调是 `${MEDIA_PUBLIC_ORIGIN}/auth/callback` 和 `${MEDIA_PUBLIC_ORIGIN}/admin/auth/callback`。换了域名，重新执行平台仓库的 `setup` 会一起更新。
 
-分别在两个仓库根目录运行：
+Media 的管理角色不会自动成为平台管理员，成员的角色在平台的管理后台授予。
 
-```bash
-# 平台
-pnpm nx run auth-pages:self-hosted-test
-pnpm nx run auth-pages:self-hosted-integration-test
-pnpm nx run auth-pages:self-hosted-package
+## 5. 身份验收
 
-# Media
-pnpm nx run aiao-media:self-sso-hosted-config-test
-pnpm nx run aiao-media:self-sso-hosted-auth-test
-pnpm nx run aiao-media-e2e:self-sso-hosted-e2e
-pnpm nx run aiao-media:package-self-sso-hosted
-```
-
-在已提供第 2 节拓扑的本地私有发布环境中，设置 `MEDIA_STATIC_ROOT="$MEDIA_RELEASE_DIR/web"`。设置 `AUTH_FORM_ACTION_ORIGINS="$MEDIA_PUBLIC_ORIGIN"`，仅允许已登记的精确子应用 HTTPS 来源参与登录表单回调。业务模式设置 `MEDIA_SSO_BUSINESS=1`，并将平台 `MEDIA_IDENTITY_ROUTES` 指向目标 Media 版本目录中的 `media-identity.caddy`。登录预发不设置这两个业务开关。分别渲染入口与运行配置：
-
-```bash
-# 平台仓库
-node tmp/platform-self-hosted/render-ingress.mjs > tmp/platform-ingress.caddy
-
-# Media 仓库
-pnpm nx run aiao-media:prepare-self-sso-hosted
-```
-
-目标机运维先确认同一个 SSH 目标、准备两个全新的绝对版本目录，并核对目录空闲、账户和权限。使用支持 `--protect-args` 的 rsync，从各仓库根目录上传。以下命令只传发布包与明确的公开配置文件，不上传 `.env`、连接文件、旧任务目录或 checkout；不使用 `--delete`。
-
-```bash
-# 平台仓库
-: "${DEPLOY_SSH_TARGET:?}" "${PLATFORM_RELEASE_DIR:?}"
-rsync -rt --protect-args tmp/platform-self-hosted/ "$DEPLOY_SSH_TARGET:$PLATFORM_RELEASE_DIR/"
-rsync -rt --protect-args tmp/platform-ingress.caddy "$DEPLOY_SSH_TARGET:$PLATFORM_RELEASE_DIR/"
-
-# Media 仓库
-: "${DEPLOY_SSH_TARGET:?}" "${MEDIA_RELEASE_DIR:?}"
-rsync -rt --protect-args tmp/media-self-sso-hosted/ "$DEPLOY_SSH_TARGET:$MEDIA_RELEASE_DIR/"
-rsync -rt --protect-args tmp/self-sso-hosted/sso.json tmp/self-sso-hosted/Caddyfile tmp/self-sso-hosted/deployment.json "$DEPLOY_SSH_TARGET:$MEDIA_RELEASE_DIR/"
-```
-
-如果准备业务环境，再传对应的 `media-identity.caddy`；预发不得导入业务路由。私有连接文件由目标机运维在发布目录之外准备。上传完成时保存版本、源文件摘要与发布包摘要，校验两侧一致后才能启动。仅上传不代表已经上线。
-
-## 5. 同机启动与身份验收
-
-1. 中央数据库与私有网关就绪、完成平台迁移和 OAuth 注册后，用非 root 主管进程在平台版本目录运行 `node start.mjs`，按平台手册锁定 `workerd` 版本，注入平台私有环境。独立定时器运行 `node maintenance.mjs`。
-2. 在 Media 版本目录，通过 Media 专用环境检查 `docker compose config --quiet`，再运行 `docker compose up -d --wait`。这是登录预发，不创建独立账户。
-3. 用隔离预发域和当前反向代理的实际配置执行 Caddy 校验，确认所有回环端口、静态目录权限及导入路径正确；登录换票和回调不记录查询字符串。按现有运维流程载入预发入口，不覆盖旧生产入口。
-4. 在平台试点租户中创建 `${MEDIA_PLATFORM_APP_ID}:workspace:use` 与 `${MEDIA_PLATFORM_APP_ID}:workspace:admin`，分别按需授予成员、管理角色；Media 管理角色不自动成为平台全局管理员。
-5. 用真实平台账号完成 Web/Admin 登录、跨应用免输密码、刷新、退出和错误回调检查。普通成员不能进入 Admin。登录预发只验证身份接线，不开放 Media 业务数据；业务后台完整访问在下一阶段验收。确认旧安装和密码入口返回拒绝结果。
+`pnpm release <环境> verify` 用真实账号走一遍登录、换票、积分、原图上传下载、实时频道和续期。它代替不了浏览器，第一次上线还要用真实平台账号完成 Web/Admin 登录、跨应用免输密码、刷新、退出和错误回调检查。普通成员不能进入 Admin。确认旧安装和密码入口返回拒绝结果。
 
 ## 6. 业务准备、验收与切流
 
 动手之前，不管装不装内容工作台，都要拿到平台侧的书面确认：没有别的应用在用 `public` 里的同步表（`rx_change`、`rx_branch`、`rx_backend`、`rx_branch_owner`、`rx_change_history`、`rx_sync_entity`）、同步函数（`rx_*`），以及名字是 `rx:changes` 或以 `rx:changes:` 开头的实时频道。这些只给媒体的账号用，别的应用的用户读不到变更，也收不到通知。`database/upgrade.sql` 和工作台的安装会先查一遍，有人在用就停下，列出登记了同步的表和相关的策略、触发器、函数、视图；单独执行 `media-sso.sql` 不查。别的应用从浏览器订阅频道、直接调用函数，或者由另外的服务往频道里发消息，数据库里都看不出来，只能靠平台侧确认。
 
-完成隔离数据库、应用和租户绑定审核后，在 Media 发布目录，以 DBA 连接执行：
+自动发布已经包含下面这些步骤。只有在恢复出来的副本上手动演练时，才在 Media 发布目录以 DBA 连接逐条执行：
 
 ```bash
 : "${MEDIA_PLATFORM_APP_ID:?}" "${MEDIA_TENANT_ID:?}"
@@ -118,13 +72,15 @@ node api/dist-node/sso-role.mjs
 chown "$MEDIA_API_UID:$MEDIA_API_GID" "$MEDIA_SSO_DATABASE_FILE"
 ```
 
-角色准备命令需要 DBA 文件与专用连接文件变量，业务容器只读取后者。完成后不再给业务服务注入 DBA 凭据。预发项目先停止，再在同一隔离项目启动业务 Compose：`docker compose -f compose.business.yaml up -d --wait`（不同时占用同一个端口）。这条命令不会启动内容工作台，它要按下一节单独安装和启用；验证角色、数据库和任务目录，以及新入口的实际 CORS、TUS、WebSocket。对账通过前不开放正式写入。
+角色准备命令需要 DBA 文件与专用连接文件变量，业务容器只读取后者。完成后不再给业务服务注入 DBA 凭据。对账通过前不开放正式写入。
 
 按 [发布门禁与回滚](rollback.md) 进行正式数据副本恢复和写入后的回滚演练。测试应用越权、跨用户、撤权、双设备续接和原图恢复；验证工作区身份接管不会重建或清除本地数据。旧库与新库只能有一侧接受写入。
 
 ## 7. 内容工作台
 
 内容工作台让几个人一起改提示词模板、图片模型和音视频能力：先在分支上改，审核、合并以后才公开。它由两部分组成：装在中央数据库里的表和函数，和一个只监听本机端口的命令服务。不启用它，登录、生成、同步和旧后台都照常。
+
+**自动发布现在不管它**：安装、启用和以后每次升级都要照本节手动做，命令按 `/srv/aiao` 的目录写，还没有在真实服务器上走过。没启用时，后台的这几页会说明「协作工作台还没有启用」，其他页面照常。
 
 启用以后，谁能进后台由工作台的「成员与权限」决定，平台的 `workspace:admin` 只是前提：两样都有才进得来。
 
@@ -136,48 +92,30 @@ chown "$MEDIA_API_UID:$MEDIA_API_GID" "$MEDIA_SSO_DATABASE_FILE"
 
 2. **在恢复出来的副本上完整走一遍**，包括[回退](rollback.md#回滚)，记下 7.3 第 3 步的升级用了多久。升级是一个事务，结束之前中央数据库上的登录、文件和实时消息都可能要等它，**所有应用**都受影响。按记下的用时安排维护窗口，通知其他应用。
 3. **先启用，再授权。** 工作台启用之前，平台上有 `workspace:admin` 的人都是媒体的完整管理员。准备让他当编辑、审核者或查看者的人，等 7.3 做完再授予 `workspace:admin`。
-4. **通知现在的后台用户。** 从 7.3 第 6 步到第 7 步之间，旧后台保存不了内容；除了首名管理员和旧管理员表里仍有平台权限的人，其他人会进不了后台，要等首名管理员添加。
-5. **入口上改过的地方先取回来。** 线上的入口文件和发布包生成的不一样时，把差别合进新生成的文件再用。
+4. **通知现在的后台用户。** 从 7.3 第 6 步到第 7 步之间，后台保存不了内容；除了首名管理员和旧管理员表里仍有平台权限的人，其他人会进不了后台，要等首名管理员添加。
 
-### 7.2 准备变量、连接文件和入口
+### 7.2 准备变量和连接文件
 
-除了第 2 节的变量，下面还要用到：
+先照[第 2 节](#2-变量从哪里来)载入变量，下面还要用到：
 
-| 变量                   | 内容                                                    |
-| ---------------------- | ------------------------------------------------------- |
-| `PRIVATE_DIR`          | 放口令的私有目录，在发布目录之外                        |
-| `DATABASE_PORT`        | 中央数据库在本机的端口，直接连 PostgreSQL，不经过连接池 |
-| `PREVIOUS_RELEASE_DIR` | 线上正在用的 Media 版本目录                             |
-| `MEDIA_RELEASE_DIR`    | 这一次上传的新版本目录，7.3 的命令都在这个目录里执行    |
+| 变量            | 内容                                                                 |
+| --------------- | -------------------------------------------------------------------- |
+| `DATABASE_HOST` | 数据库地址，环境配置里 `services` 的那一项；装在本机时是 `127.0.0.1` |
+| `DATABASE_PORT` | 数据库端口，直接连 PostgreSQL，不经过连接池                          |
 
 第一次安装时，给命令服务准备一个只有它用的数据库口令和连接文件：
 
 ```bash
 umask 077
 openssl rand -hex 24 > "$PRIVATE_DIR/workbench-password"
-printf 'postgresql://admin_collaboration:%s@127.0.0.1:%s/postgres\n' \
-  "$(cat "$PRIVATE_DIR/workbench-password")" "$DATABASE_PORT" > "$MEDIA_WORKBENCH_DATABASE_FILE"
+printf 'postgresql://admin_collaboration:%s@%s:%s/postgres\n' \
+  "$(cat "$PRIVATE_DIR/workbench-password")" "$DATABASE_HOST" "$DATABASE_PORT" > "$MEDIA_WORKBENCH_DATABASE_FILE"
 chown "$MEDIA_API_UID:$MEDIA_API_GID" "$MEDIA_WORKBENCH_DATABASE_FILE"
 ```
 
 容器里的命令服务用 `MEDIA_API_UID` 读这个文件，权限只能是 0600 或 0400，否则它不启动。7.3 的部署命令也要读它，所以用 root 或这个账户执行。
 
-按第 4 节设好业务模式的变量（`MEDIA_SSO_BUSINESS=1`），在构建机上生成两份入口文件：一份先只加新的转发规则，页面仍是线上的那一版；一份再换页面。
-
-```bash
-MEDIA_STATIC_ROOT="$PREVIOUS_RELEASE_DIR/web" pnpm nx run aiao-media:prepare-self-sso-hosted
-mv tmp/self-sso-hosted/Caddyfile tmp/self-sso-hosted/Caddyfile.previous-pages
-MEDIA_STATIC_ROOT="$MEDIA_RELEASE_DIR/web" pnpm nx run aiao-media:prepare-self-sso-hosted
-```
-
-把它们和这次生成的 `sso.json` 一起传到新版本目录。发布包里没有 `sso.json`，每个版本目录都要有自己的一份：
-
-```bash
-rsync -rt --protect-args tmp/self-sso-hosted/{sso.json,deployment.json,Caddyfile,Caddyfile.previous-pages,media-identity.caddy} \
-  "$DEPLOY_SSH_TARGET:$MEDIA_RELEASE_DIR/"
-```
-
-媒体站点还没有上线过的，只要第二份，下面用到第一份的地方也用它。中央网关前面另有放行清单的，把 `media-identity.caddy` 里列出的路径也加进去。
+入口的转发规则随 Media 发布已经装好，不用另外准备。
 
 ### 7.3 安装和启用
 
@@ -227,11 +165,7 @@ test -f sso.json && docker compose -f compose.business.yaml config --quiet &&
 
    第一条要回 200。第二条没有带登录令牌，要回 401，内容里有 `"code":"42501"`：说明请求到了数据库，被数据库拒绝。回别的状态或没有这个错误码，是网关没有放行，先在平台那边加上，不然命令服务启动了也认不出任何人。
 
-5. **更新业务 API 和入口。** 平台的 `MEDIA_IDENTITY_ROUTES` 指向新版本目录里的 `media-identity.caddy`，媒体站点换成 `Caddyfile.previous-pages`，校验后重新加载前置代理。到这里工作台还没启用，旧后台照常。
-
-   ```bash
-   docker compose -f compose.business.yaml up -d --wait
-   ```
+5. **确认线上就是这个版本**：`MEDIA_RELEASE_DIR` 要和 `pnpm release <环境> status` 显示的 Media 版本一致。到这里工作台还没启用，后台照常。
 
 6. **指定首名管理员并启用。** 他要有 `workspace:admin`，邮箱已验证。标识在 `auth.users` 里查。打包的 11 条模板同时导入，已经有的不会改。
 
@@ -242,7 +176,7 @@ test -f sso.json && docker compose -f compose.business.yaml config --quiet &&
 
    `MEDIA_WORKBENCH_ENVIRONMENT` 只有 `local`、`test`、`production` 三种，启用以后改不了。前两种能被清空，正式数据一律填 `production`，在副本上演练时填 `test`。旧管理员表里的人一起加为成员，平台上没有管理权限的会跳过，并在输出里列出来。
 
-7. **启动命令服务，再换页面。** 和上一步连着做。命令服务启动以后，把媒体站点换成 `Caddyfile`，重新加载前置代理。
+7. **启动命令服务。** 和上一步连着做。
 
    ```bash
    docker compose -f compose.business.yaml --profile workbench up -d --wait
@@ -266,7 +200,7 @@ test -f sso.json && docker compose -f compose.business.yaml config --quiet &&
 
 ### 7.4 以后每次发版
 
-先照[第 4 节](#4-注册-media构建及上传)把发布包传到新的版本目录，照 7.2 准备入口文件并一起传上去，再照 7.3 做一遍，只有两处不同：第 4 步不用再设口令；第 6 步换成登记数据模式，先演练再登记，`ADMIN_RELEASE_ID` 填发布编号；没有变化时它只回答「数据模式已经是」哪一版：
+先用 `pnpm release` 发布，数据库升级已经包含在里面。发布完马上照 7.3 做一遍，在这之前管理员以外的成员进不了后台。只有三处不同：跳过第 3 步；第 4 步不用再设口令；第 6 步换成登记数据模式，先演练再登记，`ADMIN_RELEASE_ID` 填发布编号；没有变化时它只回答「数据模式已经是」哪一版：
 
 ```bash
 ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-schema --dry-run
@@ -304,6 +238,6 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 
 - 本地可重复构建、浏览器预发、真实 GoTrue 换票、Media API/RLS/Storage/Realtime、专用角色、数据库恢复、原图卷恢复、持久任务冷恢复已验证于一次性环境。
 - 内容工作台的升级、安装、启用、回退和四种越权令牌已在一次性环境里验证，平台的权限函数和令牌是替身，见 `aiao-media-workbench:stack-test`。第 7 节的命令在本机逐条执行过，容器用的是 `node:26-slim`，不是部署用的 `node:26.12.0-alpine`，也不在 Linux 的主机网络里。平台侧的书面确认、中央数据库副本上的演练、真的平台令牌和私有网关都还没有，拿到之前不在中央数据库安装。
-- 目标机的 SSH 与正式拓扑、实际中央网关/SMTP、账号主档、正式数据恢复和写后回滚仍由运维提供并验收。
+- 正式邮件服务、账号主档、正式数据恢复和写后回滚仍由运维提供并验收。
 - 用户端从密码登录换成统一登录以后，旧平台账号留下的本机副本怎么接入、怎么导出，见[工作区接管](workspace-adoption.md)。这要求设置 `MEDIA_PREVIOUS_DATA_ORIGIN`；没有设置时，页面不会列出旧副本。
 - 在以上证据完成前不切流；即使新服务健康，也不能把它当成正式发布通过。

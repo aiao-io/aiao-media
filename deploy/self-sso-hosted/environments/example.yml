@@ -1,0 +1,9 @@
+# 复制成 <环境名>.yml 再改，不进 Git。内容和平台仓库 deploy/self-hosted/environments/<环境名>.yml 的 server 一段相同。
+server:
+  ssh: root@203.0.113.10
+  port: 22
+  # 这台电脑登录它用的私钥。不写就按 ssh 平时的方式找
+  # identityFile: ~/.ssh/id_ed25519
+  # 服务器的主机公钥，连接时只认它
+  hostKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample00
+  root: /srv/aiao

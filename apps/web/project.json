@@ -12,7 +12,7 @@
       "cache": false,
       "options": {
         "cwd": ".",
-        "command": "node --test deploy/self-sso-hosted/config.test.mjs deploy/self-sso-hosted/identity-paths.test.mjs deploy/self-sso-hosted/fixture-gateway.test.mjs"
+        "command": "node --test deploy/self-sso-hosted/config.test.mjs deploy/self-sso-hosted/identity-paths.test.mjs deploy/self-sso-hosted/fixture-gateway.test.mjs deploy/self-sso-hosted/release/release.test.mjs"
       }
     },
     "self-sso-hosted-caddy-test": {

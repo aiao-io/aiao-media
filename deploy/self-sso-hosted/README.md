@@ -2,15 +2,31 @@
 
 此部署模式只作为平台子应用，不运行独立身份服务，不覆盖现有 `self-hosted` 或 Cloudflare 发布。Web/Admin 复用平台 SDK。有两个显式入口：`compose.yaml` 只提供登录预发，`compose.business.yaml` 则运行 Media 业务 API，必须先应用业务授权迁移。两者都没有中央 Auth 管理权限或数据库底表直读权限。
 
-完整的配置清单、数据库准备顺序和上传、启动步骤见[同机交付手册](cohosted-release.md)。
+## 发布
 
-## 同机部署顺序
+```bash
+pnpm release <环境> patch            # 打 tag 并推送，由 GitHub 打包、部署
+pnpm release <环境> patch --local    # 打 tag 并推送，由这台电脑打包、部署
+pnpm release <环境> status           # 线上版本、服务状态和最近的备份
+pnpm release <环境> rollback         # 退回上一个启用过的版本，数据库不退
+```
 
-平台、中央 Supabase 私有网关和 Media 部署到同一台 Linux 主机，使用现有反向代理。平台和 Media 各用自己的发布目录与运行账户；Media 持久任务目录在发布目录之外，只有一个实例可写。发布配置私下提供 SSH 连接、两个发布目录、持久卷和各公开来源。不要从浏览器来源推断 SSH 目标，也不要把私有配置混入发布包。
+tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate` 检查通过的提交。版本号还可以写 `minor`、`major` 或 `v1.2.3`。
 
-先按平台仓库的 `deploy/self-hosted/README.md`准备中央网关、平台服务和邮件，再注册 Media 子应用并启动登录预发。平台和 Media 的平台登录、换票和身份网关来源必须一致；同机回环监听端口互不重叠。预发通过后才在隔离副本准备 Media 业务模式，不在旧站点上覆盖发布。
+服务器由平台仓库 `aiao-enterprise` 安装和管理：数据库等公共服务、登录服务、公网入口和部署程序都在那边，环境配置也写在那边的 `deploy/self-hosted/environments/<环境>.yml`。本仓库只负责把 Media 发上去。**全新的环境要先发布一次 Media，再发布平台**，顺序反了会直接拒绝。
 
-## 生成部署包和环境配置
+- **本机发布**：把 [`environments/example.yml`](environments/example.yml) 复制成 `<环境>.yml` 并填好，内容和平台那份的 `server` 一段相同。本仓库是公开的，这个文件不进 Git。
+- **GitHub 发布**：需要仓库 Secret `DEPLOY_TARGET_<环境大写>` 和 `DEPLOY_KEY_<环境大写>`，在平台仓库执行 `pnpm release <环境> github` 会一起写好。这把密钥只能发布和退回 Media、查看状态。
+
+发布时先升级数据库（自动备份，一个事务，失败就全部撤销），再换 API，最后换页面。API 只能有一个实例写任务目录，所以先停旧的：等正在进行的生成任务做完才退出，这期间新任务返回 429，查询照常；之后一两秒内的请求由入口暂存，不会报错。API 没有变化时不重启。
+
+`release/` 目录和平台仓库 `deploy/self-hosted/release/` 完全相同，改了要同步过去。
+
+已有 Media 数据的接入、切流和内容工作台的安装见[同机交付手册](cohosted-release.md)。
+
+## 部署包和环境配置
+
+上线用上面的命令。这一节的变量和任务只用来在本机或预发环境单独验证：服务器上的同名变量由部署程序生成。
 
 | 变量                             | 用途                                                                 |
 | -------------------------------- | -------------------------------------------------------------------- |

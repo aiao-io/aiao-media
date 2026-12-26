@@ -64,9 +64,16 @@ test('直接打包就带着升级文件、模板种子、工作台和两端的�
       'database/bootstrap-empty.sql',
       'database/seed-templates.sql',
       'database/upgrade.sql',
-      'media-sso.sql'
+      'ingress/identity.caddy',
+      'ingress/site.caddy',
+      'ingress/sso.json',
+      'media-sso.sql',
+      'release.json'
     ].sort()
   );
+  const { files: listed, ...release } = JSON.parse(await readFile(join(output, 'release.json'), 'utf8'));
+  assert.deepEqual(release, { format: 1, app: 'media', version: 'v0.0.0', commit: '0'.repeat(40), assets: ['web'] });
+  assert.deepEqual(Object.keys(listed), files.filter(name => name !== 'release.json').sort());
   assert.deepEqual(await readdir(options.parent), ['media-self-sso-hosted']);
 });
 
