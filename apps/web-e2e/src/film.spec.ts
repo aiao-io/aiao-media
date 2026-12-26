@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
@@ -236,7 +236,9 @@ test('工程和别的窗口冲突、存不进去时，不切换工作区；处�
   await page.getByLabel('文案，同时是字幕').fill('这个窗口写的');
   await expect(page.getByText('另一个窗口改过或删除了这个工程')).toBeVisible();
   await switchWorkspace(page, '导入前工作区');
-  await expect(page.getByText('成片工程还没有保存，请先处理冲突或重试保存。')).toBeVisible();
+  await expect(
+    page.getByText('「图文成片」页面里的工程「这个窗口写的」还没有保存，请先回到那一页处理。')
+  ).toBeVisible();
   expect(await profile(page)).toBe(imported);
 
   await page.goBack();
@@ -339,6 +341,43 @@ test('按镜头配音：确认后才提交，失败的单独重试，中途关�
   await page.getByRole('button', { name: '改回第 2 个镜头的文案' }).click();
   await expect(page.getByText('配音都做好了。')).toBeVisible();
   expect(submitted).toHaveLength(4);
+});
+
+test('刚提交就关页：平台收到了就接着取回，没收到就能再提交，都不重复扣积分', async ({ page }) => {
+  const { platform, submitted } = await speechPlatform(page);
+  await importLibrary(page);
+  const shots = await createScript(page, ['平台收到了', '平台没收到']);
+  page.on('dialog', dialog => void dialog.accept());
+  /** 点生成，请求发出去、还没有回执时离开页面，再重新打开工程。`arrives` 是平台有没有收到。 */
+  const leaveWhileSubmitting = async (button: string, arrives: boolean) => {
+    let leave = () => undefined as void;
+    const left = new Promise<void>(resolve => (leave = resolve));
+    const intercept = async (route: Route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await page.goto('about:blank');
+      await (arrives ? route.fallback() : route.abort());
+      leave();
+    };
+    await page.route('**/api/relay/tasks/**', intercept);
+    await page.getByRole('button', { name: button }).click();
+    await left;
+    await page.unroute('**/api/relay/tasks/**', intercept);
+    await page.goto('/film');
+    await page.getByRole('button', { name: '打开 平台收到了' }).click();
+  };
+
+  await leaveWhileSubmitting('只配这一段，第 1 个镜头', true);
+  await expect(shots.nth(0)).toContainText('已有配音', voiced);
+  expect(submitted).toEqual(['平台收到了']);
+
+  await leaveWhileSubmitting('只配这一段，第 2 个镜头', false);
+  await expect(shots.nth(1)).toContainText('尚未接单', voiced);
+  expect(submitted).toEqual(['平台收到了']);
+  await page.getByRole('button', { name: '再试一次，第 2 个镜头' }).click();
+  await expect(page.getByText('配音都做好了。')).toBeVisible(voiced);
+  expect(submitted).toEqual(['平台收到了', '平台没收到']);
+  expect(platform.account.entries.map(entry => entry.delta)).toEqual([-2, -2]);
+  expect(platform.account.reserved).toBe(0);
 });
 
 test('没能确认结果的配音保持待核查，重新打开、再点生成都不重发', async ({ page }) => {

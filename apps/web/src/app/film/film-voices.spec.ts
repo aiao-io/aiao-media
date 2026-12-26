@@ -49,12 +49,16 @@ describe('按镜头配音', () => {
   /** 打开一个工程。同一个 `source` 再打开一次，就是刷新页面。 */
   async function open(project: FilmProject, source = fakeStore(5), options: { available?: number } = {}) {
     const current = signal<FilmProject | null>(project);
+    let stored = project;
     const page = {
       authReady: signal(true),
       paused: signal(false),
       account: signal<string | null>('user'),
-      userId: 'user'
+      userId: 'user',
+      /** 存工程，和页面一样在提交之前调用。 */
+      checkpoint: vi.fn(async () => void (stored = current()!))
     };
+
     const client = {
       authorization: vi.fn(async () => ({ userId: page.userId, session: { access_token: 'fixture' } })),
       credits: vi.fn(async () => ({ account: { available: options.available ?? 1000 } }))
@@ -67,16 +71,20 @@ describe('按镜头配音', () => {
       account: page.account,
       signInState: () => ({ available: true, disconnected: false, joint: false, signedOut: false, refusal: '' }),
       project: current,
-      change: edit => current.update(value => value && edit(value))
+      change: edit => current.update(value => value && edit(value)),
+      checkpoint: page.checkpoint
     });
     opened.push(voices);
-    await voices.loadCatalog();
+    // 页面上谁先谁后不一定，按能力目录后到的来
     await voices.resume();
+    await voices.loadCatalog();
     const states = () => current()!.shots.map(shot => voices.shots().get(shot.id));
     const jobs = () => current()!.shots.map(shot => shot.voice?.jobId ?? null);
     const type = (n: number, text: string) =>
       current.update(value => updateFilmShot(value!, value!.shots[n].id, { text }));
-    return { voices, current, page, client, source, states, jobs, type };
+    /** 存进本机的那一份，关页以后只剩它。 */
+    const saved = () => stored;
+    return { voices, current, saved, page, client, source, states, jobs, type };
   }
 
   it('先说明段数和总积分，取消就不提交；确认后每段提交一次，时长跟着配音', async () => {
@@ -215,6 +223,69 @@ describe('按镜头配音', () => {
     expect(platform.calls.at(-1)).toEqual({ text: '乙', again: true });
     expect(platform.submitted()).toEqual(['甲', '乙']);
     expect(again.states()).toEqual(['ready', 'ready', 'missing']);
+  });
+
+  describe('刚提交就关页', () => {
+    const never = () => new Promise<never>(() => undefined);
+    /** 生成时停在 `step`，再也不往下走，就是那一刻页面没了；然后重新打开。 */
+    async function reopenAfter(
+      step: (first: Awaited<ReturnType<typeof open>>) => void,
+      beforeReopen: () => void = () => undefined
+    ) {
+      const first = await open(film(1, '甲'));
+      step(first);
+      void first.voices.generate();
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+      first.voices.close();
+      beforeReopen();
+      return open(first.saved(), first.source);
+    }
+
+    it('记下了提交、还没记下任务：镜头显示没有配音，同样的文案可以再提交', async () => {
+      const platform = fakePlatform();
+      const again = await reopenAfter(({ source }) => source.calls.savePreferences.mockImplementationOnce(never));
+      expect(again.source.book.submissions).toMatchObject([{ firstSentAt: null }]);
+      expect(platform.calls).toEqual([]);
+      expect(again.states()).toEqual(['missing']);
+      await again.voices.generate();
+      expect(platform.submitted()).toEqual(['甲']);
+      expect(again.states()).toEqual(['ready']);
+      expect(again.source.book.submissions).toHaveLength(1);
+    });
+
+    it('记下了任务、还没发请求：问过平台没有接单，就能再提交', async () => {
+      const platform = fakePlatform();
+      const again = await reopenAfter(({ source }) =>
+        source.calls.markMediaSubmissionSent.mockImplementationOnce(never)
+      );
+      expect(platform.submitted()).toEqual([]);
+      expect(again.states()).toEqual(['missing']);
+      expect(again.voices.refusals().get('甲')).toContain('尚未接单');
+      await again.voices.generate();
+      expect(platform.submitted()).toEqual(['甲']);
+      expect(again.states()).toEqual(['ready']);
+    });
+
+    it('平台收到了、还没有回执：接着取回，不重新提交', async () => {
+      const platform = fakePlatform();
+      const again = await reopenAfter(
+        () => platform.answer('甲', never),
+        () => platform.answer('甲', accept => accept())
+      );
+      expect(platform.calls.at(-1)).toEqual({ text: '甲', again: true });
+      expect(again.voices.busy()).toBe(false);
+      expect(platform.submitted()).toEqual(['甲']);
+      expect(again.states()).toEqual(['ready']);
+    });
+  });
+
+  it('工程存不进本机时不提交：花了积分却记不下来', async () => {
+    const platform = fakePlatform();
+    const { voices, page } = await open(film(1, '甲'));
+    page.checkpoint.mockRejectedValueOnce(new Error('成片工程还没有保存，请先处理冲突或重试保存。'));
+    await voices.generate();
+    expect(platform.calls).toEqual([]);
+    expect(voices.problem()).toContain('还没有保存');
   });
 
   it('配音存好了、工程还没记下就关掉：重新打开时直接用上，不扣积分', async () => {

@@ -49,6 +49,8 @@ export interface FilmVoicesPage {
   signInState(): SignInState;
   project(): FilmProject | null;
   change(edit: (project: FilmProject) => FilmProject): void;
+  /** 把工程存进本机，存不进去就抛错。 */
+  checkpoint(): Promise<void>;
 }
 
 /** 旧版的配音任务没有记语言和语速，对不上，不算。 */
@@ -321,6 +323,8 @@ export class FilmVoices {
     const { account } = await this.page.client().credits();
     if (account.available < total)
       throw new Error(`可用积分不足：这次需要 ${total} 积分，现在可用 ${account.available} 积分。`);
+    // 先存好选定的声音和文案再花积分：刚提交就关页，重新打开时要靠它们对上任务
+    await this.page.checkpoint();
     const projectId = this.page.project()?.id;
     this.queue.set(texts);
     for (const [index, text] of texts.entries()) {

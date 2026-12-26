@@ -74,6 +74,8 @@ export class FilmPage implements OnDestroy {
   private readonly measure = filmContext(document.createElement('canvas'));
   private readonly session = signal<FilmProjectSession | null>(null);
   private readonly images = signal<FilmImages | null>(null);
+  /** 第几次打开，只有最后一次算数。 */
+  private turn = 0;
 
   readonly store = input<LocalMediaStore | null>(null);
   /** 正在看这一页。离开时暂停播放，并释放图片。 */
@@ -180,9 +182,15 @@ export class FilmPage implements OnDestroy {
     await this.session()?.flush();
   }
 
-  /** 换到另一份本机副本之前调用，还有没存进去的就抛错。 */
+  /** 换到另一份本机副本之前调用，还有没存进去的就抛错。错误显示在别的页面上，要说清是哪一页的哪个工程。 */
   async checkpoint(): Promise<void> {
-    await this.session()?.checkpoint();
+    try {
+      await this.session()?.checkpoint();
+    } catch {
+      const title = this.title(this.project());
+      const name = title.length > 20 ? `${title.slice(0, 20)}…` : title;
+      throw new Error(`「图文成片」页面里的工程「${name}」还没有保存，请先回到那一页处理。`);
+    }
   }
 
   title(project: FilmProject | null): string {
@@ -205,9 +213,12 @@ export class FilmPage implements OnDestroy {
     const store = this.store();
     if (!store) return;
     this.problem.set('');
+    const turn = ++this.turn;
+    // 读的时候又打开了别的、去新建了，或者换了本机副本
+    const outdated = () => turn !== this.turn || store !== this.store();
     try {
       const snapshot = await store.filmProject(id);
-      if (store !== this.store()) return;
+      if (outdated()) return;
       if (!snapshot) {
         await this.showList();
         this.problem.set('这个工程已经在别的窗口删除了。');
@@ -218,7 +229,7 @@ export class FilmPage implements OnDestroy {
       this.project.set(snapshot.project);
       this.focus('film-heading');
     } catch {
-      if (store === this.store()) this.problem.set('这个工程读不出来，原数据没有改动。');
+      if (!outdated()) this.problem.set('这个工程读不出来，原数据没有改动。');
     }
   }
 
@@ -250,6 +261,7 @@ export class FilmPage implements OnDestroy {
   }
 
   pick(purpose: FilmPickPurpose, shotId = ''): void {
+    this.turn++;
     this.notice.set('');
     this.picking.set({ purpose, shotId });
   }
@@ -393,7 +405,8 @@ export class FilmPage implements OnDestroy {
           account: this.relayAccount,
           signInState: this.signInState,
           project: this.project,
-          change: edit => this.change(edit)
+          change: edit => this.change(edit),
+          checkpoint: async () => this.session()?.checkpoint()
         })
     );
     if (store) void this.loadList();

@@ -232,7 +232,7 @@ describe('成片工程页面', () => {
     await page.change(page.shots()[0].querySelector('textarea')!, '这里改的');
     await page.save();
     expect(page.element.textContent).toContain('另一个窗口改过或删除了这个工程');
-    await expect(page.component.checkpoint()).rejects.toThrow('还没有保存');
+    await expect(page.component.checkpoint()).rejects.toThrow(/「图文成片」.*「.+」还没有保存/);
     await page.press('读取最新内容');
     expect(page.texts()).toEqual(['别处改的']);
 
@@ -294,6 +294,49 @@ describe('成片工程页面', () => {
     expect(page.element.textContent).toContain('不会同步');
     expect(page.element.textContent).toContain('不在本机备份里');
     expect(page.element.textContent).toContain('还不能导出');
+  });
+
+  it('很快连点两个工程的「打开」，以后点的为准', async () => {
+    const source = fakeStore(2);
+    source.saved.set(uuid(8), { project: film(8, '先点的'), revision: 1 });
+    source.saved.set(uuid(9), { project: film(9, '后点的'), revision: 1 });
+    const page = await rig(source);
+    let release = () => undefined as void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    source.calls.filmProject.mockImplementationOnce(async id => {
+      await held;
+      return source.saved.get(id) ?? null;
+    });
+    page.button('打开 先点的').click();
+    page.button('打开 后点的').click();
+    await page.settle();
+    release();
+    await page.settle();
+    expect(page.texts()).toEqual(['后点的']);
+    await page.change(page.shots()[0].querySelector('textarea')!, '改的是后点的');
+    await page.save();
+    expect(source.saved.get(uuid(8))!.project.shots[0].text).toBe('先点的');
+    expect(source.saved.get(uuid(9))!.project.shots[0].text).toBe('改的是后点的');
+  });
+
+  it('打开还没读完就去新建，不会被读完的那个换掉', async () => {
+    const source = fakeStore(2);
+    source.saved.set(uuid(8), { project: film(8, '先点的'), revision: 1 });
+    const page = await rig(source);
+    let release = () => undefined as void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    source.calls.filmProject.mockImplementationOnce(async id => {
+      await held;
+      return source.saved.get(id) ?? null;
+    });
+    page.button('打开 先点的').click();
+    await page.press('新建成片');
+    release();
+    await page.settle();
+    await page.press('选择 图片 1');
+    await page.press('用 1 张图片新建');
+    expect(page.texts()).toEqual(['']);
+    expect(source.saved.size).toBe(2);
   });
 
   describe('配音', () => {
@@ -372,6 +415,20 @@ describe('成片工程页面', () => {
       await again.press('打开 甲');
       expect(fetch).not.toHaveBeenCalled();
       expect(platform.calls).toHaveLength(1);
+    });
+
+    it('工程和别的窗口冲突、存不进去时，不提交配音，说明先处理', async () => {
+      const platform = fakePlatform();
+      const source = fakeStore(1);
+      source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+      const page = await rig(source, true);
+      await page.press('打开 甲');
+      source.saved.set(uuid(9), { project: film(9, '别的窗口写的'), revision: 2 });
+      await page.press('生成配音（1 段，共 2 积分）');
+      await page.settle();
+      expect(platform.calls).toEqual([]);
+      expect(page.element.textContent).toContain('成片工程还没有保存，请先处理冲突');
+      expect(page.element.textContent).toContain('另一个窗口改过');
     });
 
     it('一段被拒：镜头上说明原因，只再试这一段', async () => {

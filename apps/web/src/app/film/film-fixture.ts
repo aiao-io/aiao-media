@@ -18,6 +18,7 @@ import type {
 import type { LocalWorkQuery } from '../../local-data/index';
 import { LocalMediaError } from '../../local-data/local-media-error';
 import * as log from '../../local-data/media-submissions';
+import { ProviderFailure } from '../local-provider';
 import * as relayApi from '../relay-task-client';
 
 /** 测试用的标识，第 n 个。 */
@@ -85,6 +86,8 @@ export function fakePlatform() {
   const confirmed: string[] = [];
   vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
   vi.spyOn(relayApi, 'runMediaRelayTask').mockImplementation(async run => {
+    if (!run.request && !run.ticket.accepted && !known.has(run.id))
+      throw new ProviderFailure('请求尚未接单，原标识已封存；本次未扣积分，可以重新生成。', true);
     const text = run.request ? (run.request as { text: string }).text : (known.get(run.id) ?? '');
     calls.push({ text, again: !run.request });
     known.set(run.id, text);
