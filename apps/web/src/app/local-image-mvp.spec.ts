@@ -144,7 +144,7 @@ describe('多媒体侧边栏导航', () => {
   });
 });
 
-describe('图文成片入口', () => {
+describe('图文成片页面', () => {
   async function filmRig() {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as never);
@@ -157,12 +157,21 @@ describe('图文成片入口', () => {
     return { ...r, settle };
   }
 
-  it('侧边栏能进入，地址和标题对应；去别的页面再回来，还是原来那个', async () => {
+  it('能导出之前，侧边栏和别的页面都没有入口，也不提到它', async () => {
     const r = await filmRig();
-    r.element.querySelector<HTMLAnchorElement>('.app-sidebar a[href="/film"]')!.click();
+    for (const view of ['discover', 'studio', 'library', 'providers'] as const) {
+      r.component.navigate(view);
+      expect(await r.settle()).not.toMatch(/图文成片|成片工程/);
+      expect(r.element.querySelector('a[href="/film"]')).toBeNull();
+    }
+    r.session.close();
+  });
+
+  it('地址和标题对应；去别的页面再回来，还是原来那个', async () => {
+    const r = await filmRig();
+    r.component.navigate('film');
     expect(await r.settle()).toContain('全部成片');
     expect([location.pathname, r.component.headerTitle()]).toEqual(['/film', '图文成片']);
-    expect(r.element.querySelector('.app-sidebar a[href="/film"].active')).not.toBeNull();
     const page = r.element.querySelector('app-film-page')!;
     r.component.navigate('library');
     await r.settle();
