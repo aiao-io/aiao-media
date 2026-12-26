@@ -29,6 +29,9 @@
     },
     {
       "path": "../../packages/api-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/domain/tsconfig.lib.json"
     }
   ]
 }

@@ -123,7 +123,14 @@ fn owner(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-pub fn schema(root: &Path, profile_id: &str, upgrade: bool) -> Result<(), String> {
+/// 与网页的 `local-schema.ts` 一致：1 最初的版本，2 有 JPEG 图片，3 有图文成片工程。
+const LATEST_SCHEMA: u8 = 3;
+
+/// 核对工作区的数据版本，低于 `minimum` 时提高到它。只升不降，不认识的版本一律拒绝。
+pub fn schema(root: &Path, profile_id: &str, minimum: u8) -> Result<(), String> {
+    if !(1..=LATEST_SCHEMA).contains(&minimum) {
+        return Err("版本标记无效".into());
+    }
     let id = uuid::Uuid::parse_str(profile_id).map_err(|_| "工作区标识无效")?;
     let directory = root.join("media-schema");
     fs::create_dir_all(&directory).map_err(|_| "版本目录不可写")?;
@@ -133,11 +140,11 @@ pub fn schema(root: &Path, profile_id: &str, upgrade: bool) -> Result<(), String
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "1".into(),
         Err(_) => return Err("版本标记不可读，原数据保留".into()),
     };
-    if version != "1" && version != "2" {
-        return Err("本机数据版本不兼容，请更新应用；原数据保留".into());
-    }
-    let next = if upgrade || version == "2" { "2" } else { "1" };
-    if path.exists() && version == next {
+    let current = (1..=LATEST_SCHEMA)
+        .find(|known| known.to_string() == version)
+        .ok_or("本机数据版本不兼容，请更新应用；原数据保留")?;
+    let next = current.max(minimum);
+    if path.exists() && current == next {
         return Ok(());
     }
     let temporary = directory.join(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -146,7 +153,7 @@ pub fn schema(root: &Path, profile_id: &str, upgrade: bool) -> Result<(), String
         .write(true)
         .open(&temporary)
         .map_err(|_| "版本标记不可写")?;
-    file.write_all(next.as_bytes())
+    file.write_all(next.to_string().as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|_| "版本标记写入失败")?;
     fs::rename(&temporary, &path).map_err(|_| "版本标记提交失败")?;
@@ -157,7 +164,7 @@ pub fn schema(root: &Path, profile_id: &str, upgrade: bool) -> Result<(), String
 pub fn media_schema(
     window: WebviewWindow,
     profile_id: String,
-    upgrade: bool,
+    minimum: u8,
     saves: State<Saves>,
 ) -> Result<(), String> {
     owner(&window)?;
@@ -169,7 +176,7 @@ pub fn media_schema(
             .app_data_dir()
             .map_err(|_| "数据目录不可用")?,
         &profile_id,
-        upgrade,
+        minimum,
     )
 }
 
@@ -271,15 +278,21 @@ mod tests {
     fn marker_never_downgrades_or_accepts_unknown_versions() {
         let root = std::env::temp_dir().join(format!("aiao-media-{}", uuid::Uuid::new_v4()));
         let id = uuid::Uuid::new_v4().to_string();
-        schema(&root, &id, false).unwrap();
-        schema(&root, &id, true).unwrap();
-        schema(&root, &id, false).unwrap();
         let marker = root.join("media-schema").join(&id);
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "2");
-        fs::write(&marker, "3").unwrap();
-        assert!(schema(&root, &id, true).is_err());
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "3");
-        assert!(schema(&root, "../bad", false).is_err());
+        for (minimum, expected) in [(1, "1"), (2, "2"), (1, "2"), (3, "3"), (2, "3"), (1, "3")] {
+            schema(&root, &id, minimum).unwrap();
+            assert_eq!(fs::read_to_string(&marker).unwrap(), expected);
+        }
+        for unknown in ["4", "03", ""] {
+            fs::write(&marker, unknown).unwrap();
+            assert!(schema(&root, &id, 3).is_err());
+            assert_eq!(fs::read_to_string(&marker).unwrap(), unknown);
+        }
+        fs::write(&marker, "1").unwrap();
+        assert!(schema(&root, &id, 4).is_err());
+        assert!(schema(&root, &id, 0).is_err());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "1");
+        assert!(schema(&root, "../bad", 1).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

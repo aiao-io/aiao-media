@@ -44,8 +44,8 @@ export async function localFilesystem(rootDir: string): Promise<StorageFilesyste
   return new OpfsStorageFilesystem(rootDir);
 }
 /** 浏览器兼容标记由工作区锁内的现有存储维护。 */
-export function nativeSchema(_profileId: string, _upgrade = false): Promise<void> {
-  void [_profileId, _upgrade];
+export function nativeSchema(_profileId: string, _minimum = 1): Promise<void> {
+  void [_profileId, _minimum];
   return Promise.resolve();
 }
 /** 浏览器文件下载由原生链接处理。 */
