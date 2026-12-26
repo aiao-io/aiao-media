@@ -649,7 +649,15 @@
                   <p class="state-error">{{ error() }}</p>
                 }
                 <p class="state-copy">请核对平台任务与积分流水；结果未确认时不会自动重发，预占积分将在结清后释放。</p>
-                <button class="secondary" [disabled]="settingsBusy()" (click)="acknowledgeUnknown()">
+                @if (unlockNotice()) {
+                  <p class="state-copy" id="unlock-notice-studio">{{ unlockNotice() }}</p>
+                }
+                <button
+                  class="secondary"
+                  [attr.aria-describedby]="unlockNotice() ? 'unlock-notice-studio' : null"
+                  [disabled]="settingsBusy() || !!unlockNotice()"
+                  (click)="acknowledgeUnknown()"
+                >
                   已核对，解除本机锁定
                 </button>
               </div>
@@ -1214,8 +1222,16 @@
     </section>
     @if (uncertain()) {
       <div class="notice" role="status">
-        <p>上一次请求仍待核对，当前只锁定新的生成请求。可以继续编辑本机草稿。</p>
-        <button class="secondary sm" [disabled]="settingsBusy()" (click)="acknowledgeUnknown()">
+        <p>上一次请求仍待核对。核对前不能提交新的生成、导入备份或返回别的工作区，可以继续编辑草稿和导出备份。</p>
+        @if (unlockNotice()) {
+          <p id="unlock-notice-settings">{{ unlockNotice() }}</p>
+        }
+        <button
+          class="secondary sm"
+          [attr.aria-describedby]="unlockNotice() ? 'unlock-notice-settings' : null"
+          [disabled]="settingsBusy() || !!unlockNotice()"
+          (click)="acknowledgeUnknown()"
+        >
           已核对，解除本机锁定
         </button>
       </div>
@@ -1315,7 +1331,7 @@
           备份；恢复会切换到独立工作区，原工作区保留；校验失败不切换。
         </p>
         <div class="provider-actions">
-          <button class="primary" [disabled]="localStatus() !== 'ready' || inFlight()" (click)="exportBackup()">
+          <button class="primary" [disabled]="localStatus() !== 'ready' || exportBlocked()" (click)="exportBackup()">
             导出本机备份
           </button>
           <label class="secondary backup-import">
@@ -1336,7 +1352,7 @@
         }
         @if (backupWorkspaces().length) {
           <h3>保留的本机工作区</h3>
-          <p>导入和切换不会合并或删除已有内容。可在这里返回之前的工作区，无需登录。</p>
+          <p>导入和切换不会合并或删除已有内容。可在这里返回之前的工作区，无需登录；有任务等着核对时要先核对。</p>
           @for (workspace of backupWorkspaces(); track workspace.id) {
             <div class="provider-actions">
               <span class="provider-url">

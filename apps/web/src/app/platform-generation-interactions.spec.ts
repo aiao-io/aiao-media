@@ -405,6 +405,76 @@ it('核对账号的本机副本没走完时主区是藏着的，原因写在外�
   expect(visible.map(item => item.textContent.trim())).toContain('产品服务暂不可用，原数据保留。');
 });
 
+describe('「已核对，解除本机锁定」的按钮', () => {
+  const taskId = '10000000-0000-4000-8000-000000000031';
+  const unlock = (r: ReturnType<typeof rig>) =>
+    [...r.element.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent.trim() === '已核对，解除本机锁定'
+    )!;
+  const reason = (r: ReturnType<typeof rig>) =>
+    r.element.querySelector(`#${unlock(r).getAttribute('aria-describedby')}`)?.textContent.trim();
+  /** 一个等着核对的平台任务，没有记下提交账号。 */
+  function locked(view: 'studio' | 'providers') {
+    const r = rig(false);
+    r.component.view.set(view);
+    r.component.platformAvailable.set(true);
+    r.component.job.set({
+      id: taskId,
+      channel: 'platform',
+      request: {
+        kind: 'image',
+        operation: 'text-to-image',
+        providerInstanceId: '00000000-0000-4000-8000-000000000000',
+        providerRevision: 1,
+        modelId: model.id,
+        prompt: '测试图片',
+        aspectRatio: 'square'
+      },
+      status: 'needs_review',
+      createdAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:00:00Z',
+      delivery: { status: 'unavailable', expiresAt: null, acknowledgedAt: null },
+      failure: null
+    });
+    r.component.uncertain.set(true);
+    return r;
+  }
+
+  it.each([
+    ['studio', true, '平台统一登录'],
+    ['studio', false, '邮箱'],
+    ['providers', true, '平台统一登录'],
+    ['providers', false, '邮箱']
+  ] as const)('%s 页没登录时停用，旁边写明怎么登录（联合部署：%s）', (view, joint, method) => {
+    const r = locked(view);
+    r.component.usesPlatformSso.set(joint);
+    r.component.targetKind.set('platform');
+    r.render();
+    expect(unlock(r).disabled).toBe(true);
+    expect(reason(r)).toContain(method);
+    r.component.authStatus.set('signed-in');
+    r.component.authUser.set({ id: owner, email: null });
+    r.render();
+    expect([unlock(r).disabled, reason(r)]).toEqual([true, '账号还没有核对完，核对完才能解除锁定。']);
+    r.component.relayAccount.set(owner);
+    r.render();
+    expect([unlock(r).disabled, unlock(r).hasAttribute('aria-describedby')]).toEqual([false, false]);
+  });
+
+  it('没登录、任务还锁着时，导出按钮能用，导入仍停用', () => {
+    const r = locked('providers');
+    r.render();
+    const save = [...r.element.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent.trim() === '导出本机备份'
+    )!;
+    expect(save.disabled).toBe(false);
+    expect(r.element.querySelector<HTMLInputElement>('.backup-import input')!.disabled).toBe(true);
+    r.component.sending.set(true);
+    r.render();
+    expect(save.disabled).toBe(true);
+  });
+});
+
 describe('联合部署的登录窗口', () => {
   const buttons = (r: ReturnType<typeof rig>) =>
     [...r.element.querySelectorAll<HTMLButtonElement>('dialog button')].map(button => button.textContent.trim());

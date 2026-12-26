@@ -160,7 +160,7 @@ const unbound = (id: string): WorkspaceProfile => ({ id, account: null, binding:
 interface Page {
   state?: SupabaseAuthState;
   profiles?: WorkspaceProfile[];
-  config?: object;
+  config?: object | null;
   prepare?: (memory: Memory, other: Memory) => void;
 }
 
@@ -749,7 +749,7 @@ describe('联合部署：任务只由提交它的账号继续', () => {
   it.each([
     ['联合部署', deployment, true],
     ['独立部署', { url: origin, anonKey: 'sb_publishable_fixture' }, false]
-  ])('%s提交时记下的账号不进任务和令牌', async (_name, config, recorded) => {
+  ])('%s提交时记下的账号不进任务和令牌', async (_name, config, joint) => {
     const result = deferred<Blob>();
     run.mockReturnValue(result.promise);
     const r = await open({ state: signedIn(accountA), config });
@@ -757,7 +757,9 @@ describe('联合部署：任务只由提交它的账号继续', () => {
     const generating = r.component.generate();
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     const [id] = Object.keys(r.memory.read('relay-tasks-v1'));
-    expect(r.memory.read('relay-owners-v1')).toEqual(recorded ? { [id]: accountA } : {});
+    // 独立部署取结果不用带账号，单独记一份，只用来判断谁能解除锁定
+    expect(r.memory.read('relay-owners-v1')).toEqual(joint ? { [id]: accountA } : {});
+    expect(r.memory.read('relay-submitters-v1')).toEqual(joint ? {} : { [id]: accountA });
     expect(JSON.stringify([r.memory.read('tasks-v1'), r.memory.read('relay-tasks-v1')])).not.toContain(accountA);
     result.resolve(png());
     await generating;
@@ -807,7 +809,11 @@ describe('联合部署：任务只由提交它的账号继续', () => {
       ready(r);
       const [left] = r.memory.read('tasks-v1');
       const ticket = r.memory.read('relay-tasks-v1')[taskId];
-      expect(r.component.relayNotice()).toBe('这个任务由另一个账号提交，请用原账号登录后继续。');
+      expect(r.component.relayNotice()).toBe(
+        status === 'needs_review' ?
+          '这个任务由另一个账号提交，请用原账号登录后再核对。登录方式：平台统一登录。'
+        : '这个任务由另一个账号提交，请用原账号登录后继续。'
+      );
       expect([r.component.inFlight(), r.component.working(), r.component.uncertain()]).toEqual([false, false, false]);
       expect(r.component.canGenerate()).toBe(true);
 
@@ -937,6 +943,294 @@ describe('联合部署：任务只由提交它的账号继续', () => {
     expect(r.component.job()?.status).toBe('processing');
     expect(r.component.relayNotice()).toBe('请登录后继续这个任务。');
   });
+});
+
+const selfHosted = { url: origin, anonKey: 'sb_publishable_fixture' };
+describe.each([
+  ['联合部署', deployment, 'relay-owners-v1', '平台统一登录'],
+  ['邮箱登录的部署', selfHosted, 'relay-submitters-v1', '邮箱']
+])('%s：「已核对，解除本机锁定」只有提交任务的本人能用', (_name, config, recordKey, method) => {
+  const review =
+    (owner?: string, change: object = {}) =>
+    (memory: Memory) => {
+      waitingTask(memory, undefined, { status: 'needs_review', ...change });
+      if (owner) memory.put(recordKey, { [taskId]: owner });
+    };
+  const asked = () => vi.spyOn(window, 'confirm').mockReturnValue(true);
+  /** 任务、令牌和平台上的记录都没动。 */
+  const untouched = (r: Awaited<ReturnType<typeof open>>) => {
+    expect(r.memory.read('tasks-v1')[0].acknowledged).toBeUndefined();
+    expect(Object.keys(r.memory.read('relay-tasks-v1'))).toEqual([taskId]);
+    expect(remove).not.toHaveBeenCalled();
+  };
+
+  it('本人核对完就能解除，平台上的任务记录随后清掉', async () => {
+    const confirm = asked();
+    const r = await open({ state: signedIn(accountA), config, prepare: review(accountA) });
+    expect([r.component.uncertain(), r.component.unlockNotice()]).toEqual([true, '']);
+    await r.component.acknowledgeUnknown();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect([r.component.uncertain(), r.component.job()]).toEqual([false, null]);
+    expect(r.memory.read('tasks-v1')[0].acknowledged).toBe(true);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it('别人登录时不能替本人解除，说明怎么登录、不说原账号是谁，也不挡住别人；本人回来仍要核对', async () => {
+    const confirm = asked();
+    const r = await open({ state: signedIn(accountB), config, prepare: review(accountA) });
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.unlockNotice()).toContain(method);
+    expect(r.component.relayNotice()).toBe(r.component.unlockNotice());
+    expect(r.component.unlockNotice()).not.toContain(accountA);
+    expect([r.component.uncertain(), r.component.inFlight()]).toEqual([false, false]);
+    // 没人登录、或者还不知道是谁时，又要先核对才能导入和切换工作区
+    for (const state of [signedOut, signedIn(accountB), offline]) {
+      await r.publish(state);
+      const locked = state.status !== 'signed-in';
+      expect([r.component.uncertain(), r.component.inFlight()]).toEqual([locked, locked]);
+    }
+    expect(r.component.job()?.id).toBe(taskId);
+    await r.publish(signedIn(accountA));
+    expect([r.component.uncertain(), r.component.unlockNotice()]).toEqual([true, '']);
+    await r.component.acknowledgeUnknown();
+    expect(r.memory.read('tasks-v1')[0].acknowledged).toBe(true);
+  });
+
+  it('没登录时不能解除，说明用哪种方式登录', async () => {
+    const confirm = asked();
+    const r = await open({ state: signedOut, config, prepare: review(accountA) });
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.uncertain()).toBe(true);
+    expect(r.component.unlockNotice()).toContain(method);
+    expect(r.component.unlockNotice()).not.toContain(accountA);
+  });
+
+  it.each([
+    ['正在验证会话', checking, '还没有核对完'],
+    ['还没通过验证', offline, '还没有核对完'],
+    ['平台不让用', refused, noAccess]
+  ])('账号%s时不能解除，核对完才行', async (_state, state, text) => {
+    const confirm = asked();
+    const r = await open({ state, config, prepare: review(accountA) });
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.unlockNotice()).toContain(text);
+    await r.publish(signedIn(accountA));
+    expect(r.component.unlockNotice()).toBe('');
+  });
+
+  it('已经登录、本机副本还没核对完时也不能解除', async () => {
+    const confirm = asked();
+    const r = await open({ state: signedOut, config, prepare: review(accountA) });
+    const read = r.metadata.read;
+    const slow = deferred<void>();
+    r.metadata.read = async () => {
+      await slow.promise;
+      return read();
+    };
+    await r.publish(signedIn(accountA));
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.unlockNotice()).toContain('还没有核对完');
+    slow.resolve();
+    await vi.waitFor(() => expect(r.component.unlockNotice()).toBe(''));
+  });
+
+  it.each([
+    ['换了账号', [signedIn(accountB)]],
+    ['同一个账号又重新核对', [checking, signedIn(accountA)]]
+  ])('确认窗口开着时%s，点了确定也不解除', async (_change, states) => {
+    const r = await open({ state: signedIn(accountA), config, prepare: review(accountA) });
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      for (const state of states) void r.publish(state);
+      return true;
+    });
+    await r.component.acknowledgeUnknown();
+    await settle();
+    untouched(r);
+  });
+
+  it('以前的任务没有记下账号：没登录时不能解除，任何核对完的账号都能，不会一直锁着', async () => {
+    const confirm = asked();
+    const r = await open({ state: signedOut, config, prepare: review() });
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.unlockNotice()).toContain(method);
+    await r.publish(signedIn(accountB));
+    expect(r.component.unlockNotice()).toBe('');
+    await r.component.acknowledgeUnknown();
+    expect(r.memory.read('tasks-v1')[0].acknowledged).toBe(true);
+  });
+
+  it.each(['direct', 'proxy'])('更早那种用自己供应商的任务（%s）和平台账号无关，不用登录', async channel => {
+    asked();
+    const r = await open({ state: signedOut, config, prepare: review(undefined, { channel }) });
+    expect([r.component.uncertain(), r.component.unlockNotice()]).toEqual([true, '']);
+    await r.component.acknowledgeUnknown();
+    expect(r.component.uncertain()).toBe(false);
+  });
+
+  it('断开同步以后说明从哪里登录、用哪种方式，不能不登录就解除', async () => {
+    localStorage.setItem('aiao-media-sync-target-v1', JSON.stringify({ kind: 'disconnected' }));
+    const confirm = asked();
+    const r = await open({ config, prepare: review(accountA) });
+    await r.component.acknowledgeUnknown();
+    expect(confirm).not.toHaveBeenCalled();
+    untouched(r);
+    expect(r.component.unlockNotice()).toContain('登录平台账号');
+    expect(r.component.unlockNotice()).toContain(method);
+  });
+
+  it('没登录、任务还锁着也能导出备份，说明没核对的任务不在里面；导入和切换工作区仍要先核对', async () => {
+    const done = { ...task, id: second, status: 'completed', saved: true };
+    const r = await open({
+      state: signedOut,
+      config,
+      prepare: memory => {
+        review(accountA)(memory);
+        memory.put('tasks-v1', [...memory.read('tasks-v1'), done]);
+      }
+    });
+    const pack = vi.spyOn(localBackup, 'createLocalBackup').mockResolvedValue(new Blob(['zip']));
+    const unpack = vi.spyOn(localBackup, 'readLocalBackup');
+    expect([r.component.exportBlocked(), r.component.inFlight()]).toEqual([false, true]);
+    await r.component.exportBackup();
+    expect(pack.mock.calls[0][3].map(item => item.id)).toEqual([second]);
+    expect(r.component.dataMessage()).toContain('没有核对的任务不在备份里');
+    untouched(r);
+    expect(r.component.uncertain()).toBe(true);
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    Object.defineProperty(input, 'files', { value: [new File(['zip'], 'backup.zip')] });
+    await r.component.importBackup({ target: input } as unknown as Event);
+    expect(unpack).not.toHaveBeenCalled();
+    const confirm = asked();
+    localStorage.setItem('aiao-local-previous-profile-v1', second);
+    await r.component.restoreBackupWorkspace(second);
+    expect(confirm).not.toHaveBeenCalled();
+    // 解除以后同一步会走到确认，说明上面是锁挡住的
+    r.component.uncertain.set(false);
+    confirm.mockReturnValue(false);
+    await r.component.restoreBackupWorkspace(second);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+});
+
+it('独立部署取结果途中换了人登录：结果没能确认时不挡住新的账号，本人回来再核对', async () => {
+  const result = deferred<Blob>();
+  run.mockReturnValue(result.promise);
+  const r = await open({
+    state: signedOut,
+    config: selfHosted,
+    prepare: memory => {
+      waitingTask(memory);
+      memory.put('relay-submitters-v1', { [taskId]: accountA });
+    }
+  });
+  expect(run).toHaveBeenCalledOnce();
+  await r.publish(signedIn(accountB));
+  result.reject(new ProviderFailure('代理没有拿到确定结果', false));
+  await vi.waitFor(() => expect(r.component.job()?.status).toBe('needs_review'));
+  await settle();
+  expect([r.component.uncertain(), r.component.inFlight()]).toEqual([false, false]);
+  expect(r.component.unlockNotice()).toContain('另一个账号');
+  expect(r.component.relayNotice()).toBe(r.component.unlockNotice());
+  await r.publish(signedOut);
+  await r.publish(signedIn(accountA));
+  expect([r.component.uncertain(), r.component.unlockNotice()]).toEqual([true, '']);
+});
+
+it('独立部署另一个标签页关掉以后，这里接着取别人的任务：结果没能确认时不锁住现在的账号，也不叫他去核对', async () => {
+  run.mockRejectedValue(new ProviderFailure('代理没有拿到确定结果', false));
+  const held = deferred<void>();
+  const request = vi.mocked(navigator.locks.request).getMockImplementation()!;
+  vi.mocked(navigator.locks.request).mockImplementation(async (name: string, ...rest: unknown[]) => {
+    if (name.startsWith('aiao-local-generation-')) await held.promise;
+    return (request as (...args: unknown[]) => unknown)(name, ...rest) as never;
+  });
+  const r = await open({
+    state: signedIn(accountB),
+    config: selfHosted,
+    prepare: memory => {
+      waitingTask(memory);
+      memory.put('relay-submitters-v1', { [taskId]: accountA });
+    }
+  });
+  expect([r.component.relayAccount(), run.mock.calls.length]).toEqual([accountB, 0]);
+  held.resolve();
+  await vi.waitFor(() => expect(r.component.job()?.status).toBe('needs_review'));
+  await settle();
+  expect([r.component.uncertain(), r.component.error()]).toEqual([false, '']);
+  expect(r.component.relayNotice()).toContain('另一个账号');
+});
+
+it('没登录时才存好的图片不挡着要核对的任务', async () => {
+  const r = await open({
+    state: signedOut,
+    config: selfHosted,
+    prepare: memory => {
+      waitingTask(memory, undefined, { status: 'needs_review' });
+      memory.put('relay-submitters-v1', { [taskId]: accountA });
+    }
+  });
+  const read = () => (r.component as unknown as { readTasks(): Promise<void> }).readTasks();
+  r.component.resultUrl.set('blob:result');
+  await read();
+  expect(r.component.resultUrl()).toBe('blob:result');
+  r.component.saved.set(true);
+  await read();
+  expect([r.component.job()?.id, r.component.resultUrl(), r.component.uncertain()]).toEqual([taskId, null, true]);
+});
+
+it('独立部署核对完账号只重新看锁：不接着取没取完的，不和同步抢', async () => {
+  run.mockRejectedValue(new relayApi.RelayContinuationFailure('平台任务暂不可读，请稍后刷新。'));
+  const r = await open({ state: signedOut, config: selfHosted, prepare: memory => waitingTask(memory) });
+  expect(run).toHaveBeenCalledOnce();
+  await r.publish(signedIn(accountA));
+  expect(run).toHaveBeenCalledOnce();
+  expect([r.component.job()?.status, r.component.uncertain()]).toEqual(['processing', false]);
+});
+
+it('独立部署里别人的图片存好以后，本人回来先看到要核对的任务', async () => {
+  const r = await open({
+    state: signedIn(accountB),
+    config: selfHosted,
+    prepare: memory => {
+      waitingTask(memory, undefined, { status: 'needs_review' });
+      memory.put('relay-submitters-v1', { [taskId]: accountA });
+    }
+  });
+  r.component.job.set({ ...task, id: second, status: 'completed', saved: true } as never);
+  r.component.resultUrl.set('blob:result');
+  r.component.saved.set(true);
+  await r.publish(signedOut);
+  await r.publish(signedIn(accountA));
+  expect([r.component.job()?.id, r.component.resultUrl(), r.component.uncertain()]).toEqual([taskId, null, true]);
+});
+
+it.each([
+  ['没记下账号的任务不用登录就能解除，不会一直锁着', undefined, ''],
+  ['记着账号的任务等账号服务恢复', accountA, '账号服务']
+])('没有账号服务的部署里，%s', async (_name, owner, text) => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const r = await open({
+    config: null,
+    prepare: memory => {
+      waitingTask(memory, undefined, { status: 'needs_review' });
+      if (owner) memory.put('relay-submitters-v1', { [taskId]: owner });
+    }
+  });
+  expect(r.component.unlockNotice()).toContain(text);
+  await r.component.acknowledgeUnknown();
+  expect(r.component.uncertain()).toBe(!!owner);
 });
 
 describe('联合部署：去统一登录再回来', () => {

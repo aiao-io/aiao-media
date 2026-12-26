@@ -446,7 +446,7 @@ test('MiniMax JPEG 原图可保存、按真实后缀下载、刷新回读和备�
   expect(calls).toBe(1);
   expect(reads).toBe(1);
 });
-test('未知结果刷新后仍锁定，不会自动重复提交或切换代理', async ({ page }) => {
+test('未知结果刷新后仍锁定，不会自动重复提交或切换代理；只有本人登录后才能解除', async ({ page }) => {
   let calls = 0;
   await taskFixture(page, () => {
     calls++;
@@ -462,9 +462,28 @@ test('未知结果刷新后仍锁定，不会自动重复提交或切换代理',
   await page.goto('/providers');
   await expect(page.locator('#provider-key, #provider-base')).toHaveCount(0);
   expect(calls).toBe(1);
+  // 没登录的人不能替本人解除，但仍能导出备份；导入要先核对
+  const unlock = page.getByRole('button', { name: '已核对，解除本机锁定' });
+  await expect(unlock).toBeEnabled();
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  await page.getByRole('button', { name: '退出账号', exact: true }).click();
+  await expect(page.getByRole('button', { name: '登录账号', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+  await expect(unlock).toBeDisabled();
+  await expect(unlock).toHaveAccessibleDescription('请用提交这个任务的账号登录，再解除锁定。登录方式：邮箱和密码。');
+  const backup = JSON.parse(backupText(await downloadBackup(page))) as { tasks: unknown[] };
+  expect(backup.tasks).toEqual([]);
+  await expect(page.locator('input[type=file]')).toBeDisabled();
   await page.goto('/images');
+  await expect(unlock).toBeDisabled();
+  await page.getByRole('button', { name: '登录账号', exact: true }).click();
+  await page.getByLabel('邮箱', { exact: true }).fill('generation@example.test');
+  await page.getByLabel('密码', { exact: true }).fill('generation-fixture-password');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
   page.once('dialog', d => d.accept());
-  await page.getByRole('button', { name: '已核对，解除本机锁定' }).click();
+  await unlock.click();
   await prompt(page, '解除锁定后的新提示词');
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
 });
