@@ -298,8 +298,9 @@ test('按镜头配音：确认后才提交，失败的单独重试，中途关�
     void dialog.dismiss();
   });
   await generate.click();
+  // 先存好工程才问，点完不会马上弹出来
+  await expect.poll(() => question).toContain('3 段');
   await expect(generate).toBeVisible();
-  expect(question).toContain('3 段');
   expect(question).toContain('6 积分');
   expect(submitted).toEqual([]);
 
