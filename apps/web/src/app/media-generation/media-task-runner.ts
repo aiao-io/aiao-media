@@ -460,19 +460,33 @@ export class MediaTaskRunner {
     return validateGenerationJobSummary(value) as MediaSubmissionJob;
   }
 
+  /** 记下任务。别的页面会同时来清令牌、记自己的任务：写冲突时照最新的再写一次。 */
   private async writeTask(
     store: LocalMediaStore,
     task: MediaTask,
     ticket?: RelayTicket,
     submitter?: string
   ): Promise<void> {
-    const valid = this.protocolTask(task);
     const [key, known] =
       this.host.appSessionRequired() ? [relayOwnersKey, this.owners] : [relaySubmittersKey, this.submitters];
+    while (!(await this.tryWriteTask(store, task, ticket, submitter && { key, id: submitter })));
+    if (!this.host.current(store)) return;
+    if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
+    if (submitter) known.update(saved => ({ ...saved, [task.id]: submitter }));
+  }
+
+  /** 返回有没有写成，遇到写冲突是 false，别的错误照样抛出。 */
+  private async tryWriteTask(
+    store: LocalMediaStore,
+    task: MediaTask,
+    ticket: RelayTicket | undefined,
+    submitter: { key: string; id: string } | '' | undefined
+  ): Promise<boolean> {
+    const valid = this.protocolTask(task);
     const row = await store.preference('tasks-v1');
     const relay = await store.preference('relay-tasks-v1');
     const tickets = relayTickets(relay?.payload ?? null);
-    const submitters = submitter ? await store.preference(key) : null;
+    const submitters = submitter ? await store.preference(submitter.key) : null;
     const existing = row ? (JSON.parse(row.payload) as unknown[]) : [];
     const all = [
       {
@@ -487,25 +501,28 @@ export class MediaTaskRunner {
       })
     ];
     const next = trimJournal(all, tickets);
-    await store.savePreferences(
-      [
-        { key: 'tasks-v1', payload: JSON.stringify(next), revision: row?.revision ?? null },
-        ...(ticket ?
-          [
-            {
-              key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
-              revision: relay?.revision ?? null
-            }
-          ]
-        : []),
-        ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter, key)] : [])
-      ],
-      true
-    );
-    if (!this.host.current(store)) return;
-    if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
-    if (submitter) known.update(saved => ({ ...saved, [task.id]: submitter }));
+    try {
+      await store.savePreferences(
+        [
+          { key: 'tasks-v1', payload: JSON.stringify(next), revision: row?.revision ?? null },
+          ...(ticket ?
+            [
+              {
+                key: 'relay-tasks-v1',
+                payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
+                revision: relay?.revision ?? null
+              }
+            ]
+          : []),
+          ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter.id, submitter.key)] : [])
+        ],
+        true
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof LocalMediaError && error.code === 'conflict') return false;
+      throw error;
+    }
   }
 
   private decodeTask(payload: string): MediaTask | null {
