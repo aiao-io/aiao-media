@@ -52,8 +52,8 @@ export async function localFilesystem(rootDir: string): Promise<StorageFilesyste
   return createDesktopStorageFilesystem({ transport: await sharedTransport() })(rootDir, { localAdapterName });
 }
 /** 原生标记和数据库位于同一持久域，清理 WebView 缓存不能绕过兼容守卫。 */
-export async function nativeSchema(profileId: string, upgrade = false): Promise<void> {
-  await invoke('media_schema', { profileId, upgrade });
+export async function nativeSchema(profileId: string, minimum = 1): Promise<void> {
+  await invoke('media_schema', { profileId, minimum });
 }
 /** 桌面链接通过保存对话框导出，取消或失败不虚报下载完成。 */
 export async function interceptDownload(

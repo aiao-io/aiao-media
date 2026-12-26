@@ -737,6 +737,9 @@ importers:
       '@aiao-media/api-contracts':
         specifier: workspace:*
         version: link:../../packages/api-contracts
+      '@aiao-media/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@aiao/platform-auth':
         specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
         version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.121.0)

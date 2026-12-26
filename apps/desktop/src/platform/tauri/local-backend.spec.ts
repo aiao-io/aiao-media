@@ -1,6 +1,6 @@
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { interceptDownload, saveDownload } from './local-backend';
+import { interceptDownload, nativeSchema, saveDownload } from './local-backend';
 const port = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => port);
 
@@ -35,5 +35,13 @@ describe('原生文件导出', () => {
     await expect(saveDownload(new Blob(['original']), 'image.png')).rejects.toThrow('disk full');
     expect(port.invoke).toHaveBeenLastCalledWith('media_abort_save', { token: 'token' });
     expect(port.invoke.mock.calls.some(([command]) => command === 'media_finish_save')).toBe(false);
+  });
+});
+describe('原生数据版本标记', () => {
+  it('核对时不提高，写入新格式之前要求至少到那个版本', async () => {
+    await nativeSchema('profile');
+    expect(port.invoke).toHaveBeenLastCalledWith('media_schema', { profileId: 'profile', minimum: 1 });
+    await nativeSchema('profile', 3);
+    expect(port.invoke).toHaveBeenLastCalledWith('media_schema', { profileId: 'profile', minimum: 3 });
   });
 });

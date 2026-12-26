@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@aiao-media/api-contracts": "workspace:*",
+    "@aiao-media/domain": "workspace:*",
     "@aiao/platform-auth": "file:../../vendor/aiao-platform-auth-0.0.1.tgz",
     "@aiao/rx": "0.0.31",
     "@aiao/rx-adapter-supabase": "0.0.31",

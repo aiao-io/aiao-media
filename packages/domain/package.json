@@ -11,6 +11,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./film": {
+      "types": "./src/film/index.ts",
+      "import": "./src/film/index.ts",
+      "default": "./src/film/index.ts"
+    },
     "./workbench": {
       "types": "./src/workbench/index.ts",
       "import": "./src/workbench/index.ts",

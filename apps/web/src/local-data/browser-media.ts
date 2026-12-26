@@ -34,17 +34,12 @@ import {
   type TranscriptResult,
   type VideoResultMetadata
 } from '@aiao-media/api-contracts';
+import { missingFilmSources, type FilmMissingSources, type FilmProject } from '@aiao-media/domain/film';
 import type { AiaoRxEvent, EntityStaticType, EntityType, FindAllOptions, IRepository } from '@aiao/rx';
 import { AiaoRx, Entity, EntityBase, PropertyType, SyncType } from '@aiao/rx';
 import type { StorageFilesystem } from '@aiao/rx-plugin-storage';
 import { defer, distinctUntilChanged, firstValueFrom, map, Observable, Subject, takeUntil } from 'rxjs';
-import {
-  configureLocalAdapter,
-  localAdapterName,
-  localFilesystem,
-  nativeBackend,
-  nativeSchema
-} from '../platform/local-backend';
+import { configureLocalAdapter, localAdapterName, localFilesystem, nativeBackend } from '../platform/local-backend';
 import type { DraftNotebook } from './draft-notebook';
 import {
   acceptNotebookConflicts,
@@ -60,6 +55,14 @@ import {
   recoverNotebookConflict,
   validateNotebook
 } from './draft-notebook';
+import {
+  filmProjectPayload,
+  filmProjectSummary,
+  LocalFilmProject,
+  readFilmProject,
+  type FilmProjectSnapshot,
+  type LocalFilmProjectSummary
+} from './film-projects';
 import type { ImageDraftSource, ImageSubmissionBook, ImageSubmissionSelection } from './image-submissions';
 import {
   attachImageUpload,
@@ -80,6 +83,7 @@ import {
 } from './local-collections';
 import { LocalImageSourceError, LocalMediaError } from './local-media-error';
 import { localRepository } from './local-repository';
+import { assertLocalSchema, raiseLocalSchema } from './local-schema';
 import { connectMediaDevTools } from './media-devtools';
 import {
   MediaResultError,
@@ -529,29 +533,10 @@ class SyncedWorkMetadata extends EntityBase {
   workId!: string;
   payload!: string;
 }
-/** This marker must be checked under the workspace lock before opening or using
- * the database. Future incompatible migrations must raise it before changing
- * data. An old, already open tab must stop too; never lower or remove the marker.
- * Releases predating this guard are not safe rollback targets.
- */
-async function assertLocalSchema(userId: string) {
-  await nativeSchema(userId);
-  const key = `aiao-local-schema-${userId}`;
-  const version = localStorage.getItem(key);
-  if (version !== null && version !== '1' && version !== '2')
-    throw new LocalMediaError('incompatible', '本机数据版本与此应用不兼容，请更新应用后重试；原数据未更改。');
-  if (version === null) localStorage.setItem(key, '1');
-}
-async function requireJpegSchema(userId: string) {
-  await nativeSchema(userId, true);
-  const key = `aiao-local-schema-${userId}`;
-  if (localStorage.getItem(key) === '2') return;
-  try {
-    localStorage.setItem(key, '2');
-  } catch {
-    throw new LocalMediaError('unavailable', '无法记录图片格式版本，原数据未更改，JPEG 未保存。');
-  }
-}
+const requireJpegSchema = (userId: string) =>
+  raiseLocalSchema(userId, 2, '无法记录图片格式版本，原数据未更改，JPEG 未保存。');
+const requireFilmSchema = (userId: string) =>
+  raiseLocalSchema(userId, 3, '无法记录本机数据版本，原数据未更改，成片工程未保存。');
 const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), v => v.toString(16).padStart(2, '0')).join('');
 async function digest(blob: Blob): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
@@ -637,6 +622,7 @@ export class LocalMediaStore {
         LocalAudioSubmissionJournal,
         LocalVideoSubmissionJournal,
         LocalMediaSubmissionJournal,
+        LocalFilmProject,
         SyncedWorkMetadata
       ],
       sync: { local: { adapter: adapterName }, type: SyncType.None }
@@ -997,6 +983,78 @@ export class LocalMediaStore {
           })
         )
     );
+  }
+  /** 当前工作区的全部成片工程，最近改过的在前。读不出来的也列出，方便删除。 */
+  async filmProjects(): Promise<LocalFilmProjectSummary[]> {
+    return this.exclusive(async () => {
+      const rows = await this.readRows(LocalFilmProject, { where: emptyWhere });
+      return rows
+        .map(filmProjectSummary)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+    });
+  }
+  async filmProject(id: string): Promise<FilmProjectSnapshot | null> {
+    return this.exclusive(async () => {
+      const row = await this.filmProjectRow(id);
+      return row ? readFilmProject(row) : null;
+    });
+  }
+  /** 保存整个工程。`expectedRevision` 是上次读到的版本，新工程传 null。 */
+  async saveFilmProject(project: FilmProject, expectedRevision: number | null): Promise<FilmProjectSnapshot> {
+    const payload = filmProjectPayload(project);
+    return this.exclusive(async () => {
+      const old = await this.filmProjectRow(project.id);
+      if (old) readFilmProject(old);
+      if ((old?.revision ?? null) !== expectedRevision)
+        throw new LocalMediaError('conflict', '另一窗口已修改或删除这个成片工程；当前内容保留，未覆盖对方。');
+      if (old?.payload === payload) return readFilmProject(old);
+      await requireFilmSchema(this.userId);
+      const repo = await this.repository(LocalFilmProject);
+      const revision = (old?.revision ?? 0) + 1;
+      if (old) return readFilmProject(await repo.update(old, { payload, revision }));
+      return readFilmProject(
+        await repo.create(
+          this.db.entityManager.instantiate(LocalFilmProject, { projectId: project.id, payload, revision })
+        )
+      );
+    });
+  }
+  /** 只删除工程本身，图片、配音、音乐和已导出的成片都留在作品库。 */
+  async deleteFilmProject(id: string): Promise<void> {
+    return this.exclusive(async () => {
+      const row = await this.filmProjectRow(id);
+      if (row) await (await this.repository(LocalFilmProject)).remove(row);
+    });
+  }
+  /** 按镜头找出本机已经没有的素材。传入的工程可以还没保存。 */
+  async missingFilmSources(project: FilmProject): Promise<FilmMissingSources> {
+    return this.exclusive(async () => {
+      const audioIds = project.shots.flatMap(shot => (shot.voice ? [shot.voice.jobId] : []));
+      if (project.music) audioIds.push(project.music.jobId);
+      const images = await this.readRows(LocalImageWork, {
+        where: {
+          combinator: 'and',
+          rules: [
+            { field: 'stage', operator: '=', value: 'ready' },
+            { field: 'jobId', operator: 'in', value: project.shots.map(shot => shot.imageJobId) }
+          ]
+        }
+      });
+      const audio = await this.readRows(LocalMediaAsset, {
+        where: {
+          combinator: 'and',
+          rules: [
+            { field: 'stage', operator: '=', value: 'ready' },
+            { field: 'kind', operator: '=', value: 'audio' },
+            { field: 'jobId', operator: 'in', value: audioIds }
+          ]
+        }
+      });
+      return missingFilmSources(project, {
+        images: new Set(images.map(work => work.jobId)),
+        audio: new Set(audio.map(asset => asset.jobId))
+      });
+    });
   }
   async lockAccount(): Promise<void> {
     if (!this.locked) this.channel.postMessage({ locked: true });
@@ -1705,6 +1763,12 @@ export class LocalMediaStore {
       await assertLocalSchema(this.userId);
       return operation();
     });
+  }
+  private async filmProjectRow(id: string): Promise<LocalFilmProject | undefined> {
+    const [row] = await this.readRows(LocalFilmProject, {
+      where: { combinator: 'and', rules: [{ field: 'projectId', operator: '=', value: id }] }
+    });
+    return row;
   }
   private async readRows<T extends EntityType>(
     entity: T,
