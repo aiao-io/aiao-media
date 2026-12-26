@@ -616,17 +616,42 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     set('store', store);
     set('workspaceKey', 'fixture-workspace');
     set('appSessionRequired', joint);
-    const signIn = async (next: string | null) => {
-      current.account = next;
-      set('relayAccount', next);
-      set('authReady', next !== null);
+    const signedIn = { available: true, disconnected: false, joint, signedOut: false, refusal: '' };
+    const show = async () => {
       fixture.detectChanges();
       await settle();
       fixture.detectChanges();
     };
+    const signIn = async (next: string | null) => {
+      current.account = next;
+      set('relayAccount', next);
+      set('authReady', next !== null);
+      set('signInState', { ...signedIn, signedOut: next === null });
+      await show();
+    };
+    /** 还没有核对完的账号，或者部署本身登录不了；`change` 是和「已登录」不一样的地方。 */
+    const signInState = async (change: Partial<typeof signedIn>) => {
+      set('relayAccount', null);
+      set('authReady', !change.signedOut);
+      set('signInState', { ...signedIn, ...change });
+      await show();
+    };
+    /** 页面上的「记录已核查」：`null` 是没有这个按钮，不然是能不能点和它旁边写的原因。 */
+    const reviewButton = () => {
+      const element = fixture.nativeElement as HTMLElement;
+      const [button, ...rest] = [...element.querySelectorAll('button')].filter(
+        item => item.textContent?.trim() === '记录已核查'
+      );
+      expect(rest).toEqual([]);
+      if (!button) return null;
+      const reason = button.getAttribute('aria-describedby');
+      return { enabled: !button.disabled, reason: reason && element.querySelector(`#${reason}`)!.textContent!.trim() };
+    };
     return {
       page: fixture.componentInstance,
       text: () => fixture.nativeElement.textContent as string,
+      signInState,
+      reviewButton,
       /** 点页面上写着 `label` 的按钮。 */
       click: async (label: string) => {
         const buttons = [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')];
@@ -716,7 +741,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
   it('另一个账号不能替原账号记录已核查', async () => {
     const r = await openPage({ owner: accountA, status: 'needs_review' });
     await r.signIn(accountB);
-    expect(r.text()).toContain('这个任务由另一个账号提交，请用原账号登录后继续。');
+    expect(r.text()).toContain('这个任务由另一个账号提交，请用原账号登录后再核对。登录方式：平台统一登录。');
     expect(r.text()).not.toContain('记录已核查');
     await r.page.acknowledge();
     expect(r.page.task()?.acknowledged).toBeUndefined();
@@ -752,7 +777,9 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     r.run.mockReturnValue(new Promise(() => undefined));
     void r.page.submit();
     await vi.waitFor(() => expect(r.run).toHaveBeenCalledOnce());
-    expect(await r.read('relay-owners-v1')).toEqual(joint ? { [taskId]: accountA } : {});
+    const recorded = { [taskId]: accountA };
+    expect(await r.read('relay-owners-v1')).toEqual(joint ? recorded : {});
+    expect(await r.read('relay-submitters-v1')).toEqual(joint ? {} : recorded);
     expect(JSON.stringify([await r.read('tasks-v1'), await r.read('relay-tasks-v1')])).not.toContain(accountA);
   });
 
@@ -1344,6 +1371,251 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       expect([r.page.task()?.id, r.page.error()]).toEqual([videoId, '']);
       expect(r.text()).not.toContain('记录已核查');
     });
+  });
+
+  describe.each([
+    ['联合部署', true, '登录方式：平台统一登录。'],
+    ['独立部署', false, '登录方式：邮箱和密码。']
+  ])('%s：「记录已核查」只有提交任务的本人能用', (_deployment, joint, method) => {
+    type Page = Awaited<ReturnType<typeof openPage>>;
+    const recordKey = joint ? 'relay-owners-v1' : 'relay-submitters-v1';
+    const deployed = { joint };
+    /** 打开一个等人核对的配音任务；`owner` 是记下的提交账号，以前的版本没有。 */
+    async function openReview(owner?: string) {
+      const r = await openPage({ joint, status: 'needs_review' });
+      if (owner)
+        await r.store.savePreferences([
+          { key: recordKey, payload: JSON.stringify({ [taskId]: owner }), revision: null }
+        ]);
+      return r;
+    }
+    /** 任务、令牌、提交记录和平台上的任务都没动。 */
+    async function untouched(r: Page) {
+      await r.page.acknowledge();
+      expect((await rows(r))[0].acknowledged).toBeUndefined();
+      expect(Object.keys(await r.read('relay-tasks-v1'))).toEqual([taskId]);
+      expect(r.store.markMediaSubmissionHandled).not.toHaveBeenCalled();
+      expect(r.remove).not.toHaveBeenCalled();
+    }
+    const rows = async (r: Page) =>
+      (await r.read('tasks-v1')) as { id: string; status: string; acknowledged?: boolean }[];
+
+    it('本人核对完就能记录，平台上的任务随后清掉', async () => {
+      const r = await openReview(accountA);
+      await r.signIn(accountA);
+      expect(r.reviewButton()).toEqual({ enabled: true, reason: null });
+      await r.click('记录已核查');
+      expect((await rows(r))[0].acknowledged).toBe(true);
+      expect(r.remove).toHaveBeenCalledOnce();
+      expect([r.reviewButton(), await r.read('relay-tasks-v1')]).toEqual([null, {}]);
+    });
+
+    it('别人登录时没有按钮，说明怎么登录、不说原账号是谁；本人回来能记录', async () => {
+      const r = await openReview(accountA);
+      await r.signIn(accountB);
+      await untouched(r);
+      expect(r.reviewButton()).toBeNull();
+      expect(r.text()).toContain(`这个任务由另一个账号提交，请用原账号登录后再核对。${method}`);
+      // 自己没有要核对的，看过一次就停下
+      const reads = vi.mocked(r.store.collection).mock.calls.length;
+      await settle();
+      expect(r.store.collection).toHaveBeenCalledTimes(reads);
+      expect(r.text()).not.toContain(accountA);
+      await r.signIn(accountA);
+      expect(r.reviewButton()).toEqual({ enabled: true, reason: null });
+    });
+
+    it('没登录时按钮停用，说明用哪种方式登录；登录过的账号退出以后也一样', async () => {
+      const r = await openReview(accountA);
+      for (const before of [null, accountB, accountA]) {
+        await r.signIn(before);
+        await r.signIn(null);
+        await untouched(r);
+        expect(r.reviewButton()).toEqual({
+          enabled: false,
+          reason: `请用提交这个任务的账号登录，再记录核查。${method}`
+        });
+        expect(r.text()).not.toContain(accountA);
+      }
+    });
+
+    it.each([
+      ['还没核对完', '', '账号还没有核对完，核对完才能记录核查。'],
+      ['被平台拒绝', '没有此应用权限，请联系平台管理员。', '没有此应用权限，请联系平台管理员。']
+    ])('账号%s时按钮停用，写明原因；核对完就能记录', async (_state, refusal, reason) => {
+      const r = await openReview(accountA);
+      await r.signInState({ ...deployed, refusal });
+      await untouched(r);
+      expect(r.reviewButton()).toEqual({ enabled: false, reason });
+      await r.signIn(accountA);
+      expect(r.reviewButton()).toEqual({ enabled: true, reason: null });
+    });
+
+    it('旧任务没有记下账号：没登录不能记录，哪个账号核对完都能，不会一直留着', async () => {
+      const r = await openReview();
+      await r.signIn(null);
+      await untouched(r);
+      expect(r.reviewButton()?.enabled).toBe(false);
+      await r.signIn(accountB);
+      await r.click('记录已核查');
+      expect((await rows(r))[0].acknowledged).toBe(true);
+    });
+
+    it('部署没有可用的账号服务：没记下账号的不用登录，记着账号的等服务恢复', async () => {
+      const old = await openReview();
+      await old.signInState({ available: false, signedOut: true });
+      expect(old.reviewButton()).toEqual({ enabled: true, reason: null });
+      TestBed.resetTestingModule();
+      const r = await openReview(accountA);
+      await r.signInState({ available: false, signedOut: true });
+      await untouched(r);
+      expect(r.reviewButton()).toEqual({
+        enabled: false,
+        reason: '账号服务还没有启用，恢复以后才能登录并记录核查。'
+      });
+    });
+
+    it('在设置里断开了同步：说明从哪里登录', async () => {
+      const r = await openReview(accountA);
+      await r.signInState({ disconnected: true, signedOut: true });
+      await untouched(r);
+      expect(r.reviewButton()?.reason).toContain('「登录平台账号」');
+      expect(r.reviewButton()?.reason).toContain(method);
+    });
+
+    it('提示写在另一个媒体页时，旁边的按钮也只有本人能点；别人看不到这条提示，本人回来还在', async () => {
+      const r = await openPage({ joint });
+      await r.signIn(accountA);
+      fill(r, nextId);
+      r.run.mockRejectedValueOnce(new ProviderFailure('平台没有回应。', false));
+      await r.page.submit();
+      await visit(r, 'text-to-music');
+      const problem = '「TTS 配音」：平台没有回应。';
+      expect([r.page.error(), r.reviewButton()]).toEqual([problem, { enabled: true, reason: null }]);
+      r.remove.mockClear();
+
+      await r.signIn(null);
+      const task = r.page.reviewTask()!;
+      expect(r.page.error()).toBe(problem);
+      expect(r.reviewButton()).toEqual({ enabled: false, reason: `请用提交这个任务的账号登录，再记录核查。${method}` });
+      await r.page.acknowledge(task);
+      await r.signIn(accountB);
+      await r.page.acknowledge(task);
+      expect([r.page.error(), r.reviewButton()]).toEqual(['', null]);
+      expect(r.remove).not.toHaveBeenCalled();
+
+      await r.signIn(accountA);
+      expect(r.page.error()).toBe(problem);
+      await r.click('记录已核查');
+      expect((await rows(r)).find(row => row.id === nextId)?.acknowledged).toBe(true);
+    });
+
+    it('两个账号都有要核对的任务：登录以后显示自己的', async () => {
+      const r = await openReview(accountA);
+      const [task] = (await r.read('tasks-v1')) as object[];
+      await addTask(r, { ...task, id: nextId }, true);
+      await r.store.savePreferences([
+        { key: recordKey, payload: JSON.stringify({ [taskId]: accountA, [nextId]: accountB }), revision: null }
+      ]);
+      await r.signIn(null);
+      for (const [account, id] of [
+        [accountA, taskId],
+        [accountB, nextId],
+        [accountA, taskId]
+      ]) {
+        await r.signIn(account);
+        expect([r.page.task()?.id, r.reviewButton()]).toEqual([id, { enabled: true, reason: null }]);
+      }
+      expect(r.run).not.toHaveBeenCalled();
+    });
+
+    it('提交和别人那个待核对的任务一样的内容：说明要改内容，不叫他去核对', async () => {
+      const r = await openReview(accountA);
+      await r.signIn(accountB);
+      fill(r, nextId);
+      r.page.text.set('测试文本');
+      await r.page.submit();
+      expect(r.run).not.toHaveBeenCalled();
+      expect(r.page.error()).toBe(log.duplicateSubmission);
+      expect(log.duplicateSubmission).not.toContain('核对');
+    });
+
+    it('已经登录才打开页面，别人要核对的任务更新：显示自己的', async () => {
+      const r = await openReview(accountA);
+      const [task] = (await r.read('tasks-v1')) as object[];
+      await addTask(r, { ...task, id: nextId }, true);
+      await r.store.savePreferences([
+        { key: recordKey, payload: JSON.stringify({ [taskId]: accountA, [nextId]: accountB }), revision: null }
+      ]);
+      expect((await rows(r)).map(row => row.id)).toEqual([nextId, taskId]);
+      await r.signIn(accountA);
+      expect([r.page.task()?.id, r.reviewButton()]).toEqual([taskId, { enabled: true, reason: null }]);
+    });
+
+    it('页面打开以后，另一个标签页又记下一个别人的任务：换了账号不会当成没记下账号的旧任务', async () => {
+      const r = await openReview(accountA);
+      await r.signIn(accountA);
+      const [task] = (await r.read('tasks-v1')) as object[];
+      await addTask(r, { ...task, id: nextId }, true);
+      await r.store.savePreferences([
+        { key: recordKey, payload: JSON.stringify({ [taskId]: accountA, [nextId]: accountA }), revision: null }
+      ]);
+      await r.signIn(accountB);
+      expect([r.reviewButton(), r.page.foreignTask()]).toEqual([null, true]);
+    });
+  });
+
+  it('独立部署记下提交账号以后，不登录也照样接着取', async () => {
+    const r = await openPage({ joint: false });
+    await r.store.savePreferences([
+      { key: 'relay-submitters-v1', payload: JSON.stringify({ [taskId]: accountA }), revision: null }
+    ]);
+    await r.signIn(null);
+    expect(taken(r)).toEqual([taskId]);
+    expect(r.run.mock.calls[0][0].authorize).toBeUndefined();
+    expect(r.page.saved()).toBe(true);
+  });
+
+  it('独立部署取着别人的任务，结果说不准：不叫现在的账号去核对，本人回来再说', async () => {
+    const r = await openPage({ joint: false });
+    await r.store.savePreferences([
+      { key: 'relay-submitters-v1', payload: JSON.stringify({ [taskId]: accountA }), revision: null }
+    ]);
+    r.run.mockRejectedValueOnce(new ProviderFailure('平台没有回应。', false));
+    await r.signIn(accountB);
+    expect([r.page.task()?.status, r.page.error(), r.reviewButton()]).toEqual(['needs_review', '', null]);
+    expect(r.text()).toContain('另一个账号');
+    await r.signIn(accountA);
+    expect([r.page.error(), r.reviewButton()?.enabled]).toEqual(['平台没有回应。', true]);
+  });
+
+  it('独立部署先取着别人的任务，结果说不准：换成自己要核对的那个', async () => {
+    const r = await openPage({ joint: false });
+    const [task] = (await r.read('tasks-v1')) as object[];
+    const delivery = { status: 'unavailable', expiresAt: null, acknowledgedAt: null };
+    const failure = { category: 'dispatch_uncertain', retryable: true };
+    await addTask(r, { ...task, id: nextId, status: 'needs_review', delivery, failure }, true);
+    await r.store.savePreferences([
+      {
+        key: 'relay-submitters-v1',
+        payload: JSON.stringify({ [taskId]: accountA, [nextId]: accountB }),
+        revision: null
+      }
+    ]);
+    r.run.mockRejectedValueOnce(new ProviderFailure('平台没有回应。', false));
+    await r.signIn(accountB);
+    await settle();
+    expect(taken(r)).toEqual([taskId]);
+    expect([r.page.task()?.id, r.page.error(), r.page.reviewTask()]).toEqual([nextId, '', null]);
+  });
+
+  it('独立部署核对完账号不会重新去取没取成的任务', async () => {
+    const r = await openPage({ joint: false });
+    r.run.mockRejectedValueOnce(new TypeError('network error'));
+    await r.signIn(null);
+    expect(taken(r)).toEqual([taskId]);
+    await r.signIn(accountA);
+    expect(taken(r)).toEqual([taskId]);
   });
 
   it('存好以后换到音乐页提交：正在处理的是音乐，不说成配音', async () => {

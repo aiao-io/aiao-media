@@ -40,6 +40,9 @@ export class MediaSubmissionError extends Error {
     super(message);
   }
 }
+/** 提交过的结果还不知道。可能是另一个账号提交的，所以不叫人去核对。 */
+export const duplicateSubmission =
+  '同样的内容已经提交过，还不知道有没有结果，不会再提交一次。要生成，请改一下内容再提交。';
 const timestamp = (value: unknown): value is string =>
   typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const object = (value: unknown): Record<string, unknown> => {
@@ -148,8 +151,7 @@ export function createMediaSubmission(
   const same = book.submissions.filter(
     submission => !submission.resultHandled && requestIdentity(submission.request) === requestIdentity(validated)
   );
-  if (same.some(submission => !unsent(submission)))
-    throw new MediaSubmissionError('已有相同的未确认媒体意图；只能核对原提交，不能覆盖或新建。');
+  if (same.some(submission => !unsent(submission))) throw new MediaSubmissionError(duplicateSubmission);
   const submission: LocalMediaSubmission = {
     key: crypto.randomUUID(),
     idempotencyKey: crypto.randomUUID(),

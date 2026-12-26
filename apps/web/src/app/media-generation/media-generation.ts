@@ -45,7 +45,7 @@ import { FormsModule } from '@angular/forms';
 import type { LocalMediaStore } from '../../local-data';
 import { transcriptDownload } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
-import type { MediaSubmissionJob } from '../../local-data/media-submissions';
+import { duplicateSubmission, type MediaSubmissionJob } from '../../local-data/media-submissions';
 import { apiEndpoint, confirmAction } from '../../platform/local-backend';
 import { ProviderFailure } from '../local-provider';
 import type { ProductClient } from '../product-client';
@@ -60,6 +60,7 @@ import {
   relayOwnerChange,
   relayOwners,
   relayOwnersKey,
+  relaySubmittersKey,
   RelayTicket,
   relayTickets,
   runMediaRelayTask,
@@ -67,6 +68,7 @@ import {
 } from '../relay-task-client';
 import type { ProductAuthorization } from '../supabase-auth';
 import { trimJournal } from '../task-journal';
+import { foreignTask, reviewRefusal, type SignInState } from '../task-review';
 
 export type MediaOperation = MediaCapability['operation'];
 type MediaTaskState = {
@@ -134,6 +136,8 @@ export class MediaGeneration implements OnDestroy {
   private round = 0;
   private tickets: Record<string, RelayTicket> = {};
   private readonly taskOwners = signal<Record<string, string>>({});
+  /** 独立部署里提交各个任务的账号，只用来判断谁能记录核查。 */
+  private readonly taskSubmitters = signal<Record<string, string>>({});
   /** 忙的时候账号核对完了，忙完再看有没有等它的任务。 */
   private continueLater = false;
   /** 忙的时候换到了另一个媒体页，忙完读那一页的任务。 */
@@ -151,6 +155,11 @@ export class MediaGeneration implements OnDestroy {
   private openedWorkspace = '';
   /** 页面上的结果就是当前任务的，不是上一次留下的。 */
   private readonly resultReady = computed(() => !!this.result() && this.resultTask()?.id === this.task()?.id);
+  /** 页面上是别人要核对的任务。重读名单时还是同一个，不会再看一遍。 */
+  private readonly foreignReview = computed(() => {
+    const task = this.pageTask();
+    return task?.status === 'needs_review' && this.foreign(task) ? task : null;
+  });
 
   readonly client = input.required<ProductClient>();
   readonly appSessionRequired = input(false);
@@ -158,8 +167,10 @@ export class MediaGeneration implements OnDestroy {
   readonly authReady = input(false);
   /** 正在核对该用哪一份副本：可以接着写，先不能提交，不然任务会留在换走的那份里。 */
   readonly paused = input(false);
-  /** 已经核对完、可以继续任务的账号；联合部署才需要。 */
+  /** 已经核对完的账号。联合部署要有它才能继续任务，两种部署都要有它才能记录核查。 */
   readonly relayAccount = input<string | null>(null);
+  /** 现在怎么登录、登录到哪一步，不能记录核查时用它说明原因。 */
+  readonly signInState = input.required<SignInState>();
   /** 账号还不能继续任务的原因，没有就用这里的说明。 */
   readonly accountNotice = input('');
   readonly workspaceKey = input('');
@@ -201,7 +212,8 @@ export class MediaGeneration implements OnDestroy {
   /** 说的不是这一页、这个任务时要写明，不然会看成现在这个的。 */
   readonly error = computed(() => {
     const problem = this.problem();
-    if (!problem) return '';
+    // 要别人核对的和现在的账号无关，本人回来再说
+    if (!problem || (problem.task?.status === 'needs_review' && this.foreign(problem.task))) return '';
     const { text, operation, task } = problem;
     if (operation !== this.operation()) return `「${operationLabels[operation]}」：${text}`;
     const current = this.pageTask();
@@ -261,7 +273,12 @@ export class MediaGeneration implements OnDestroy {
   readonly reviewTask = computed(() => {
     const task = this.problem()?.task;
     if (task?.status !== 'needs_review' || task.acknowledged || task.id === this.pageTask()?.id) return null;
-    return this.taskAccess(task.id) === 'foreign' ? null : task;
+    return this.foreign(task) ? null : task;
+  });
+  /** 现在不能核对它的原因，能核对时是空的。 */
+  readonly reviewNotice = computed(() => {
+    const task = this.reviewTask();
+    return task ? this.refusal(task) : '';
   });
   /** 在忙的是另一个媒体页的任务。 */
   readonly busyElsewhere = computed(() => {
@@ -282,14 +299,16 @@ export class MediaGeneration implements OnDestroy {
   /** 是另一个账号提交的任务。 */
   readonly foreignTask = computed(() => {
     const task = this.task();
-    return !!task && this.taskAccess(task.id) === 'foreign';
+    return !!task && this.foreign(task);
   });
-  /** 任务还不能继续的原因。 */
+  /** 任务还不能继续、还不能核对的原因。 */
   readonly taskNotice = computed(() => {
     const task = this.pageTask();
-    if (!task || this.resultReady() || task.saved || task.acknowledged || task.status === 'failed') return '';
+    if (!task || task.saved || task.acknowledged || task.status === 'failed') return '';
+    if (task.status === 'needs_review') return this.refusal(task);
+    if (this.resultReady()) return '';
     if (this.foreignTask()) return foreignTaskMessage;
-    return task.status !== 'needs_review' && this.taskAccess(task.id) === 'waiting' ?
+    return this.taskAccess(task.id) === 'waiting' ?
         this.accountNotice() || '登录并通过验证后，会接着取回这个任务的结果。'
       : '';
   });
@@ -359,6 +378,12 @@ export class MediaGeneration implements OnDestroy {
     // 账号核对完或换了账号，接着处理等它的任务；令牌续期还是同一个账号，不会触发
     effect(() => {
       if (this.appSessionRequired() && this.relayAccount()) untracked(() => this.continueTask());
+    });
+    // 换了账号，或者取着别人的任务时结果说不准：页面上是别人要核对的，就看自己有没有
+    effect(() => {
+      this.relayAccount();
+      const task = this.foreignReview();
+      if (task) untracked(() => void this.showOwnReview(task));
     });
     void this.loadCapabilities();
   }
@@ -549,8 +574,7 @@ export class MediaGeneration implements OnDestroy {
 
   async acknowledge(task = this.task()): Promise<void> {
     const store = this.store();
-    if (!store || task?.status !== 'needs_review' || task.acknowledged || this.taskAccess(task.id) === 'foreign')
-      return;
+    if (!store || task?.status !== 'needs_review' || task.acknowledged || this.refusal(task)) return;
     try {
       const acknowledged = { ...task, acknowledged: true, updatedAt: new Date().toISOString() } as MediaTask;
       // 先结掉提交记录再写任务，停在中间还能再点一次
@@ -599,7 +623,7 @@ export class MediaGeneration implements OnDestroy {
     const task = this.pendingTask(submission.idempotencyKey, request, new Date().toISOString());
     const ticket: MediaRelayTicket = { token: createRelayTaskToken(), accepted: false, kind: 'media' };
     try {
-      await this.writeTask(store, task, ticket, this.appSessionRequired() ? access.userId : undefined);
+      await this.writeTask(store, task, ticket, access.userId);
     } catch (error) {
       // 撤不掉也不要紧：没发出去的不挡住下一次提交
       await store.discardUnsentMediaSubmission(submission.key).catch(() => undefined);
@@ -633,11 +657,11 @@ export class MediaGeneration implements OnDestroy {
     { resumable = false, others = false, continuing = false } = {}
   ): Promise<void> {
     try {
-      const { tasks, tickets } = await this.readTasks(store);
-      const owners = await store.preference(relayOwnersKey);
+      const { tasks, tickets, owners, submitters } = await this.readTasks(store);
       if (generation !== this.generation || store !== this.store()) return;
       this.tickets = tickets;
-      this.taskOwners.set(relayOwners(owners?.payload ?? null));
+      this.taskOwners.set(owners);
+      this.taskSubmitters.set(submitters);
       if (!continuing) this.postponed.clear();
       const settled = tasks.filter(concluded);
       await this.closeSubmissions(store, settled);
@@ -682,9 +706,14 @@ export class MediaGeneration implements OnDestroy {
   private async readTasks(store: LocalMediaStore) {
     const rows = await store.collection('tasks');
     const relay = await store.preference('relay-tasks-v1');
+    // 后读账号：读的时候又记下一个任务，不能只看到任务、看不到是谁的
+    const owners = await store.preference(relayOwnersKey);
+    const submitters = await store.preference(relaySubmittersKey);
     return {
       tasks: rows.map(row => this.decodeTask(row.payload)).filter((task): task is MediaTask => task !== null),
-      tickets: relayTickets(relay?.payload ?? null)
+      tickets: relayTickets(relay?.payload ?? null),
+      owners: relayOwners(owners?.payload ?? null),
+      submitters: relayOwners(submitters?.payload ?? null)
     };
   }
 
@@ -712,7 +741,7 @@ export class MediaGeneration implements OnDestroy {
    * 别的账号的任务不能挡住自己的。
    */
   private precedence(task: MediaTask): number {
-    if (this.taskAccess(task.id) === 'foreign') return 6;
+    if (this.foreign(task)) return 6;
     if (task.status === 'needs_review') return task.acknowledged ? 5 : 4;
     return (task.status === 'completed' ? 0 : 1) + (this.postponed.has(task.id) ? 2 : 0);
   }
@@ -741,6 +770,26 @@ export class MediaGeneration implements OnDestroy {
     }
     // 它的结果已经在页面上就不再取，看还有没有别的在等
     void this.loadWorkspace(store, this.generation, { resumable: this.resultReady(), continuing });
+  }
+
+  /** `shown` 是页面上别人要核对的任务。自己也有要核对的就换成自己的，不去取没取完的。 */
+  private async showOwnReview(shown: MediaTask): Promise<void> {
+    const store = this.store();
+    const stored = store && (await this.readTasks(store).catch(() => null));
+    // 读的时候可能换了副本、换了页，或者又提交了一个；读不出来就留着原来的说明
+    if (!stored || store !== this.store() || this.pageTask() !== shown) return;
+    const { tasks, owners, submitters } = stored;
+    // 另一个标签页可能又记下了任务；只看任务、不看是谁的，会当成没记下账号的旧任务
+    this.taskOwners.set(owners);
+    this.taskSubmitters.set(submitters);
+    const own = tasks.find(
+      item =>
+        item.request.operation === this.operation() &&
+        item.status === 'needs_review' &&
+        !item.acknowledged &&
+        !this.foreign(item)
+    );
+    if (own) this.task.set(own);
   }
 
   /**
@@ -772,6 +821,17 @@ export class MediaGeneration implements OnDestroy {
 
   private taskAccess(id: string) {
     return relayAccess(this.taskOwners()[id], this.appSessionRequired(), this.relayAccount());
+  }
+  /** 提交这个任务的账号；以前的版本没有记下来的是 undefined。 */
+  private submitter(id: string): string | undefined {
+    return this.taskOwners()[id] ?? this.taskSubmitters()[id];
+  }
+  private foreign(task: MediaTask): boolean {
+    return foreignTask(task.status, this.taskAccess(task.id), this.submitter(task.id), this.relayAccount());
+  }
+  /** 不能记录核查这个任务的原因，能记录时是空的。 */
+  private refusal(task: MediaTask): string {
+    return reviewRefusal('记录核查', this.submitter(task.id), this.relayAccount(), this.signInState());
   }
 
   /** 同一个任务一次只由一个标签页处理：不然慢的那个会把另一个记下的结果改掉。 */
@@ -1075,13 +1135,15 @@ export class MediaGeneration implements OnDestroy {
     store: LocalMediaStore,
     task: MediaTask,
     ticket?: RelayTicket,
-    owner?: string
+    submitter?: string
   ): Promise<void> {
     const valid = this.protocolTask(task);
+    const [key, known] =
+      this.appSessionRequired() ? [relayOwnersKey, this.taskOwners] : [relaySubmittersKey, this.taskSubmitters];
     const row = await store.preference('tasks-v1');
     const relay = await store.preference('relay-tasks-v1');
     const tickets = relayTickets(relay?.payload ?? null);
-    const owners = owner ? await store.preference(relayOwnersKey) : null;
+    const submitters = submitter ? await store.preference(key) : null;
     const existing = row ? (JSON.parse(row.payload) as unknown[]) : [];
     const all = [
       {
@@ -1108,13 +1170,13 @@ export class MediaGeneration implements OnDestroy {
             }
           ]
         : []),
-        ...(owner ? [relayOwnerChange(owners, tickets, task.id, owner)] : [])
+        ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter, key)] : [])
       ],
       true
     );
     if (store !== this.store()) return;
     if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
-    if (owner) this.taskOwners.update(known => ({ ...known, [task.id]: owner }));
+    if (submitter) known.update(saved => ({ ...saved, [task.id]: submitter }));
   }
 
   private decodeTask(payload: string): MediaTask | null {
@@ -1147,7 +1209,8 @@ export class MediaGeneration implements OnDestroy {
 
   /** 又提交了和 `task` 一样的内容，要不要拦下；拦下时说明原因，结果还没存好的接着取。 */
   private repeated(task: MediaTask): boolean {
-    if (task.status === 'needs_review')
+    if (task.status === 'needs_review' && !task.acknowledged && this.foreign(task)) this.fail(duplicateSubmission);
+    else if (task.status === 'needs_review')
       this.fail(
         task.acknowledged ?
           '同样的内容上次没有确认到结果，已经记录核查。要重新生成，请改一下内容再提交。'

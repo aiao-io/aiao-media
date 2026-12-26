@@ -27,7 +27,7 @@ describe('媒体统一提交日志', () => {
     markMediaSubmissionSent(book, first.key, new Date('2026-11-20T00:00:00.000Z'));
     createMediaSubmission(book, { ...request, text: '另一个任务' }, new Date('2026-11-20T00:00:01.000Z'));
     expect(book.submissions).toHaveLength(2);
-    expect(() => createMediaSubmission(book, request)).toThrow('相同');
+    expect(() => createMediaSubmission(book, request)).toThrow('同样的内容已经提交过');
     const restored = validateMediaSubmissionBook(JSON.parse(JSON.stringify(book)));
     expect(restored.submissions.find(item => item.key === first.key)).toEqual(first);
   });
@@ -68,7 +68,7 @@ describe('媒体统一提交日志', () => {
     expect(book.submissions).toEqual([next]);
     expect(() => markMediaSubmissionSent(book, abandoned.key)).toThrow('不发送新请求');
     markMediaSubmissionSent(book, next.key);
-    expect(() => createMediaSubmission(book, request)).toThrow('相同');
+    expect(() => createMediaSubmission(book, request)).toThrow('同样的内容已经提交过');
   });
 
   it('记录满了，没有处理完的可去时去掉最旧的、没发出去的；发过的不去', () => {
