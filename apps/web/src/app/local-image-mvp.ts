@@ -332,7 +332,7 @@ const adoptionKey = (
 function copyResult(count: number, skipped: number): string {
   const missing = skipped ? `有 ${skipped} 个作品的文件已损坏，没有导出。` : '';
   if (!count) return missing || '旧副本里没有可以导出的内容。';
-  return `旧副本已打包成 ${count} 个文件。浏览器询问时，请允许下载多个文件。backup 开头那部分可以用「导入备份」读回；音频、视频和转写在 media 那部分里，可以直接打开。${missing}旧副本没有改动。`;
+  return `旧副本已打包成 ${count} 个文件。浏览器询问时，请允许下载多个文件。backup 开头那部分可以用「导入备份」读回；音频、视频和转写在 media 那部分里，可以直接打开；成片工程不在里面。${missing}旧副本没有改动。`;
 }
 /** 核对旧副本时没连上平台：还没问过用户，也没改动本机，可以自己再试。 */
 class CopyCheckFailure extends Error {}
