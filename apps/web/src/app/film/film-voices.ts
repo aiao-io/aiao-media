@@ -293,7 +293,7 @@ export class FilmVoices {
       this.record(await this.runner.markReviewed(this.store, task));
       await this.runner.releaseTicket(this.store, task.id);
       this.problem.set('');
-      this.notice.set('已记录核查，不会自动重新生成。');
+      this.notice.set('已记录核查，不会自动重新生成。要重做，请看镜头上的说明。');
     });
   }
 

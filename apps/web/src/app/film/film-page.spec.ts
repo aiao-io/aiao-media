@@ -465,8 +465,13 @@ describe('成片工程页面', () => {
       expect(page.shots()[0].textContent).toContain('不会自动重做');
       expect(page.element.querySelector('#film-voice-generate')).toBeNull();
       await page.press('记录已核查第 1 个镜头的配音');
-      expect(page.shots()[0].textContent).toContain('请改一下文案');
+      // 按钮没有了，要说清为什么、怎么办
+      expect(page.shots()[0].textContent).toContain('为了不重复扣积分，同样的文案不会再提交');
+      expect(page.shots()[0].textContent).toContain('改一下文案就能重新配音');
+      expect(page.element.querySelector('app-film-voice-panel')!.textContent).toContain('请看下面各个镜头');
       expect(platform.calls).toHaveLength(1);
+      await page.change(page.shots()[0].querySelector('textarea')!, '甲。');
+      expect(page.button('生成配音（1 段，共 2 积分）').disabled).toBe(false);
     });
   });
 });

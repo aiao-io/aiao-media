@@ -186,7 +186,8 @@ const labels: Record<FilmShotVoice, string> = {
   working: '正在生成配音…',
   waiting: '配音已经提交，结果还没有取回来，不会重复提交。',
   review: '没能确认这段配音有没有生成，不会自动重做，请先核对。',
-  reviewed: '上次没有确认到结果，已经核对过。要重新配音，请改一下文案，加个标点也可以。'
+  reviewed:
+    '上次没能确认结果，已经核对过。为了不重复扣积分，同样的文案不会再提交；改一下文案就能重新配音，加个标点也可以。'
 };
 
 /** 一个镜头的配音现在怎么样，和能做什么。 */
@@ -255,7 +256,9 @@ export class FilmShotVoicePanel {
       : labels[this.state()];
   });
   readonly warned = computed(
-    () => ['reworded', 'recast', 'lost', 'review'].includes(this.state()) || (this.redoable() && !!this.refusal())
+    () =>
+      ['reworded', 'recast', 'lost', 'review', 'reviewed'].includes(this.state()) ||
+      (this.redoable() && !!this.refusal())
   );
   readonly reviewNotice = computed(() => this.voices().reviewNotice(this.shot().text));
   /** 只给这一个镜头做的按钮，现在不能做时是空的。 */
