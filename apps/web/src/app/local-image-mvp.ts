@@ -110,6 +110,7 @@ import {
   relayOwnerChange,
   relayOwners,
   relayOwnersKey,
+  relaySubmittersKey,
   relayTickets,
   retryDelay,
   runRelayTask,
@@ -411,8 +412,20 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 显示着的任务是另一个账号留下的：只说明，不挡住自己的。 */
   private readonly foreignJob = computed(() => {
     const job = this.job();
-    return !!job && this.taskAccess(job.id) === 'foreign';
+    return !!job && this.foreignTask(job);
   });
+  /** 有任务在跑，或者本机数据正在变动。等人核对的任务不算。 */
+  private readonly activityBusy = computed(
+    () =>
+      this.sending() ||
+      // A relay task keeps running on the server while this page waits for the tab that resumes it.
+      (!this.foreignJob() &&
+        (this.job()?.status === 'processing' ||
+          (this.job()?.status === 'completed' && !this.job()?.saved && !!this.tickets[this.job()!.id]))) ||
+      this.modelBusy() ||
+      this.dataBusy() ||
+      this.sync().busy
+  );
   private readonly operationBusy = computed(
     () =>
       this.imageDeleteBusy() ||
@@ -451,6 +464,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private tickets: Record<string, RelayTicket> = {};
   /** 联合部署里提交各个任务的账号，只留在这台设备。 */
   private readonly taskOwners = signal<Record<string, string>>({});
+  /** 独立部署里提交各个任务的账号，只用来判断谁能解除锁定。 */
+  private readonly taskSubmitters = signal<Record<string, string>>({});
   private relayResuming: { id: string } | null = null;
   /** 正在取任务结果，同步等取完再恢复。 */
   private syncAfterRelay = false;
@@ -776,21 +791,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 启用同步以后，有旧副本会从此接不进来。 */
   readonly syncBlocksAdoption = computed(() => this.previousCopies().some(copy => copy.synced && copy.adoptable));
   readonly adoptingWorkspace = signal(false);
-  readonly taskBusy = computed(
-    () =>
-      this.sending() ||
-      this.uncertain() ||
-      // A relay task keeps running on the server while this page waits for the tab that resumes it.
-      (!this.foreignJob() &&
-        (this.job()?.status === 'processing' ||
-          (this.job()?.status === 'completed' && !this.job()?.saved && !!this.tickets[this.job()!.id]))) ||
-      this.modelBusy() ||
-      this.dataBusy() ||
-      this.sync().busy
-  );
+  readonly taskBusy = computed(() => this.uncertain() || this.activityBusy());
   /** 不能换掉正在写的内容：有任务在跑，或者页面收着。只是在核对该用哪一份副本时可以。 */
   readonly editingBlocked = computed(() => this.taskBusy() || this.workspaceSwitching() || this.identityBlocked());
   readonly inFlight = computed(() => this.editingBlocked() || this.workspaceChecking());
+  /** 导出只读本机数据，等人核对的任务不挡住它：核对要登录，没登录也要能备份。 */
+  readonly exportBlocked = computed(
+    () => this.activityBusy() || this.workspaceSwitching() || this.identityBlocked() || this.workspaceChecking()
+  );
   readonly settingsBusy = computed(() => this.operationBusy() || this.identityBlocked());
   /** 账号还没核对完时也能导出旧副本：打开着的可能就是那一份，导出只读它。 */
   readonly copyBusy = computed(() => this.operationBusy() || this.adoptingWorkspace());
@@ -817,9 +825,17 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const job = this.job();
     if (!job || job.saved || this.resultUrl()) return '';
     // 自己这次出了错就先说自己的
-    if (this.foreignJob()) return job.status === 'failed' || this.error() ? '' : foreignTaskMessage;
+    if (this.foreignJob()) {
+      if (job.status === 'failed' || this.error()) return '';
+      return job.status === 'needs_review' ? this.unlockNotice() : foreignTaskMessage;
+    }
     if (!['processing', 'completed'].includes(job.status)) return '';
     return this.taskAccess(job.id) === 'waiting' ? this.accountNotice() : '';
+  });
+  /** 现在的账号不能解除锁定的原因，能解除时是空的。 */
+  readonly unlockNotice = computed(() => {
+    const job = this.job();
+    return job ? this.unlockRefusal(job) : '';
   });
   readonly resultState = computed(() =>
     this.saved() ? 'saved'
@@ -1467,7 +1483,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
             failure: null
           };
-          await this.writeTask(task, ticket, this.usesPlatformSso() ? identity : null);
+          await this.writeTask(task, ticket, identity);
           await this.runTask(
             task,
             signal =>
@@ -1508,7 +1524,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (
       this.settingsBusy() ||
       !current ||
-      !(await this.confirm('请先核对平台任务与积分流水。继续会解除本机锁定；下一次生成会创建新任务并预占积分。'))
+      this.unlockRefusal(current) ||
+      !(await this.confirm('请先核对平台任务与积分流水。继续会解除本机锁定；下一次生成会创建新任务并预占积分。')) ||
+      // 确认窗口开着时账号可能又重新核对了
+      this.unlockRefusal(current)
     )
       return;
     try {
@@ -1868,7 +1887,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   async exportBackup() {
-    if (!this.store || this.inFlight() || this.dataBusy()) return;
+    if (!this.store || this.exportBlocked()) return;
     this.dataBusy.set(true);
     this.dataMessage.set('正在校验全部已保存图片并打包 ZIP…');
     try {
@@ -1879,10 +1898,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         await this.readTasks();
         const { createLocalBackup } = await import('./local-backup');
         if (!this.store) throw new Error('本机工作区不可用。');
-        // 走到这里时没取完的只会是别的账号的，留在这份副本里等原账号
-        const imageTasks = this.history().filter(
-          (task): task is ImageLocalTask => task.request.kind === 'image' && !unfinishedTask(task)
-        );
+        // 没取完、没核对的留在这份副本里等本人：放进备份，导入以后还要再核对一次
+        const journal = this.history().filter((task): task is ImageLocalTask => task.request.kind === 'image');
+        const imageTasks = journal.filter(task => !unfinishedTask(task));
         const blob = await createLocalBackup(this.store, this.legacyProviders, this.legacyDefaultId, imageTasks);
         const saved = await saveDownload(blob, `aiao-backup-${new Date().toISOString().slice(0, 10)}.zip`);
         if (saved === false) {
@@ -1890,7 +1908,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           return;
         }
         const status = saved === true ? 'ZIP 备份已导出。' : `ZIP 备份已打包。${downloadHint}`;
-        this.dataMessage.set(`${status}备份包含全部已保存原图和 backup.json（草稿、配置及任务记录），不含 API Key。`);
+        const left =
+          imageTasks.length < journal.length ? '还没有结果或没有核对的任务不在备份里，仍留在当前工作区。' : '';
+        this.dataMessage.set(
+          `${status}备份包含全部已保存原图和 backup.json（草稿、配置及任务记录），不含 API Key。${left}`
+        );
       });
     } catch (e) {
       this.dataMessage.set(e instanceof Error ? e.message : '导出失败，原数据未更改。');
@@ -3078,7 +3100,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         this.imageSyncEnabled.set(false);
       }
       this.syncReady.set(false);
-      if (state.user?.id !== this.relayAccount()) this.relayAccount.set(null);
+      if (state.user?.id !== this.relayAccount()) {
+        this.relayAccount.set(null);
+        this.reviewLock();
+      }
       this.clearIdentityFailure();
       if (state.user) this.enterAccount(state.user.id);
       this.authUser.set(state.user);
@@ -3824,12 +3849,39 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 账号核对完以后，接着处理等它的任务。令牌续期还是同一个账号，不会再来一次。 */
   private async resumeVerified(account: string | null): Promise<void> {
     this.accountRetries.set(0);
-    if (account === this.relayAccount()) return;
+    const changed = account !== this.relayAccount();
     this.relayAccount.set(account);
-    if (!account || !this.usesPlatformSso() || this.sending() || (this.resultUrl() && !this.saved())) return;
+    // 独立部署凭设备令牌取结果，和登录无关，只重新看锁
+    if (!account || !this.usesPlatformSso()) {
+      this.reviewLock();
+      return;
+    }
+    if (!changed || this.sending() || (this.resultUrl() && !this.saved())) return;
     await this.readTasks().catch(() => this.storageMessage.set('任务记录读取失败，请刷新后重试。'));
     // 上一个账号留下的提示和现在的账号无关
     if (this.foreignJob()) this.error.set('');
+  }
+  /** 账号变了，重新看要核对的任务该不该锁：是别人的就放开，没人登录或者还没核对完时又锁上。 */
+  private reviewLock(): void {
+    if ((this.uncertain() && !this.foreignJob()) || this.working() || (this.resultUrl() && !this.saved())) return;
+    const review = this.history().find(
+      (task): task is ImageLocalTask =>
+        task.request.kind === 'image' && task.status === 'needs_review' && !task.acknowledged && !this.foreignTask(task)
+    );
+    // 上一个账号留下的提示和现在的账号无关
+    if (review || this.uncertain()) this.error.set('');
+    if (review) this.showReview(review);
+    else this.uncertain.set(false);
+  }
+  /** 锁住新的生成，显示要核对的任务。 */
+  private showReview(task: ImageLocalTask): void {
+    // 存好的图片在作品库里；不收起来，创作页就只显示它，看不到要核对的任务
+    if (this.resultUrl() && this.saved()) {
+      this.revokeResult();
+      this.saved.set(false);
+    }
+    this.job.set({ ...task, status: 'needs_review' });
+    this.uncertain.set(true);
   }
   private resumeSync(): void {
     this.syncAfterRelay = false;
@@ -3909,17 +3961,21 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         updatedAt: new Date().toISOString()
       };
       this.job.set(task);
-      this.uncertain.set(!rejected);
+      // 别人的任务只说明是别人的，不锁住现在的账号，也不叫他去核对
+      const foreign = this.foreignJob();
+      this.uncertain.set(!rejected && !foreign);
       try {
         await this.writeTask(task);
       } catch {
         this.storageMessage.set('任务记录更新失败；请保留当前页面并核对平台任务。');
       }
-      this.error.set(
-        e instanceof ProviderFailure ?
-          e.message
-        : '平台连接或结果暂不可确认。请核对平台任务与积分流水，系统不会自动重发。'
-      );
+      if (!rejected && foreign) this.error.set('');
+      else
+        this.error.set(
+          e instanceof ProviderFailure ?
+            e.message
+          : '平台连接或结果暂不可确认。请核对平台任务与积分流水，系统不会自动重发。'
+        );
     } finally {
       clearTimeout(timer);
       this.lifetime.signal.removeEventListener('abort', abort);
@@ -3970,10 +4026,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async readTasks() {
     const store = this.store,
       epoch = this.epoch;
-    const [row, relay, owners] = await Promise.all([
+    const [row, relay, owners, submitters] = await Promise.all([
       store?.preference('tasks-v1'),
       store?.preference('relay-tasks-v1'),
-      store?.preference(relayOwnersKey)
+      store?.preference(relayOwnersKey),
+      store?.preference(relaySubmittersKey)
     ]);
     if (epoch !== this.epoch || store !== this.store) return;
     const tasks =
@@ -3987,6 +4044,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!Array.isArray(tasks)) throw new Error('Invalid task journal');
     this.tickets = relayTickets(relay?.payload ?? null);
     this.taskOwners.set(relayOwners(owners?.payload ?? null));
+    this.taskSubmitters.set(relayOwners(submitters?.payload ?? null));
     this.history.set(tasks);
     const waiting = tasks.filter(
       (t): t is ImageLocalTask =>
@@ -3996,7 +4054,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
           (t.status === 'completed' && !t.saved && !!this.tickets[t.id]))
     );
     // 别的账号的任务不能挡住自己的；只剩它的时候显示出来说明，自己的结果或失败原因还在页面上就不换
-    const unresolved = waiting.find(t => this.taskAccess(t.id) !== 'foreign');
+    const unresolved = waiting.find(t => !this.foreignTask(t));
     if (
       unresolved &&
       (unresolved.status === 'processing' || (unresolved.status === 'completed' && !unresolved.saved)) &&
@@ -4008,8 +4066,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.uncertain.set(false);
       this.resumeRelay(unresolved);
     } else if (unresolved) {
-      this.job.set({ ...unresolved, status: 'needs_review' });
-      this.uncertain.set(true);
+      this.showReview(unresolved);
     } else {
       this.uncertain.set(false);
       const current = this.job();
@@ -4022,14 +4079,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     // The task's old saved flag can outlive a deletion or lag journal recovery.
     // The library compares tasks with readable works instead of trusting it.
   }
-  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null, owner: string | null = null) {
+  private async writeTask(task: LocalTask, ticket: RelayTicket | null = null, submitter: string | null = null) {
     const store = this.store,
-      epoch = this.epoch;
+      epoch = this.epoch,
+      [key, known] =
+        this.usesPlatformSso() ? [relayOwnersKey, this.taskOwners] : [relaySubmittersKey, this.taskSubmitters];
     if (!store) throw new Error('本机记录不可用，未发送请求。');
-    const [row, relay, owners] = await Promise.all([
+    const [row, relay, submitters] = await Promise.all([
       store.preference('tasks-v1'),
       store.preference('relay-tasks-v1'),
-      owner ? store.preference(relayOwnersKey) : null
+      submitter ? store.preference(key) : null
     ]);
     const tickets = relayTickets(relay?.payload ?? null);
     const tasks: LocalTask[] = row ? JSON.parse(row.payload) : [];
@@ -4047,13 +4106,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
             }
           ]
         : []),
-        ...(owner ? [relayOwnerChange(owners, tickets, task.id, owner)] : [])
+        ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter, key)] : [])
       ],
       true
     );
     if (!this.disposed && epoch === this.epoch && store === this.store) {
       if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
-      if (owner) this.taskOwners.update(owners => ({ ...owners, [task.id]: owner }));
+      if (submitter) known.update(submitters => ({ ...submitters, [task.id]: submitter }));
       this.history.set(next);
     }
   }
@@ -4108,6 +4167,36 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   private taskAccess(id: string) {
     return relayAccess(this.taskOwners()[id], this.usesPlatformSso(), this.relayAccount());
+  }
+  /** 提交这个任务的账号；以前的版本没有记下来的是 undefined。 */
+  private submitter(id: string): string | undefined {
+    return this.taskOwners()[id] ?? this.taskSubmitters()[id];
+  }
+  /** 只能由另一个账号处理的任务。独立部署里没取完的凭设备令牌就能接着取，要核对的才分是谁的。 */
+  private foreignTask(task: LocalTask): boolean {
+    if (this.taskAccess(task.id) === 'foreign') return true;
+    const submitter = this.submitter(task.id),
+      account = this.relayAccount();
+    return task.status === 'needs_review' && !!submitter && !!account && submitter !== account;
+  }
+  /** 只有提交任务的本人核对完账号才能解除锁定；不能时说明怎么登录，不说原账号是谁。 */
+  private unlockRefusal(task: LocalTask): string {
+    // 以前用自己供应商的任务和平台账号无关
+    if (task.channel !== 'platform') return '';
+    const submitter = this.submitter(task.id),
+      account = this.relayAccount();
+    // 没记下账号的旧任务看不出是谁的，核对完的账号都能解除，不然会一直锁着
+    if (account && (!submitter || submitter === account)) return '';
+    if (!this.platformAvailable()) return submitter ? '账号服务还没有启用，恢复以后才能登录并解除锁定。' : '';
+    const disconnected = this.targetKind() === 'disconnected';
+    // 断开以后页面上不再算联合部署，要看部署方的配置
+    const joint = disconnected ? readSupabaseAuthConfig()?.mode === 'platform-sso' : this.usesPlatformSso();
+    const method = `登录方式：${joint ? '平台统一登录' : '邮箱和密码'}。`;
+    if (disconnected)
+      return `已断开同步。请在「设置」的「平台生图」里点「登录平台账号」，用提交这个任务的账号登录后再解除锁定。${method}`;
+    if (account) return `这个任务由另一个账号提交，请用原账号登录后再核对。${method}`;
+    if (this.authStatus() === 'signed-out') return `请用提交这个任务的账号登录，再解除锁定。${method}`;
+    return this.authRefusal() || '账号还没有核对完，核对完才能解除锁定。';
   }
   private relayAuthorization(owner?: string) {
     return this.usesPlatformSso() ? relayAuthorization(this.adminApi, owner) : undefined;

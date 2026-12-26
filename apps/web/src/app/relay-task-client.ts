@@ -82,6 +82,8 @@ export function relayTickets(payload: string | null): Record<string, RelayTicket
   return data as Record<string, RelayTicket>;
 }
 export const relayOwnersKey = 'relay-owners-v1';
+/** 独立部署的提交账号。那里只凭设备令牌就能接着取结果，和上面混在一起会变成要登录才能取；这份只用来判断谁能解除锁定。 */
+export const relaySubmittersKey = 'relay-submitters-v1';
 /** 任务是哪个账号提交的。单独存一份：令牌和任务的格式不能加字段，旧版本不读这份记录，备份、同步和用量上报也不含它。 */
 export function relayOwners(payload: string | null): Record<string, string> {
   const data: unknown = payload === null ? {} : JSON.parse(payload);
@@ -95,11 +97,12 @@ export function relayOwnerChange(
   saved: { payload: string; revision: number } | null,
   tickets: Record<string, RelayTicket>,
   id: string,
-  owner: string
+  owner: string,
+  key = relayOwnersKey
 ) {
   const kept = Object.entries(relayOwners(saved?.payload ?? null)).filter(([known]) => known in tickets);
   return {
-    key: relayOwnersKey,
+    key,
     payload: JSON.stringify({ ...Object.fromEntries(kept), [id]: owner }),
     revision: saved?.revision ?? null
   };

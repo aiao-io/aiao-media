@@ -10,6 +10,7 @@ import {
   RelayContinuationFailure,
   relayOwnerChange,
   relayOwners,
+  relaySubmittersKey,
   relayTickets,
   runMediaRelayTask,
   runRelayTask,
@@ -389,6 +390,10 @@ describe('任务由哪个账号提交', () => {
     expect(relayOwnerChange(saved, {}, next, 'account-b')).toMatchObject({
       payload: JSON.stringify({ [next]: 'account-b' }),
       revision: 1
+    });
+    expect(relayOwnerChange(null, {}, id, 'account-a', relaySubmittersKey)).toEqual({
+      ...first,
+      key: 'relay-submitters-v1'
     });
   });
   it.each([[[]], ['text'], [{ bad: 'account-a' }], [{ [id]: '' }], [{ [id]: 1 }]])('拒绝损坏的记录 %j', value => {
