@@ -729,6 +729,7 @@
         [relayAccount]="relayAccount()"
         [signInState]="signInState()"
         [store]="mediaStore()"
+        (creditsChanged)="refreshCredits()"
         (openStudio)="navigate('studio', $event)"
       />
     } @placeholder {

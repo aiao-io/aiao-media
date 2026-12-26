@@ -45,7 +45,7 @@ import { filmContext, filmSubtitleLayout } from './film-canvas';
 import { FilmImages, type FilmImage } from './film-images';
 import { FilmPicker, type FilmPickPurpose } from './film-picker';
 import { FilmPreview } from './film-preview';
-import { FilmProjectSession, type FilmSaveStatus } from './film-project-session';
+import { FilmProjectSession, type FilmEdit, type FilmSaveStatus } from './film-project-session';
 import { FilmShotVoicePanel, FilmVoicePanel } from './film-voice-panel';
 import { FilmVoices } from './film-voices';
 
@@ -98,6 +98,8 @@ export class FilmPage implements OnDestroy {
     refusal: ''
   });
   readonly openStudio = output<Event>();
+  /** 配音提交过或者扣过积分，可用的积分要重新读。 */
+  readonly creditsChanged = output<void>();
 
   /** 还没读到时为空。 */
   readonly projects = signal<LocalFilmProjectSummary[] | null>(null);
@@ -153,9 +155,15 @@ export class FilmPage implements OnDestroy {
     const narrated = computed(() => (this.project()?.narration ? this.project()?.id : undefined));
     effect(() => {
       const voices = this.voices();
-      // 账号核对完、工作区核对完，都再接着取一次
+      // 账号核对完、工作区核对完、重新读了工程，都再接着取一次
       this.relayAccount();
-      if (narrated() && !this.paused()) untracked(() => void voices?.resume());
+      this.session();
+      const id = narrated();
+      const paused = this.paused();
+      untracked(() => {
+        if (!id) voices?.setAside();
+        else if (!paused) void voices?.resume();
+      });
     });
     effect(() => {
       const voices = this.voices();
@@ -225,7 +233,7 @@ export class FilmPage implements OnDestroy {
         return;
       }
       this.session()?.close();
-      this.session.set(new FilmProjectSession(store, snapshot));
+      this.session.set(new FilmProjectSession(store, snapshot, this.replaced));
       this.project.set(snapshot.project);
       this.focus('film-heading');
     } catch {
@@ -287,7 +295,7 @@ export class FilmPage implements OnDestroy {
       this.focus(`film-text-${shots[0].id}`);
     } else {
       const created = createFilmProject(crypto.randomUUID(), shots);
-      const session = new FilmProjectSession(store, { project: created, revision: null });
+      const session = new FilmProjectSession(store, { project: created, revision: null }, this.replaced);
       session.edit(created);
       this.session.set(session);
       this.project.set(created);
@@ -376,12 +384,27 @@ export class FilmPage implements OnDestroy {
     if (id) void this.open(id);
   }
 
-  private change(edit: (project: FilmProject) => FilmProject): void {
+  /** 自动保存换成了别的窗口存的最新内容。 */
+  private readonly replaced = (project: FilmProject): void => this.project.set(project);
+
+  private change(edit: FilmEdit): void {
+    const next = this.edited(edit);
+    if (next) this.session()?.edit(next);
+  }
+
+  /** 自动挂上的配音和默认的声音，不算用户改的。 */
+  private attachVoice(edit: FilmEdit): void {
+    const next = this.edited(edit);
+    if (next) this.session()?.attach(next, edit);
+  }
+
+  /** 改打开着的工程，没有要改的返回空。 */
+  private edited(edit: FilmEdit): FilmProject | null {
     const current = this.project();
     const next = current && edit(current);
-    if (!next || next === current) return;
+    if (!next || next === current) return null;
     this.project.set(next);
-    this.session()?.edit(next);
+    return next;
   }
 
   /** 换了本机副本：收起打开的工程，读新的这份。换之前外层已经存好了。 */
@@ -406,7 +429,9 @@ export class FilmPage implements OnDestroy {
           signInState: this.signInState,
           project: this.project,
           change: edit => this.change(edit),
-          checkpoint: async () => this.session()?.checkpoint()
+          attach: edit => this.attachVoice(edit),
+          checkpoint: async () => this.session()?.checkpoint(),
+          creditsChanged: () => this.creditsChanged.emit()
         })
     );
     if (store) void this.loadList();

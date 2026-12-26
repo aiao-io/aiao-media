@@ -63,7 +63,7 @@
       <label class="film-toggle" for="film-narration">
         <input
           id="film-narration"
-          [disabled]="voices()?.busy() ?? false"
+          [disabled]="voices()?.generating() ?? false"
           [ngModel]="project.narration"
           (ngModelChange)="setNarration($event)"
           type="checkbox"

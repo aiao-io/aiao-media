@@ -99,6 +99,79 @@ describe('成片工程自动保存', () => {
     expect([text(), session.status()]).toEqual(['一', 'saved']);
   });
 
+  describe('自动挂上的配音', () => {
+    const voiced = (project: FilmProject): FilmProject => ({ ...project, narration: false });
+    function rig(saved: FilmProjectSnapshot | null) {
+      const files = store(saved);
+      const replaced = vi.fn();
+      const session = new FilmProjectSession(files.port, { project: film('旧的'), revision: 4 }, replaced);
+      return { ...files, replaced, session };
+    }
+
+    it('和别的窗口撞上：换成最新的内容再挂一次，不问用户', async () => {
+      const { session, state, replaced } = rig({ project: film('别处改的'), revision: 6 });
+      session.attach(voiced(film('旧的')), voiced);
+      await session.flush();
+      expect(session.status()).toBe('saved');
+      expect(state.saved).toEqual({ project: voiced(film('别处改的')), revision: 7 });
+      expect(replaced).toHaveBeenCalledExactlyOnceWith(voiced(film('别处改的')));
+      await expect(session.checkpoint()).resolves.toBeUndefined();
+    });
+
+    it('最新的内容里已经有了：换过来就好，不再写', async () => {
+      const latest = voiced(film('别处改的'));
+      const { session, state, port, replaced } = rig({ project: latest, revision: 6 });
+      session.attach(voiced(film('旧的')), project => (project.narration ? voiced(project) : project));
+      await session.flush();
+      expect([session.status(), state.saved?.revision, port.saveFilmProject.mock.calls.length]).toEqual([
+        'saved',
+        6,
+        1
+      ]);
+      expect(replaced).toHaveBeenCalledWith(latest);
+      session.edit(film('接着改'));
+      await session.flush();
+      expect([session.status(), state.saved?.revision]).toEqual(['saved', 7]);
+    });
+
+    it.each([
+      ['挂上之前', (session: FilmProjectSession) => session.edit(film('这里改的')), () => undefined],
+      ['读最新内容的时候', () => undefined, (session: FilmProjectSession) => session.edit(film('这里改的'))]
+    ])('用户在%s改过：照样由用户决定', async (_name, before, during) => {
+      const { session, port, state, text, replaced } = rig({ project: film('别处改的'), revision: 6 });
+      port.filmProject.mockImplementationOnce(async () => {
+        during(session);
+        return state.saved;
+      });
+      before(session);
+      session.attach(voiced(film('这里改的')), voiced);
+      await session.flush();
+      expect([session.status(), text()]).toEqual(['conflict', '别处改的']);
+      expect(replaced).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['删掉了工程', async () => null],
+      ['读不出来', async () => Promise.reject(new Error('corrupt'))]
+    ])('别的窗口%s：由用户决定', async (_name, read) => {
+      const { session, port } = rig({ project: film('别处改的'), revision: 6 });
+      port.filmProject.mockImplementation(read);
+      session.attach(voiced(film('旧的')), voiced);
+      await session.flush();
+      expect(session.status()).toBe('conflict');
+    });
+
+    it('用这里的内容盖掉时又撞上一次，仍然由用户决定', async () => {
+      const { session, port, state, text } = rig({ project: film('别处改的'), revision: 6 });
+      port.saveFilmProject.mockImplementationOnce(async () => {
+        state.saved = { project: film('别处又改了'), revision: 7 };
+        throw new LocalMediaError('conflict', '别的窗口改过');
+      });
+      await session.overwrite();
+      expect([session.status(), text()]).toEqual(['conflict', '别处又改了']);
+    });
+  });
+
   it('关掉以后不再写', async () => {
     const { port } = store();
     const session = new FilmProjectSession(port, { project: film(), revision: null });
