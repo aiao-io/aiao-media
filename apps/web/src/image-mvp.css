@@ -1259,7 +1259,8 @@ footer {
 }
 .composer-settings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr);
+  /* 侧边的表单放不下两列就排成一列，否则宽高比和模型会被挤成几十像素；窗口中等宽度时表单独占一行，才排两列 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 12px 20px;
   align-items: start;
 }
