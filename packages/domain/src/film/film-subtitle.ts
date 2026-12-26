@@ -45,19 +45,39 @@ function units(text: string): string[] {
   return result;
 }
 
+/** 停顿的标点，在它后面换行读起来最顺。 */
+const PAUSE_END = /[，。、；：！？…,.;:!?]$/u;
+/** 在停顿处换行时，两行长短可以多差多少，占一行最大宽度的比例。 */
+const PAUSE_BONUS = 0.3;
+
+/** 已经确定要分两行：选一处让两行长短相近，附近有停顿就在停顿处换。 */
+function balance(parts: readonly string[], maxWidth: number, measure: (text: string) => number): string[] {
+  let best: string[] = [];
+  let least = Infinity;
+  for (let at = 1; at < parts.length; at++) {
+    const lines = [parts.slice(0, at).join(''), parts.slice(at).join('').trimStart()];
+    const [first, second] = lines.map(measure);
+    if (Math.max(first, second) > maxWidth) continue;
+    const cost = Math.abs(first - second) - (PAUSE_END.test(lines[0]) ? maxWidth * PAUSE_BONUS : 0);
+    if (cost < least) [best, least] = [lines, cost];
+  }
+  return best;
+}
+
 /**
  * 给一句文案断行，预览和导出共用。
  *
- * 标点不放行首，词语、英文单词和数字不拆开。换行和连续空白当作一个空格。
+ * 标点不放行首，词语、英文单词和数字不拆开。换行和连续空白当作一个空格。分成两行时尽量长短相近。
  *
  * @param text - 镜头文案
  * @param maxWidth - 一行的最大宽度
  * @param measure - 量一段文字的宽度，单位与 `maxWidth` 相同
  */
 export function layoutSubtitle(text: string, maxWidth: number, measure: (text: string) => number): SubtitleLayout {
+  const parts = units(text.trim().replace(/\s+/gu, ' '));
   const lines: string[] = [];
   let line = '';
-  for (const unit of units(text.trim().replace(/\s+/gu, ' '))) {
+  for (const unit of parts) {
     if (line && measure(line + unit) > maxWidth) {
       lines.push(line);
       line = '';
@@ -65,5 +85,6 @@ export function layoutSubtitle(text: string, maxWidth: number, measure: (text: s
     line += line ? unit : unit.trimStart();
   }
   if (line) lines.push(line);
-  return { lines, fits: lines.length <= FILM_SUBTITLE_MAX_LINES && lines.every(item => measure(item) <= maxWidth) };
+  const fits = lines.length <= FILM_SUBTITLE_MAX_LINES && lines.every(item => measure(item) <= maxWidth);
+  return { lines: fits && lines.length === 2 ? balance(parts, maxWidth, measure) : lines, fits };
 }

@@ -8,7 +8,8 @@ const film = (...shots: Partial<FilmShot>[]): FilmProject =>
     id(0),
     shots.map((shot, n) => ({ ...createFilmShot(id(n + 1), id(101)), ...shot }))
   );
-const said = (durationMs: number, text = '一句话') => ({ text, voice: { jobId: id(900), text, durationMs } });
+const speaker = { providerInstanceId: id(800), modelId: 'speech-1', language: 'zh-CN', voiceId: 'warm', speed: 1 };
+const said = (durationMs: number, text = '一句话') => ({ text, voice: { jobId: id(900), text, durationMs, speaker } });
 
 describe('时长', () => {
   it('没有配音时用手动时长，总时长正好是各镜头之和', () => {

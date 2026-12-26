@@ -1,16 +1,35 @@
-import { AUDIO_DURATION_MAX_MS, AUDIO_TEXT_MAX_LENGTH, isGenerationUuid } from '@aiao-media/api-contracts';
+import {
+  AUDIO_DURATION_MAX_MS,
+  AUDIO_TEXT_MAX_LENGTH,
+  isGenerationUuid,
+  validateAudioJobRequest,
+  type TextToSpeechJobRequest
+} from '@aiao-media/api-contracts';
 
 /** 画幅，输出统一是 1080p。 */
 export type FilmFrame = '16:9' | '9:16' | '1:1';
 /** 图片的铺放方式：铺满画面，或完整显示。 */
 export type FilmImageFit = 'cover' | 'contain';
 
+/** 内置样式，决定图片运动、镜头切换和字幕外观。 */
+export type FilmStyle = 'gentle' | 'plain' | 'bold';
+
+/** 用谁来念：哪个模型、什么语言、哪个声音和多快。 */
+export interface FilmSpeaker {
+  providerInstanceId: string;
+  modelId: string;
+  language: string;
+  voiceId: string;
+  speed: number;
+}
 /** 镜头用的那一次配音。记在工程里，平台任务的提交记录被清理后仍然对得上。 */
 export interface FilmVoice {
   /** 配音任务，也是作品库里那段音频的标识。 */
   jobId: string;
   /** 配音时用的文案，用来判断后来有没有改过。 */
   text: string;
+  /** 配音时用的声音，用来判断后来有没有换过。 */
+  speaker: FilmSpeaker;
   /** 实际时长，可能不是整数毫秒。 */
   durationMs: number;
 }
@@ -34,8 +53,11 @@ export interface FilmProject {
   version: 1;
   id: string;
   frame: FilmFrame;
+  style: FilmStyle;
   /** 是否使用配音。关掉后全部按手动时长算，已有的配音仍然留着。 */
   narration: boolean;
+  /** 全片统一用的声音，还没有选过时为空。 */
+  speaker: FilmSpeaker | null;
   shots: FilmShot[];
   music: FilmMusic | null;
 }
@@ -62,9 +84,9 @@ export function createFilmShot(id: string, imageJobId: string): FilmShot {
   return { id, imageJobId, fit: 'cover', text: '', durationMs: 3000, voice: null };
 }
 
-/** 新工程：横屏，没有音乐。 */
+/** 新工程：横屏、舒缓样式，没有选声音和音乐。 */
 export function createFilmProject(id: string, shots: FilmShot[]): FilmProject {
-  return { version: 1, id, frame: '16:9', narration: true, shots, music: null };
+  return { version: 1, id, frame: '16:9', style: 'gentle', narration: true, speaker: null, shots, music: null };
 }
 
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -79,12 +101,21 @@ function check(valid: boolean): void {
 }
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length <= AUDIO_TEXT_MAX_LENGTH;
 
+function checkSpeaker(value: unknown): void {
+  const speaker = record(value, ['providerInstanceId', 'modelId', 'language', 'voiceId', 'speed']);
+  try {
+    filmVoiceRequest(speaker as unknown as FilmSpeaker, 1, '字');
+  } catch {
+    throw new FilmProjectError();
+  }
+}
 function checkVoice(value: unknown): void {
-  const voice = record(value, ['jobId', 'text', 'durationMs']);
+  const voice = record(value, ['jobId', 'text', 'durationMs', 'speaker']);
   const duration = voice['durationMs'];
   check(isGenerationUuid(voice['jobId']));
   check(isText(voice['text']) && voice['text'].trim() !== '');
   check(typeof duration === 'number' && duration > 0 && duration <= AUDIO_DURATION_MAX_MS);
+  checkSpeaker(voice['speaker']);
 }
 function checkShot(value: unknown): string {
   const shot = record(value, ['id', 'imageJobId', 'fit', 'text', 'durationMs', 'voice']);
@@ -100,15 +131,39 @@ function checkShot(value: unknown): string {
 
 /** 核对保存或读回的工程，返回副本。字段多了、少了或取值不对都拒绝，不猜也不补。 */
 export function validateFilmProject(value: unknown): FilmProject {
-  const project = record(value, ['version', 'id', 'frame', 'narration', 'shots', 'music']);
+  const project = record(value, ['version', 'id', 'frame', 'style', 'narration', 'speaker', 'shots', 'music']);
   const shots = project['shots'];
   check(project['version'] === 1 && isGenerationUuid(project['id']));
   check(project['frame'] === '16:9' || project['frame'] === '9:16' || project['frame'] === '1:1');
+  check(project['style'] === 'gentle' || project['style'] === 'plain' || project['style'] === 'bold');
   check(typeof project['narration'] === 'boolean');
+  if (project['speaker'] !== null) checkSpeaker(project['speaker']);
   if (!Array.isArray(shots) || shots.length < 1 || shots.length > FILM_SHOT_LIMIT) throw new FilmProjectError();
   check(new Set(shots.map(checkShot)).size === shots.length);
   if (project['music'] !== null) check(isGenerationUuid(record(project['music'], ['jobId'])['jobId']));
   return structuredClone(project) as unknown as FilmProject;
+}
+
+/** 提交给平台的配音请求，首尾空白不念。`revision` 是现在的能力修订号。 */
+export function filmVoiceRequest(speaker: FilmSpeaker, revision: number, text: string): TextToSpeechJobRequest {
+  return validateAudioJobRequest({
+    kind: 'audio',
+    operation: 'text-to-speech',
+    ...speaker,
+    providerRevision: revision,
+    text
+  });
+}
+
+/** 是不是同一个声音，语速和语言也要一样。 */
+export function sameSpeaker(left: FilmSpeaker, right: FilmSpeaker): boolean {
+  return (
+    left.providerInstanceId === right.providerInstanceId &&
+    left.modelId === right.modelId &&
+    left.language === right.language &&
+    left.voiceId === right.voiceId &&
+    left.speed === right.speed
+  );
 }
 
 /**
@@ -116,22 +171,24 @@ export function validateFilmProject(value: unknown): FilmProject {
  *
  * - `silent`：没有文案，不用配音
  * - `missing`：有文案，还没有配音
- * - `stale`：配音之后改过文案，要重做或改回
- * - `ready`：配音与文案一致
+ * - `reworded`：配音之后改过文案，要重做或改回
+ * - `recast`：配音之后全片换了声音，要重做或换回
+ * - `ready`：配音与文案、声音都一致
  */
-export type FilmVoiceState = 'silent' | 'missing' | 'stale' | 'ready';
+export type FilmVoiceState = 'silent' | 'missing' | 'reworded' | 'recast' | 'ready';
 
 /** 判断一个镜头的配音状态。首尾空白不影响配音，不算改过。 */
-export function filmVoiceState(shot: FilmShot): FilmVoiceState {
+export function filmVoiceState(project: FilmProject, shot: FilmShot): FilmVoiceState {
   const text = shot.text.trim();
   if (!text) return 'silent';
   if (!shot.voice) return 'missing';
-  return shot.voice.text.trim() === text ? 'ready' : 'stale';
+  if (shot.voice.text.trim() !== text) return 'reworded';
+  return !project.speaker || sameSpeaker(project.speaker, shot.voice.speaker) ? 'ready' : 'recast';
 }
 
 /** 这个镜头实际会播放的配音。工程不用配音，或镜头没有文案时没有。 */
 export function playedVoice(project: FilmProject, shot: FilmShot): FilmVoice | null {
-  return project.narration && filmVoiceState(shot) !== 'silent' ? shot.voice : null;
+  return project.narration && filmVoiceState(project, shot) !== 'silent' ? shot.voice : null;
 }
 
 /** 本机现有、可以读取的素材。 */

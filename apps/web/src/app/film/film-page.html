@@ -1,0 +1,215 @@
+<p class="sr-only" role="status">{{ notice() }}</p>
+@if (problem()) {
+  <p class="notice" role="alert">{{ problem() }}</p>
+}
+@if (picking(); as picking) {
+  @if (store(); as store) {
+    <app-film-picker
+      [limit]="pickLimit()"
+      [purpose]="picking.purpose"
+      [store]="store"
+      (cancelled)="cancelPick()"
+      (openStudio)="openStudio.emit($event)"
+      (picked)="use($event)"
+    />
+  }
+} @else if (project(); as project) {
+  <div class="film-bar">
+    <button class="secondary sm" (click)="close()">返回全部成片</button>
+    <h2 id="film-heading" tabindex="-1">{{ title(project) }}</h2>
+    <span class="film-status" [class.attention]="status() === 'conflict' || status() === 'failed'" role="status">
+      {{ statusLabel() }}
+    </span>
+  </div>
+  @if (status() === 'conflict') {
+    <div class="notice" role="alert">
+      <p>另一个窗口改过或删除了这个工程，这里的改动还没有保存。</p>
+      <button class="secondary sm" (click)="reload()">读取最新内容</button>
+      <button class="secondary sm" (click)="overwrite()">保留这里的内容</button>
+    </div>
+  } @else if (status() === 'failed') {
+    <div class="notice" role="alert">
+      <p>没有写进本机，可能是空间不足。内容还在这个页面上，请不要关闭。</p>
+      <button class="secondary sm" (click)="retry()">再试一次</button>
+    </div>
+  }
+  <div class="film-grid">
+    <div>
+      <div class="film-options">
+        <label for="film-frame">
+          画幅
+          <select class="field" id="film-frame" [ngModel]="project.frame" (ngModelChange)="setFrame($event)">
+            <option value="16:9">横屏 16:9</option>
+            <option value="9:16">竖屏 9:16</option>
+            <option value="1:1">方形 1:1</option>
+          </select>
+        </label>
+        <label for="film-style">
+          样式
+          <select
+            class="field"
+            id="film-style"
+            [ngModel]="project.style"
+            (ngModelChange)="setStyle($event)"
+            aria-describedby="film-style-help"
+          >
+            @for (style of styles; track style.id) {
+              <option [value]="style.id">{{ style.label }}</option>
+            }
+          </select>
+        </label>
+        <p id="film-style-help">{{ styleDescription() }}</p>
+      </div>
+      <ol class="film-shots" aria-label="镜头">
+        @for (shot of project.shots; track shot.id; let index = $index, first = $first, last = $last) {
+          @let image = states().get(shot.imageJobId);
+          <li class="film-shot" (focusin)="show(shot)">
+            <div class="film-shot-head">
+              <h3>第 {{ index + 1 }} 个镜头</h3>
+              <span>{{ shotSeconds(index) }} 秒</span>
+              <button
+                class="secondary sm"
+                [attr.aria-label]="'前移第 ' + (index + 1) + ' 个镜头'"
+                [disabled]="first"
+                [id]="'film-up-' + shot.id"
+                (click)="move(shot, -1)"
+              >
+                前移
+              </button>
+              <button
+                class="secondary sm"
+                [attr.aria-label]="'后移第 ' + (index + 1) + ' 个镜头'"
+                [disabled]="last"
+                [id]="'film-down-' + shot.id"
+                (click)="move(shot, 1)"
+              >
+                后移
+              </button>
+              <button
+                class="secondary sm"
+                [attr.aria-label]="'复制第 ' + (index + 1) + ' 个镜头'"
+                [disabled]="full()"
+                (click)="duplicate(shot, index)"
+              >
+                复制
+              </button>
+              <button
+                class="secondary sm"
+                [attr.aria-label]="'删除第 ' + (index + 1) + ' 个镜头'"
+                [disabled]="project.shots.length === 1"
+                (click)="removeShot(shot, index)"
+              >
+                删除
+              </button>
+            </div>
+            <div class="film-shot-body">
+              <div class="film-thumb">
+                @if (image?.status === 'ready') {
+                  <img [src]="image.url" alt="" />
+                } @else {
+                  <span>{{ image?.status === 'missing' ? '没有图片' : '正在读取…' }}</span>
+                }
+                <button
+                  class="secondary sm"
+                  [attr.aria-label]="'更换第 ' + (index + 1) + ' 个镜头的图片'"
+                  [id]="'film-image-' + shot.id"
+                  (click)="pick('replace', shot.id)"
+                >
+                  换图
+                </button>
+              </div>
+              <div class="film-fields">
+                @if (image?.status === 'missing') {
+                  <p class="film-warning" role="alert">
+                    这张图片已经不在本机，或者读不出来。请换一张，或删除这个镜头。
+                  </p>
+                }
+                <label [for]="'film-text-' + shot.id">文案，同时是字幕</label>
+                <textarea
+                  class="field"
+                  [attr.aria-describedby]="crowded().has(shot.id) ? 'film-crowded-' + shot.id : null"
+                  [id]="'film-text-' + shot.id"
+                  [maxlength]="textLimit"
+                  [ngModel]="shot.text"
+                  (ngModelChange)="setText(shot, $event)"
+                  rows="2"
+                ></textarea>
+                @if (crowded().has(shot.id)) {
+                  <p class="film-warning" [id]="'film-crowded-' + shot.id">
+                    字幕最多两行，这句放不下，画面里只显示前两行。请拆成两个镜头。
+                  </p>
+                }
+                <div class="film-options">
+                  <label [for]="'film-seconds-' + shot.id">
+                    时长（秒）
+                    <input
+                      class="field"
+                      #seconds
+                      [id]="'film-seconds-' + shot.id"
+                      [value]="shot.durationMs / 1000"
+                      (change)="setDuration(shot, seconds)"
+                      max="60"
+                      min="1"
+                      step="0.1"
+                      type="number"
+                    />
+                  </label>
+                  <label [for]="'film-fit-' + shot.id">
+                    图片
+                    <select
+                      class="field"
+                      [id]="'film-fit-' + shot.id"
+                      [ngModel]="shot.fit"
+                      (ngModelChange)="setFit(shot, $event)"
+                    >
+                      <option value="cover">铺满画面</option>
+                      <option value="contain">完整显示</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </li>
+        }
+      </ol>
+      <button class="secondary" id="film-pick" [disabled]="full()" (click)="pick('add')">添加镜头</button>
+      @if (full()) {
+        <p>一个成片最多 {{ shotLimit }} 个镜头。</p>
+      }
+    </div>
+    <div class="film-side">
+      <app-film-preview [images]="states()" [project]="project" />
+      <p>配音、背景音乐和导出还没有开放，现在可以先编辑和预览。</p>
+    </div>
+  </div>
+} @else {
+  <div class="film-bar">
+    <h2 id="film-heading" tabindex="-1">全部成片</h2>
+    <button class="primary" id="film-pick" [disabled]="!store()" (click)="pick('create')">新建成片</button>
+  </div>
+  <p>现在可以编辑和预览，还不能导出视频，也没有配音和背景音乐。工程只保存在这台设备上，不会同步，也不在本机备份里。</p>
+  @if (projects()?.length === 0) {
+    <p class="film-empty">还没有成片工程。从图库选几张图片就能开始。</p>
+  }
+  <ul class="film-projects">
+    @for (item of projects(); track item.id) {
+      <li>
+        <div>
+          <strong>{{ title(item.project) }}</strong>
+          <span>{{ facts(item) }}</span>
+          @if (item.status === 'broken') {
+            <span class="film-warning">这个工程读不出来，只能删除。原数据没有改动。</span>
+          }
+        </div>
+        @if (item.status === 'saved') {
+          <button class="secondary sm" [attr.aria-label]="'打开 ' + title(item.project)" (click)="open(item.id)">
+            打开
+          </button>
+        }
+        <button class="secondary sm" [attr.aria-label]="'删除 ' + title(item.project)" (click)="remove(item)">
+          删除
+        </button>
+      </li>
+    }
+  </ul>
+}

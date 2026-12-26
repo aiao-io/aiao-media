@@ -3,7 +3,14 @@ import type {
   GenerationJobSummary,
   TextToSpeechJobRequest
 } from '@aiao-media/api-contracts';
-import { createFilmProject, createFilmShot, type FilmProject, type FilmShot } from '@aiao-media/domain/film';
+import {
+  createFilmProject,
+  createFilmShot,
+  filmVoiceRequest,
+  type FilmProject,
+  type FilmShot,
+  type FilmVoice
+} from '@aiao-media/domain/film';
 import { AiaoRx, SyncType } from '@aiao/rx';
 import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,17 +30,8 @@ const receipt = () => {
     failure: null
   };
 };
-const speech = (text: string): TextToSpeechJobRequest => ({
-  kind: 'audio',
-  operation: 'text-to-speech',
-  providerInstanceId,
-  providerRevision: 1,
-  modelId: 'speech',
-  language: 'zh-CN',
-  voiceId: 'voice',
-  speed: 1,
-  text
-});
+const speaker = { providerInstanceId, modelId: 'speech', language: 'zh-CN', voiceId: 'voice', speed: 1 };
+const speech = (text: string): TextToSpeechJobRequest => filmVoiceRequest(speaker, 1, text);
 const shot = (imageJobId: string, patch: Partial<FilmShot> = {}): FilmShot => ({
   ...createFilmShot(crypto.randomUUID(), imageJobId),
   ...patch
@@ -65,7 +63,7 @@ async function saveImage(color: string): Promise<string> {
   await store.saveResult(job, await canvas.convertToBlob({ type: 'image/png' }));
   return job.id;
 }
-async function saveVoice(text: string): Promise<{ jobId: string; text: string; durationMs: number }> {
+async function saveVoice(text: string): Promise<FilmVoice> {
   const fixture = await fetch(
     new URL('../../../../packages/api-contracts/tests/fixtures/minimax-tts.wav', import.meta.url)
   );
@@ -76,7 +74,7 @@ async function saveVoice(text: string): Promise<{ jobId: string; text: string; d
     result: { mediaType: 'audio/wav', format: 'wav', durationMs: 848, sampleRate: 32000, channels: 1, bytes: 55406 }
   };
   await store.saveMediaResult(job, blob);
-  return { jobId: job.id, text, durationMs: 848 };
+  return { jobId: job.id, text, durationMs: 848, speaker };
 }
 beforeEach(async () => {
   profileId = crypto.randomUUID();
