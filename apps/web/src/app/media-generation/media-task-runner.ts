@@ -116,14 +116,17 @@ export class MediaTaskRunner {
     this.submitters.set(submitters);
   }
 
-  /** 先记下任务和令牌，再记发送时间，最后发请求。返回平台是不是明确拒绝了。 */
+  /**
+   * 先记下任务和令牌，再记发送时间，最后发请求。平台明确拒绝时返回是哪一种：
+   * `refused` 没有接单，多半是积分、账号或能力的问题；`rejected` 接单以后没有做成，只和这一次的内容有关。
+   */
   async generate(
     store: LocalMediaStore,
     request: MediaRequest,
     submission: { key: string; idempotencyKey: string },
     access: ProductAuthorization,
     signal: AbortSignal
-  ): Promise<boolean> {
+  ): Promise<'refused' | 'rejected' | null> {
     const task = this.pendingTask(submission.idempotencyKey, request, new Date().toISOString());
     const ticket: MediaRelayTicket = { token: createRelayTaskToken(), accepted: false, kind: 'media' };
     try {
@@ -133,7 +136,7 @@ export class MediaTaskRunner {
       await store.discardUnsentMediaSubmission(submission.key).catch(() => undefined);
       throw error;
     }
-    if (!this.host.current(store)) return false;
+    if (!this.host.current(store)) return null;
     this.host.changed(task);
     try {
       await store.markMediaSubmissionSent(submission.key);
@@ -143,11 +146,12 @@ export class MediaTaskRunner {
     }
     try {
       await this.receive(store, task, ticket, signal, { request, accessToken: access.session.access_token });
-      return false;
+      return null;
     } catch (error) {
-      if (signal.aborted || !this.host.current(store)) return false;
+      if (signal.aborted || !this.host.current(store)) return null;
       await this.settleFailure(store, task, error);
-      return error instanceof ProviderFailure && error.rejected;
+      if (!(error instanceof ProviderFailure && error.rejected)) return null;
+      return ticket.accepted ? 'rejected' : 'refused';
     }
   }
 

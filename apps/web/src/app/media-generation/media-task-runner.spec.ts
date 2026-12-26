@@ -2,6 +2,7 @@ import { createRelayTaskToken, validateAudioJobRequest } from '@aiao-media/api-c
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
+import { ProviderFailure } from '../local-provider';
 import * as relayApi from '../relay-task-client';
 import type { ProductAuthorization } from '../supabase-auth';
 import { MediaTaskRunner, type MediaTaskHost } from './media-task-runner';
@@ -97,5 +98,18 @@ describe('音视频任务的提交和续接', () => {
     expect(store.savePreferences).toHaveBeenCalledOnce();
     expect(store.discardUnsentMediaSubmission).toHaveBeenCalledWith('key');
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('分清平台没有接单，和接单以后拒绝', async () => {
+    const run = vi.spyOn(relayApi, 'runMediaRelayTask');
+    run.mockRejectedValueOnce(new ProviderFailure('积分不足', true));
+    expect(await rig().generate()).toBe('refused');
+    run.mockImplementationOnce(async ({ accepted }) => {
+      await accepted();
+      throw new ProviderFailure('平台拒绝本次媒体任务，预占积分将释放。', true);
+    });
+    expect(await rig().generate()).toBe('rejected');
+    run.mockRejectedValueOnce(new ProviderFailure('没有确定结果', false));
+    expect(await rig().generate()).toBeNull();
   });
 });
