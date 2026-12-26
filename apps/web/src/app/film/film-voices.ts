@@ -19,7 +19,7 @@ import { firstValueFrom, type Subscription } from 'rxjs';
 import type { LocalAssetSummary, LocalMediaStore } from '../../local-data';
 import { confirmAction } from '../../platform/local-backend';
 import { readMediaCapabilities } from '../media-generation/media-capabilities';
-import { MediaTaskRunner, type MediaTask } from '../media-generation/media-task-runner';
+import { concluded, MediaTaskRunner, type MediaTask } from '../media-generation/media-task-runner';
 import type { ProductClient } from '../product-client';
 import { reviewRefusal, type SignInState } from '../task-review';
 
@@ -68,7 +68,7 @@ const firstSpeaker = ({ providerInstanceId, modelId, parameters }: TextToSpeechC
   modelId,
   language: parameters.languages[0],
   voiceId: parameters.voices[0].id,
-  speed: parameters.speeds[0]
+  speed: parameters.speeds.includes(1) ? 1 : parameters.speeds[0]
 });
 const offers = ({ providerInstanceId, modelId }: TextToSpeechCapability, speaker: FilmSpeaker): boolean =>
   providerInstanceId === speaker.providerInstanceId && modelId === speaker.modelId;
@@ -220,6 +220,12 @@ export class FilmVoices {
     this.choose(next);
   }
 
+  /** 选过的已经不提供：换成现在有的，还有的选项留着。 */
+  useOffered(): void {
+    const capability = this.capability() ?? this.catalog()?.[0];
+    if (capability) this.chooseModel(capability);
+  }
+
   /** 打开工程、账号核对完时调用：用上已经存好的，再接着取没取完的。不会提交新的。 */
   async resume(): Promise<void> {
     const project = this.page.project()?.id ?? '';
@@ -236,7 +242,9 @@ export class FilmVoices {
     await this.exclusively(async () => {
       await this.refresh();
       this.useStored();
-      for (const task of this.unfetched()) await this.fetch(task);
+      const tasks = this.unfetched();
+      if (tasks.length) this.problem.set('');
+      for (const task of tasks) await this.fetch(task);
     });
   }
 
@@ -383,6 +391,8 @@ export class FilmVoices {
     this.lifetime.signal.throwIfAborted();
     this.runner.adopt(stored);
     this.tasks.set(stored.tasks.filter(isVoiceTask));
+    // 停在记任务和结掉提交记录之间的，同样的文案会一直不能提交
+    await this.runner.closeSubmissions(this.store, this.tasks().filter(concluded));
   }
 
   private async readAudio(): Promise<void> {

@@ -255,6 +255,9 @@ test('工程和别的窗口冲突、存不进去时，不切换工作区；处�
   await expect(page.getByRole('button', { name: '打开 这个窗口写的' })).toBeVisible();
 });
 
+/** 一段配音要提交、取回、存进本机再结算，比一般的界面变化慢。 */
+const voiced = { timeout: 30_000 };
+
 /** 登录好的模拟平台：每个字 100 毫秒，`answers` 按文案换成别的结果。记下每次提交的文案。 */
 async function speechPlatform(page: Page) {
   const submitted: string[] = [];
@@ -307,24 +310,24 @@ test('按镜头配音：确认后才提交，失败的单独重试，中途关�
   });
   page.on('dialog', dialog => void dialog.accept());
   await generate.click();
-  await expect(shots.nth(0)).toContainText('已有配音');
+  await expect(shots.nth(0)).toContainText('已有配音', voiced);
   // 开口前 200 毫秒，说话 400 毫秒，说完再留 250 毫秒，补齐到整帧
   await expect(shots.nth(0)).toContainText('0.9 秒');
-  await expect(shots.nth(1)).toContainText('没有生成');
-  await expect.poll(() => submitted).toEqual(['第一句话', '第二句', '最后这一句']);
+  await expect(shots.nth(1)).toContainText('没有生成', voiced);
+  await expect.poll(() => submitted, voiced).toEqual(['第一句话', '第二句', '最后这一句']);
   await expect(page.getByText('已保存在本机', { exact: true })).toBeVisible();
 
   await page.reload();
   release();
   await page.getByRole('button', { name: '打开 第一句话' }).click();
-  await expect(shots.nth(2)).toContainText('已有配音');
+  await expect(shots.nth(2)).toContainText('已有配音', voiced);
   await expect(shots.nth(0)).toContainText('已有配音');
   expect(submitted).toHaveLength(3);
   expect(platform.account.entries).toHaveLength(2);
 
   answers.delete('第二句');
   await page.getByRole('button', { name: '生成配音（1 段，共 2 积分）' }).click();
-  await expect(page.getByText('配音都做好了。')).toBeVisible();
+  await expect(page.getByText('配音都做好了。')).toBeVisible(voiced);
   expect(submitted).toEqual(['第一句话', '第二句', '最后这一句', '第二句']);
   expect(platform.account.entries.map(entry => entry.delta)).toEqual([-2, -2, -2]);
   expect(platform.account.reserved).toBe(0);
@@ -345,7 +348,7 @@ test('没能确认结果的配音保持待核查，重新打开、再点生成�
   const shots = await createScript(page, ['不确定的一句', '正常的一句']);
   page.on('dialog', dialog => void dialog.accept());
   await page.getByRole('button', { name: '生成配音（2 段，共 4 积分）' }).click();
-  await expect(shots.nth(0)).toContainText('不会自动重做');
+  await expect(shots.nth(0)).toContainText('不会自动重做', voiced);
   expect(submitted).toEqual(['不确定的一句']);
   await expect(page.getByText('已保存在本机', { exact: true })).toBeVisible();
 
@@ -353,7 +356,7 @@ test('没能确认结果的配音保持待核查，重新打开、再点生成�
   await page.getByRole('button', { name: '打开 不确定的一句' }).click();
   await expect(shots.nth(0)).toContainText('不会自动重做');
   await page.getByRole('button', { name: '生成配音（1 段，共 2 积分）' }).click();
-  await expect(shots.nth(1)).toContainText('已有配音');
+  await expect(shots.nth(1)).toContainText('已有配音', voiced);
   await expect(shots.nth(0)).toContainText('不会自动重做');
   expect(submitted).toEqual(['不确定的一句', '正常的一句']);
   expect(platform.account.entries).toHaveLength(1);

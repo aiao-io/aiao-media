@@ -121,6 +121,9 @@ const styles = `
         <p role="status">{{ progressLabel() }}</p>
       } @else if (voices().blocked()) {
         <p role="status">{{ (voices().unfinished() && accountNotice()) || voices().blocked() }}</p>
+        @if (voices().catalog()?.length && !voices().offered()) {
+          <button class="secondary sm" (click)="voices().useOffered()" type="button">换成现在提供的声音</button>
+        }
         @if (voices().catalogProblem()) {
           <button class="secondary sm" (click)="voices().loadCatalog()" type="button">重新读取</button>
         }

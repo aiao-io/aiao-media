@@ -302,6 +302,66 @@ describe('按镜头配音', () => {
     expect(platform.submitted()).toEqual(['甲', '乙']);
   });
 
+  it('没有选过时用第一个声音、正常语速，没有正常语速才用第一个', async () => {
+    fetcher.mockImplementation(async () =>
+      Response.json(speechCatalog({ ...speech, parameters: { ...speech.parameters, speeds: [0.75, 1, 1.25] } }))
+    );
+    const { voices } = await open(film(1, '甲'));
+    expect(voices.speaker()).toMatchObject({ language: 'zh-CN', voiceId: 'alloy', speed: 1 });
+    fetcher.mockImplementation(async () =>
+      Response.json(speechCatalog({ ...speech, parameters: { ...speech.parameters, speeds: [0.75, 1.25] } }))
+    );
+    await voices.loadCatalog();
+    expect(voices.speaker()).toMatchObject({ speed: 0.75 });
+  });
+
+  it('选过的模型平台撤掉了，换成现在提供的就能接着做；语言和语速还有就留着', async () => {
+    const platform = fakePlatform();
+    const { voices, current, states } = await open(film(1, '甲'));
+    voices.choose({ language: 'en-US', speed: 1.2 });
+    fetcher.mockImplementation(async () => Response.json(speechCatalog({ ...speech, providerInstanceId: uuid(91) })));
+    await voices.loadCatalog();
+    expect(voices.blocked()).toContain('重新选');
+    voices.useOffered();
+    expect(voices.blocked()).toBe('');
+    expect(current()!.speaker).toEqual({
+      providerInstanceId: uuid(91),
+      modelId: 'fixture-tts',
+      language: 'en-US',
+      voiceId: 'alloy',
+      speed: 1.2
+    });
+    await voices.generate();
+    expect(platform.submitted()).toEqual(['甲']);
+    expect(states()).toEqual(['ready']);
+  });
+
+  it('断线后在原地接着取回，取到以后不再留着断线的说明', async () => {
+    const platform = fakePlatform();
+    platform.answer('甲', offline);
+    const { voices, states } = await open(film(1, '甲'));
+    await voices.generate();
+    expect(voices.problem()).toContain('结果还没有取完');
+    expect(voices.fetchable()).toBe(1);
+    platform.answer('甲', accept => accept());
+    await voices.resume();
+    expect(states()).toEqual(['ready']);
+    expect(voices.problem()).toBe('');
+    expect(platform.submitted()).toEqual(['甲']);
+  });
+
+  it('以前中断在记任务和结掉提交记录之间的，不挡住重新提交', async () => {
+    const platform = fakePlatform();
+    platform.answer('甲', rejected);
+    const { voices, source, states } = await open(film(1, '甲'));
+    await voices.generate();
+    source.book.submissions[0].resultHandled = false;
+    platform.answer('甲', accept => accept());
+    await voices.generate();
+    expect(states()).toEqual(['ready']);
+    expect(platform.submitted()).toEqual(['甲', '甲']);
+  });
+
   it('配音已经不在本机：指出来，重做以后换上新的', async () => {
     const platform = fakePlatform();
     const { voices, source, states, jobs } = await open(film(1, '甲'));
