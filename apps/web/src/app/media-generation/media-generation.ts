@@ -1,32 +1,19 @@
 import type {
-  AsrGenerationJobSummary,
-  AsrJobRequest,
   AudioGenerationJobSummary,
   AudioInputReference,
-  AudioJobRequest,
   AudioResultMetadata,
   CreditAccount,
   MediaCapability,
   MediaCapabilityCatalog,
-  MusicGenerationJobSummary,
-  MusicJobRequest,
   TranscriptResult,
   VideoGenerationJobSummary,
-  VideoJobRequest,
   VideoResultMetadata
 } from '@aiao-media/api-contracts';
 import {
-  createRelayTaskToken,
-  validateAsrGenerationJobSummary,
   validateAsrJobRequest,
-  validateAudioGenerationJobSummary,
   validateAudioInputReference,
   validateAudioJobRequest,
-  validateGenerationJobSummary,
-  validateMediaCapabilityCatalog,
-  validateMusicGenerationJobSummary,
   validateMusicJobRequest,
-  validateVideoGenerationJobSummary,
   validateVideoJobRequest
 } from '@aiao-media/api-contracts';
 import {
@@ -44,46 +31,22 @@ import {
 import { FormsModule } from '@angular/forms';
 import type { LocalMediaStore } from '../../local-data';
 import { transcriptDownload } from '../../local-data';
-import { LocalMediaError } from '../../local-data/local-media-error';
-import { duplicateSubmission, type MediaSubmissionJob } from '../../local-data/media-submissions';
+import { duplicateSubmission } from '../../local-data/media-submissions';
 import { apiEndpoint, confirmAction } from '../../platform/local-backend';
-import { ProviderFailure } from '../local-provider';
 import type { ProductClient } from '../product-client';
+import { foreignTaskMessage, type MediaRelayResult } from '../relay-task-client';
+import { reviewRefusal, type SignInState } from '../task-review';
+import { readMediaCapabilities } from './media-capabilities';
 import {
-  changeRelayTickets,
-  deleteRelayTask,
-  foreignTaskMessage,
-  MediaRelayTicket,
-  relayAccess,
-  relayAuthorization,
-  RelayContinuationFailure,
-  relayOwnerChange,
-  relayOwners,
-  relayOwnersKey,
-  relaySubmittersKey,
-  RelayTicket,
-  relayTickets,
-  runMediaRelayTask,
-  type MediaRelayResult
-} from '../relay-task-client';
-import type { ProductAuthorization } from '../supabase-auth';
-import { trimJournal } from '../task-journal';
-import { foreignTask, reviewRefusal, type SignInState } from '../task-review';
+  concluded,
+  MediaTaskRunner,
+  type MediaRequest,
+  type MediaSettlement,
+  type MediaTask
+} from './media-task-runner';
 
 export type MediaOperation = MediaCapability['operation'];
-type MediaTaskState = {
-  channel?: 'platform';
-  saved?: boolean;
-  acknowledged?: boolean;
-};
-type MediaRequest = AudioJobRequest | AsrJobRequest | MusicJobRequest | VideoJobRequest;
-type MediaTask =
-  | (AudioGenerationJobSummary & MediaTaskState)
-  | (AsrGenerationJobSummary & MediaTaskState)
-  | (MusicGenerationJobSummary & MediaTaskState)
-  | (VideoGenerationJobSummary & MediaTaskState);
 type MediaResult = AudioGenerationJobSummary['result'] | VideoResultMetadata | TranscriptResult;
-type MediaSettlement = Pick<MediaRelayResult, 'confirm' | 'discard'>;
 /** 页面上的错误。`task` 是它说的那个任务，没有就是说这次操作；`operation` 是它属于哪一页。 */
 interface Problem {
   readonly text: string;
@@ -100,12 +63,6 @@ const operationLabels: Record<MediaOperation, string> = {
   'text-to-music': '生成音乐',
   'text-to-video': '生成视频'
 };
-/** 平台给了说法，不是断网、登录失效或者一时读不到。 */
-const answered = (error: unknown): error is ProviderFailure =>
-  error instanceof ProviderFailure && !(error instanceof RelayContinuationFailure);
-/** 有了结论，不会再取，也不用人核对。 */
-const concluded = (task: MediaTask): boolean => !!task.saved || !!task.acknowledged || task.status === 'failed';
-const mediaTicket = (ticket: RelayTicket | undefined): ticket is MediaRelayTicket => ticket?.kind === 'media';
 const isAudioResult = (value: MediaResult | null): value is AudioResultMetadata =>
   !!value && 'mediaType' in value && value.mediaType === 'audio/wav';
 const isVideoResult = (value: MediaResult | null): value is NonNullable<VideoGenerationJobSummary['result']> =>
@@ -134,16 +91,37 @@ export class MediaGeneration implements OnDestroy {
   private readonly postponed = new Map<string, number>();
   /** 第几轮：有任务处理完了就开始新的一轮，以前没取成的都能再试一次。`postponed` 记着各是哪一轮没取成。 */
   private round = 0;
-  private tickets: Record<string, RelayTicket> = {};
-  private readonly taskOwners = signal<Record<string, string>>({});
-  /** 独立部署里提交各个任务的账号，只用来判断谁能记录核查。 */
-  private readonly taskSubmitters = signal<Record<string, string>>({});
   /** 忙的时候账号核对完了，忙完再看有没有等它的任务。 */
   private continueLater = false;
   /** 忙的时候换到了另一个媒体页，忙完读那一页的任务。 */
   private pageChanged = false;
   private generation = 0;
   private readonly lifetime = new AbortController();
+  private readonly tasks = new MediaTaskRunner({
+    signal: this.lifetime.signal,
+    client: () => this.client(),
+    appSessionRequired: () => this.appSessionRequired(),
+    account: () => this.relayAccount(),
+    current: store => store === this.store(),
+    changed: task => this.task.set(task),
+    // 页面上还有没存好的结果就不换掉，除非取到的是刚提交的那个：提交时问过用户了
+    received: (task, result) => {
+      const unsaved = this.unsavedTask();
+      if (!unsaved || [unsaved.id, this.submitted()].includes(task.id)) this.setResult(task, result);
+    },
+    settled: (id, task) => {
+      if (this.task()?.id === id) this.task.set(task);
+    },
+    saved: task => this.showSaved(task),
+    failed: (text, task) => this.fail(text, task),
+    notice: text => this.message.set(text),
+    // 页面上可能还是上一个任务没保存成的结果，它自己的结算要留着
+    released: id => {
+      if (this.resultTask()?.id === id) this.settlement = null;
+    },
+    inputUsed: id => this.forgetInput(id, '上传的音频已经用掉，请重新上传后再提交。'),
+    releaseInput: request => this.deleteInputIfHandled(request)
+  });
   /** 到换本机副本为止：换了就不再等原来那份里的任务，它的令牌留在原来那份，换回去再取。 */
   private copyLifetime = new AbortController();
   private ownedResultUrl: string | null = null;
@@ -158,7 +136,7 @@ export class MediaGeneration implements OnDestroy {
   /** 页面上是别人要核对的任务。重读名单时还是同一个，不会再看一遍。 */
   private readonly foreignReview = computed(() => {
     const task = this.pageTask();
-    return task?.status === 'needs_review' && this.foreign(task) ? task : null;
+    return task?.status === 'needs_review' && this.tasks.foreign(task) ? task : null;
   });
 
   readonly client = input.required<ProductClient>();
@@ -213,7 +191,7 @@ export class MediaGeneration implements OnDestroy {
   readonly error = computed(() => {
     const problem = this.problem();
     // 要别人核对的和现在的账号无关，本人回来再说
-    if (!problem || (problem.task?.status === 'needs_review' && this.foreign(problem.task))) return '';
+    if (!problem || (problem.task?.status === 'needs_review' && this.tasks.foreign(problem.task))) return '';
     const { text, operation, task } = problem;
     if (operation !== this.operation()) return `「${operationLabels[operation]}」：${text}`;
     const current = this.pageTask();
@@ -273,7 +251,7 @@ export class MediaGeneration implements OnDestroy {
   readonly reviewTask = computed(() => {
     const task = this.problem()?.task;
     if (task?.status !== 'needs_review' || task.acknowledged || task.id === this.pageTask()?.id) return null;
-    return this.foreign(task) ? null : task;
+    return this.tasks.foreign(task) ? null : task;
   });
   /** 现在不能核对它的原因，能核对时是空的。 */
   readonly reviewNotice = computed(() => {
@@ -299,7 +277,7 @@ export class MediaGeneration implements OnDestroy {
   /** 是另一个账号提交的任务。 */
   readonly foreignTask = computed(() => {
     const task = this.task();
-    return !!task && this.foreign(task);
+    return !!task && this.tasks.foreign(task);
   });
   /** 任务还不能继续、还不能核对的原因。 */
   readonly taskNotice = computed(() => {
@@ -308,7 +286,7 @@ export class MediaGeneration implements OnDestroy {
     if (task.status === 'needs_review') return this.refusal(task);
     if (this.resultReady()) return '';
     if (this.foreignTask()) return foreignTaskMessage;
-    return this.taskAccess(task.id) === 'waiting' ?
+    return this.tasks.taskAccess(task.id) === 'waiting' ?
         this.accountNotice() || '登录并通过验证后，会接着取回这个任务的结果。'
       : '';
   });
@@ -399,7 +377,7 @@ export class MediaGeneration implements OnDestroy {
     this.capabilityBusy.set(true);
     this.capabilityMessage.set('');
     try {
-      this.capabilities.set(await this.readCapabilities());
+      this.capabilities.set(await readMediaCapabilities(this.lifetime.signal));
       this.resetOperationDefaults(this.selectedCapability());
     } catch {
       if (this.lifetime.signal.aborted) return;
@@ -525,8 +503,8 @@ export class MediaGeneration implements OnDestroy {
       submitted = submission.idempotencyKey;
       this.submitted.set(submitted);
       this.delivered.set(null);
-      const refused = await this.exclusively(submitted, signal, () =>
-        this.generate(store, request, submission, access, signal)
+      const refused = await this.tasks.exclusively(submitted, signal, () =>
+        this.tasks.generate(store, request, submission, access, signal)
       );
       const replaced = refused && store === this.store() ? await this.adoptUpdatedCapability(capability) : null;
       if (!replaced || store !== this.store()) return;
@@ -556,12 +534,12 @@ export class MediaGeneration implements OnDestroy {
     this.working.set(task.request.operation);
     if (!continuing || this.problem()?.task?.id === task.id) this.problem.set(null);
     try {
-      await this.exclusively(task.id, this.copyLifetime.signal, async () => {
-        const stored = await this.readTasks(store);
+      await this.tasks.exclusively(task.id, this.copyLifetime.signal, async () => {
+        const stored = await this.tasks.readTasks(store);
         const saved = stored.tasks.find(item => item.id === task.id && item.saved);
-        if (!saved) return this.saveAndSettle(store, task, blob, settlement);
+        if (!saved) return this.tasks.saveAndSettle(store, task, blob, settlement);
         // 另一个标签页已经存好、确认过了
-        this.tickets = stored.tickets;
+        this.tasks.tickets = stored.tickets;
         this.showSaved(saved);
       });
     } catch (error) {
@@ -576,14 +554,11 @@ export class MediaGeneration implements OnDestroy {
     const store = this.store();
     if (!store || task?.status !== 'needs_review' || task.acknowledged || this.refusal(task)) return;
     try {
-      const acknowledged = { ...task, acknowledged: true, updatedAt: new Date().toISOString() } as MediaTask;
-      // 先结掉提交记录再写任务，停在中间还能再点一次
-      await this.closeSubmissions(store, [task]);
-      await this.writeTask(store, acknowledged, this.tickets[task.id]);
+      const acknowledged = await this.tasks.markReviewed(store, task);
       if (store !== this.store()) return;
       if (this.task()?.id === task.id) this.task.set(acknowledged);
       if (this.problem()?.task?.id === task.id) this.problem.set(null);
-      await this.releaseTicket(store, task.id);
+      await this.tasks.releaseTicket(store, task.id);
       if (store === this.store()) this.message.set('已记录待核查结果，不会自动重新生成。');
     } catch {
       if (store === this.store()) this.fail('核对记录保存失败，请重试。', task);
@@ -612,41 +587,6 @@ export class MediaGeneration implements OnDestroy {
     this.problem.set({ text, operation: task?.request.operation ?? (about as MediaOperation), task });
   }
 
-  /** 先记下任务和令牌，再记发送时间，最后发请求。返回平台是不是明确拒绝了。 */
-  private async generate(
-    store: LocalMediaStore,
-    request: MediaRequest,
-    submission: { key: string; idempotencyKey: string },
-    access: ProductAuthorization,
-    signal: AbortSignal
-  ): Promise<boolean> {
-    const task = this.pendingTask(submission.idempotencyKey, request, new Date().toISOString());
-    const ticket: MediaRelayTicket = { token: createRelayTaskToken(), accepted: false, kind: 'media' };
-    try {
-      await this.writeTask(store, task, ticket, access.userId);
-    } catch (error) {
-      // 撤不掉也不要紧：没发出去的不挡住下一次提交
-      await store.discardUnsentMediaSubmission(submission.key).catch(() => undefined);
-      throw error;
-    }
-    if (store !== this.store()) return false;
-    this.task.set(task);
-    try {
-      await store.markMediaSubmissionSent(submission.key);
-    } catch (error) {
-      await this.recordFailure(store, task, true);
-      throw error;
-    }
-    try {
-      await this.receive(store, task, ticket, signal, { request, accessToken: access.session.access_token });
-      return false;
-    } catch (error) {
-      if (signal.aborted || store !== this.store()) return false;
-      await this.settleFailure(store, task, error);
-      return error instanceof ProviderFailure && error.rejected;
-    }
-  }
-
   /**
    * `resumable` 只找现在就能接着取的，没有就不换页面上的任务；`others` 再去掉这一轮没取成的，不会来回反复取。
    * `continuing` 是刚忙完别的自己接着取，那次没成的原因要留着。
@@ -657,14 +597,13 @@ export class MediaGeneration implements OnDestroy {
     { resumable = false, others = false, continuing = false } = {}
   ): Promise<void> {
     try {
-      const { tasks, tickets, owners, submitters } = await this.readTasks(store);
+      const stored = await this.tasks.readTasks(store);
       if (generation !== this.generation || store !== this.store()) return;
-      this.tickets = tickets;
-      this.taskOwners.set(owners);
-      this.taskSubmitters.set(submitters);
+      this.tasks.adopt(stored);
+      const { tasks, tickets } = stored;
       if (!continuing) this.postponed.clear();
       const settled = tasks.filter(concluded);
-      await this.closeSubmissions(store, settled);
+      await this.tasks.closeSubmissions(store, settled);
       if (generation !== this.generation || store !== this.store()) return;
       for (const item of settled) this.showConcluded(item);
       const unsaved = this.unsavedTask();
@@ -674,7 +613,7 @@ export class MediaGeneration implements OnDestroy {
           item =>
             item.request.operation === this.operation() &&
             item.id !== unsaved?.id &&
-            (item.status === 'needs_review' || this.retrievable(item, tickets[item.id]))
+            (item.status === 'needs_review' || this.tasks.retrievable(item, tickets[item.id]))
         )
         .sort((left, right) => this.precedence(left) - this.precedence(right));
       const current =
@@ -682,7 +621,7 @@ export class MediaGeneration implements OnDestroy {
           unfinished.find(
             item =>
               item.status !== 'needs_review' &&
-              this.taskAccess(item.id) === 'ready' &&
+              this.tasks.taskAccess(item.id) === 'ready' &&
               !(others && this.postponed.get(item.id) === this.round)
           )
         : unfinished[0];
@@ -703,45 +642,12 @@ export class MediaGeneration implements OnDestroy {
     }
   }
 
-  private async readTasks(store: LocalMediaStore) {
-    const rows = await store.collection('tasks');
-    const relay = await store.preference('relay-tasks-v1');
-    // 后读账号：读的时候又记下一个任务，不能只看到任务、看不到是谁的
-    const owners = await store.preference(relayOwnersKey);
-    const submitters = await store.preference(relaySubmittersKey);
-    return {
-      tasks: rows.map(row => this.decodeTask(row.payload)).filter((task): task is MediaTask => task !== null),
-      tickets: relayTickets(relay?.payload ?? null),
-      owners: relayOwners(owners?.payload ?? null),
-      submitters: relayOwners(submitters?.payload ?? null)
-    };
-  }
-
-  /** 平台上可能还有它的结果。已保存的都确认过了，只剩令牌要清，由外层页面清。 */
-  private retrievable(task: MediaTask, ticket: RelayTicket | undefined): boolean {
-    return !task.saved && mediaTicket(ticket) && (task.status === 'processing' || task.status === 'completed');
-  }
-
-  /**
-   * 任务有了结论，提交记录就要结掉，不然同样的内容再也不能提交。旧版本先写任务再结它，会停在中间；
-   * 已保存的文件在本机，平台上的任务由外层页面删掉，没确认的积分会退回。
-   */
-  private async closeSubmissions(store: LocalMediaStore, tasks: readonly MediaTask[]): Promise<void> {
-    if (!tasks.length) return;
-    for (const { key, idempotencyKey, jobId, firstSentAt, resultHandled } of await store.mediaSubmissions()) {
-      const task = tasks.find(item => item.id === (jobId ?? idempotencyKey));
-      if (!task || resultHandled || !firstSentAt) continue;
-      if (!jobId) await store.confirmMediaSubmission(key, this.protocolTask(task));
-      await store.markMediaSubmissionHandled(task.id);
-    }
-  }
-
   /**
    * 先处理哪个，小的在前：已经有结果的、还在生成的、以前没取成的、等人核对的、核对过的。
    * 别的账号的任务不能挡住自己的。
    */
   private precedence(task: MediaTask): number {
-    if (this.foreign(task)) return 6;
+    if (this.tasks.foreign(task)) return 6;
     if (task.status === 'needs_review') return task.acknowledged ? 5 : 4;
     return (task.status === 'completed' ? 0 : 1) + (this.postponed.has(task.id) ? 2 : 0);
   }
@@ -763,7 +669,7 @@ export class MediaGeneration implements OnDestroy {
     // 任务还没读出来时不用管，读的时候会自己看账号
     if (!store || !this.task()) return;
     const unsaved = this.unsavedTask();
-    if (unsaved && this.taskAccess(unsaved.id) === 'ready') {
+    if (unsaved && this.tasks.taskAccess(unsaved.id) === 'ready') {
       if (!continuing) this.postponed.clear();
       void this.retrySave(true);
       return;
@@ -775,19 +681,19 @@ export class MediaGeneration implements OnDestroy {
   /** `shown` 是页面上别人要核对的任务。自己也有要核对的就换成自己的，不去取没取完的。 */
   private async showOwnReview(shown: MediaTask): Promise<void> {
     const store = this.store();
-    const stored = store && (await this.readTasks(store).catch(() => null));
+    const stored = store && (await this.tasks.readTasks(store).catch(() => null));
     // 读的时候可能换了副本、换了页，或者又提交了一个；读不出来就留着原来的说明
     if (!stored || store !== this.store() || this.pageTask() !== shown) return;
     const { tasks, owners, submitters } = stored;
     // 另一个标签页可能又记下了任务；只看任务、不看是谁的，会当成没记下账号的旧任务
-    this.taskOwners.set(owners);
-    this.taskSubmitters.set(submitters);
+    this.tasks.owners.set(owners);
+    this.tasks.submitters.set(submitters);
     const own = tasks.find(
       item =>
         item.request.operation === this.operation() &&
         item.status === 'needs_review' &&
         !item.acknowledged &&
-        !this.foreign(item)
+        !this.tasks.foreign(item)
     );
     if (own) this.task.set(own);
   }
@@ -805,7 +711,7 @@ export class MediaGeneration implements OnDestroy {
     const store = this.store();
     if (!store) return;
     const shown = this.resultTask()?.id === settled;
-    const done = closed || (shown && this.saved() && !this.tickets[settled]);
+    const done = closed || (shown && this.saved() && !this.tasks.tickets[settled]);
     const postponed = !done && (unfinished || (shown && !this.saved()));
     if (done) {
       this.postponed.delete(settled);
@@ -819,30 +725,15 @@ export class MediaGeneration implements OnDestroy {
       void this.loadWorkspace(store, this.generation, { resumable: true, others: true, continuing: true });
   }
 
-  private taskAccess(id: string) {
-    return relayAccess(this.taskOwners()[id], this.appSessionRequired(), this.relayAccount());
-  }
-  /** 提交这个任务的账号；以前的版本没有记下来的是 undefined。 */
-  private submitter(id: string): string | undefined {
-    return this.taskOwners()[id] ?? this.taskSubmitters()[id];
-  }
-  private foreign(task: MediaTask): boolean {
-    return foreignTask(task.status, this.taskAccess(task.id), this.submitter(task.id), this.relayAccount());
-  }
   /** 不能记录核查这个任务的原因，能记录时是空的。 */
   private refusal(task: MediaTask): string {
-    return reviewRefusal('记录核查', this.submitter(task.id), this.relayAccount(), this.signInState());
-  }
-
-  /** 同一个任务一次只由一个标签页处理：不然慢的那个会把另一个记下的结果改掉。 */
-  private exclusively<T>(id: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-    return navigator.locks.request(`aiao-media-task-${id}`, { signal }, work) as Promise<T>;
+    return reviewRefusal('记录核查', this.tasks.submitter(task.id), this.relayAccount(), this.signInState());
   }
 
   private async resume(task: MediaTask, generation: number, continuing: boolean): Promise<void> {
     const { id } = task;
     const store = this.store();
-    if (!store || generation !== this.generation || this.taskAccess(id) !== 'ready') return;
+    if (!store || generation !== this.generation || this.tasks.taskAccess(id) !== 'ready') return;
     if (this.busy()) {
       this.continueLater = true;
       return;
@@ -855,194 +746,13 @@ export class MediaGeneration implements OnDestroy {
     const { signal } = this.copyLifetime;
     let closed = false;
     try {
-      closed = await this.exclusively(id, signal, () => this.continueStored(store, id, signal));
+      closed = await this.tasks.exclusively(id, signal, () => this.tasks.continueStored(store, id, signal));
     } catch (error) {
       if (signal.aborted || store !== this.store()) return;
       this.fail(error instanceof Error ? error.message : '原媒体任务续接失败，请刷新重试。', task);
     } finally {
       this.finish(id, { closed, unfinished: !closed && !signal.aborted });
     }
-  }
-
-  /** 接着取本机记着的任务。返回它是不是存好了，或者已经有了结论，不用再取。 */
-  private async continueStored(store: LocalMediaStore, id: string, signal: AbortSignal): Promise<boolean> {
-    // 等着的时候，另一个标签页可能已经处理完
-    const { tasks, tickets } = await this.readTasks(store);
-    if (store !== this.store()) return false;
-    const task = tasks.find(item => item.id === id);
-    const ticket = tickets[id];
-    if (!task || !mediaTicket(ticket) || !this.retrievable(task, ticket)) {
-      this.tickets = tickets;
-      if (this.task()?.id === id) this.task.set(task ?? null);
-      return true;
-    }
-    try {
-      return await this.receive(store, task, ticket, signal);
-    } catch (error) {
-      if (signal.aborted || store !== this.store()) return false;
-      if (answered(error) && (await this.storedLocally(store, task))) {
-        await this.closeSubmissions(store, [task]);
-        await this.recordSaved(store, task);
-        return true;
-      }
-      return this.settleFailure(store, task, error);
-    }
-  }
-
-  /**
-   * 上次文件已经存好，只差向平台确认，或者只差记成已保存。平台上的任务过期以后就确认不了了，
-   * 文件在就算存好，不能说成没有结果。
-   */
-  private async storedLocally(store: LocalMediaStore, task: MediaTask): Promise<boolean> {
-    if (task.status !== 'completed') return false;
-    try {
-      if (task.request.operation === 'speech-to-text') return (await store.transcript(task.id)).status === 'saved';
-      await store.assetBlob(task.request.kind, task.id);
-      return true;
-    } catch (error) {
-      if (error instanceof LocalMediaError && error.code === 'corrupt') return false;
-      throw error;
-    }
-  }
-
-  /**
-   * 等平台的结果，存进本机再结算。返回有没有存好。`submitted` 是第一次提交时才有的。
-   * 页面上还有没存好的结果就不换掉，除非取到的是刚提交的那个：提交时问过用户了。没换上、又存不进本机的以后再取。
-   */
-  private async receive(
-    store: LocalMediaStore,
-    task: MediaTask,
-    ticket: MediaRelayTicket,
-    signal: AbortSignal,
-    submitted?: { request: MediaRequest; accessToken: string }
-  ): Promise<boolean> {
-    const result = await runMediaRelayTask({
-      id: task.id,
-      authorize: this.relayAuthorization(this.taskOwners()[task.id]),
-      ticket,
-      request: null,
-      ...submitted,
-      signal,
-      accepted: async () => {
-        ticket.accepted = true;
-        await this.writeTicket(store, task.id, ticket);
-      }
-    });
-    // 等结果时换了本机副本：任务和令牌还在原来那份里，换回去再接着取
-    if (store !== this.store()) return false;
-    const completed = {
-      ...task,
-      status: 'completed' as const,
-      updatedAt: new Date().toISOString(),
-      delivery: { status: 'available' as const, expiresAt: null, acknowledgedAt: null },
-      failure: null,
-      result: result.manifest,
-      ...(result.providerRequestId ? { providerRequestId: result.providerRequestId } : {})
-    } as MediaTask;
-    const submission = (await store.mediaSubmissions()).find(item => item.idempotencyKey === task.id);
-    if (!submission) throw new Error('媒体结果没有对应的本机提交意图。');
-    await store.confirmMediaSubmission(submission.key, this.protocolTask(completed));
-    await this.writeTask(store, completed, ticket);
-    if (store !== this.store()) return false;
-    this.task.set(completed);
-    const unsaved = this.unsavedTask();
-    if (!unsaved || [unsaved.id, this.submitted()].includes(task.id)) this.setResult(completed, result);
-    return this.saveCompleted(store, completed, result);
-  }
-
-  /** 平台给了说法的记下来；断网、登录失效和本机出错的保持原状，令牌还在，以后接着取。返回有没有记下来。 */
-  private async settleFailure(store: LocalMediaStore, task: MediaTask, error: unknown): Promise<boolean> {
-    const recorded = answered(error) ? await this.recordFailure(store, task, error.rejected) : null;
-    if (store !== this.store()) return !!recorded;
-    const interrupted = error instanceof TypeError || error instanceof DOMException;
-    this.fail(
-      error instanceof Error && !interrupted ? error.message : '结果还没有取完，刷新页面后会接着取回，不会重复扣积分。',
-      recorded ?? task
-    );
-    return !!recorded;
-  }
-
-  /** 平台没给出结果时记下来：明确拒绝的算失败，同样的内容可以再提交；说不准的等人核对。返回记下的任务，没写成是 null。 */
-  private async recordFailure(store: LocalMediaStore, task: MediaTask, rejected: boolean): Promise<MediaTask | null> {
-    const failed = {
-      ...task,
-      status: rejected ? ('failed' as const) : ('needs_review' as const),
-      updatedAt: new Date().toISOString(),
-      delivery: { status: 'unavailable' as const, expiresAt: null, acknowledgedAt: null },
-      failure: {
-        category: rejected ? ('invalid_request' as const) : ('dispatch_uncertain' as const),
-        retryable: !rejected
-      },
-      result: null
-    } as MediaTask;
-    const accepted = this.tickets[task.id]?.accepted;
-    const refusedInput = rejected && !accepted && task.request.operation === 'speech-to-text';
-    try {
-      const submission = (await store.mediaSubmissions()).find(item => item.idempotencyKey === task.id);
-      // 先结掉提交记录再写任务：停在这中间，任务还没取完，下次会再走一遍；反过来就没有人再来结掉它
-      if (submission && !submission.firstSentAt) await store.discardUnsentMediaSubmission(submission.key);
-      else if (submission) {
-        await store.confirmMediaSubmission(submission.key, this.protocolTask(failed));
-        if (rejected) await store.markMediaSubmissionHandled(task.id);
-      }
-      // 没有接单的转写先问平台再写：外层页面看到「失败」也会去删，就分不清平台记没记下过它
-      const removed = refusedInput ? await this.removeTask(task.id) : undefined;
-      await this.writeTask(store, failed, this.tickets[task.id]);
-      if (store === this.store()) this.task.set(failed);
-      if (rejected) await this.releaseTicket(store, task.id, removed);
-      // 平台记下过的，有了结论就会删掉它的音频；预占积分被拒的没有接单，但是也记下过。没问到的当作记下过
-      if (task.request.operation === 'speech-to-text' && (accepted || (refusedInput && removed !== false)))
-        this.forgetInput(task.request.input.id, '上传的音频已经用掉，请重新上传后再提交。');
-      return failed;
-    } catch {
-      if (store === this.store()) this.message.set('任务状态未能写回本机，请保留当前页面并刷新核对。');
-      return null;
-    }
-  }
-
-  private async saveCompleted(store: LocalMediaStore, task: MediaTask, result: MediaRelayResult): Promise<boolean> {
-    try {
-      await this.saveAndSettle(store, task, result.blob, result);
-      return store === this.store();
-    } catch (error) {
-      if (store === this.store())
-        this.fail(error instanceof Error ? error.message : '媒体结果已收到，但本机保存未完成。', task);
-      return false;
-    }
-  }
-
-  /**
-   * 存进 `store`，向平台确认，最后才记成已保存：外层页面看到已保存就会删掉平台上的任务，没确认的会退回积分。
-   * 中途换了本机副本就停下：令牌还在原来那份里，换回去会再取一次、接着确认。
-   */
-  private async saveAndSettle(
-    store: LocalMediaStore,
-    task: MediaTask,
-    blob: Blob,
-    settlement: MediaSettlement | null
-  ): Promise<void> {
-    await this.saveStoredResult(store, task, blob);
-    if (!settlement) throw new Error('媒体结算上下文已丢失，请刷新继续原任务。');
-    try {
-      await settlement.confirm();
-    } catch (error) {
-      // 文件已经存好，平台上的任务却过期了：再也确认不了，没确认的积分平台会退回
-      if (!(error instanceof ProviderFailure && error.status === 404)) throw error;
-    }
-    await store.markMediaSubmissionHandled(task.id);
-    await this.recordSaved(store, task);
-  }
-
-  /** 记成已保存，再清掉令牌和转写用过的音频。 */
-  private async recordSaved(store: LocalMediaStore, task: MediaTask): Promise<void> {
-    if (store !== this.store()) return;
-    const savedTask = { ...task, saved: true, updatedAt: new Date().toISOString() } as MediaTask;
-    await this.writeTask(store, savedTask, this.tickets[task.id]);
-    if (store !== this.store()) return;
-    if (this.task()?.id === task.id) this.task.set(savedTask);
-    await this.releaseTicket(store, task.id);
-    await this.deleteInputIfHandled(savedTask.request);
-    this.showSaved(savedTask);
   }
 
   /** 可能是另一个标签页处理完的，页面上还是它的话跟着改。 */
@@ -1059,157 +769,10 @@ export class MediaGeneration implements OnDestroy {
     if (task.id === this.submitted()) this.delivered.set(task);
   }
 
-  private async saveStoredResult(store: LocalMediaStore, task: MediaTask, blob: Blob): Promise<void> {
-    const protocol = this.protocolTask(task);
-    if (task.request.operation === 'speech-to-text') {
-      await store.saveTranscript(validateAsrGenerationJobSummary(protocol));
-      return;
-    }
-    if (task.request.operation === 'text-to-speech') {
-      await store.saveMediaResult(validateAudioGenerationJobSummary(protocol), blob);
-      return;
-    }
-    if (task.request.operation === 'text-to-music') {
-      await store.saveMediaResult(validateMusicGenerationJobSummary(protocol), blob);
-      return;
-    }
-    if (task.request.operation === 'text-to-video') {
-      await store.saveMediaResult(validateVideoGenerationJobSummary(protocol), blob);
-      return;
-    }
-    throw new Error('媒体任务 operation 无效。');
-  }
-
-  private relayAuthorization(owner?: string) {
-    return this.appSessionRequired() ? relayAuthorization(this.client(), owner) : undefined;
-  }
-  /** 删掉平台上的任务。返回平台上有没有它，没问到是 null。 */
-  private async removeTask(id: string): Promise<boolean | null> {
-    const ticket = this.tickets[id];
-    if (!ticket) return false;
-    const authorize = this.relayAuthorization(this.taskOwners()[id]);
-    return deleteRelayTask(id, ticket, this.lifetime.signal, authorize).catch(() => null);
-  }
-
-  /** 清掉平台上的任务，再清掉本机的令牌。已经去平台删过的带着 `removed`。 */
-  private async releaseTicket(store: LocalMediaStore, id: string, removed?: boolean | null): Promise<void> {
-    if (!this.tickets[id]) return;
-    const answer = removed === undefined ? await this.removeTask(id) : removed;
-    const cleared = answer !== null && (await this.dropTicket(store, id));
-    if (store !== this.store()) return;
-    if (!cleared) {
-      this.message.set('媒体任务已结算，本机令牌清理未完成；刷新后会继续清理。');
-      return;
-    }
-    delete this.tickets[id];
-    // 页面上可能还是上一个任务没保存成的结果，它自己的结算要留着
-    if (this.resultTask()?.id === id) this.settlement = null;
-  }
-  private async dropTicket(store: LocalMediaStore, id: string): Promise<boolean> {
-    try {
-      await changeRelayTickets(store, tickets =>
-        Object.fromEntries(Object.entries(tickets).filter(([key]) => key !== id))
-      );
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** 换了本机副本就不写：原来那份已经锁上，令牌留在里面，换回去照样能续。 */
-  private async writeTicket(store: LocalMediaStore, id: string, ticket: MediaRelayTicket): Promise<void> {
-    if (store !== this.store()) return;
-    this.tickets = { ...this.tickets, [id]: ticket };
-    await changeRelayTickets(store, tickets => ({ ...tickets, [id]: ticket }));
-  }
-
-  private protocolTask(task: MediaTask): MediaSubmissionJob {
-    const value = { ...task };
-    delete value.channel;
-    delete value.saved;
-    delete value.acknowledged;
-    return validateGenerationJobSummary(value) as MediaSubmissionJob;
-  }
-
-  private async writeTask(
-    store: LocalMediaStore,
-    task: MediaTask,
-    ticket?: RelayTicket,
-    submitter?: string
-  ): Promise<void> {
-    const valid = this.protocolTask(task);
-    const [key, known] =
-      this.appSessionRequired() ? [relayOwnersKey, this.taskOwners] : [relaySubmittersKey, this.taskSubmitters];
-    const row = await store.preference('tasks-v1');
-    const relay = await store.preference('relay-tasks-v1');
-    const tickets = relayTickets(relay?.payload ?? null);
-    const submitters = submitter ? await store.preference(key) : null;
-    const existing = row ? (JSON.parse(row.payload) as unknown[]) : [];
-    const all = [
-      {
-        ...valid,
-        channel: 'platform',
-        ...(task.saved === undefined ? {} : { saved: task.saved }),
-        ...(task.acknowledged === undefined ? {} : { acknowledged: task.acknowledged })
-      },
-      ...existing.filter(value => {
-        if (!value || typeof value !== 'object') return true;
-        return (value as Record<string, unknown>)['id'] !== task.id;
-      })
-    ];
-    const next = trimJournal(all, tickets);
-    await store.savePreferences(
-      [
-        { key: 'tasks-v1', payload: JSON.stringify(next), revision: row?.revision ?? null },
-        ...(ticket ?
-          [
-            {
-              key: 'relay-tasks-v1',
-              payload: JSON.stringify({ ...tickets, [task.id]: ticket }),
-              revision: relay?.revision ?? null
-            }
-          ]
-        : []),
-        ...(submitter ? [relayOwnerChange(submitters, tickets, task.id, submitter, key)] : [])
-      ],
-      true
-    );
-    if (store !== this.store()) return;
-    if (ticket) this.tickets = { ...this.tickets, [task.id]: ticket };
-    if (submitter) known.update(saved => ({ ...saved, [task.id]: submitter }));
-  }
-
-  private decodeTask(payload: string): MediaTask | null {
-    const value = JSON.parse(payload) as Record<string, unknown>;
-    const { saved, acknowledged, ...raw } = value;
-    delete raw['channel'];
-    const task = validateGenerationJobSummary(raw);
-    if (task.request.kind === 'image') return null;
-    return {
-      ...task,
-      channel: 'platform',
-      ...(typeof saved === 'boolean' ? { saved } : {}),
-      ...(typeof acknowledged === 'boolean' ? { acknowledged } : {})
-    } as MediaTask;
-  }
-
-  private pendingTask(id: string, request: MediaRequest, now: string): MediaTask {
-    return {
-      id,
-      request,
-      status: 'processing',
-      createdAt: now,
-      updatedAt: now,
-      delivery: { status: 'pending', expiresAt: null, acknowledgedAt: null },
-      failure: null,
-      result: null,
-      channel: 'platform'
-    } as MediaTask;
-  }
-
   /** 又提交了和 `task` 一样的内容，要不要拦下；拦下时说明原因，结果还没存好的接着取。 */
   private repeated(task: MediaTask): boolean {
-    if (task.status === 'needs_review' && !task.acknowledged && this.foreign(task)) this.fail(duplicateSubmission);
+    if (task.status === 'needs_review' && !task.acknowledged && this.tasks.foreign(task))
+      this.fail(duplicateSubmission);
     else if (task.status === 'needs_review')
       this.fail(
         task.acknowledged ?
@@ -1219,7 +782,7 @@ export class MediaGeneration implements OnDestroy {
         task.acknowledged ? undefined : task
       );
     else if (task.saved) this.fail('同样的内容已经生成并保存到本机。要再生成一次，请改一下内容或选项。');
-    else if (!this.retrievable(task, this.tickets[task.id])) return false;
+    else if (!this.tasks.retrievable(task, this.tasks.tickets[task.id])) return false;
     else {
       this.problem.set(null);
       this.continueTask();
@@ -1285,17 +848,6 @@ export class MediaGeneration implements OnDestroy {
     });
   }
 
-  private async readCapabilities() {
-    const response = await fetch(apiEndpoint('/api/media/capabilities'), {
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'error',
-      signal: this.lifetime.signal
-    });
-    if (!response.ok) throw new Error();
-    return validateMediaCapabilityCatalog(await response.json());
-  }
-
   /**
    * 提交被拒以后核对这项能力是不是换过：管理员改了它或者换了密钥，修订号就会变，页面还拿着旧的。换过就用上最新的，
    * 填好的内容不动，选着的选项最新的里没有才换。
@@ -1303,7 +855,7 @@ export class MediaGeneration implements OnDestroy {
    * @returns 换掉了哪几个选项；能力没换过是 `null`，目录读不到也算没换过，照原来的原因提示
    */
   private async adoptUpdatedCapability(used: MediaCapability): Promise<string[] | null> {
-    const catalog = await this.readCapabilities().catch(() => null);
+    const catalog = await readMediaCapabilities(this.lifetime.signal).catch(() => null);
     const latest = catalog?.capabilities.find(
       item =>
         item.providerInstanceId === used.providerInstanceId &&
