@@ -719,7 +719,15 @@
       </section>
       <app-film-page
         #film
+        [accountNotice]="accountNotice()"
         [active]="view() === 'film'"
+        [appSessionRequired]="usesPlatformSso()"
+        [authReady]="authStatus() === 'signed-in' && targetKind() === 'platform'"
+        [client]="adminApi"
+        [credits]="creditAccount()"
+        [paused]="mediaPaused()"
+        [relayAccount]="relayAccount()"
+        [signInState]="signInState()"
         [store]="mediaStore()"
         (openStudio)="navigate('studio', $event)"
       />

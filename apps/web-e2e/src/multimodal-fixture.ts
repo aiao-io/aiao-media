@@ -180,6 +180,12 @@ function view(task: MediaFixtureTask) {
   };
 }
 
+/** 一段这么长的配音。 */
+export function speechAnswer(durationMs: number): MediaFixtureAnswer {
+  const bytes = wav(durationMs);
+  return { bytes, manifest: audioManifest(bytes), providerRequestId: 'fixture-tts-request' };
+}
+
 export function defaultMediaAnswer(request: Request): MediaFixtureAnswer {
   const body = request.postDataJSON() as { operation: string };
   if (body.operation === 'speech-to-text') {

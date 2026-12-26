@@ -1,8 +1,10 @@
 import { createFilmProject, createFilmShot, type FilmProject } from '@aiao-media/domain/film';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProviderFailure } from '../local-provider';
+import type { ProductClient } from '../product-client';
 import { WorkVisibleDirective } from '../work-visible.directive';
-import { fakeStore, stubCanvas, uuid } from './film-fixture';
+import { fakePlatform, fakeStore, speech, speechCatalog, stubCanvas, uuid } from './film-fixture';
 import { FilmPage } from './film-page';
 
 const film = (id: number, ...texts: string[]): FilmProject =>
@@ -26,8 +28,14 @@ describe('成片工程页面', () => {
     Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
   });
 
-  async function rig(source: ReturnType<typeof fakeStore>) {
+  async function rig(source: ReturnType<typeof fakeStore>, signedIn = false) {
     const fixture = TestBed.createComponent(FilmPage);
+    fixture.componentRef.setInput('client', {
+      authorization: async () => ({ userId: 'user', session: { access_token: 'fixture' } }),
+      credits: async () => ({ account: { available: 100 } })
+    } as unknown as ProductClient);
+    fixture.componentRef.setInput('authReady', signedIn);
+    fixture.componentRef.setInput('relayAccount', signedIn ? 'user' : null);
     document.body.append(fixture.nativeElement);
     const element: HTMLElement = fixture.nativeElement;
     const settle = async () => {
@@ -286,5 +294,122 @@ describe('成片工程页面', () => {
     expect(page.element.textContent).toContain('不会同步');
     expect(page.element.textContent).toContain('不在本机备份里');
     expect(page.element.textContent).toContain('还不能导出');
+  });
+
+  describe('配音', () => {
+    beforeEach(() => {
+      const locks = { request: async (_name: string, _options: object, work: () => Promise<unknown>) => work() };
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(speechCatalog(speech)));
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+    });
+    afterEach(() => Reflect.deleteProperty(navigator, 'locks'));
+    const seconds = (shot: HTMLElement) => shot.querySelector<HTMLInputElement>('input[type=number]');
+
+    it('没有登录时说明要登录，照常编辑，不访问平台', async () => {
+      const source = fakeStore(2);
+      source.saved.set(uuid(9), { project: film(9, '甲', '乙'), revision: 1 });
+      const page = await rig(source);
+      await page.press('打开 甲');
+      expect(page.element.textContent).toContain('登录平台账号后才能生成配音');
+      expect(page.element.querySelector('#film-voice-generate')).toBeNull();
+      expect(seconds(page.shots()[0])).not.toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('生成以后写进工程，时长跟着配音；改了文案可以改回，重新打开还在', async () => {
+      const platform = fakePlatform();
+      const source = fakeStore(2);
+      source.saved.set(uuid(9), { project: film(9, '第一句话', '乙'), revision: 1 });
+      const page = await rig(source, true);
+      await page.press('打开 第一句话');
+      await page.press('生成配音（2 段，共 4 积分）');
+      await page.settle();
+      expect(platform.submitted()).toEqual(['第一句话', '乙']);
+      expect(page.shots()[0].textContent).toContain('已有配音');
+      expect(page.shots()[0].textContent).toContain('时长跟着配音走');
+      expect(page.shots()[0].textContent).toContain('0.9 秒');
+      expect(seconds(page.shots()[0])).toBeNull();
+
+      await page.change(page.shots()[1].querySelector('textarea')!, '改过的乙');
+      expect(page.shots()[0].textContent).toContain('已有配音');
+      expect(page.shots()[1].textContent).toContain('配音以后改过文案');
+      expect(page.button('生成配音（1 段，共 2 积分）')).toBeTruthy();
+      await page.press('改回第 2 个镜头的文案');
+      expect(page.texts()).toEqual(['第一句话', '乙']);
+      expect(document.activeElement).toBe(page.shots()[1].querySelector('textarea'));
+      expect(page.element.textContent).toContain('配音都做好了');
+      await page.save();
+      page.fixture.destroy();
+
+      const again = await rig(source, true);
+      await again.press('打开 第一句话');
+      expect(again.element.textContent).toContain('配音都做好了');
+      expect(platform.calls).toHaveLength(2);
+    });
+
+    it('不使用配音时按手动时长，已有的配音留着，也不访问平台', async () => {
+      const platform = fakePlatform();
+      const source = fakeStore(1);
+      source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+      const page = await rig(source, true);
+      await page.press('打开 甲');
+      await page.press('生成配音（1 段，共 2 积分）');
+      const toggle = page.element.querySelector<HTMLInputElement>('#film-narration')!;
+      toggle.click();
+      await page.settle();
+      expect(seconds(page.shots()[0])?.value).toBe('3');
+      expect(page.element.querySelector('app-film-voice-panel')).toBeNull();
+      await page.save();
+      expect(source.saved.get(uuid(9))!.project).toMatchObject({
+        narration: false,
+        shots: [{ voice: { text: '甲' } }]
+      });
+      page.fixture.destroy();
+      vi.mocked(fetch).mockClear();
+
+      const again = await rig(source, true);
+      await again.press('打开 甲');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(platform.calls).toHaveLength(1);
+    });
+
+    it('一段被拒：镜头上说明原因，只再试这一段', async () => {
+      const platform = fakePlatform();
+      platform.answer('乙', async accept => {
+        await accept();
+        throw new ProviderFailure('平台拒绝本次媒体任务，预占积分将释放。', true);
+      });
+      const source = fakeStore(2);
+      source.saved.set(uuid(9), { project: film(9, '甲', '乙'), revision: 1 });
+      const page = await rig(source, true);
+      await page.press('打开 甲');
+      await page.press('生成配音（2 段，共 4 积分）');
+      await page.settle();
+      expect(page.shots()[1].textContent).toContain('没有生成：平台拒绝');
+      platform.answer('乙', accept => accept());
+      await page.press('再试一次，第 2 个镜头');
+      await page.settle();
+      expect(platform.submitted()).toEqual(['甲', '乙', '乙']);
+      expect(page.element.textContent).toContain('配音都做好了');
+    });
+
+    it('没能确认结果：保持待核查，核对以后说明怎么重做', async () => {
+      const platform = fakePlatform();
+      platform.answer('甲', async accept => {
+        await accept();
+        throw new ProviderFailure('平台没有拿到确定媒体结果，本次不扣积分。');
+      });
+      const source = fakeStore(1);
+      source.saved.set(uuid(9), { project: film(9, '甲'), revision: 1 });
+      const page = await rig(source, true);
+      await page.press('打开 甲');
+      await page.press('生成配音（1 段，共 2 积分）');
+      expect(page.shots()[0].textContent).toContain('不会自动重做');
+      expect(page.element.querySelector('#film-voice-generate')).toBeNull();
+      await page.press('记录已核查第 1 个镜头的配音');
+      expect(page.shots()[0].textContent).toContain('请改一下文案');
+      expect(platform.calls).toHaveLength(1);
+    });
   });
 });

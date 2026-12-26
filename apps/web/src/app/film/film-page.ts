@@ -1,4 +1,4 @@
-import { AUDIO_TEXT_MAX_LENGTH } from '@aiao-media/api-contracts';
+import { AUDIO_TEXT_MAX_LENGTH, type CreditAccount } from '@aiao-media/api-contracts';
 import {
   addFilmShots,
   createFilmProject,
@@ -12,6 +12,7 @@ import {
   FILM_STYLES,
   filmTimeline,
   moveFilmShot,
+  playedVoice,
   removeFilmShot,
   updateFilmShot,
   type FilmFrame,
@@ -38,11 +39,15 @@ import {
 import { FormsModule } from '@angular/forms';
 import type { LocalFilmProjectSummary, LocalMediaStore } from '../../local-data';
 import { confirmAction } from '../../platform/local-backend';
+import type { ProductClient } from '../product-client';
+import type { SignInState } from '../task-review';
 import { filmContext, filmSubtitleLayout } from './film-canvas';
 import { FilmImages, type FilmImage } from './film-images';
 import { FilmPicker, type FilmPickPurpose } from './film-picker';
 import { FilmPreview } from './film-preview';
 import { FilmProjectSession, type FilmSaveStatus } from './film-project-session';
+import { FilmShotVoicePanel, FilmVoicePanel } from './film-voice-panel';
+import { FilmVoices } from './film-voices';
 
 const saveLabels: Record<FilmSaveStatus, string> = {
   saved: '已保存在本机',
@@ -58,7 +63,7 @@ const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 /** 图文成片：工程列表、镜头编辑和预览。离开这一页后组件还在，没写完的内容不会丢。 */
 @Component({
   selector: 'app-film-page',
-  imports: [FilmPicker, FilmPreview, FormsModule],
+  imports: [FilmPicker, FilmPreview, FilmShotVoicePanel, FilmVoicePanel, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './film-page.html',
   styleUrl: './film-page.css'
@@ -73,11 +78,29 @@ export class FilmPage implements OnDestroy {
   readonly store = input<LocalMediaStore | null>(null);
   /** 正在看这一页。离开时暂停播放，并释放图片。 */
   readonly active = input(true);
+  /** 平台的接口，只有配音要用。 */
+  readonly client = input.required<ProductClient>();
+  readonly appSessionRequired = input(false);
+  readonly authReady = input(false);
+  /** 正在核对本机工作区，先不能提交配音。 */
+  readonly paused = input(false);
+  /** 已经核对完的账号。 */
+  readonly relayAccount = input<string | null>(null);
+  readonly accountNotice = input('');
+  readonly credits = input<CreditAccount | null>(null);
+  readonly signInState = input<SignInState>({
+    available: false,
+    disconnected: false,
+    joint: false,
+    signedOut: true,
+    refusal: ''
+  });
   readonly openStudio = output<Event>();
 
   /** 还没读到时为空。 */
   readonly projects = signal<LocalFilmProjectSummary[] | null>(null);
   readonly project = signal<FilmProject | null>(null);
+  readonly voices = signal<FilmVoices | null>(null);
   /** 正在选图。替换时记着是哪个镜头。 */
   readonly picking = signal<{ purpose: FilmPickPurpose; shotId: string } | null>(null);
   readonly problem = signal('');
@@ -101,6 +124,12 @@ export class FilmPage implements OnDestroy {
     return new Set(shots?.map(shot => shot.id));
   });
 
+  /** 跟着配音走的镜头，时长不能手动改。 */
+  readonly voiced = computed(() => {
+    const project = this.project();
+    return new Set(project?.shots.filter(shot => playedVoice(project, shot)).map(shot => shot.id));
+  });
+
   readonly styles = Object.entries(FILM_STYLES).map(([id, style]) => ({ id: id as FilmStyle, ...style }));
   readonly styleDescription = computed(() => FILM_STYLES[this.project()?.style ?? 'gentle'].description);
   readonly textLimit = AUDIO_TEXT_MAX_LENGTH;
@@ -118,6 +147,18 @@ export class FilmPage implements OnDestroy {
       const shots = this.active() && this.project()?.shots;
       untracked(() => images?.use(shots ? shots.map(shot => shot.imageJobId) : []));
     });
+    // 要配音的工程，不配音时不碰平台
+    const narrated = computed(() => (this.project()?.narration ? this.project()?.id : undefined));
+    effect(() => {
+      const voices = this.voices();
+      // 账号核对完、工作区核对完，都再接着取一次
+      this.relayAccount();
+      if (narrated() && !this.paused()) untracked(() => void voices?.resume());
+    });
+    effect(() => {
+      const voices = this.voices();
+      if (narrated() && this.active() && this.authReady()) untracked(() => void voices?.loadCatalog());
+    });
     effect(() => {
       if (this.active()) return;
       untracked(() => {
@@ -131,6 +172,7 @@ export class FilmPage implements OnDestroy {
     const session = this.session();
     void session?.flush().finally(() => session.close());
     this.images()?.use([]);
+    this.voices()?.close();
   }
 
   /** 把没写的写完，写不进去不抛错。 */
@@ -250,6 +292,17 @@ export class FilmPage implements OnDestroy {
     this.change(project => ({ ...project, style }));
   }
 
+  setNarration(narration: boolean): void {
+    this.change(project => ({ ...project, narration }));
+  }
+
+  /** 改回配音时的文案，就不用重做。 */
+  restoreText(shot: FilmShot, text: string): void {
+    this.setText(shot, text);
+    this.notice.set('已改回配音时的文案。');
+    this.focus(`film-text-${shot.id}`);
+  }
+
   setText(shot: FilmShot, text: string): void {
     this.change(project => updateFilmShot(project, shot.id, { text }));
   }
@@ -329,6 +382,20 @@ export class FilmPage implements OnDestroy {
     this.problem.set('');
     this.notice.set('');
     this.images.set(store && new FilmImages(store));
+    this.voices()?.close();
+    this.voices.set(
+      store &&
+        new FilmVoices(store, {
+          client: this.client,
+          appSessionRequired: this.appSessionRequired,
+          authReady: this.authReady,
+          paused: this.paused,
+          account: this.relayAccount,
+          signInState: this.signInState,
+          project: this.project,
+          change: edit => this.change(edit)
+        })
+    );
     if (store) void this.loadList();
   }
 

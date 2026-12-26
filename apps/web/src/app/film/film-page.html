@@ -60,6 +60,21 @@
         </label>
         <p id="film-style-help">{{ styleDescription() }}</p>
       </div>
+      <label class="film-toggle" for="film-narration">
+        <input
+          id="film-narration"
+          [disabled]="voices()?.busy() ?? false"
+          [ngModel]="project.narration"
+          (ngModelChange)="setNarration($event)"
+          type="checkbox"
+        />
+        使用配音。每个镜头的时长跟着配音走，不用时按手动时长。
+      </label>
+      @if (project.narration) {
+        @if (voices(); as voices) {
+          <app-film-voice-panel [accountNotice]="accountNotice()" [credits]="credits()" [voices]="voices" />
+        }
+      }
       <ol class="film-shots" aria-label="镜头">
         @for (shot of project.shots; track shot.id; let index = $index, first = $first, last = $last) {
           @let image = states().get(shot.imageJobId);
@@ -139,21 +154,35 @@
                     字幕最多两行，这句放不下，画面里只显示前两行。请拆成两个镜头。
                   </p>
                 }
-                <div class="film-options">
-                  <label [for]="'film-seconds-' + shot.id">
-                    时长（秒）
-                    <input
-                      class="field"
-                      #seconds
-                      [id]="'film-seconds-' + shot.id"
-                      [value]="shot.durationMs / 1000"
-                      (change)="setDuration(shot, seconds)"
-                      max="60"
-                      min="1"
-                      step="0.1"
-                      type="number"
+                @if (project.narration) {
+                  @if (voices(); as voices) {
+                    <app-film-shot-voice
+                      [index]="index"
+                      [shot]="shot"
+                      [voices]="voices"
+                      (restore)="restoreText(shot, $event)"
                     />
-                  </label>
+                  }
+                }
+                <div class="film-options">
+                  @if (voiced().has(shot.id)) {
+                    <p>时长跟着配音走，前后各留一点空白。</p>
+                  } @else {
+                    <label [for]="'film-seconds-' + shot.id">
+                      时长（秒）
+                      <input
+                        class="field"
+                        #seconds
+                        [id]="'film-seconds-' + shot.id"
+                        [value]="shot.durationMs / 1000"
+                        (change)="setDuration(shot, seconds)"
+                        max="60"
+                        min="1"
+                        step="0.1"
+                        type="number"
+                      />
+                    </label>
+                  }
                   <label [for]="'film-fit-' + shot.id">
                     图片
                     <select
@@ -179,7 +208,7 @@
     </div>
     <div class="film-side">
       <app-film-preview [images]="states()" [project]="project" />
-      <p>配音、背景音乐和导出还没有开放，现在可以先编辑和预览。</p>
+      <p>预览还没有声音，背景音乐和导出也还没有开放。</p>
     </div>
   </div>
 } @else {
@@ -187,7 +216,9 @@
     <h2 id="film-heading" tabindex="-1">全部成片</h2>
     <button class="primary" id="film-pick" [disabled]="!store()" (click)="pick('create')">新建成片</button>
   </div>
-  <p>现在可以编辑和预览，还不能导出视频，也没有配音和背景音乐。工程只保存在这台设备上，不会同步，也不在本机备份里。</p>
+  <p>
+    现在可以编辑、配音和预览画面，还不能导出视频，也没有背景音乐。工程只保存在这台设备上，不会同步，也不在本机备份里。
+  </p>
   @if (projects()?.length === 0) {
     <p class="film-empty">还没有成片工程。从图库选几张图片就能开始。</p>
   }
