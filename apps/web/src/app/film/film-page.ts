@@ -37,15 +37,17 @@ import {
   viewChild
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import type { LocalFilmProjectSummary, LocalMediaStore } from '../../local-data';
+import type { LocalAssetSummary, LocalFilmProjectSummary, LocalMediaStore } from '../../local-data';
 import { confirmAction } from '../../platform/local-backend';
 import type { ProductClient } from '../product-client';
 import type { SignInState } from '../task-review';
 import { filmContext, filmSubtitleLayout } from './film-canvas';
 import { FilmImages, type FilmImage } from './film-images';
+import { FilmMusicPanel, FilmMusicPicker, type FilmAudioWork } from './film-music';
 import { FilmPicker, type FilmPickPurpose } from './film-picker';
 import { FilmPreview } from './film-preview';
 import { FilmProjectSession, type FilmEdit, type FilmSaveStatus } from './film-project-session';
+import { FilmSounds } from './film-sound';
 import { FilmShotVoicePanel, FilmVoicePanel } from './film-voice-panel';
 import { FilmVoices } from './film-voices';
 
@@ -58,12 +60,13 @@ const saveLabels: Record<FilmSaveStatus, string> = {
 };
 const noImages: ReadonlyMap<string, FilmImage> = new Map();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const isUsable = (work: LocalAssetSummary): work is FilmAudioWork => work.kind === 'audio' && work.status === 'saved';
 const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 
 /** 图文成片：工程列表、镜头编辑和预览。离开这一页后组件还在，没写完的内容不会丢。 */
 @Component({
   selector: 'app-film-page',
-  imports: [FilmPicker, FilmPreview, FilmShotVoicePanel, FilmVoicePanel, FormsModule],
+  imports: [FilmMusicPanel, FilmMusicPicker, FilmPicker, FilmPreview, FilmShotVoicePanel, FilmVoicePanel, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './film-page.html',
   styleUrl: './film-page.css'
@@ -100,13 +103,18 @@ export class FilmPage implements OnDestroy {
   readonly openStudio = output<Event>();
   /** 配音提交过或者扣过积分，可用的积分要重新读。 */
   readonly creditsChanged = output<void>();
+  readonly openMusic = output<Event>();
 
   /** 还没读到时为空。 */
   readonly projects = signal<LocalFilmProjectSummary[] | null>(null);
   readonly project = signal<FilmProject | null>(null);
   readonly voices = signal<FilmVoices | null>(null);
+  readonly sounds = signal<FilmSounds | null>(null);
+  /** 本机读得出来的音频，还没读到时为空。 */
+  readonly audio = signal<readonly FilmAudioWork[] | null>(null);
   /** 正在选图。替换时记着是哪个镜头。 */
   readonly picking = signal<{ purpose: FilmPickPurpose; shotId: string } | null>(null);
+  readonly pickingMusic = signal(false);
   readonly problem = signal('');
   /** 刚做完什么，由读屏播报。 */
   readonly notice = signal('');
@@ -146,6 +154,20 @@ export class FilmPage implements OnDestroy {
       untracked(() => this.attach(store));
       onCleanup(() => untracked(() => this.images()?.use([])));
     });
+    effect(onCleanup => {
+      const store = this.store();
+      this.audio.set(null);
+      const watching = store?.assets$('audio').subscribe({
+        next: works => this.audio.set(works.filter(isUsable)),
+        error: () => this.audio.set(null)
+      });
+      onCleanup(() => watching?.unsubscribe());
+    });
+    effect(() => {
+      const sounds = this.sounds();
+      // 离开这一页，或者收起工程，读好的声音就放掉
+      if (!this.active() || !this.project()) sounds?.release();
+    });
     effect(() => {
       const images = this.images();
       const shots = this.active() && this.project()?.shots;
@@ -182,6 +204,7 @@ export class FilmPage implements OnDestroy {
     const session = this.session();
     void session?.flush().finally(() => session.close());
     this.images()?.use([]);
+    this.sounds()?.release();
     this.voices()?.close();
   }
 
@@ -256,7 +279,7 @@ export class FilmPage implements OnDestroy {
     const store = this.store();
     if (!store) return;
     const name = this.title(item.project);
-    if (!(await confirmAction(`删除成片工程「${name}」？不能恢复。用到的图片仍留在图库。`))) return;
+    if (!(await confirmAction(`删除成片工程「${name}」？不能恢复。用到的图片和声音仍留在本机。`))) return;
     try {
       await store.deleteFilmProject(item.id);
       this.notice.set(`已删除「${name}」。`);
@@ -302,6 +325,22 @@ export class FilmPage implements OnDestroy {
       this.focus(`film-text-${shots[0].id}`);
       await this.flush();
     }
+  }
+
+  pickMusic(): void {
+    this.notice.set('');
+    this.pickingMusic.set(true);
+  }
+
+  /** 选好背景音乐，或者取消、不用了。 */
+  useMusic(jobId: string | null): void {
+    this.change(project => ({ ...project, music: jobId === null ? null : { jobId } }));
+    this.closeMusic();
+  }
+
+  closeMusic(): void {
+    this.pickingMusic.set(false);
+    this.focus('film-music-pick');
   }
 
   setFrame(frame: FilmFrame): void {
@@ -414,10 +453,13 @@ export class FilmPage implements OnDestroy {
     this.session.set(null);
     this.project.set(null);
     this.picking.set(null);
+    this.pickingMusic.set(false);
     this.projects.set(null);
     this.problem.set('');
     this.notice.set('');
     this.images.set(store && new FilmImages(store));
+    this.sounds()?.release();
+    this.sounds.set(store && new FilmSounds(store));
     this.voices()?.close();
     this.voices.set(
       store &&

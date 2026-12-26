@@ -38,6 +38,46 @@ export function stubCanvas() {
   return context;
 }
 
+/** 一个声音文件。jsdom 的 Blob 读不成字节，这里补上。 */
+export const soundFile = () => Object.assign(new Blob(['fixture']), { arrayBuffer: async () => new ArrayBuffer(8) });
+
+/** 浏览器出声的替身，记下打开过的和安排过的声音。 */
+export function fakeAudio() {
+  const sources: { started: number[]; stopped: boolean; loop: boolean }[] = [];
+  const contexts: ReturnType<typeof open>[] = [];
+  let refused = false;
+  const param = () => ({ value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() });
+  const open = () => ({
+    currentTime: 0,
+    outputLatency: 0,
+    destination: {},
+    resume: vi.fn(() => (refused ? new Promise<void>(() => undefined) : Promise.resolve())),
+    close: vi.fn(async () => undefined),
+    decodeAudioData: vi.fn(async () => ({ duration: 1 }) as AudioBuffer),
+    createGain: () => ({ gain: param(), connect: (next: unknown) => next, disconnect: () => undefined }),
+    createBufferSource: () => {
+      const source = {
+        buffer: null,
+        loop: false,
+        started: [] as number[],
+        stopped: false,
+        connect: (next: unknown) => next,
+        disconnect: () => undefined,
+        start: (...at: number[]) => void (source.started = at),
+        stop: () => void (source.stopped = true)
+      };
+      sources.push(source);
+      return source;
+    }
+  });
+  const create = () => {
+    const context = open();
+    contexts.push(context);
+    return context as unknown as AudioContext;
+  };
+  return { contexts, sources, create, refuse: () => (refused = true) };
+}
+
 /** 平台开放的配音：每段 2 积分。 */
 export const speech: TextToSpeechCapability = {
   providerInstanceId: uuid(90),
@@ -117,6 +157,19 @@ export function fakePlatform() {
   };
 }
 
+/** 本机的一段音频，第 n 个。 */
+export const clip = (n: number, prompt: string, music: boolean, seconds: number) =>
+  ({
+    jobId: uuid(n),
+    kind: 'audio',
+    prompt,
+    modelId: 'fixture',
+    bytes: 10,
+    status: 'saved',
+    music,
+    result: { ...spoken('字'), durationMs: seconds * 1000 }
+  }) as LocalAssetSummary;
+
 /** 本机存储的替身：图片、工程、配音、任务记录和版本核对。 */
 export function fakeStore(images: number) {
   const works = new BehaviorSubject<LocalWorkSummary[]>(
@@ -148,6 +201,7 @@ export function fakeStore(images: number) {
     release: vi.fn(),
     assets$: () => audio,
     listAssets: vi.fn(async () => audio.value),
+    previewAsset: vi.fn(async (_kind: string, jobId: string) => `blob:${jobId}`),
     preference: vi.fn(async (key: string) => preferences.get(key) ?? null),
     savePreference: vi.fn(async (key: string, payload: string, revision: number | null) => {
       checkRevision(key, revision);
@@ -180,7 +234,7 @@ export function fakeStore(images: number) {
     }),
     assetBlob: vi.fn(async (_kind: string, jobId: string) => {
       if (!audio.value.some(item => item.jobId === jobId)) throw new LocalMediaError('corrupt', '没有这段音频');
-      return new Blob(['fixture']);
+      return soundFile();
     }),
     filmProjects: vi.fn(async (): Promise<LocalFilmProjectSummary[]> => [
       ...[...saved].map(([id, { project, revision }]) => ({

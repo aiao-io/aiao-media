@@ -460,3 +460,56 @@ test('一个工程用过 20 次配音，另一个 20 镜头的工程仍能全部
   expect(submitted).toHaveLength(40);
   expect(platform.account.entries).toHaveLength(40);
 });
+
+/** 开始量页面放出来的声音，返回现在的音量。要在打开页面之前调用。 */
+async function meterSound(page: Page) {
+  await page.addInitScript(() => {
+    const connect = AudioNode.prototype.connect;
+    let meter: AnalyserNode | null = null;
+    AudioNode.prototype.connect = function (this: AudioNode, ...target: unknown[]) {
+      const { context } = this;
+      if (context instanceof AudioContext && target[0] === context.destination) {
+        if (meter?.context !== context) meter = context.createAnalyser();
+        Reflect.apply(connect, this, [meter]);
+      }
+      return Reflect.apply(connect, this, target);
+    } as typeof connect;
+    Object.assign(window, {
+      soundLevel: () => {
+        const samples = new Float32Array(meter?.fftSize ?? 1);
+        meter?.getFloatTimeDomainData(samples);
+        return samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+      }
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { soundLevel(): number }).soundLevel());
+}
+
+test('选一段本机音频作背景音乐，刷新后还在，预览放得出声音，放完停在片尾', async ({ page }) => {
+  const { answers, submitted } = await speechPlatform(page);
+  answers.set('念出来的一句', () => speechAnswer(600, 440));
+  await importLibrary(page);
+  const level = await meterSound(page);
+  await createScript(page, ['念出来的一句', '']);
+  page.on('dialog', dialog => void dialog.accept());
+  await page.getByRole('button', { name: '生成配音（1 段，共 2 积分）' }).click();
+  await expect(page.getByText('配音都做好了。')).toBeVisible(voiced);
+  await page.getByRole('button', { name: '选择音乐' }).click();
+  await page.getByRole('button', { name: '用 念出来的一句' }).click();
+  await expect(page.getByText('念出来的一句（配音 · 0.6 秒）')).toBeVisible();
+  await expect(page.getByText('已保存在本机', { exact: true })).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', { name: '打开 念出来的一句' }).click();
+  await expect(page.getByText('念出来的一句（配音 · 0.6 秒）')).toBeVisible();
+  // 第二个镜头没有配音，声音只能来自循环的音乐
+  const position = page.getByRole('slider', { name: '播放位置' });
+  await position.fill('45');
+  await page.getByRole('button', { name: '播放', exact: true }).click();
+  await expect.poll(level).toBeGreaterThan(0.1);
+  await expect(page.getByRole('button', { name: '播放', exact: true })).toBeVisible(voiced);
+  await expect(position).toHaveValue((await position.getAttribute('max'))!);
+  await expect(page.getByText('放不出声音')).toHaveCount(0);
+  await expect(page.getByText('读不出来')).toHaveCount(0);
+  expect(submitted).toEqual(['念出来的一句']);
+});

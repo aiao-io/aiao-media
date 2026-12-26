@@ -86,7 +86,8 @@ function digest(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function wav(durationMs = 500): Uint8Array<ArrayBuffer> {
+/** `hz` 是音高，不给就是没有声音。 */
+function wav(durationMs = 500, hz = 0): Uint8Array<ArrayBuffer> {
   const samples = Math.max(1, Math.round((durationMs / 1000) * 32_000));
   const dataBytes = samples * 2;
   const bytes = new Uint8Array(44 + dataBytes);
@@ -103,6 +104,8 @@ function wav(durationMs = 500): Uint8Array<ArrayBuffer> {
   view.setUint16(34, 16, true);
   bytes.set(new TextEncoder().encode('data'), 36);
   view.setUint32(40, dataBytes, true);
+  for (let n = 0; hz && n < samples; n++)
+    view.setInt16(44 + n * 2, 16_000 * Math.sin((2 * Math.PI * hz * n) / 32_000), true);
   return bytes;
 }
 
@@ -180,9 +183,9 @@ function view(task: MediaFixtureTask) {
   };
 }
 
-/** 一段这么长的配音。 */
-export function speechAnswer(durationMs: number): MediaFixtureAnswer {
-  const bytes = wav(durationMs);
+/** 一段这么长的配音。`hz` 是音高，不给就是没有声音。 */
+export function speechAnswer(durationMs: number, hz = 0): MediaFixtureAnswer {
+  const bytes = wav(durationMs, hz);
   return { bytes, manifest: audioManifest(bytes), providerRequestId: 'fixture-tts-request' };
 }
 

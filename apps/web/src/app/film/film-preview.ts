@@ -11,18 +11,21 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   ElementRef,
   input,
   OnDestroy,
   signal,
+  untracked,
   viewChild
 } from '@angular/core';
 import { drawFilmFrame, filmContext } from './film-canvas';
 import type { FilmImage } from './film-images';
+import { filmSoundIds, type FilmSounds } from './film-sound';
 
 const seconds = (frame: number): string => (frame / FILM_FPS).toFixed(1);
 
-/** 成片预览：画面、镜头切换和字幕。和导出用同一套画法，这里只是缩小显示。 */
+/** 成片预览：画面、镜头切换、字幕和声音。和导出用同一套画法和混音，这里只是缩小显示。 */
 @Component({
   selector: 'app-film-preview',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,6 +40,8 @@ const seconds = (frame: number): string => (frame / FILM_FPS).toFixed(1);
       ></canvas>
       @if (loading()) {
         <p class="film-loading" role="status">正在读取图片…</p>
+      } @else if (preparing()) {
+        <p class="film-loading" role="status">正在准备声音…</p>
       }
     </div>
     <div class="film-controls">
@@ -55,6 +60,9 @@ const seconds = (frame: number): string => (frame / FILM_FPS).toFixed(1);
       />
       <span>{{ elapsed() }} / {{ total() }} 秒</span>
     </div>
+    @if (soundProblem()) {
+      <p class="film-sound-problem" role="status">{{ soundProblem() }}</p>
+    }
   `,
   styles: `
     :host {
@@ -93,6 +101,11 @@ const seconds = (frame: number): string => (frame / FILM_FPS).toFixed(1);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    .film-sound-problem {
+      margin: 8px 0 0;
+      color: var(--danger);
+      font-size: 13px;
+    }
     input {
       flex: 1;
       min-width: 0;
@@ -109,11 +122,28 @@ export class FilmPreview implements OnDestroy {
   /** 第 0 帧对应的时刻，刚开始放时还不知道。 */
   private origin: number | null = null;
   private request = 0;
+  /** 第几次准备声音，只有最后一次算数。 */
+  private turn = 0;
+  /** 这次放得出声音，画面跟着声音走。没有声音，或者浏览器放不出来时，跟着屏幕的时间走。 */
+  private readonly sounding = signal(false);
+  private readonly refused = signal(false);
+  /** 听得到的内容。改了别的不用重新安排声音。 */
+  private readonly score = computed(() => {
+    const { shots, durationMs } = this.timeline();
+    return JSON.stringify([shots.map(shot => shot.voice), durationMs, this.project().music]);
+  });
 
   readonly project = input.required<FilmProject>();
   readonly images = input.required<ReadonlyMap<string, FilmImage>>();
+  readonly sounds = input<FilmSounds | null>(null);
 
   readonly playing = signal(false);
+  readonly preparing = signal(false);
+  readonly soundProblem = computed(() => {
+    if (this.refused()) return '这个浏览器现在放不出声音，预览只有画面。';
+    const missing = this.sounds()?.missing().size ?? 0;
+    return missing ? `有 ${missing} 段声音读不出来，预览里没有。` : '';
+  });
   readonly timeline = computed(() => filmTimeline(this.project()));
   readonly size = computed(() => filmFrameSize(this.project().frame));
   /** 镜头变少、变短时，位置退到片尾。 */
@@ -144,6 +174,12 @@ export class FilmPreview implements OnDestroy {
         return image?.status === 'ready' ? image.picture : null;
       });
     });
+    effect(() => {
+      this.score();
+      untracked(() => {
+        if (this.playing()) void this.prepare();
+      });
+    });
   }
 
   ngOnDestroy(): void {
@@ -157,6 +193,7 @@ export class FilmPreview implements OnDestroy {
 
   pause(): void {
     cancelAnimationFrame(this.request);
+    this.silence();
     this.playing.set(false);
   }
 
@@ -178,7 +215,32 @@ export class FilmPreview implements OnDestroy {
     this.position.set(this.frame() === this.timeline().frameCount - 1 ? 0 : this.frame());
     this.origin = null;
     this.playing.set(true);
+    void this.prepare();
     this.next();
+  }
+
+  /** 停下声音，还没准备好的也不要了。 */
+  private silence(): void {
+    this.turn++;
+    this.sounds()?.stop();
+    this.sounding.set(false);
+    this.preparing.set(false);
+  }
+
+  /** 准备好要放的声音。没好之前画面停着等。 */
+  private async prepare(): Promise<void> {
+    this.silence();
+    const { turn } = this;
+    const sounds = this.sounds();
+    const jobIds = filmSoundIds(this.project(), this.timeline());
+    this.refused.set(false);
+    if (!sounds || !jobIds.length) return;
+    this.preparing.set(true);
+    const allowed = await sounds.prepare(jobIds);
+    if (turn !== this.turn) return;
+    this.sounding.set(allowed);
+    this.refused.set(!allowed);
+    this.preparing.set(false);
   }
 
   private next(): void {
@@ -186,11 +248,24 @@ export class FilmPreview implements OnDestroy {
   }
 
   private advance(now: number): void {
-    // 图片没读好就停在这一帧等，等的时间不算
-    if (this.origin === null || this.loading()) this.origin = now - (this.frame() * 1000) / FILM_FPS;
-    const frame = Math.floor(((now - this.origin) * FILM_FPS) / 1000 + 1e-6);
+    const here = (this.frame() * 1000) / FILM_FPS;
+    // 图片或声音没读好就停在这一帧等，等的时间不算
+    if (this.origin === null || this.loading() || this.preparing()) this.origin = now - here;
+    const elapsed = this.sounding() ? this.listen(here) : now - this.origin;
+    const frame = Math.floor((elapsed * FILM_FPS) / 1000 + 1e-6);
     this.position.set(Math.min(frame, this.timeline().frameCount - 1));
     if (frame < this.timeline().frameCount) this.next();
-    else this.playing.set(false);
+    else this.pause();
+  }
+
+  /** 现在听到第几毫秒。等图片时声音也停，好了从 `here` 接着放。 */
+  private listen(here: number): number {
+    const sounds = this.sounds();
+    if (!sounds || this.loading()) {
+      sounds?.stop();
+      return here;
+    }
+    if (!sounds.playing) sounds.play(this.project(), this.timeline(), here);
+    return Math.max(here, sounds.position());
   }
 }

@@ -1,9 +1,11 @@
 import { createFilmProject, createFilmShot, type FilmProject } from '@aiao-media/domain/film';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubCanvas, uuid } from './film-fixture';
 import type { FilmImage } from './film-images';
 import { FilmPreview } from './film-preview';
+import type { FilmSounds } from './film-sound';
 
 const ready: FilmImage = {
   status: 'ready',
@@ -19,13 +21,18 @@ const film = (...texts: string[]): FilmProject => ({
 });
 
 describe('成片预览', () => {
-  let frames: FrameRequestCallback[];
+  let frames: Map<number, FrameRequestCallback>;
   let context: ReturnType<typeof stubCanvas>;
   beforeEach(() => {
-    frames = [];
+    frames = new Map();
+    let last = 0;
     context = stubCanvas();
-    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
-    vi.stubGlobal('cancelAnimationFrame', () => (frames = []));
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+      frames.set(++last, run);
+      return last;
+    });
+    // Angular 自己也会排队和取消，只能取消指定的那一个
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   });
   afterEach(() => {
     TestBed.resetTestingModule();
@@ -42,7 +49,9 @@ describe('成片预览', () => {
     const element: HTMLElement = fixture.nativeElement;
     /** 让画面走到第几毫秒。 */
     const tick = (now: number) => {
-      for (const run of frames.splice(0)) run(now);
+      const due = [...frames.values()];
+      frames.clear();
+      for (const run of due) run(now);
       fixture.detectChanges();
     };
     const button = (name: string) => element.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
@@ -73,7 +82,7 @@ describe('成片预览', () => {
     expect(element.querySelector('canvas')!.getAttribute('aria-label')).toBe('第 2 个镜头：第二句');
     expect(button('暂停')).not.toBeNull();
     tick(7000);
-    expect([component.frame(), component.playing(), frames.length]).toEqual([59, false, 0]);
+    expect([component.frame(), component.playing(), frames.size]).toEqual([59, false, 0]);
     button('播放')!.click();
     expect(component.frame()).toBe(0);
   });
@@ -113,6 +122,163 @@ describe('成片预览', () => {
     const { component } = rig({ ...film('第一句', '第二句'), style: 'gentle' }, both);
     component.show(uuid(2));
     expect(component.frame()).toBe(36);
+  });
+
+  describe('有声音时', () => {
+    /** 声音的替身：`hear` 是现在听到第几毫秒。 */
+    function fakeSounds(ready: Promise<boolean> = Promise.resolve(true)) {
+      let from: number | null = null;
+      let heard = 0;
+      const played: number[] = [];
+      const sounds = {
+        missing: signal<ReadonlySet<string>>(new Set()),
+        get playing() {
+          return from !== null;
+        },
+        prepare: vi.fn<FilmSounds['prepare']>(() => ready),
+        play: vi.fn((_project: FilmProject, _timeline: unknown, fromMs: number) => {
+          played.push(fromMs);
+          from = heard = fromMs;
+        }),
+        position: () => heard,
+        stop: vi.fn(() => void (from = null))
+      };
+      return { sounds, played, hear: (ms: number) => (heard = ms) };
+    }
+    const scored = (...texts: string[]): FilmProject => ({ ...film(...texts), music: { jobId: uuid(9) } });
+    async function start(project: FilmProject, source: ReturnType<typeof fakeSounds>, images = both) {
+      const page = rig(project, images);
+      page.fixture.componentRef.setInput('sounds', source.sounds as unknown as FilmSounds);
+      page.fixture.detectChanges();
+      page.button('播放')!.click();
+      const settle = async () => {
+        await new Promise<void>(resolve => setTimeout(resolve));
+        page.fixture.detectChanges();
+      };
+      return { ...page, settle };
+    }
+
+    it('声音读好才开始，画面跟着听到的走，不看屏幕的时间', async () => {
+      let release: (allowed: boolean) => void = () => undefined;
+      const source = fakeSounds(new Promise<boolean>(resolve => (release = resolve)));
+      const { component, element, tick, settle } = await start(scored('第一句', '第二句'), source);
+      expect(source.sounds.prepare).toHaveBeenCalledWith([uuid(9)]);
+      tick(0);
+      tick(3000);
+      expect([component.frame(), source.played]).toEqual([0, []]);
+      expect(element.textContent).toContain('正在准备声音');
+      release(true);
+      await settle();
+      expect(element.textContent).not.toContain('正在准备声音');
+      tick(3100);
+      expect(source.played).toEqual([0]);
+      source.hear(500);
+      tick(9000);
+      expect(component.frame()).toBe(15);
+      // 声音的延迟还没过去，画面不往回退
+      source.hear(400);
+      tick(9016);
+      expect(component.frame()).toBe(15);
+      source.hear(2000);
+      tick(9032);
+      expect([component.frame(), component.playing(), source.sounds.playing]).toEqual([59, false, false]);
+    });
+
+    it('暂停、拖动和离开都停下声音；接着放时从停的地方开始', async () => {
+      const source = fakeSounds();
+      const { fixture, button, tick, settle } = await start(scored('第一句', '第二句'), source);
+      await settle();
+      tick(0);
+      source.hear(1000);
+      tick(16);
+      button('暂停')!.click();
+      fixture.detectChanges();
+      expect(source.sounds.playing).toBe(false);
+      button('播放')!.click();
+      await settle();
+      tick(32);
+      expect(source.played).toEqual([0, 1000]);
+      fixture.destroy();
+      expect(source.sounds.playing).toBe(false);
+    });
+
+    it('读声音时点了暂停，读好以后不自己放', async () => {
+      let release: (allowed: boolean) => void = () => undefined;
+      const source = fakeSounds(new Promise<boolean>(resolve => (release = resolve)));
+      const { button, fixture, element, tick, settle } = await start(scored('第一句'), source);
+      fixture.detectChanges();
+      button('暂停')!.click();
+      release(true);
+      await settle();
+      tick(100);
+      expect(source.played).toEqual([]);
+      expect(element.textContent).not.toContain('正在准备声音');
+    });
+
+    it('等图片时声音也停，图片好了从那里接着放', async () => {
+      const source = fakeSounds();
+      const { component, fixture, tick, settle } = await start(scored('第一句', '第二句'), source, [
+        [uuid(100), ready],
+        [uuid(101), { status: 'loading' }]
+      ]);
+      await settle();
+      tick(0);
+      source.hear(1000);
+      tick(16);
+      tick(32);
+      expect([component.frame(), source.sounds.playing]).toEqual([30, false]);
+      fixture.componentRef.setInput('images', new Map(both));
+      fixture.detectChanges();
+      tick(48);
+      expect(source.played).toEqual([0, 1000]);
+    });
+
+    it('放着的时候换了音乐或配音，从现在的位置用新的；只改样式不打断', async () => {
+      const source = fakeSounds();
+      const project = scored('第一句', '第二句');
+      const { fixture, tick, settle } = await start(project, source);
+      await settle();
+      tick(0);
+      source.hear(500);
+      tick(16);
+      fixture.componentRef.setInput('project', { ...project, style: 'bold' });
+      await settle();
+      tick(32);
+      expect(source.played).toEqual([0]);
+      fixture.componentRef.setInput('project', { ...project, music: { jobId: uuid(8) } });
+      await settle();
+      tick(48);
+      expect(source.sounds.prepare).toHaveBeenLastCalledWith([uuid(8)]);
+      expect(source.played).toEqual([0, 500]);
+    });
+
+    it('没有配音和音乐时不碰声音', async () => {
+      const source = fakeSounds();
+      const { component, tick, settle } = await start(film('第一句'), source);
+      await settle();
+      tick(0);
+      tick(500);
+      expect(component.frame()).toBe(15);
+      expect(source.sounds.prepare).not.toHaveBeenCalled();
+    });
+
+    it('有声音读不出来，或者浏览器放不出声，都说明，画面照常放', async () => {
+      const broken = fakeSounds();
+      broken.sounds.missing.set(new Set([uuid(9)]));
+      const first = await start(scored('第一句'), broken);
+      await first.settle();
+      expect(first.element.textContent).toContain('有 1 段声音读不出来');
+      first.fixture.destroy();
+
+      const silent = fakeSounds(Promise.resolve(false));
+      const { component, element, tick, settle } = await start(scored('第一句'), silent);
+      await settle();
+      tick(0);
+      tick(500);
+      expect(component.frame()).toBe(15);
+      expect(silent.played).toEqual([]);
+      expect(element.textContent).toContain('现在放不出声音');
+    });
   });
 
   it('删掉后面的镜头后，位置退到新的片尾', () => {

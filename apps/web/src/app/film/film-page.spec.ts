@@ -5,7 +5,7 @@ import { ProviderFailure } from '../local-provider';
 import { freeLocks } from '../media-generation/queued-locks.fixture';
 import type { ProductClient } from '../product-client';
 import { WorkVisibleDirective } from '../work-visible.directive';
-import { fakePlatform, fakeStore, speech, speechCatalog, stubCanvas, uuid } from './film-fixture';
+import { clip, fakeAudio, fakePlatform, fakeStore, speech, speechCatalog, stubCanvas, uuid } from './film-fixture';
 import { FilmPage } from './film-page';
 
 const film = (id: number, ...texts: string[]): FilmProject =>
@@ -263,7 +263,7 @@ describe('成片工程页面', () => {
     await page.press('删除 甲');
     expect(source.saved.size).toBe(1);
     await page.press('删除 甲');
-    expect(confirm.mock.calls[1][0]).toContain('图片仍留在图库');
+    expect(confirm.mock.calls[1][0]).toContain('图片和声音仍留在本机');
     await page.press('删除 读不出来的工程');
     expect([source.saved.size, source.broken.size]).toEqual([0, 0]);
     expect(page.element.textContent).toContain('还没有成片工程');
@@ -347,6 +347,130 @@ describe('成片工程页面', () => {
     await page.press('用 1 张图片新建');
     expect(page.texts()).toEqual(['']);
     expect(source.saved.size).toBe(2);
+  });
+
+  describe('背景音乐', () => {
+    const songs = [clip(301, '念过的一句', false, 3), clip(302, '轻快的钢琴', true, 95.4)];
+    async function openFilm(patch: Partial<FilmProject> = {}, audio = songs) {
+      const source = fakeStore(1);
+      source.audio.next(audio);
+      source.saved.set(uuid(9), { project: { ...film(9, '甲'), ...patch }, revision: 1 });
+      const page = await rig(source);
+      await page.press('打开 甲');
+      const panel = () => page.element.querySelector('app-film-music-panel')!.textContent!;
+      return { ...page, source, panel };
+    }
+
+    it('先列音乐再列配音，试听以后选用，重新打开还在；可以换也可以不用', async () => {
+      const page = await openFilm();
+      expect(page.panel()).toContain('没有背景音乐');
+      await page.press('选择音乐');
+      const names = [...page.element.querySelectorAll('.music-list strong')].map(item => item.textContent);
+      expect(names).toEqual(['轻快的钢琴', '念过的一句']);
+      expect(page.element.querySelector('.music-list')!.textContent).toContain('音乐 · 95.4 秒');
+      await page.press('试听 轻快的钢琴');
+      expect(page.element.querySelector('audio')!.getAttribute('src')).toBe(`blob:${uuid(302)}`);
+      await page.press('试听 念过的一句');
+      expect(page.element.querySelectorAll('audio')).toHaveLength(1);
+      expect(page.source.calls.release).toHaveBeenCalledWith(`blob:${uuid(302)}`);
+      await page.press('用 轻快的钢琴');
+      expect(page.source.calls.release).toHaveBeenCalledWith(`blob:${uuid(301)}`);
+      expect(page.panel()).toContain('轻快的钢琴');
+      expect(document.activeElement?.id).toBe('film-music-pick');
+      await page.save();
+      expect(page.source.saved.get(uuid(9))!.project.music).toEqual({ jobId: uuid(302) });
+      page.fixture.destroy();
+
+      const again = await rig(page.source);
+      await again.press('打开 甲');
+      expect(again.element.querySelector('app-film-music-panel')!.textContent).toContain('轻快的钢琴');
+      await again.press('换一段音乐');
+      await again.press('取消');
+      expect(again.element.querySelector('app-film-music-panel')!.textContent).toContain('轻快的钢琴');
+      await again.press('不用音乐');
+      await again.save();
+      expect(page.source.saved.get(uuid(9))!.project.music).toBeNull();
+      expect(document.activeElement?.id).toBe('film-music-pick');
+    });
+
+    it('音乐已经不在本机时说明，可以换掉或不用', async () => {
+      const page = await openFilm({ music: { jobId: uuid(302) } });
+      expect(page.panel()).not.toContain('不在本机');
+      page.source.audio.next([songs[0]]);
+      await page.settle();
+      expect(page.panel()).toContain('这段音乐已经不在本机');
+      await page.press('不用音乐');
+      expect(page.panel()).toContain('没有背景音乐');
+    });
+
+    it('本机没有音频时说明去哪里做；读不出来的不列', async () => {
+      const page = await openFilm({}, [{ ...songs[1], status: 'broken', result: null } as (typeof songs)[number]]);
+      const music = vi.fn();
+      page.component.openMusic.subscribe(music);
+      await page.press('选择音乐');
+      expect(page.element.textContent).toContain('本机还没有音频');
+      await page.press('去生成音乐');
+      expect(music).toHaveBeenCalledOnce();
+    });
+
+    it('试听时离开这一页就停；回来还在选，刚生成的也在里面', async () => {
+      const page = await openFilm();
+      await page.press('选择音乐');
+      await page.press('试听 轻快的钢琴');
+      page.fixture.componentRef.setInput('active', false);
+      await page.settle();
+      expect(page.element.querySelector('audio')).toBeNull();
+      expect(page.source.calls.release).toHaveBeenCalledWith(`blob:${uuid(302)}`);
+      page.source.audio.next([...songs, clip(303, '新做的鼓点', true, 20)]);
+      page.fixture.componentRef.setInput('active', true);
+      await page.settle();
+      expect(page.element.querySelector('.music-list')!.textContent).toContain('新做的鼓点');
+    });
+
+    it('一页放不下时翻页', async () => {
+      const many = Array.from({ length: 25 }, (_, n) => clip(400 + n, `曲子 ${n + 1}`, true, 10));
+      const page = await openFilm({}, many);
+      await page.press('选择音乐');
+      expect(page.element.querySelectorAll('.music-list li')).toHaveLength(24);
+      await page.press('下一页');
+      expect([...page.element.querySelectorAll('.music-list strong')].map(item => item.textContent)).toEqual([
+        '曲子 25'
+      ]);
+      expect(page.button('下一页').disabled).toBe(true);
+    });
+
+    it('试听没读完就点了别的，不放旧的，也不留下', async () => {
+      const page = await openFilm();
+      await page.press('选择音乐');
+      let release = () => undefined as void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      page.source.calls.previewAsset.mockImplementationOnce(async (_kind, jobId) => {
+        await held;
+        return `blob:${jobId}`;
+      });
+      await page.press('试听 轻快的钢琴');
+      await page.press('试听 念过的一句');
+      release();
+      await page.settle();
+      expect(page.element.querySelector('audio')!.getAttribute('src')).toBe(`blob:${uuid(301)}`);
+      expect(page.source.calls.release).toHaveBeenCalledWith(`blob:${uuid(302)}`);
+    });
+
+    it('预览带着音乐放；离开这一页就停下，并放掉读好的声音', async () => {
+      const audio = fakeAudio();
+      vi.stubGlobal('AudioContext', function () {
+        return audio.create();
+      });
+      const page = await openFilm({ music: { jobId: uuid(302) } });
+      await page.press('播放');
+      await vi.waitFor(() => expect(audio.sources).toHaveLength(1));
+      expect(audio.sources[0].loop).toBe(true);
+      page.fixture.componentRef.setInput('active', false);
+      await page.settle();
+      expect(audio.sources[0].stopped).toBe(true);
+      expect(audio.contexts[0].close).toHaveBeenCalledOnce();
+      vi.unstubAllGlobals();
+    });
   });
 
   describe('配音', () => {

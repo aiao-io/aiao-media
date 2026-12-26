@@ -13,6 +13,17 @@
       (picked)="use($event)"
     />
   }
+} @else if (pickingMusic()) {
+  <!-- 离开这一页就收起，试听也跟着停；回来再打开 -->
+  @if (active() && store(); as store) {
+    <app-film-music-picker
+      [store]="store"
+      [works]="audio()"
+      (cancelled)="closeMusic()"
+      (openMusic)="openMusic.emit($event)"
+      (picked)="useMusic($event)"
+    />
+  }
 } @else if (project(); as project) {
   <div class="film-bar">
     <button class="secondary sm" (click)="close()">返回全部成片</button>
@@ -75,6 +86,7 @@
           <app-film-voice-panel [accountNotice]="accountNotice()" [credits]="credits()" [voices]="voices" />
         }
       }
+      <app-film-music-panel [music]="project.music" [works]="audio()" (cleared)="useMusic(null)" (pick)="pickMusic()" />
       <ol class="film-shots" aria-label="镜头">
         @for (shot of project.shots; track shot.id; let index = $index, first = $first, last = $last) {
           @let image = states().get(shot.imageJobId);
@@ -207,8 +219,8 @@
       }
     </div>
     <div class="film-side">
-      <app-film-preview [images]="states()" [project]="project" />
-      <p>预览还没有声音，背景音乐和导出也还没有开放。</p>
+      <app-film-preview [images]="states()" [project]="project" [sounds]="sounds()" />
+      <p>现在还不能导出视频。</p>
     </div>
   </div>
 } @else {
@@ -216,9 +228,7 @@
     <h2 id="film-heading" tabindex="-1">全部成片</h2>
     <button class="primary" id="film-pick" [disabled]="!store()" (click)="pick('create')">新建成片</button>
   </div>
-  <p>
-    现在可以编辑、配音和预览画面，还不能导出视频，也没有背景音乐。工程只保存在这台设备上，不会同步，也不在本机备份里。
-  </p>
+  <p>现在可以编辑、配音、配乐和预览，还不能导出视频。工程只保存在这台设备上，不会同步，也不在本机备份里。</p>
   @if (projects()?.length === 0) {
     <p class="film-empty">还没有成片工程。从图库选几张图片就能开始。</p>
   }
