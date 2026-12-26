@@ -88,6 +88,7 @@ export class RelayTask {
   private readonly request: WorkerRequest;
   private readonly credits: RelayCredits;
   private readonly waiters = new Set<() => void>();
+  private leaving = false;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
     ctx: RelayTaskContext,
@@ -99,6 +100,11 @@ export class RelayTask {
     this.env = env;
     this.request = request;
     this.credits = credits;
+  }
+  /** 进程要退出：正在等的查询马上回现状，之后的也不再等。 */
+  leave() {
+    this.leaving = true;
+    for (const wake of this.waiters) wake();
   }
   /** 可公开的错误在这里就变成响应：异常跨出 Durable Object 只剩消息，外层分不清状态码。 */
   async fetch(request: Request): Promise<Response> {
@@ -501,7 +507,7 @@ export class RelayTask {
     });
   }
   private async status(row: RelayTaskRow, seconds: number) {
-    if (running(row) && seconds > 0)
+    if (running(row) && seconds > 0 && !this.leaving)
       await new Promise<void>(resolve => {
         const wake = () => {
           clearTimeout(timer);

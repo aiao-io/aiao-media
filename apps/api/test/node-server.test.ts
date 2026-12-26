@@ -42,9 +42,20 @@ test('HTTP 桥接保留任务响应，优雅退出等待长轮询后才关闭数
     assert.deepEqual(await (await fetch(`${origin}/api/health`)).json(), { ok: true });
     assert.equal((await fetch(`${origin}/api/admin/session`)).status, 401);
     const incoming = once(app.server, 'request');
-    const waiting = fetch(`${origin}/api/relay/tasks/${id}?wait=1`, { headers: { 'x-relay-task-token': token } });
+    const waiting = fetch(`${origin}/api/relay/tasks/${id}?wait=25`, { headers: { 'x-relay-task-token': token } });
     await incoming;
+    // 换版本时先等生成任务做完；这段时间查询照常，不能把端口先关了
+    const drain = app.runtime.drain.bind(app.runtime);
+    let served = 0;
+    app.runtime.drain = async () => {
+      if (!served) served = (await fetch(`${origin}/api/health`)).status;
+      await drain();
+    };
+    const started = Date.now();
     await app.close();
+    assert.equal(served, 200);
+    // 长轮询最多等 25 秒，退出时马上回它现状，不拖着新版本
+    assert.ok(Date.now() - started < 5000);
     const response = await waiting;
     assert.equal(response.status, 200);
     assert.equal(((await response.json()) as { status: string }).status, 'dispatched');
