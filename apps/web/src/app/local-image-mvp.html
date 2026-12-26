@@ -92,6 +92,21 @@
         <span class="nav-tag">未开放</span>
       }
     </a>
+    <!-- 安装版还不能把成片存到别的文件夹 -->
+    @if (!nativeMode) {
+      <a
+        [attr.aria-current]="view() === 'film' ? 'page' : null"
+        [class.active]="view() === 'film'"
+        (click)="navigate('film', $event)"
+        href="/film"
+      >
+        <svg class="icon" aria-hidden="true" viewBox="0 0 20 20">
+          <rect height="10" rx="2" width="14" x="3" y="3" />
+          <path d="M3 17h3M8.5 17h3M14 17h3M6 10l3-3 2 2 2-2 2 3" />
+        </svg>
+        图文成片
+      </a>
+    }
     <span class="nav-section">我的空间</span>
     <a
       [attr.aria-current]="view() === 'library' ? 'page' : null"
@@ -1399,8 +1414,8 @@
         </dl>
         <p>
           导出 ZIP 备份，包含当前工作区全部已保存的 PNG/JPEG 原图文件，以及记录提示词、草稿、历史配置和任务的
-          backup.json，不含 API Key。音频和视频不在备份里。单个备份最多 64 MiB。支持导入 ZIP 和旧版 JSON
-          备份；恢复会切换到独立工作区，原工作区保留；校验失败不切换。
+          backup.json，不含 API Key。音频、视频、导出的成片和成片工程都不在备份里。单个备份最多 64 MiB。支持导入 ZIP
+          和旧版 JSON 备份；恢复会切换到独立工作区，原工作区保留；校验失败不切换。
         </p>
         <div class="provider-actions">
           <button class="primary" [disabled]="localStatus() !== 'ready' || exportBlocked()" (click)="exportBackup()">

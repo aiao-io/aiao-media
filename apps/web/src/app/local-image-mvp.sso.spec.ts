@@ -2147,13 +2147,14 @@ describe('联合部署：旧平台的本机副本', () => {
       expect(r.memory.store.close).toHaveBeenCalled();
       expect(downloads).toEqual(['aiao-previous-backup.zip', 'aiao-previous-media.zip']);
       expect(r.component.authMessage()).toContain('2 个文件');
+      expect(r.component.authMessage()).toContain('成片工程不在里面');
       expect(r.registry().profiles).toEqual(before);
       expect([r.component.currentProfileId(), r.component.dataBusy()]).toEqual([second, false]);
     });
 
     it.each([
       ['有损坏的作品', 2, '2 个作品'],
-      ['没有内容', null, '没有可以导出的内容']
+      ['没有内容', null, '没有可以导出的内容，成片工程不能导出']
     ])('%s时说明', async (_name, skipped, message) => {
       copyExport.exportCopy.mockImplementation(async function* () {
         if (skipped !== null) yield file('aiao-previous-backup.zip');

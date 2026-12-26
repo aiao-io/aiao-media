@@ -194,13 +194,27 @@ describe('图文成片页面', () => {
     return { ...r, settle };
   }
 
-  it('能导出之前，侧边栏和别的页面都没有入口，也不提到它', async () => {
+  it('侧边栏有入口，点了就到；备份说明写明工程和成片不在里面', async () => {
     const r = await filmRig();
-    for (const view of ['discover', 'studio', 'library', 'providers'] as const) {
-      r.component.navigate(view);
-      expect(await r.settle()).not.toMatch(/图文成片|成片工程/);
-      expect(r.element.querySelector('a[href="/film"]')).toBeNull();
-    }
+    await r.settle();
+    const link = () => r.element.querySelector<HTMLAnchorElement>('.app-sidebar a[href="/film"]')!;
+    expect(link().textContent!.trim()).toBe('图文成片');
+    expect(link().getAttribute('aria-current')).toBeNull();
+    link().click();
+    expect(await r.settle()).toContain('全部成片');
+    expect([r.component.view(), link().getAttribute('aria-current')]).toEqual(['film', 'page']);
+    r.component.navigate('providers');
+    r.component.settingsTab.set('data');
+    expect(await r.settle()).toContain('音频、视频、导出的成片和成片工程都不在备份里');
+    r.session.close();
+  });
+
+  it('安装版还下载不了成片，先不放入口', async () => {
+    const r = await filmRig();
+    Object.assign(r.component, { nativeMode: true });
+    await r.settle();
+    expect(r.element.querySelector('a[href="/video"]')).not.toBeNull();
+    expect(r.element.querySelector('a[href="/film"]')).toBeNull();
     r.session.close();
   });
 
