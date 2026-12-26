@@ -138,6 +138,7 @@ import {
   type SyncTarget
 } from './sync-target';
 import { trimJournal, unfinishedTask } from './task-journal';
+import { foreignTask, reviewRefusal, type SignInState } from './task-review';
 import { parseCatalog, readCachedCatalog, saveCachedCatalog, type CatalogEntry } from './template-catalog';
 import { WorkLibrarySession, type LibraryState, type LibraryWork } from './work-library-session';
 import { WorkMetadataSession } from './work-metadata-session';
@@ -831,6 +832,19 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
     if (!['processing', 'completed'].includes(job.status)) return '';
     return this.taskAccess(job.id) === 'waiting' ? this.accountNotice() : '';
+  });
+  /** 现在怎么登录、登录到哪一步。要人核对的任务用它说明原因。 */
+  readonly signInState = computed<SignInState>(() => {
+    const available = this.platformAvailable(),
+      disconnected = available && this.targetKind() === 'disconnected';
+    return {
+      available,
+      disconnected,
+      // 断开以后页面上不再算联合部署，要看部署方的配置
+      joint: disconnected ? readSupabaseAuthConfig()?.mode === 'platform-sso' : this.usesPlatformSso(),
+      signedOut: this.authStatus() === 'signed-out',
+      refusal: this.authRefusal()
+    };
   });
   /** 现在的账号不能解除锁定的原因，能解除时是空的。 */
   readonly unlockNotice = computed(() => {
@@ -4172,31 +4186,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private submitter(id: string): string | undefined {
     return this.taskOwners()[id] ?? this.taskSubmitters()[id];
   }
-  /** 只能由另一个账号处理的任务。独立部署里没取完的凭设备令牌就能接着取，要核对的才分是谁的。 */
   private foreignTask(task: LocalTask): boolean {
-    if (this.taskAccess(task.id) === 'foreign') return true;
-    const submitter = this.submitter(task.id),
-      account = this.relayAccount();
-    return task.status === 'needs_review' && !!submitter && !!account && submitter !== account;
+    return foreignTask(task.status, this.taskAccess(task.id), this.submitter(task.id), this.relayAccount());
   }
-  /** 只有提交任务的本人核对完账号才能解除锁定；不能时说明怎么登录，不说原账号是谁。 */
+  /** 不能解除这个任务的锁定的原因，能解除时是空的。 */
   private unlockRefusal(task: LocalTask): string {
     // 以前用自己供应商的任务和平台账号无关
     if (task.channel !== 'platform') return '';
-    const submitter = this.submitter(task.id),
-      account = this.relayAccount();
-    // 没记下账号的旧任务看不出是谁的，核对完的账号都能解除，不然会一直锁着
-    if (account && (!submitter || submitter === account)) return '';
-    if (!this.platformAvailable()) return submitter ? '账号服务还没有启用，恢复以后才能登录并解除锁定。' : '';
-    const disconnected = this.targetKind() === 'disconnected';
-    // 断开以后页面上不再算联合部署，要看部署方的配置
-    const joint = disconnected ? readSupabaseAuthConfig()?.mode === 'platform-sso' : this.usesPlatformSso();
-    const method = `登录方式：${joint ? '平台统一登录' : '邮箱和密码'}。`;
-    if (disconnected)
-      return `已断开同步。请在「设置」的「平台生图」里点「登录平台账号」，用提交这个任务的账号登录后再解除锁定。${method}`;
-    if (account) return `这个任务由另一个账号提交，请用原账号登录后再核对。${method}`;
-    if (this.authStatus() === 'signed-out') return `请用提交这个任务的账号登录，再解除锁定。${method}`;
-    return this.authRefusal() || '账号还没有核对完，核对完才能解除锁定。';
+    return reviewRefusal('解除锁定', this.submitter(task.id), this.relayAccount(), this.signInState());
   }
   private relayAuthorization(owner?: string) {
     return this.usesPlatformSso() ? relayAuthorization(this.adminApi, owner) : undefined;

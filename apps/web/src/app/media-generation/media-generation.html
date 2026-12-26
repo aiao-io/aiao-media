@@ -233,7 +233,7 @@
           <p class="media-status" role="status">{{ inputMessage() }}</p>
         }
         @if (taskNotice(); as notice) {
-          <p class="media-status" role="status">{{ notice }}</p>
+          <p class="media-status" id="media-task-notice" role="status">{{ notice }}</p>
         } @else if (!authReady()) {
           <p class="media-status">登录平台账号并取得积分后即可生成媒体。</p>
         } @else if (paused()) {
@@ -245,7 +245,18 @@
         @if (error()) {
           <p class="media-error" role="alert">{{ error() }}</p>
           @if (reviewTask(); as asked) {
-            <button class="secondary" [disabled]="busy()" (click)="acknowledge(asked)" type="button">记录已核查</button>
+            @if (reviewNotice()) {
+              <p class="media-status" id="media-review-notice" role="status">{{ reviewNotice() }}</p>
+            }
+            <button
+              class="secondary"
+              [attr.aria-describedby]="reviewNotice() ? 'media-review-notice' : null"
+              [disabled]="busy() || !!reviewNotice()"
+              (click)="acknowledge(asked)"
+              type="button"
+            >
+              记录已核查
+            </button>
           }
         }
         @if (message()) {
@@ -266,7 +277,15 @@
         @if (pageTask(); as current) {
           <span class="saved-badge" role="status">{{ statusLabel() }}</span>
           @if (current.status === 'needs_review' && !current.acknowledged && !foreignTask()) {
-            <button class="secondary" [disabled]="busy()" (click)="acknowledge()" type="button">记录已核查</button>
+            <button
+              class="secondary"
+              [attr.aria-describedby]="taskNotice() ? 'media-task-notice' : null"
+              [disabled]="busy() || !!taskNotice()"
+              (click)="acknowledge()"
+              type="button"
+            >
+              记录已核查
+            </button>
           }
         }
       </div>
