@@ -237,6 +237,26 @@ describe('图片冲突远端引用', () => {
   });
 });
 describe('同步时分清没有权限和一时连不上', () => {
+  const refusal = { data: null, error: { code: '42501' }, status: 403 };
+  const failing = { failed: 1, failures: [], rejected: 0 };
+  it.each<[string, (r: ReturnType<typeof rig>) => Promise<unknown>]>([
+    ['同步', r => r.store.synchronize()],
+    ['处理冲突', r => r.store.resolve(conflictId, 'remote')]
+  ])('%s进行到一半时账号被停用：再问一次账号，按没有权限报', async (_name, run) => {
+    const r = rig();
+    r.syncManager.push.mockImplementationOnce(async () => {
+      r.rpc.mockResolvedValueOnce(refusal);
+      return failing;
+    });
+    await expect(run(r)).rejects.toBeInstanceOf(MediaAccessRefused);
+  });
+  it('途中只是一条记录没推上去，照原来的原因报', async () => {
+    const r = rig();
+    r.syncManager.push.mockResolvedValueOnce(failing);
+    const failure = await r.store.synchronize().catch((error: unknown) => error);
+    expect(failure).not.toBeInstanceOf(MediaAccessRefused);
+    expect(failure).toMatchObject({ message: '同步推送失败，本机改动保留。' });
+  });
   it.each([401, 403])('账号级的检查答 %i：按没有权限报', async status => {
     const r = rig();
     r.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501' }, status });

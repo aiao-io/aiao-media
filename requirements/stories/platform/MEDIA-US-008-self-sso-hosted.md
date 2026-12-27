@@ -64,11 +64,12 @@ tags: [deployment, self-hosted, sso]
 
 | 页面         | 连接                                                               | 什么时候断开                                                                                                                                                |
 | ------------ | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web          | 图库与草稿同步的变更频道（`ProductSyncStore`，只在启用同步后建立） | 取授权或续期后的核对被平台或 Media 拒绝；图片请求途中被拒，再取一次授权仍被拒绝；同步开头的 `media_sync_capabilities` 答 401 或 403；会话结束               |
+| Web          | 图库与草稿同步的变更频道（`ProductSyncStore`，只在启用同步后建立） | 取授权或续期后的核对被平台或 Media 拒绝；图片请求途中被拒，再取一次授权仍被拒绝；同步开头或同步没成时问 `media_sync_capabilities`，答 401 或 403；会话结束  |
 | Admin 工作台 | 团队频道（`@rx-admin-template/collaboration` 包里建立）            | 包自己处理：进入工作台以后每 10 秒核对一次修订号，读不到工作台就离开频道、不重连；会话结束也离开。运营页的请求被拒时不会立刻断开，最晚到下一次核对（10 秒） |
 
 - 联合部署里，Web 每次取授权除了平台权限，还问一次 `media_sso_member_authorized`，Media 账号停用才能被发现。
 - 图片的上传、取回和删除取一次授权要发好几个请求，途中被拒（401、403，或存储服务用 400 答的没有权限）时再取一次授权：账号不能用就断开，只是这一张不能用就留着连接。
+- 同步一轮也要发好几个请求，途中没成就再问一次 `media_sync_capabilities`：账号不能用就断开，账号还能用照原来的原因报。
 - 断网、超时、5xx 只算一时失败，单条记录的 403 不改变账号的核对结果，都不断开。
 - 断开只关掉同步副本，本机工作区、草稿和作品不动。
 - 恢复权限以后，Web 页面在窗口重新获得焦点或网络恢复时重新核对，通过后接着同步；只有 Media 同步被拒时，下一次点同步重新打开。
@@ -79,7 +80,7 @@ tags: [deployment, self-hosted, sso]
 
 Admin 要做到运营页被拒时立刻断开，需要协作包给外壳一个「现在重新核对访问权限」的接口，并且工作台还没建立时调它不会新建连接。现在没有这个接口。
 
-验收 6：Web 的判断、断开和重新打开由单元测试覆盖。整个页面见 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts)「联合部署：没有权限时断开实时连接」，账号服务、平台、存储和同步副本是假的；各个部分见 [supabase-auth.spec.ts](../../../apps/web/src/app/supabase-auth.spec.ts)、[product-workspace.spec.ts](../../../apps/web/src/app/product-workspace.spec.ts)「没有权限时断开实时连接」、[product-image-references.spec.ts](../../../apps/web/src/local-data/product-image-references.spec.ts)「同步时分清没有权限和一时连不上」；两个数据库函数在撤权后的答复在真实 PostgREST 上核对过（`verify-database.mjs`）。没有在浏览器里用真实实时服务验证过连接确实断开和重连；Admin 的断开时机和怎样重新进入只按协作包代码核对，没有运行验证。
+验收 6：Web 的判断、断开和重新打开由单元测试覆盖。整个页面见 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts)「联合部署：没有权限时断开实时连接」，账号服务、平台、存储和同步副本是假的；各个部分见 [supabase-auth.spec.ts](../../../apps/web/src/app/supabase-auth.spec.ts)、[product-workspace.spec.ts](../../../apps/web/src/app/product-workspace.spec.ts)「没有权限时断开实时连接」、[product-image-references.spec.ts](../../../apps/web/src/local-data/product-image-references.spec.ts)「同步时分清没有权限和一时连不上」；两个数据库函数在撤权后的答复在真实 PostgREST 上核对过（`verify-database.mjs`）。连接确实断开、不再重连、恢复后重新连上，在独立部署的本地 Supabase 和真实实时服务上走过，见 [product-local.spec.mts](../../../apps/web-e2e/src/product-local.spec.mts)「媒体访问停用以后，下一次同步断开实时连接」。联合部署没有在浏览器里用真实实时服务走过；Admin 的断开时机和怎样重新进入只按协作包代码核对，没有运行验证。
 
 ## 实现文件
 

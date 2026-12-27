@@ -350,7 +350,7 @@ export class ProductSyncStore {
   }
 
   synchronize(apply?: ApplyProductSync, options: ProductSyncOptions = {}): Promise<ProductSyncResult> {
-    return this.exclusive(() => this.syncRound(apply, options));
+    return this.exchange(() => this.syncRound(apply, options));
   }
 
   enqueueReports(reports: TaskReport[]): Promise<void> {
@@ -384,7 +384,7 @@ export class ProductSyncStore {
     local?: { payload: ProductRecordPayload; deleted: boolean },
     apply?: ApplyProductSync
   ): Promise<ProductSyncResult> {
-    return this.exclusive(async () => {
+    return this.exchange(async () => {
       await this.negotiateImageReferences();
       await this.pull();
       const conflict = (await this.conflicts()).find(item => item.id === conflictId);
@@ -676,11 +676,16 @@ export class ProductSyncStore {
     await this.retainConflictImages({ ...snapshot, id: saved.id });
   }
 
-  private async negotiateImageReferences(): Promise<void> {
+  /** 这个函数只看账号能不能用；断网和 5xx 不是这两个状态码。 */
+  private async accountCapabilities() {
     const { data, error, status } = await this.client.rpc('media_sync_capabilities');
     this.assertActive();
-    // 这个函数只看账号能不能用；断网和 5xx 不是这两个状态码
     if (status === 401 || status === 403) throw new MediaAccessRefused('账号已失去同步权限，本机副本保留。');
+    return { data, error };
+  }
+
+  private async negotiateImageReferences(): Promise<void> {
+    const { data, error } = await this.accountCapabilities();
     if (error || !data || typeof data !== 'object') throw new Error('平台同步引用能力暂不可读，本机副本保留。');
     const capabilities = data as Record<string, unknown>;
     if (
@@ -779,6 +784,15 @@ export class ProductSyncStore {
 
   private assertActive(): void {
     if (this.closed || this.lifetime.signal.aborted) throw new Error('同步已暂停。');
+  }
+  /** 和服务端来回要发好几个请求，途中账号可能被停用：没成时再问一次账号，账号还能用才照原来的原因报。 */
+  private exchange<T>(operation: () => Promise<T>): Promise<T> {
+    return this.exclusive(() =>
+      operation().catch(async (error: unknown) => {
+        if (!(error instanceof MediaAccessRefused)) await this.accountCapabilities();
+        throw error;
+      })
+    );
   }
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return navigator.locks.request(`aiao-media-sync-${this.replicaId}`, async () => {
