@@ -7,7 +7,7 @@ status: In Review
 priority: Medium
 epic: MEDIA-EPIC-002
 created: 2026-10-02
-updated: 2026-11-14
+updated: 2026-12-15
 dependsOn: []
 tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 ---
@@ -64,7 +64,7 @@ tags: [image, prompts, gallery, web, inspiration, tiptap, template-input]
 
 当前复用 Tiptap `3.31.3` 最小扩展与同源运行时。`aiao-media:test` 中的提示词状态、焦点与草稿会话测试覆盖序列化及编辑状态；`aiao-media-e2e:local-first-e2e` 验证字段撤销/重做、画幅与字段刷新恢复、模板替换后清空旧撤销历史、真实双标签草稿冲突保留/载入选择，以及图片失败提示与编辑器失败后重试保留输入；见[可靠性验收](../../plans/local-reliability-verification.md)。自身保存回执不重置编辑器另有 `studio-draft-session.spec.ts` 状态机证据。2026-11-14 已通过 macOS 简体拼音与 Chrome 无痕窗口的真实物理按键验收：正文和模板参数均在 `zhong` 组字后跨过自动保存周期，再继续 `guo` 并用空格提交为“中国”；粘贴、撤销/重做、焦点保持、最终文本预览、刷新恢复和桌面布局均通过。正文恢复“中国，正文粘贴验收”，产品字段恢复“中国·字段粘贴验收”，横向画幅保留。见[真实系统输入法记录](../../plans/requirements-completion-20261114.md#真实系统中文输入法)。此前脚本因 `IME_FOCUS_LOST` 中止的记录保留，未计为通过；本次使用原生 UI 工具操作真实系统输入法，没有发送合成 composition 事件。移动端不作为当前关闭条件。全部 9 条 AC 已验，按默认关闭条件进入 In Review，评审/合入仍待完成。
 
-首页瀑布流由 [inspiration-feed.spec.ts](../../../apps/web/src/app/inspiration-feed.spec.ts)（封面比例逐张对照 `public/` 下的图片文件、分列算法）、[element-width.directive.spec.ts](../../../apps/web/src/app/element-width.directive.spec.ts) 和 [discover-feed.spec.ts](../../../apps/web/src/app/discover-feed.spec.ts)（分列、卡片标注、详情、加载失败态、创作页不再含瀑布流）覆盖；`aiao-media-e2e:local-first-e2e` 另验证多列并排、Esc 关闭后焦点回到卡片、离线冷开后六张参考图可解码和手机宽度无横向溢出。
+首页瀑布流由 [inspiration-feed.spec.ts](../../../apps/web/src/app/inspiration-feed.spec.ts)（封面比例逐张对照 `public/` 下的图片文件、分列算法）、[element-width.directive.spec.ts](../../../apps/web/src/app/element-width.directive.spec.ts) 和 [discover-feed.spec.ts](../../../apps/web/src/app/discover-feed.spec.ts)（分列、卡片标注、详情、加载失败态、创作页不再含瀑布流）覆盖；`aiao-media-e2e:local-first-e2e` 另验证多列并排、Esc 关闭后焦点回到卡片、关闭时正在切换本机工作区（`<main>` hidden + inert）也在切换结束后把焦点还给卡片、离线冷开后六张参考图可解码和手机宽度无横向溢出；焦点归还只有一条路径（弹窗关闭、模板过渡结束、`<main>` 可聚焦之后按模板 id 定位卡片），单元证据见 [template-focus.spec.ts](../../../apps/web/src/app/template-focus.spec.ts)。
 
 界面参考与静态示例保留在[设计资料](../../design/image-mvp/README.md)；其中三页原型用于布局参考，当前产品另含设置页（供应商、同步、本机数据三个分区），首页已改为纯图片瀑布流，原型里的英雄区与卡片网格仅作历史参考。300 ms 自动保存和 CAS 冲突规则见[本机草稿说明](../local-first/local-first-studio.md)。
 

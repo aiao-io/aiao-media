@@ -319,7 +319,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private libraryFilters: LocalWorkFilters = {};
   private readonly localWorkIds = computed(() => new Set(this.works().map(work => work.jobId)));
   private toastTimer?: ReturnType<typeof setTimeout>;
-  private dialogTrigger: HTMLElement | null = null;
+  /**
+   * 弹窗关闭后要把焦点还给哪里：模板卡片记模板 id，关闭后按 id 重新定位（卡片节点可能已被重新渲染）；
+   * 其他弹窗记触发它的元素。只在下面那个 afterRenderEffect 里消费，这是唯一的焦点归还路径。
+   */
+  private focusReturn: { templateId: string } | { element: HTMLElement } | null = null;
+  /** 有弹窗真正打开过：只在它关闭之后还焦点，打开前的渲染（过渡还在等待）不消费 focusReturn。 */
+  private focusReturnArmed = false;
+  /** 进行中的模板图片过渡数：关闭过渡结束后才还焦点，过渡期间别的元素可能拿走焦点。 */
+  private readonly templateTransitions = signal(0);
   private resultBlob: Blob | null = null;
   /** Device-only relay tickets from the last journal read, keyed by task id. */
   private tickets: Record<string, RelayTicket> = {};
@@ -708,14 +716,23 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     });
     afterRenderEffect(() => {
       if (!this.detail() && !this.feedbackOpen() && !this.authOpen() && !this.viewer() && !this.imageDeleteReview()) {
-        const trigger = this.dialogTrigger;
-        this.dialogTrigger = null;
-        if (trigger?.isConnected) trigger.focus();
+        // 唯一的焦点归还路径。等三件事都成立再还：弹窗已关、模板图片过渡已结束、<main> 不再 hidden + inert
+        // （切换本机工作区或等待确认身份期间浏览器拒绝聚焦其中的元素，focus() 会静默无效）。
+        // 这些都是信号，哪一个变化都会让本 effect 在下一次渲染后重跑，不轮询、不靠延时。
+        if (!this.focusReturnArmed) return;
+        if (this.templateTransitions() > 0 || this.workspaceSwitching() || this.identityBlocked()) return;
+        const target = this.focusReturn;
+        this.focusReturn = null;
+        this.focusReturnArmed = false;
+        const element = target && ('templateId' in target ? this.templateCard(target.templateId) : target.element);
+        if (element?.isConnected) element.focus();
         return;
       }
+      this.focusReturnArmed = true;
       const panel = document.querySelector<HTMLDialogElement>('dialog.modal-panel');
       if (panel && !panel.open) {
-        this.dialogTrigger ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (!this.focusReturn && document.activeElement instanceof HTMLElement)
+          this.focusReturn = { element: document.activeElement };
         panel.showModal();
       }
     });
@@ -847,12 +864,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.selectSettingsTab(next);
     document.getElementById(`settings-tab-${next}`)?.focus();
   }
-  openTemplate(template: PromptTemplate, event: Event) {
-    const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-    this.transitionTemplate(template, trigger);
+  openTemplate(template: PromptTemplate) {
+    this.focusReturn = { templateId: template.id };
+    this.transitionTemplate(template);
   }
   closeTemplate() {
-    if (this.detail()) this.transitionTemplate(null, this.dialogTrigger);
+    if (this.detail()) this.transitionTemplate(null);
   }
   /** 容器被隐藏时宽度为 0，保持原有分列，恢复显示后再按真实宽度重排。 */
   feedWidthChange(width: number) {
@@ -928,7 +945,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     event?.preventDefault();
     this.detail.set(null);
     this.feedbackOpen.set(false);
-    this.dialogTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.focusReturn = event?.currentTarget instanceof HTMLElement ? { element: event.currentTarget } : null;
     this.authOpen.set(true);
   }
   closeAuth() {
@@ -1419,7 +1436,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** The viewer reads its own original, so the grid can release off-screen previews while it is open. */
   openViewer(work: Work, event: Event) {
-    this.dialogTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.focusReturn = event.currentTarget instanceof HTMLElement ? { element: event.currentTarget } : null;
     this.viewerTotal.set(this.libraryPage().total ?? this.libraryPage().works.length);
     void this.showWork(work);
   }
@@ -1905,7 +1922,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (reupload && (!review.file.deleted || review.deletion?.state !== 'complete'))
         throw new Error('远端删除尚未完成，请先核对删除结果，再重新上传新版本。');
       this.imageDeletion = { controller, review, signal: scope.signal };
-      this.dialogTrigger = trigger;
+      this.focusReturn = trigger ? { element: trigger } : null;
       this.imageDeleteReview.set(review);
       this.imageDeletePrompt.set(prompt);
       this.imageDeleteMessage.set('');
@@ -2261,20 +2278,26 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.authPassword.set('');
     this.authPasswordVisible.set(false);
   }
-  private transitionTemplate(template: PromptTemplate | null, trigger: HTMLElement | null) {
+  /** 发现页里某个模板的卡片（按 data-template-id 定位，不依赖先前捕获的节点）。 */
+  private templateCard(templateId: string): HTMLElement | null {
+    for (const card of document.querySelectorAll<HTMLElement>('[data-template-id]'))
+      if (card.dataset['templateId'] === templateId) return card;
+    return null;
+  }
+  private transitionTemplate(template: PromptTemplate | null) {
+    const cardId = (template ?? this.detail())?.id;
     const detailImage = () => document.querySelector<HTMLImageElement>('.template-panel .media-stage img');
-    const coverImage = () => trigger?.querySelector<HTMLImageElement>('.feed-cover img') ?? null;
+    const coverImage = () =>
+      (cardId ? this.templateCard(cardId)?.querySelector<HTMLImageElement>('.feed-cover img') : null) ?? null;
     const source = template ? coverImage() : detailImage();
+    this.templateTransitions.update(count => count + 1);
     void transitionImage(source, () => {
       if (!template) document.querySelector<HTMLDialogElement>('.template-panel')?.close();
-      this.dialogTrigger = trigger;
       this.detail.set(template);
       return new Promise(resolve => {
         afterNextRender({ read: () => resolve(template ? detailImage() : coverImage()) }, { injector: this.injector });
       });
-    }).then(() => {
-      if (!template && trigger?.isConnected) trigger.focus();
-    });
+    }).finally(() => this.templateTransitions.update(count => count - 1));
   }
   private backupIdentity(): string | null {
     if (!['signed-in', 'signed-out'].includes(this.authStatus())) return null;

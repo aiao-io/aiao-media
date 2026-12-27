@@ -226,7 +226,12 @@
             <div class="feed-column">
               @for (t of column; track t.id) {
                 <article class="feed-card">
-                  <button class="feed-link" [attr.aria-label]="'查看' + t.title" (click)="openTemplate(t, $event)">
+                  <button
+                    class="feed-link"
+                    [attr.aria-label]="'查看' + t.title"
+                    [attr.data-template-id]="t.id"
+                    (click)="openTemplate(t)"
+                  >
                     <span class="feed-cover" [style.--cover-ratio]="coverRatio(t.image)">
                       @if (failedTemplateImages().has(t.id)) {
                         <span class="feed-broken">示例图暂时无法加载，可继续查看提示词</span>

@@ -14,7 +14,7 @@ import {
   sealRelayAnswer,
   verifyImageDownload
 } from './local-first.helpers';
-import { platformAccount, setupPlatform, taskFixture } from './platform-fixture';
+import { platformAccount, platformAuthUrl, setupPlatform, taskFixture } from './platform-fixture';
 
 async function pauseViewTransitions(page: Page) {
   await page.evaluate(() => {
@@ -67,6 +67,49 @@ test('模板改写可转为普通提示词并保留正文和焦点', async ({ pa
   await page.reload();
   await expect(editor).toHaveText(description, { useInnerText: true });
   await expect(page.getByRole('button', { name: '✧ 生成图片', exact: true })).toBeEnabled();
+});
+
+// 关闭模板弹窗时若正在切换本机工作区，<main> 处于 hidden + inert，焦点暂时还不回卡片；切换结束后必须回到触发弹窗的卡片
+// （WCAG 2.4.3）。用两个闸门把切换稳定地卡在关闭的那一刻：先扣住账号校验（/auth/v1/user），等弹窗打开后
+// 拿住工作区目录锁 aiao-local-profile-v1，再放行校验——账号对齐时的 select() 进入切换状态并等在锁上。
+test('关闭模板弹窗时正在切换工作区：切换结束后焦点回到触发它的卡片', async ({ page }) => {
+  let releaseAuth!: () => void;
+  const authHeld = new Promise<void>(resolve => (releaseAuth = resolve));
+  await page.route(`${platformAuthUrl}/auth/v1/user`, async route => {
+    await authHeld;
+    await route.fallback();
+  });
+  await page.goto('/');
+  // 本机工作区先打开完毕（启动时也要拿同一把锁），账号校验仍被扣住，所以此刻没有进行中的切换。
+  await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeVisible();
+  const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
+  await card.click();
+  const dialog = page.getByRole('dialog', { name: '把一杯咖啡，拍成一张好海报' });
+  await expect(dialog).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>(acquired => {
+        void navigator.locks.request(
+          'aiao-local-profile-v1',
+          () =>
+            new Promise<void>(release => {
+              (window as unknown as { releaseProfileLock: () => void }).releaseProfileLock = release;
+              acquired();
+            })
+        );
+      })
+  );
+  releaseAuth();
+  const main = page.locator('main#main');
+  await expect(page.getByRole('status').filter({ hasText: '正在切换本机工作区' })).toBeVisible();
+  await expect(main).toHaveAttribute('inert', '');
+  await dialog.getByRole('button', { name: '关闭模板详情' }).click();
+  await expect(dialog).toHaveCount(0);
+  // CI 上的失败就是这个顺序：关闭过渡已经结束，切换还没结束。
+  await expect(page.locator('html')).not.toHaveClass(/template-image-transition/);
+  await page.evaluate(() => (window as unknown as { releaseProfileLock: () => void }).releaseProfileLock());
+  await expect(main).not.toHaveAttribute('inert');
+  await expect(card).toBeFocused();
 });
 
 test('首页只有图片瀑布流：多列错落排开，点开详情完整显示并可用 Esc 关闭', async ({ page }) => {
