@@ -77,13 +77,13 @@
 
 ## 未完成验收与关闭条件
 
-42 条故事共 470 条 AC，292 条已通过（✅）、45 条部分通过（⚠️）、133 条待验（⬜）。其中 96 条待验 AC 属于 9 条尚未开工的 Backlog 故事，不列入下表。下表是其余故事里仍有未通过 AC 的十七条。
+42 条故事共 470 条 AC，297 条已通过（✅）、45 条部分通过（⚠️）、128 条待验（⬜）。其中 96 条待验 AC 属于 9 条尚未开工的 Backlog 故事，不列入下表。下表是其余故事里仍有未通过 AC 的十七条。
 
 | 故事                                                                             | 未通过的 AC    | 关闭所需证据                                                                                                                                                    |
 | -------------------------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [005 桌面安装](stories/platform/MEDIA-US-005-tauri-desktop.md)                   | 1、5           | 干净的 Apple Silicon Mac 首装、Developer ID 签名、公证、正式包升级和重装。本地签名重装已复验。                                                                  |
 | [008 统一登录自托管](stories/platform/MEDIA-US-008-self-sso-hosted.md)           | 3–5            | 目标环境经实际入口和网关复验；正式数据副本、真实浏览器双设备续接和写入后回迁。自托管环境真实打 tag 发布一次，期间请求不失败，起不来时线上不变，能一条命令退回。 |
-| [106 灵感库](stories/generation/MEDIA-US-106-prompt-gallery.md)                  | 10–15          | 首页快捷输入还没有开工。AC15 要用桌面浏览器配真实的系统中文输入法。                                                                                             |
+| [106 灵感库](stories/generation/MEDIA-US-106-prompt-gallery.md)                  | 15             | 桌面浏览器配真实的系统中文输入法，在首页快捷输入里组字时按回车只选字，选完再按一次才打开创作页。                                                                |
 | [107 移动](stories/generation/MEDIA-US-107-mobile-verification.md)               | 1–3            | 真实中文输入法、焦点、粘贴与生成参数，实际离线、系统文件下载及存储受限后的恢复。                                                                                |
 | [110 PGMQ](stories/generation/MEDIA-US-110-pgmq-task-queue-poc.md)               | 5、9、10       | 目标运行时长任务、双区域故障演练及幂等、成本和切换评审。继续使用 Durable Object。                                                                               |
 | [111 多模态](stories/generation/MEDIA-US-111-multimodal-generation.md)           | 3–6            | T065 要求的正式账号、发布 UUID、离线资源摘要和四类真实供应商结果。音乐和视频还要先补供应商协议，见 112、114。                                                   |
@@ -101,7 +101,7 @@
 
 ## 合并状态
 
-上游 [PR #154](https://github.com/aiao-io/rxdb/pull/154) 已关闭，未合入。产品实现随 [PR #269](https://github.com/aiao-io/rxdb/pull/269) 合入上游主线，后续修复见 [PR #275](https://github.com/aiao-io/rxdb/pull/275)。独立仓库由 `acf9944` 导入，[PR #13](https://github.com/aiao-io/aiao-media/pull/13) 已合入 `main`。核对每项 AC 和前置依赖后，将 006、007、102、108、109、206、207、208 记为 Done。106 的灵感库和一键套用已合入，首页快捷输入还没有做，所以是 In Progress。此结论不包含任何未验的线上切换。
+上游 [PR #154](https://github.com/aiao-io/rxdb/pull/154) 已关闭，未合入。产品实现随 [PR #269](https://github.com/aiao-io/rxdb/pull/269) 合入上游主线，后续修复见 [PR #275](https://github.com/aiao-io/rxdb/pull/275)。独立仓库由 `acf9944` 导入，[PR #13](https://github.com/aiao-io/aiao-media/pull/13) 已合入 `main`。核对每项 AC 和前置依赖后，将 006、007、102、108、109、206、207、208 记为 Done。106 的灵感库和一键套用已合入，首页快捷输入已实现，差真实输入法的验收，所以是 In Progress。此结论不包含任何未验的线上切换。
 
 ## 范围说明
 

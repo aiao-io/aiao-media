@@ -23,7 +23,7 @@
     [state]="promptState()"
     (changed)="promptChanged.emit($event)"
     (readiness)="promptReadiness.emit($event)"
-    (submitted)="generate.emit()"
+    (submitted)="promptSubmitted.emit($event)"
   />
   @if (draftStatus() === 'conflict') {
     <div class="conflict-actions">

@@ -54,8 +54,9 @@ export class Composer {
   readonly modelsRefresh = output<void>();
   readonly creditsRefresh = output<void>();
   readonly referencePicked = output<Event>();
-  /** 点了生成按钮，或者在提示词里按了 Ctrl/⌘ + 回车。按键时能不能提交由外壳判断，这里的状态可能还没更新。 */
   readonly generate = output<void>();
+  /** 在提示词里按了 Ctrl/⌘ + 回车。能不能提交由外壳判断，这里的状态可能还没更新。 */
+  readonly promptSubmitted = output<number>();
 
   /** 外壳要用它放焦点，换工作区以前还要让它把选到一半的字交出来。 */
   readonly promptInput = viewChild(PromptInput);
