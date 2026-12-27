@@ -14,6 +14,8 @@ import {
 import type { RelayResultStore, RelayTaskContext, WorkerEnv, WorkerRequest } from './worker-env.ts';
 
 export const relayTaskOwnerHeader = 'x-media-task-owner';
+/** 接单时说明结果最大多少字节，Node 部署据此预留暂存空间。只由本服务写，不取自用户端的请求。 */
+export const relayResultBytesHeader = 'x-media-result-bytes';
 
 type RelayTaskRow = {
   task_id: string;
@@ -301,10 +303,7 @@ export class RelayTask {
   /** 已经结束、积分还要等设备取回才结算的图片：名额现在就该让出来。其余情况由退回或扣费一起让出。 */
   private needsReport(row: RelayTaskRow) {
     return (
-      row.generation_report === 'pending' &&
-      row.credit_state === 'reserved' &&
-      !running(row) &&
-      !this.needsRelease(row)
+      row.generation_report === 'pending' && row.credit_state === 'reserved' && !running(row) && !this.needsRelease(row)
     );
   }
   /** 告诉数据库图片已经生成好。不占队列，取结果不用等它；写不成就留给已经排好的闹钟再试。 */

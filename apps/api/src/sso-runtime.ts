@@ -142,7 +142,14 @@ export async function startSsoRuntime(environment: NodeJS.ProcessEnv, origin: st
   )
     throw new Error('Media SSO database connection is invalid');
   if (url.searchParams.has('options')) throw new Error('Media SSO database URI may not change role settings');
-  const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 3000, statement_timeout: 5000 });
+  const pool = new pg.Pool({
+    connectionString,
+    max: 4,
+    connectionTimeoutMillis: 3000,
+    statement_timeout: 5000,
+    // 网络断开时数据库那边的超时传不回来，自己也要停，不然任务一直占着接单的位置
+    query_timeout: 6000
+  });
   pool.on('error', () => console.error('Media SSO database connection lost'));
   const ready = async () => {
     const result = await pool.query('select media_private.sso_runtime_ready($1,$2) as ready', [

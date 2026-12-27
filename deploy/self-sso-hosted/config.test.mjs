@@ -137,6 +137,10 @@ test('命令服务要单独启用，只从只读文件拿自己的连接串，�
 
   const { media, workbench } = await compose(['--profile', 'workbench']);
   assert.equal(media.volumes.find(({ target }) => target === '/etc/aiao/sso.json').bind.create_host_path, false);
+  // 整台服务器同时接几个任务：不填交给 API 用默认值，填了就传进去
+  assert.equal(media.environment.MEDIA_MAX_CONCURRENT_TASKS, '');
+  const busier = await compose([], { ...settings, MEDIA_MAX_CONCURRENT_TASKS: '6' });
+  assert.equal(busier.media.environment.MEDIA_MAX_CONCURRENT_TASKS, '6');
   // 停下时等正在跑的生成任务做完，时长和独立部署一样；Docker 默认 10 秒就强制结束
   const standalone = await readFile(join(import.meta.dirname, '../self-hosted/compose.yaml'), 'utf8');
   assert.equal(media.stop_grace_period, '4m0s');

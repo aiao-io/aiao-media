@@ -11,11 +11,19 @@ import { NodeRelayRuntime } from './node-runtime.ts';
 import { startSsoRuntime } from './sso-runtime.ts';
 import type { WorkerEnv, WorkerSql } from './worker-env.ts';
 
+/** 整台服务器同时接几个任务，由所有账号、所有类型共用。没有填就用默认值；填错了不启动，免得悄悄按别的数跑。 */
+function maxConcurrentTasks(value: string | undefined) {
+  if (!value) return undefined;
+  if (!/^[1-9]\d{0,3}$/.test(value)) throw new Error('MEDIA_MAX_CONCURRENT_TASKS must be a positive integer');
+  return Number(value);
+}
+
 /** 国内 HTTP 入口固定公开 origin，任务的上游请求独立于浏览器连接。 */
 export async function startNodeServer(environment: NodeJS.ProcessEnv = process.env) {
   const origin = new URL(environment['MEDIA_PUBLIC_ORIGIN']!).origin;
   const directory = environment['MEDIA_DATA_DIRECTORY'];
   if (!directory) throw new Error('Media data directory is missing');
+  const maxConcurrent = maxConcurrentTasks(environment['MEDIA_MAX_CONCURRENT_TASKS']);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const sso = environment['MEDIA_SSO_CONFIG'] === undefined ? undefined : await startSsoRuntime(environment, origin);
   const env: WorkerEnv = {
@@ -34,7 +42,7 @@ export async function startNodeServer(environment: NodeJS.ProcessEnv = process.e
     MEDIA_SSO_SERVICE: sso?.service
   };
   const database = sso ? undefined : legacyInstallation(directory, env);
-  const runtime = new NodeRelayRuntime({ directory, env, maxConcurrent: 2 });
+  const runtime = new NodeRelayRuntime({ directory, env, maxConcurrent });
   Object.assign(env, runtime.bindings());
   try {
     await runtime.start();

@@ -1,11 +1,11 @@
 import type { RelayRefusal } from '@aiao-media/api-contracts';
-import { existsSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { nodeMediaInputs } from './node-media-inputs.ts';
 import { uuid } from './product-http.ts';
-import { missingRelayTask, RelayTask, relayTaskLimits } from './relay-task.ts';
+import { missingRelayTask, relayResultBytesHeader, RelayTask, relayTaskLimits } from './relay-task.ts';
 import type {
   RelayResultStore,
   RelayTaskContext,
@@ -72,7 +72,10 @@ class FileResults implements RelayResultStore {
   }
 }
 
-type Entry = { db: DatabaseSync; task: RelayTask; timer?: NodeJS.Timeout; deleted: boolean };
+// uses 是正在用它的请求、闹钟和生成；用完了才能关数据库、删文件
+type Entry = { db: DatabaseSync; task: RelayTask; timer?: NodeJS.Timeout; uses: number; deleted: boolean };
+/** 整台服务器同时接几个任务的默认值，由所有账号、所有类型共用。 */
+const defaultMaxConcurrent = 2;
 interface RuntimeOptions {
   directory: string;
   env?: WorkerEnv;
@@ -86,10 +89,11 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   private readonly options: RuntimeOptions;
   private readonly entries = new Map<string, Entry>();
   private readonly pending = new Set<Promise<unknown>>();
+  // 正在接单或生成的任务，各自预留的暂存空间
+  private readonly slots = new Map<string, { bytes: number; uses: number }>();
   private readonly results: FileResults;
   private readonly inputs = nodeMediaInputs();
   private lease?: DatabaseSync;
-  private reservations = 0;
   private closing = false;
   constructor(options: RuntimeOptions) {
     this.options = options;
@@ -102,18 +106,25 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     this.lease.exec('BEGIN EXCLUSIVE');
     for (const name of readdirSync(join(this.options.directory, 'results')))
       if (name.endsWith('.pending')) await rm(join(this.options.directory, 'results', name));
+    const overdue: Promise<void>[] = [];
     for (const name of readdirSync(join(this.options.directory, 'tasks'))) {
       if (!name.endsWith('.sqlite')) continue;
       const id = identifier(name.slice(0, -7));
       const entry = this.activate(id);
-      const row = entry.db.prepare('SELECT at FROM relay_alarm WHERE id=1').get();
-      if (row && Number(row.at) <= Date.now())
-        await this.alarm(id).catch(() => {
-          console.error('Relay credit recovery will retry');
-        });
-      else if (row) this.schedule(id, Number(row.at));
-      else await entry.task.ensureWatchdog();
+      const at = this.alarmAt(entry.db);
+      if (at === null) {
+        await entry.task.ensureWatchdog();
+        if (this.alarmAt(entry.db) === null) this.purge(id, entry);
+      } else if (at > Date.now()) this.schedule(id, at);
+      else
+        overdue.push(
+          this.alarm(id).catch(() => {
+            console.error('Relay credit recovery will retry');
+          })
+        );
     }
+    // 一起恢复：数据库没有回应时每个要等十几秒，一个个等会让服务很久起不来
+    await Promise.all(overdue);
   }
   bindings(): { RELAY_TASKS: RelayTaskNamespace; RELAY_RESULTS: RelayResultStore; MEDIA_INPUTS: RelayResultStore } {
     return { RELAY_TASKS: this, RELAY_RESULTS: this.results, MEDIA_INPUTS: this.inputs.store };
@@ -126,21 +137,21 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     return { fetch: (input: RequestInfo | URL, init?: RequestInit) => this.fetch(key, new Request(input, init)) };
   }
   async fetch(id: string, request: Request) {
-    const known = this.entries.has(id) || existsSync(this.databasePath(id));
-    const creating = request.method === 'PUT' && !known;
-    if (!known && request.method !== 'PUT' && new URL(request.url).pathname !== '/abandon') return missingRelayTask();
-    if (creating && !this.hasCapacity())
+    const entry = this.entries.get(id);
+    const known = entry ? !entry.deleted : existsSync(this.databasePath(id));
+    const put = request.method === 'PUT';
+    if (!known && !put && new URL(request.url).pathname !== '/abandon') return missingRelayTask();
+    const bytes = Number(request.headers.get(relayResultBytesHeader)) || relayTaskLimits.mediaVideoBytes;
+    // 同一个标识的第二次提交跟着第一次的名额：第一次被拒绝以后，它可能接着接单
+    const creating = put && (!known || this.slots.has(id));
+    if (creating && !this.slots.has(id) && !this.hasCapacity(bytes))
       return Response.json(
         { error: '服务器正忙，请稍后再提交；本次未扣积分。', reason: 'server_busy' satisfies RelayRefusal },
         { status: 429, headers: { 'cache-control': 'no-store' } }
       );
-    if (creating) this.reservations++;
-    try {
-      return await this.activate(id).task.fetch(request);
-    } finally {
-      if (creating) this.reservations--;
-      if (this.entries.get(id)?.deleted) await this.purge(id);
-    }
+    if (!creating) return this.use(id, task => task.fetch(request));
+    this.takeSlot(id, bytes);
+    return this.track(this.use(id, task => task.fetch(request)).finally(() => this.leaveSlot(id)));
   }
   async settled() {
     while (this.pending.size) await Promise.allSettled([...this.pending]);
@@ -165,12 +176,43 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   private databasePath(id: string) {
     return join(this.options.directory, 'tasks', `${identifier(id)}.sqlite`);
   }
-  private hasCapacity() {
-    const concurrent = this.pending.size + this.reservations;
-    if (this.closing || concurrent >= (this.options.maxConcurrent ?? 2)) return false;
+  private alarmAt(db: DatabaseSync) {
+    const row = db.prepare('SELECT at FROM relay_alarm WHERE id=1').get();
+    return row ? Number(row.at) : null;
+  }
+  /** 退出前要等它结束。 */
+  private track<T>(operation: Promise<T>) {
+    const pending: Promise<unknown> = operation.catch(() => undefined).finally(() => this.pending.delete(pending));
+    this.pending.add(pending);
+    return operation;
+  }
+  /** 用着的时候不清理；用完了发现任务已经删掉，就连文件一起清掉。 */
+  private async use<T>(id: string, operation: (task: RelayTask) => Promise<T>) {
+    const entry = this.activate(id);
+    entry.uses++;
+    try {
+      return await operation(entry.task);
+    } finally {
+      this.leave(id, entry);
+    }
+  }
+  private leave(id: string, entry: Entry) {
+    if (!--entry.uses && entry.deleted) this.purge(id, entry);
+  }
+  private takeSlot(id: string, bytes: number) {
+    const slot = this.slots.get(id);
+    if (slot) slot.uses++;
+    else this.slots.set(id, { bytes, uses: 1 });
+  }
+  private leaveSlot(id: string) {
+    const slot = this.slots.get(id)!;
+    if (!--slot.uses) this.slots.delete(id);
+  }
+  private hasCapacity(bytes: number) {
+    if (this.closing || this.slots.size >= (this.options.maxConcurrent ?? defaultMaxConcurrent)) return false;
     const directory = join(this.options.directory, 'results');
     const stored = readdirSync(directory).reduce((total, name) => total + statSync(join(directory, name)).size, 0);
-    const reserved = (concurrent + 1) * (relayTaskLimits.resultBytes + 64);
+    const reserved = [...this.slots.values()].reduce((total, slot) => total + slot.bytes + 64, bytes + 64);
     const disk = statfsSync(directory);
     return (
       stored + reserved <= (this.options.maxResultBytes ?? 512 * 1024 * 1024) &&
@@ -182,10 +224,9 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     if (existing) return existing;
     const db = new DatabaseSync(this.databasePath(id));
     db.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS relay_alarm (id INTEGER PRIMARY KEY, at INTEGER)');
-    const entry = { db, deleted: false } as Entry;
+    const entry = { db, uses: 0, deleted: false } as Entry;
     const sql: WorkerSql = {
       exec: <Row extends Record<string, SqlStorageValue>>(query: string, ...values: SqlStorageValue[]) => {
-        if (entry.deleted) throw new Error('Task storage was deleted');
         const statement = db.prepare(query);
         const bindings = values.map(value => (value instanceof ArrayBuffer ? new Uint8Array(value) : value));
         return statement.all(...bindings) as unknown as Row[];
@@ -196,13 +237,12 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
         sql,
         setAlarm: async time => {
           const at = Number(time);
+          // 有任务就有闹钟：删掉以后又接了单，就不能再当成空的清掉
+          entry.deleted = false;
           db.prepare('INSERT INTO relay_alarm VALUES (1,?) ON CONFLICT(id) DO UPDATE SET at=excluded.at').run(at);
           this.schedule(id, at);
         },
-        getAlarm: async () => {
-          const row = db.prepare('SELECT at FROM relay_alarm WHERE id=1').get() as { at?: number } | undefined;
-          return row?.at === undefined ? null : Number(row.at);
-        },
+        getAlarm: async () => this.alarmAt(db),
         deleteAlarm: async () => {
           clearTimeout(entry.timer);
           db.exec('DELETE FROM relay_alarm');
@@ -213,11 +253,18 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
         }
       },
       waitUntil: operation => {
-        const pending = operation.catch(() => {
-          console.error('Relay background operation failed');
-        });
-        this.pending.add(pending);
-        void pending.finally(() => this.pending.delete(pending));
+        entry.uses++;
+        this.takeSlot(id, relayTaskLimits.mediaVideoBytes);
+        void this.track(
+          operation
+            .catch(() => {
+              console.error('Relay background operation failed');
+            })
+            .finally(() => {
+              this.leaveSlot(id);
+              this.leave(id, entry);
+            })
+        );
       }
     };
     entry.task = new RelayTask(context, { ...this.options.env, ...this.bindings() }, this.options.request);
@@ -229,28 +276,24 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     clearTimeout(entry.timer);
     entry.timer = setTimeout(
       () => {
-        const pending = this.alarm(id).catch(() => {
-          console.error('Relay expiry operation failed');
-        });
-        this.pending.add(pending);
-        void pending.finally(() => this.pending.delete(pending));
+        void this.track(
+          this.alarm(id).catch(() => {
+            console.error('Relay expiry operation failed');
+          })
+        );
       },
       Math.max(0, at - Date.now())
     );
     entry.timer.unref();
   }
-  private async alarm(id: string) {
-    const entry = this.activate(id);
-    await entry.task.alarm();
-    if (!entry.deleted) return;
-    await this.purge(id);
+  private alarm(id: string) {
+    return this.use(id, task => task.alarm());
   }
-  private async purge(id: string) {
-    const entry = this.entries.get(id);
-    if (!entry) return;
+  /** 一步做完：中间没有等待，同一个标识这时再来提交，只会看到清理之前或者之后。 */
+  private purge(id: string, entry: Entry) {
     clearTimeout(entry.timer);
     entry.db.close();
+    rmSync(this.databasePath(id), { force: true });
     this.entries.delete(id);
-    await rm(this.databasePath(id), { force: true });
   }
 }

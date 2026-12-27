@@ -28,6 +28,8 @@ export MEDIA_PLATFORM_APP_ID=aiao-media
 
 `MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。
 
+`MEDIA_MAX_CONCURRENT_TASKS` 可以不给，这时整台服务器同时接 2 个生成任务。给了就要在每次部署时都给，说明见[同时接几个生成任务](../self-hosted/README.md#同时接几个生成任务)。
+
 组织 ID 和 OAuth 客户端 ID 在 `private/registration.json`。数据库属主的连接不在 `media.env` 里，它只给一次性的命令用，自己写一个只有 root 能读的文件，用 `MEDIA_SSO_ADMIN_DATABASE_FILE` 指过去，用完删掉。
 
 ## 3. 决定身份主档与数据库准备方式

@@ -20,12 +20,13 @@ const busy = { error: '服务器正忙，请稍后再提交；本次未扣积分
 
 async function fixture(
   context: TestContext,
-  request: WorkerRequest = async () => Response.json({ data: [{ b64_json: 'image-secret' }] })
+  request: WorkerRequest = async () => Response.json({ data: [{ b64_json: 'image-secret' }] }),
+  limits: { maxConcurrent?: number; maxResultBytes?: number } = {}
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-node-runtime-'));
   const platform = platformFixture();
   context.mock.method(globalThis, 'fetch', platform.backendFetch);
-  const runtime = new NodeRelayRuntime({ directory, request, env: platform.env });
+  const runtime = new NodeRelayRuntime({ directory, request, env: platform.env, ...limits });
   await runtime.start();
   const id = crypto.randomUUID();
   const token = createRelayTaskToken();
@@ -199,21 +200,204 @@ test('容量在派发前限制，删除后封存阻止重发，错误令牌不�
     () =>
       new Promise<Response>(resolve => {
         finishes.push(resolve);
-      })
+      }),
+    { maxConcurrent: 2 }
   );
   try {
     assert.equal((await t.send('PUT')).status, 202);
     assert.equal((await t.send('PUT', '', crypto.randomUUID())).status, 202);
-    const refused = await t.send('PUT', '', crypto.randomUUID());
+    const waiting = crypto.randomUUID();
+    const refused = await t.send('PUT', '', waiting);
     assert.equal(refused.status, 429);
     assert.deepEqual(await refused.json(), busy);
     assert.equal((await t.send('GET', '', t.id, createRelayTaskToken())).status, 404);
+    for (const finish of finishes.splice(0)) finish(Response.json({ data: [] }));
+    await t.runtime.settled();
+    // 服务器忙时没有留下任何东西，同一个标识之后照常接单
+    assert.equal((await t.send('PUT', '', waiting)).status, 202);
     for (const finish of finishes.splice(0)) finish(Response.json({ data: [] }));
     await t.runtime.settled();
     assert.equal((await t.send('DELETE')).status, 204);
     assert.equal((await t.send('PUT')).status, 409);
   } finally {
     for (const finish of finishes) finish(Response.json({ data: [] }));
+    await t.dispose();
+  }
+});
+
+test('总数满了才拒绝：三张图片占满账号上限后，别的任务还能进来，第五个说明服务器忙', async context => {
+  const finishes: ((response: Response) => void)[] = [];
+  const t = await fixture(context, () => new Promise<Response>(resolve => finishes.push(resolve)), {
+    maxConcurrent: 4
+  });
+  try {
+    t.platform.ledger.balance = 100;
+    const ids = Array.from({ length: 3 }, () => crypto.randomUUID());
+    for (const id of ids) assert.equal((await t.send('PUT', '', id)).status, 202);
+    const limited = await t.send('PUT');
+    assert.equal(limited.status, 429);
+    assert.equal(((await limited.json()) as { reason: string }).reason, 'account_limit');
+    // 到账号上限的那一次不占总数，也不留文件
+    assert.deepEqual((await readdir(join(t.directory, 'tasks'))).sort(), ids.map(id => `${id}.sqlite`).sort());
+    t.platform.images.limit = 10;
+    assert.equal((await t.send('PUT')).status, 202);
+    const refused = await t.send('PUT', '', crypto.randomUUID());
+    assert.equal(refused.status, 429);
+    assert.deepEqual(await refused.json(), busy);
+  } finally {
+    for (const finish of finishes) finish(Response.json({ data: [] }));
+    await t.dispose();
+  }
+});
+
+test('同一个标识连着提交两次，第一次碰到账号上限，第二次照常判断，不变成服务出错', async context => {
+  const t = await fixture(context, undefined, { maxConcurrent: 1 });
+  try {
+    t.platform.images.limit = 0;
+    const both = await Promise.all([t.send('PUT'), t.send('PUT')]);
+    assert.deepEqual(
+      await Promise.all(both.map(async response => [response.status, (await response.json()) as object])),
+      Array.from({ length: 2 }, () => [
+        429,
+        { error: '同时生成的图片已到账号上限，请等其中一张完成后再提交；本次未扣积分。', reason: 'account_limit' }
+      ])
+    );
+    assert.deepEqual(await readdir(join(t.directory, 'tasks')), []);
+    // 第一次被拒以后正好有人让出名额：第二次接单，而且算进总数
+    context.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+      const answer = await t.platform.backendFetch(input, init);
+      if (input.endsWith('/media_reserve_generation')) t.platform.images.limit = 1;
+      return answer;
+    });
+    const [first, second] = await Promise.all([t.send('PUT'), t.send('PUT')]);
+    assert.deepEqual([first.status, second.status].sort(), [202, 429]);
+    await t.runtime.settled();
+    assert.equal((await t.send('GET', '/result')).status, 200);
+  } finally {
+    await t.dispose();
+  }
+});
+
+test('暂存空间按每种结果允许的最大体积预留，不是一律按图片算', async context => {
+  const finishes: ((response: Response) => void)[] = [];
+  const t = await fixture(context, () => new Promise<Response>(resolve => finishes.push(resolve)), {
+    maxConcurrent: 10,
+    maxResultBytes: 100 * 1024 * 1024
+  });
+  try {
+    t.platform.ledger.balance = 1000;
+    Object.assign(t.platform.env, fixtureMediaEnvironment());
+    Object.assign(t.env, t.platform.env);
+    const video = {
+      kind: 'video',
+      operation: 'text-to-video',
+      providerInstanceId: '10000000-0000-4000-8000-000000000004',
+      providerRevision: 1,
+      modelId: 'fixture-video',
+      prompt: 'fixture video',
+      parameters: { ratio: '16:9', durationSeconds: 5, resolution: '768P' }
+    };
+    assert.equal((await t.send('PUT', '', crypto.randomUUID(), t.token, video)).status, 202);
+    // 视频预留 64 MiB，剩下的放得下一张图片（24 MiB），放不下两张
+    assert.equal((await t.send('PUT')).status, 202);
+    const refused = await t.send('PUT', '', crypto.randomUUID());
+    assert.equal(refused.status, 429);
+    assert.deepEqual(await refused.json(), busy);
+  } finally {
+    for (const finish of finishes) finish(new Response('unavailable', { status: 503 }));
+    await t.dispose();
+  }
+});
+
+test('重启后补上没写成的让出名额；这时数据库没有回应，也不占接单的总数', async context => {
+  const t = await fixture(context);
+  try {
+    let answer: () => Promise<Response> = () => Promise.reject(new Error('database unavailable'));
+    let reports = 0;
+    context.mock.method(globalThis, 'fetch', (input: string, init: RequestInit) => {
+      if (!input.endsWith('/media_finish_generation')) return t.platform.backendFetch(input, init);
+      reports++;
+      return answer();
+    });
+    assert.equal((await t.send('PUT')).status, 202);
+    await t.runtime.settled();
+    assert.equal(reports, 1);
+    await t.runtime.close();
+    const alarm = (at: number) => {
+      const db = new DatabaseSync(join(t.directory, 'tasks', `${t.id}.sqlite`));
+      db.prepare('UPDATE relay_alarm SET at=?').run(at);
+      db.close();
+    };
+    alarm(Date.now() + 100);
+    const restarted = new NodeRelayRuntime({
+      directory: t.directory,
+      env: t.platform.env,
+      request: async () => Response.json({ data: [] }),
+      maxConcurrent: 1
+    });
+    await restarted.start();
+    let respond!: (response: Response) => void;
+    answer = () => new Promise(resolve => (respond = resolve));
+    try {
+      while (reports < 2) await new Promise(resolve => setTimeout(resolve, 10));
+      answer = async () => Response.json({ state: 'reserved' });
+      Object.assign(t.env, restarted.bindings());
+      assert.equal((await t.send('PUT', '', crypto.randomUUID())).status, 202);
+      respond(Response.json({ state: 'reserved' }));
+      await restarted.settled();
+      assert.equal(reports, 3);
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await t.dispose();
+  }
+});
+
+test('重启时清掉只剩空壳的任务文件', async context => {
+  const t = await fixture(context);
+  try {
+    await t.runtime.close();
+    const path = join(t.directory, 'tasks', `${t.id}.sqlite`);
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE relay_alarm (id INTEGER PRIMARY KEY, at INTEGER)');
+    db.close();
+    const restarted = new NodeRelayRuntime({ directory: t.directory, env: t.platform.env });
+    await restarted.start();
+    try {
+      assert.deepEqual(await readdir(join(t.directory, 'tasks')), []);
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await t.dispose();
+  }
+});
+
+test('退出时正在接单的那一个也要等它做完', async context => {
+  const t = await fixture(context);
+  try {
+    let resume!: () => void;
+    const reserving = new Promise<void>(entered =>
+      context.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+        if (input.endsWith('/media_reserve_generation')) {
+          entered();
+          await new Promise<void>(resolve => (resume = resolve));
+        }
+        return t.platform.backendFetch(input, init);
+      })
+    );
+    const creating = t.send('PUT');
+    await reserving;
+    let drained = false;
+    const draining = t.runtime.drain().then(() => (drained = true));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(drained, false);
+    resume();
+    assert.equal((await creating).status, 202);
+    await draining;
+    assert.equal(((await (await t.send('GET')).json()) as { status: string }).status, 'received');
+  } finally {
     await t.dispose();
   }
 });

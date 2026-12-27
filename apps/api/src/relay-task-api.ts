@@ -2,7 +2,7 @@ import { isRelayTaskToken, relayTaskTokenHeader } from '@aiao-media/api-contract
 import { mediaProviderInput } from './media-provider.ts';
 import { platformImageInput } from './platform-models.ts';
 import { ProductApiError, endpoint, member, originAllowed, reject, uuid } from './product-http.ts';
-import { missingRelayTask, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
+import { missingRelayTask, relayResultBytesHeader, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 type ForwardOperation = { path: string; method: string; write?: boolean; body?: string };
@@ -58,6 +58,7 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           headers: {
             authorization: input.authorization,
             [relayTaskTokenHeader]: token,
+            [relayResultBytesHeader]: String(input.maxResultBytes),
             'content-type': 'application/json'
           },
           body: JSON.stringify({
@@ -82,6 +83,7 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
         headers: {
           authorization: input.authorization,
           [relayTaskTokenHeader]: token,
+          [relayResultBytesHeader]: String(relayTaskLimits.resultBytes),
           'content-type': 'application/json'
         },
         body: JSON.stringify({
