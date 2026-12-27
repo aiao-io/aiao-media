@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { multimodalCatalog } from './multimodal-fixture.ts';
 
 const root = fileURLToPath(new URL('../../../tmp/media-self-sso-hosted/web/', import.meta.url));
 const appId = 'aiao-media';
@@ -92,6 +93,8 @@ async function environment(context: BrowserContext, name: string, { admin = true
           }
         }
       });
+    // 配音页要能写字，平台得开放这项能力，回答 404 就是没有开放
+    if (path === '/api/media/capabilities') return route.fulfill({ json: multimodalCatalog });
     if (path.startsWith('/api/')) return route.fulfill({ status: 404, json: {} });
     const entry =
       ['/', '/auth/callback', '/images', '/tts'].includes(path) ? 'index.html'
