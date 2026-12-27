@@ -142,6 +142,16 @@ try {
     user,
     role
   ]);
+  // 平台不给没有应用角色的人发这个应用的令牌：另一个应用的角色要授上，下面才换得到它的令牌来证明读不到 Media
+  const otherRole = randomUUID();
+  await db.query(`INSERT INTO platform_registry.roles(id,app_id,name) VALUES ($1,'other-fixture','other-member')`, [
+    otherRole
+  ]);
+  await db.query(`INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)`, [
+    tenant,
+    user,
+    otherRole
+  ]);
   const signed = await client.auth.signInWithPassword({ email, password });
   assert.ifError(signed.error);
   const central = signed.data.session.access_token;
@@ -382,11 +392,12 @@ try {
       to,
       user
     ]);
-    await db.query('INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)', [
-      to,
-      user,
-      role
-    ]);
+    // 他的角色全部跟着走，挪回来以后两个应用都还有角色
+    await db.query(
+      `INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id)
+      SELECT $1,user_id,role_id FROM platform_registry.user_roles WHERE tenant_id=$2 AND user_id=$3`,
+      [to, from, user]
+    );
     for (const table of ['user_roles', 'tenant_memberships'])
       await db.query(`DELETE FROM platform_registry.${table} WHERE tenant_id=$1 AND user_id=$2`, [from, user]);
   };
