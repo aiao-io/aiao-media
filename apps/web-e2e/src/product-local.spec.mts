@@ -497,7 +497,7 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
   }
 });
 
-for (const action of ['立即同步', '检查远端配额'])
+for (const action of ['立即同步', '刷新积分'])
   test(`媒体访问停用以后，点「${action}」就断开实时连接、不再重连，本机草稿还在；恢复以后重新连上`, async ({
     page
   }) => {
@@ -521,7 +521,7 @@ for (const action of ['立即同步', '检查远端配额'])
     await expect.poll(connected, { timeout: 25000 }).toBe(1);
 
     await disable(true);
-    await sync.getByRole('button', { name: action, exact: true }).click();
+    await page.getByRole('dialog', { name: '我的账号' }).getByRole('button', { name: action, exact: true }).click();
     await expect(sync.getByText('账号已失去同步权限，本机副本保留。', { exact: true })).toBeVisible({ timeout: 25000 });
     await expect(sync.locator('p.sync-state')).toContainText('同步未完成');
     await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);

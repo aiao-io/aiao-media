@@ -68,7 +68,7 @@ tags: [deployment, self-hosted, sso]
 | Admin 工作台 | 团队频道（`@rx-admin-template/collaboration` 包里建立）            | 包自己处理：进入工作台以后每 10 秒核对一次修订号，读不到工作台就离开频道、不重连；会话结束也离开。运营页的请求被拒时不会立刻断开，最晚到下一次核对（10 秒）      |
 
 - 联合部署里，Web 每次取授权除了平台权限，还问一次 `media_sso_member_authorized`，Media 账号停用才能被发现。
-- 取到授权以后，请求才被拒（401、403，或存储服务用 400 答的没有权限）时，再取一次授权，再问一次 `media_sync_capabilities`：账号不能用就断开，只是这一项不能用就留着连接。这个判断只有一处，带账号令牌的请求都从 [`ProductClient.send`](../../../apps/web/src/app/product-client.ts) 发：积分、配额、导出和删除远端数据、工作区；启用同步前的两个检查；图片的上传、取回和删除；生图、配音、转写、音乐和视频任务从提交到清理；转写音频的上传和清理。
+- 取到授权以后，请求才被拒（401、403，或存储服务用 400 答的没有权限）时，再取一次授权，再问一次 `media_sync_capabilities`：账号不能用就断开，只是这一项不能用就留着连接。这个判断只有一处，带账号令牌的请求都从 [`ProductClient.send`](../../../apps/web/src/app/product-client.ts) 发：积分、配额、导出和删除远端数据、工作区；启用同步前的两个检查；图片的上传、取回和删除；生图、配音、转写、音乐和视频任务从提交到清理；转写音频的上传和清理。查配额（`media_sync_status`）是例外：账号停用以后它答的是 0，不算被拒，不会断开。
 - 不从那里发的只有两种：核对账号的请求（账号服务和平台权限），被拒就是结论；同步副本自己的请求，由同步那一轮判断。模型、模板、能力目录和安装状态不带账号令牌。
 - 同步一轮也要发好几个请求，途中没成就再问一次 `media_sync_capabilities`：账号不能用就断开，账号还能用照原来的原因报。
 - 断网、超时、5xx 只算一时失败，单条记录的 403 不改变账号的核对结果，都不断开。
@@ -83,7 +83,7 @@ tags: [deployment, self-hosted, sso]
 
 Admin 要做到运营页被拒时立刻断开，需要协作包给外壳一个「现在重新核对访问权限」的接口，并且工作台还没建立时调它不会新建连接。现在没有这个接口。
 
-验收 6：Web 的判断、断开和重新打开由单元测试覆盖。整个页面见 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts)「没有权限时断开实时连接」，账号服务、平台、Media 接口、存储和同步副本是假的；各个部分见 [product-client.spec.ts](../../../apps/web/src/app/product-client.spec.ts)「带账号令牌的请求因为没有权限被拒」、[relay-task-client.spec.ts](../../../apps/web/src/app/relay-task-client.spec.ts)「接单、查询、取结果、确认、封存和清理都走页面给的入口」、[media-generation.spec.ts](../../../apps/web/src/app/media-generation/media-generation.spec.ts)「上传和清理临时音频时没有权限被拒」、[supabase-auth.spec.ts](../../../apps/web/src/app/supabase-auth.spec.ts)、[product-workspace.spec.ts](../../../apps/web/src/app/product-workspace.spec.ts)「没有权限时断开实时连接」、[product-image-references.spec.ts](../../../apps/web/src/local-data/product-image-references.spec.ts)「同步时分清没有权限和一时连不上」；两个数据库函数在撤权后的答复在真实 PostgREST 上核对过（`verify-database.mjs`）。连接确实断开、不再重连、恢复后重新连上，在独立部署的本地 Supabase 和真实实时服务上走过，见 [product-local.spec.mts](../../../apps/web-e2e/src/product-local.spec.mts)「媒体访问停用以后，点「立即同步」就断开实时连接」和「……点「检查远端配额」……」。联合部署没有在浏览器里用真实实时服务走过；Admin 的断开时机和怎样重新进入只按协作包代码核对，没有运行验证。
+验收 6：Web 的判断、断开和重新打开由单元测试覆盖。整个页面见 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts)「没有权限时断开实时连接」，账号服务、平台、Media 接口、存储和同步副本是假的；各个部分见 [product-client.spec.ts](../../../apps/web/src/app/product-client.spec.ts)「带账号令牌的请求因为没有权限被拒」、[relay-task-client.spec.ts](../../../apps/web/src/app/relay-task-client.spec.ts)「接单、查询、取结果、确认、封存和清理都走页面给的入口」、[media-generation.spec.ts](../../../apps/web/src/app/media-generation/media-generation.spec.ts)「上传和清理临时音频时没有权限被拒」、[supabase-auth.spec.ts](../../../apps/web/src/app/supabase-auth.spec.ts)、[product-workspace.spec.ts](../../../apps/web/src/app/product-workspace.spec.ts)「没有权限时断开实时连接」、[product-image-references.spec.ts](../../../apps/web/src/local-data/product-image-references.spec.ts)「同步时分清没有权限和一时连不上」；两个数据库函数在撤权后的答复在真实 PostgREST 上核对过（`verify-database.mjs`）。连接确实断开、不再重连、恢复后重新连上，在独立部署的本地 Supabase 和真实实时服务上走过，见 [product-local.spec.mts](../../../apps/web-e2e/src/product-local.spec.mts)「媒体访问停用以后，点「立即同步」就断开实时连接」和「……点「刷新积分」……」。联合部署没有在浏览器里用真实实时服务走过；Admin 的断开时机和怎样重新进入只按协作包代码核对，没有运行验证。
 
 ## 实现文件
 
