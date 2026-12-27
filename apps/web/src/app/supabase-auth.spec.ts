@@ -574,6 +574,49 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     expect(r.client.state.status).toBe('signed-in');
   });
 
+  describe('取授权途中续期，旧令牌晚到的拒绝不影响现在的会话', () => {
+    const next: Session = { ...session(), access_token: 'next' };
+
+    /** 平台对旧令牌的答复停在半路，`refuse` 让它答没有权限。 */
+    async function asking() {
+      const r = joint();
+      await r.client.restore();
+      let refuse!: () => void;
+      vi.mocked(fetch).mockReturnValueOnce(
+        new Promise(resolve => (refuse = () => resolve(new Response(null, { status: 403 }))))
+      );
+      const calls = vi.mocked(fetch).mock.calls.length;
+      const late = failure(r.client);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(calls + 1));
+      return { ...r, refuse, late };
+    }
+    const renew = ({ port, emit }: Joint) => {
+      port.getSession.mockResolvedValue({ data: { session: next }, error: null });
+      emit('TOKEN_REFRESHED', next);
+    };
+
+    it('新令牌已经核对通过', async () => {
+      const r = await asking();
+      renew(r);
+      await vi.waitFor(async () => expect(await failure(r.client)).toBeNull());
+      r.refuse();
+      expect(await r.late).toBeInstanceOf(MediaAccessRefused);
+      expect(r.client.state.status).toBe('signed-in');
+    });
+
+    it('新令牌还在核对', async () => {
+      const r = await asking();
+      r.port.getUser.mockReturnValue(new Promise(() => undefined));
+      void r.client.restore();
+      await vi.waitFor(() => expect(r.port.getUser).toHaveBeenCalledTimes(3));
+      renew(r);
+      await vi.waitFor(() => expect(r.port.getUser).toHaveBeenLastCalledWith('next'));
+      r.refuse();
+      expect(await r.late).toBeInstanceOf(MediaAccessRefused);
+      expect(r.client.state.status).toBe('signed-in');
+    });
+  });
+
   it('平台拒绝以后不自动反复核对', async () => {
     const { client, access } = joint();
     access.allowed = false;

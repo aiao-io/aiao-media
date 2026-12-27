@@ -42,7 +42,7 @@ import { filmExportLock } from '../local-data/film-export-lock';
 import type { ImageDeleteController, ImageDeleteReview } from '../local-data/image-delete';
 import type { ImageSyncController } from '../local-data/image-sync';
 import type { ImageSyncSelection } from '../local-data/image-sync-selection';
-import { ImageTransferError } from '../local-data/image-transfer-error';
+import { accessDenied, ImageTransferError } from '../local-data/image-transfer-error';
 import type { ImageQueueFileProgress, ImageQueueSummary, ImageUploadQueue } from '../local-data/image-upload-queue';
 import type {
   LocalFilmSummary,
@@ -2804,14 +2804,20 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const { store, access, workspaceId } = await this.imageTransferAccess(signal);
     const { ImageDeleteController } = await import('../local-data/image-delete');
     signal.throwIfAborted();
-    return new ImageDeleteController(store, access, workspaceId, undefined, signal);
+    return new ImageDeleteController(store, access, workspaceId, this.imageRequest, signal);
   }
   private async imageSyncController(signal = this.imageSyncScope.signal): Promise<ImageSyncController> {
     const { store, access, workspaceId } = await this.imageTransferAccess(signal);
     const { ImageSyncController } = await import('../local-data/image-sync');
     signal.throwIfAborted();
-    return new ImageSyncController(store, access, workspaceId, undefined, signal);
+    return new ImageSyncController(store, access, workspaceId, this.imageRequest, signal);
   }
+  /** 图片请求途中被拒，可能只是这一张，也可能账号已经不能用：再取一次授权，账号不能用时实时连接随之断开。 */
+  private readonly imageRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await fetch(input, init);
+    if (await accessDenied(response)) void this.auth?.authorizeProduct().catch(() => undefined);
+    return response;
+  };
   private async imageTransferAccess(signal: AbortSignal) {
     const store = this.requireStore(),
       profile = this.currentProfile(),

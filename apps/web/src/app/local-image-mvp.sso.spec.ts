@@ -6,6 +6,7 @@ import type { EventEmitter } from 'node:events';
 import { BehaviorSubject, NEVER, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { LocalMediaStore } from '../local-data/index';
+import { ProductSyncStore, type ProductSyncResult } from '../local-data/product-sync-store';
 import {
   WorkspaceRegistry,
   type WorkspaceProfile,
@@ -20,7 +21,7 @@ import { ProductClient } from './product-client';
 import { ProductWorkspaceController } from './product-workspace';
 import { plainPrompt } from './prompts/prompt-state';
 import * as relayApi from './relay-task-client';
-import { SupabaseAuthClient, type SupabaseAuthState } from './supabase-auth';
+import { SupabaseAuthClient, type SupabaseAuthPort, type SupabaseAuthState } from './supabase-auth';
 import { cacheFixtureCatalog } from './template-catalog.fixture';
 import { WorkspaceSession } from './workspace-session';
 
@@ -99,7 +100,13 @@ function memoryStore() {
   );
   const store = {
     preference: vi.fn(async (key: string) => preferences.get(key) ?? null),
-    preferences: vi.fn(async () => []),
+    preferences: vi.fn(async (prefix: string) =>
+      [...preferences].filter(([key]) => key.startsWith(prefix)).map(([key, row]) => ({ key, ...row }))
+    ),
+    ensurePreference: vi.fn(async (key: string, payload: string) => {
+      if (!preferences.has(key)) preferences.set(key, { payload, revision: 1 });
+      return preferences.get(key)!;
+    }),
     savePreferences,
     savePreference: vi.fn(
       async (key: string, payload: string, revision: number | null) =>
@@ -165,30 +172,39 @@ interface Page {
   profiles?: WorkspaceProfile[];
   config?: object | null;
   prepare?: (memory: Memory, other: Memory) => void;
+  /** 给了账号服务就真的核对登录；没给时用 `state` 和 `publish` 直接指定登录状态。 */
+  port?: SupabaseAuthPort;
 }
 
 /** 真的打开一次页面：只有账号服务、本机数据库和网络是假的。 */
-async function open({ state = checking, profiles = [unbound(local)], config = deployment, prepare }: Page = {}) {
+async function open({ state = checking, profiles = [unbound(local)], config = deployment, prepare, port }: Page = {}) {
   vi.stubGlobal('__AIAO_SUPABASE_CONFIG__', config);
   const memory = memoryStore();
   const other = memoryStore();
   prepare?.(memory, other);
   let current = state;
   let listener: (state: SupabaseAuthState) => void = () => undefined;
-  const restore = vi.spyOn(SupabaseAuthClient.prototype, 'restore').mockResolvedValue();
-  vi.spyOn(SupabaseAuthClient.prototype, 'subscribe').mockImplementation(next => {
-    listener = next;
-    next(current);
-    return () => undefined;
-  });
-  const authorize = vi.spyOn(SupabaseAuthClient.prototype, 'authorizeProduct').mockImplementation(async () => {
-    if (!current.user) throw new MediaAccessRefused('请先验证当前账号。');
-    return {
-      config: { url: origin, anonKey: 'sb_publishable_fixture' },
-      userId: current.user.id,
-      session: { access_token: `token-${current.user.id}` }
-    } as never;
-  });
+  const restore = vi.spyOn(SupabaseAuthClient.prototype, 'restore');
+  const authorize = vi.spyOn(SupabaseAuthClient.prototype, 'authorizeProduct');
+  if (port) {
+    const client = SupabaseAuthClient.prototype as unknown as { port(): Promise<SupabaseAuthPort> };
+    vi.spyOn(client, 'port').mockResolvedValue(port);
+  } else {
+    restore.mockResolvedValue();
+    vi.spyOn(SupabaseAuthClient.prototype, 'subscribe').mockImplementation(next => {
+      listener = next;
+      next(current);
+      return () => undefined;
+    });
+    authorize.mockImplementation(async () => {
+      if (!current.user) throw new MediaAccessRefused('请先验证当前账号。');
+      return {
+        config: { url: origin, anonKey: 'sb_publishable_fixture' },
+        userId: current.user.id,
+        session: { access_token: `token-${current.user.id}` }
+      } as never;
+    });
+  }
   let row = {
     payload: JSON.stringify({ version: 1, generation: 0, selectedId: profiles[0].id, profiles }),
     revision: 1
@@ -2904,5 +2920,134 @@ describe('正在导出成片时换账号、换副本', () => {
     await product.requestEnable();
     await product.confirmEnable();
     expect(now(r).current).not.toBe(local);
+  });
+});
+
+describe('联合部署：没有权限时断开实时连接', () => {
+  const pixel = Uint8Array.from(
+    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV1kAAAAASUVORK5CYII='),
+    char => char.charCodeAt(0)
+  );
+  const denied = () => new Response('{}', { status: 403 });
+  /** 存储服务的行级权限不通过时，HTTP 是 400，真正的状态写在正文里。 */
+  const storageDenied = () => Response.json({ statusCode: '403', code: 'AccessDenied' }, { status: 400 });
+
+  /** 同步已经开着的页面。登录核对是真的，只有账号服务、平台、存储和同步副本是假的。 */
+  async function syncing() {
+    const platform: { allowed: boolean; image: (url: string) => Response } = { allowed: true, image: denied };
+    const session = {
+      access_token: 'token-a',
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: { id: accountA }
+    };
+    const port = {
+      getSession: async () => ({ data: { session }, error: null }),
+      getUser: async () => ({ data: { user: session.user }, error: null }),
+      stopAutoRefresh: async () => undefined
+    } as unknown as SupabaseAuthPort;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('platform_get_tenant_context')) return Response.json({ tenant_id: local });
+      if (url.endsWith('platform_has_shared_app_permission')) return Response.json(platform.allowed);
+      if (url.endsWith('media_sso_member_authorized')) return Response.json(true);
+      if (!url.startsWith(origin)) throw new Error('测试禁止真实网络');
+      if (init?.method === 'POST' && url.endsWith('/media_file_records'))
+        return Response.json([{ ...JSON.parse(String(init.body)), id: remoteId, revision: 1, baseRevision: 0 }]);
+      return platform.image(url);
+    });
+    const result: ProductSyncResult = { records: [], conflicts: [], pending: 0 };
+    const close = vi.fn(async () => undefined);
+    const connect = vi.spyOn(ProductSyncStore, 'open').mockImplementation(
+      async () =>
+        ({
+          records: async () => [],
+          conflicts: async () => [],
+          capture: async () => 0,
+          synchronize: async () => result,
+          close
+        }) as unknown as ProductSyncStore
+    );
+    const r = await open({ port, profiles: [account(accountA, origin, local)] });
+    await vi.waitFor(() => expect(r.component.authStatus()).toBe('signed-in'));
+    await r.component.synchronize();
+    await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
+    expect(connect).toHaveBeenCalledOnce();
+    return { ...r, platform, close, connect, session };
+  }
+  type Syncing = Awaited<ReturnType<typeof syncing>>;
+
+  /** 恢复权限以后窗口重新获得焦点。 */
+  async function regain(r: Syncing) {
+    r.platform.allowed = true;
+    r.component.recheckAuth();
+    await vi.waitFor(() => expect(r.connect).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
+    expect(r.close).toHaveBeenCalledOnce();
+  }
+
+  it.each<[string, (r: Syncing) => Promise<unknown>]>([
+    [
+      '续期以后重新核对',
+      r => {
+        r.session.access_token = 'token-next';
+        return r.component.restoreAuth();
+      }
+    ],
+    ['同步以外的请求取授权', r => r.component.adminApi.authorization().catch(() => undefined)]
+  ])('%s时被拒：关掉同步副本，恢复以后重新打开', async (_name, request) => {
+    const r = await syncing();
+    r.platform.allowed = false;
+    await request(r);
+    expect(r.close).toHaveBeenCalledOnce();
+    expect(r.component.authMessage()).toBe(noAccess);
+    await regain(r);
+  });
+
+  describe('已经取到授权，图片请求途中被拒', () => {
+    const digest = 'a'.repeat(64);
+    const work = { jobId: taskId, sha256: digest, bytes: 10, width: 1, height: 1, mimeType: 'image/png' } as never;
+    async function upload(r: Syncing) {
+      const sha256 = Buffer.from(await crypto.subtle.digest('SHA-256', pixel)).toString('hex');
+      Object.assign(r.memory.store, {
+        imageInfo: async () => ({ sha256, bytes: pixel.byteLength }),
+        backupImage: async () => ({ blob: { arrayBuffer: async () => pixel.slice().buffer } })
+      });
+      r.component.imageSyncEnabled.set(true);
+      const save = Reflect.get(r.component, 'syncSavedImage') as (saved: object) => Promise<void>;
+      await save.call(r.component, { ...task, status: 'completed' });
+    }
+    /** 上传前的检查都通过，写原图字节时才被存储服务拒绝。 */
+    const storage = (url: string) => {
+      if (url.includes('/storage/')) return storageDenied();
+      return Response.json(url.endsWith('media_image_upload_allowed') ? true : []);
+    };
+    const requests: [string, (r: Syncing) => Promise<unknown>, (url: string) => Response][] = [
+      ['图片队列上传', upload, storage],
+      ['取回原图', r => r.component.restoreRemoteWork(work), denied],
+      ['删除远端原图', r => r.component.prepareImageDelete(taskId, '测试图片', digest), denied]
+    ];
+
+    it.each(requests)('%s：账号不能用了就关掉同步副本，恢复以后重新打开', async (_name, request, image) => {
+      const r = await syncing();
+      r.platform.image = url => {
+        r.platform.allowed = false;
+        return image(url);
+      };
+      await request(r);
+      await vi.waitFor(() => expect(r.close).toHaveBeenCalledOnce());
+      expect(r.component.authMessage()).toBe(noAccess);
+      await regain(r);
+    });
+
+    it.each(requests)('%s：只是这一张不能用，再核对一次账号，连接留着', async (_name, request, image) => {
+      const r = await syncing();
+      r.platform.image = image;
+      const before = r.authorize.mock.calls.length;
+      await request(r);
+      await vi.waitFor(() => expect(r.authorize.mock.calls.length).toBeGreaterThan(before + 1));
+      await settle();
+      expect(r.close).not.toHaveBeenCalled();
+      expect(r.component.authStatus()).toBe('signed-in');
+    });
   });
 });

@@ -121,6 +121,16 @@ describe('没有权限时断开实时连接', () => {
     expect(r.controller.state.status).toBe('synced');
   });
 
+  it('图库移除已经存在本机、同步时被拒，同样断开，不说成等联网', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.synchronize.mockRejectedValueOnce(refused());
+    expect(await r.controller.removeWork(id(50))).toBe(true);
+    expect(r.replica.removeWork).toHaveBeenCalledWith(id(50));
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+  });
+
   it('断网、服务出错时连接留着', async () => {
     const r = await rig();
     await r.controller.resume();
