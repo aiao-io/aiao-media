@@ -424,6 +424,23 @@ try {
   // 用户端凭这两个答复断开实时连接
   assert.equal(await (await rpc('media_sso_member_authorized', media)).json(), false);
   assert.equal((await rpc('media_sync_capabilities', media)).status, 403);
+  await setPermission(true);
+  // 用户端每分钟只问同步能力，另外三种撤权也要靠它发现
+  const capability = async () => (await rpc('media_sync_capabilities', resumed)).status;
+  const session = JSON.parse(Buffer.from(resumed.split('.')[1], 'base64url').toString()).session_id;
+  const account = disabled =>
+    db.query('UPDATE public.media_accounts SET disabled=$2 WHERE user_id=$1', [user, disabled]);
+  const application = status => db.query('UPDATE platform_registry.apps SET status=$2 WHERE app_id=$1', [app, status]);
+  assert.equal(await capability(), 200);
+  await account(true);
+  assert.equal(await capability(), 403, '停用 Media 账号');
+  await account(false);
+  await application('disabled');
+  assert.equal(await capability(), 403, '停用应用');
+  await application('active');
+  assert.equal(await capability(), 200);
+  await db.query('DELETE FROM auth.sessions WHERE id=$1', [session]);
+  assert.equal(await capability(), 403, '撤销会话');
   console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');
 } finally {
   await db.end();
