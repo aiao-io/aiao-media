@@ -123,6 +123,28 @@ test('接单只预占，图片取回后确认才扣一次；重复接单与确�
   for (const secret of [body.prompt, t.token, 'fixture-model-private', 'fixture-session', 'private-original-image'])
     assert.ok(!stored.includes(secret));
 });
+test('任务标识只收规范的小写写法，其他写法回 404', async context => {
+  const t = rig(context);
+  assert.equal((await t.create()).status, 202);
+  await t.settled();
+  const send = id =>
+    worker.fetch(
+      new Request(`${origin}/api/relay/tasks/${id}`, {
+        method: 'PUT',
+        headers: {
+          origin,
+          authorization: 'Bearer fixture-session',
+          'content-type': 'application/json',
+          'x-relay-task-token': t.token
+        },
+        body: JSON.stringify(body)
+      }),
+      t.env
+    );
+  assert.equal((await send(t.id.toUpperCase())).status, 404);
+  await t.env.RELAY_TASKS.settled(`relay-task:${t.id.toUpperCase()}`);
+  assert.equal(t.calls.length, 1);
+});
 test('明确拒绝、5xx 和本机图片校验失败都释放预占，不消费积分', async context => {
   for (const status of [401, 503]) {
     const t = rig(context, async () => new Response('private-model-error', { status }));

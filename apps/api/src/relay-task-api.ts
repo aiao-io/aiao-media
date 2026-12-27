@@ -28,7 +28,8 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
   return endpoint(async () => {
     const url = new URL(request.url),
       [, taskId, action = ''] = route.exec(url.pathname) ?? [];
-    if (!uuid(taskId)) reject(404, '任务不存在。');
+    // 标识只收规范写法：小写的 uuid
+    if (!uuid(taskId) || taskId !== taskId.toLowerCase()) reject(404, '任务不存在。');
     const operation = `${request.method} ${action}`;
     if (operation !== 'PUT ' && !operations[operation]) reject(405, '任务操作无效。');
     if (!env.RELAY_TASKS || !env.RELAY_RESULTS) reject(503, '平台任务服务尚未启用。');
