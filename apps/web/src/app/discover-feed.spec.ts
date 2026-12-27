@@ -231,7 +231,6 @@ describe('发现灵感首页', () => {
     r.settle();
     expect(r.element.querySelector('.studio-library .result-panel')?.textContent).toContain('让灵感慢慢显影');
     expect(r.element.querySelector('.home-studio')).toBeNull();
-    expect(r.element.querySelector('.composer .panel-title')?.textContent).toContain('创作设置');
   });
 });
 

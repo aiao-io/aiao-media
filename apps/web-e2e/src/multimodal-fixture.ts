@@ -220,13 +220,16 @@ export function defaultMediaAnswer(request: Request): MediaFixtureAnswer {
 }
 
 /**
- * 点文件框选一段音频，等到 `outcome` 出现。登录状态还没确认时文件框也能点，选的那一刻可能正好开始核对账号：页面会说明先不能选，
+ * 点「选择文件」选一段音频，等到 `outcome` 出现。登录状态还没确认时也能点，选的那一刻可能正好开始核对账号：页面会说明先不能选，
  * 和人一样等一下再选一次。
  */
 export async function chooseAudio(page: Page, name: string, buffer: Buffer, outcome: Locator) {
   const refused = page.getByRole('alert').filter({ hasText: '请稍后再选择音频' });
   await expect(async () => {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#media-audio-file').click()]);
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.locator('label.secondary[for="media-audio-file"]').click()
+    ]);
     await chooser.setFiles({ name, mimeType: 'audio/wav', buffer });
     await expect(outcome.or(refused).first()).toBeVisible();
     await expect(outcome).toBeVisible({ timeout: 1 });

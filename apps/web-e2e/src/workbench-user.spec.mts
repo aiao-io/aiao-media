@@ -222,7 +222,7 @@ test('309 AC22：用 coffee 建的旧草稿，模板撤下之后仍能打开和�
     .poll(async () => Object.keys(await storage()).filter(key => !(key in before)))
     .toEqual([templateCatalogStorageKey]);
   expect(await storage()).toMatchObject(before);
-  await page.getByRole('button', { name: '✧ 生成图片', exact: true }).click();
+  await page.getByRole('button', { name: '✧ 生成图片' }).click();
   await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
   expect(prompts).toEqual([expect.stringContaining('木桌上的一杯桂花拿铁')]);
 });

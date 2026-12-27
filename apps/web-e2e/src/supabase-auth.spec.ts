@@ -178,7 +178,7 @@ test('平台登录和刷新保留本机创作与余额，停用旧计费入口',
     if (refresh) await page.reload();
     await expect(page.getByRole('button', { name: '我的账号', exact: true })).toBeVisible();
     await expect(editor).toContainText('免费平台上的本机创作');
-    await expect(page.locator('#selected-model')).toHaveValue('standard');
+    await expect(page.locator('#selected-model')).toHaveAttribute('data-value', 'standard');
     await expect(page.locator('#selected-provider, #provider-key')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
     await expect(page.getByRole('heading', { name: '平台图片服务', exact: true })).toHaveCount(0);

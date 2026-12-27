@@ -1804,12 +1804,52 @@ describe('drafts and browsing', () => {
     expect([component.job(), component.sending()]).toEqual([null, false]);
     expect(fetch).not.toHaveBeenCalled();
 
-    confirm.mockClear();
+    // 有任务在跑时也能套用，跑着的那次不受影响
+    confirm.mockClear().mockReturnValue(false);
     component.sending.set(true);
     await component.applyTemplate(second);
-    expect(component.selected()).toBe(first);
-    expect(component.toast()).toContain('当前图片任务');
+    expect([component.selected(), component.sending()]).toEqual([second, true]);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['套用模板', (r: ReturnType<typeof rig>) => r.component.applyTemplate(r.component.templates()[0]), '手冲咖啡'],
+    [
+      '复用提示词',
+      (r: ReturnType<typeof rig>) => r.component.reuseWork({ ...work, prompt: '作品提示词' }),
+      '作品提示词'
+    ]
+  ])('生成时%s，确认窗口开着的时候任务完成了，点了确定照做', async (_name, act, text) => {
+    const r = rig();
+    r.component.onPromptChanged(plainPrompt('写到一半的下一条'));
+    r.component.sending.set(true);
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      r.component.sending.set(false);
+      return true;
+    });
+    await act(r);
+    expect(r.component.serialized().text).toContain(text);
+    expect(r.component.toast()).toBe('');
+  });
+
+  it.each([
+    ['套用模板', (r: ReturnType<typeof rig>) => r.component.applyTemplate(r.component.templates()[0])],
+    ['复用提示词', (r: ReturnType<typeof rig>) => r.component.reuseWork({ ...work, prompt: '作品提示词' })]
+  ])('本机数据正在变动时%s先不做并说明；确认时才开始变动也不做', async (_name, act) => {
+    const r = rig();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    r.component.dataBusy.set(true);
+    await act(r);
+    expect(r.component.toast()).toBe('本机数据正在更新，请稍后再试。');
+    expect(confirm).not.toHaveBeenCalled();
+    r.component.dataBusy.set(false);
+    confirm.mockImplementation(() => {
+      r.component.dataBusy.set(true);
+      return true;
+    });
+    await act(r);
+    expect(r.component.toast()).toBe('当前状态已变化，请重新确认。');
+    expect(r.component.serialized().text).toBe('测试图片');
   });
 
   it('does not apply a template before the stored draft has loaded', async () => {
@@ -1820,7 +1860,7 @@ describe('drafts and browsing', () => {
     const [template] = component.templates();
     await component.applyTemplate(template);
     expect(component.selected()).toBeNull();
-    expect(component.toast()).toBe('正在读取本机草稿，请稍后再套用。');
+    expect(component.toast()).toBe('正在读取本机草稿，请稍后再试。');
 
     component.promptState.set(plainPrompt('存着的草稿'));
     component.localStatus.set('ready');
@@ -1943,20 +1983,22 @@ describe('drafts and browsing', () => {
     await component.applyTemplate(template);
     expect(component.selected()).toBe(template);
     expect(component.promptState().values).toEqual({ subject: '' });
+    component.authStatus.set('signed-in');
+    component.targetKind.set('platform');
     expect(component.canGenerate()).toBe(false);
     expect(component.view()).toBe('studio');
   });
 
-  it('keeps aspect ratio and reused prompt unchanged while a request is active', () => {
+  it('有任务在跑时能改画幅，但不能开始新的创作：那会收起正在跑的任务', async () => {
     const { component } = rig();
     component.setRatio('landscape');
     expect(component.ratio()).toBe('landscape');
+    component.job.set(job);
     component.sending.set(true);
     component.setRatio('portrait');
-    component.reuseWork(work);
-    component.newImage();
-    expect(component.ratio()).toBe('landscape');
-    expect(component.serialized().text).toBe('测试图片');
+    await component.newImage();
+    expect(component.ratio()).toBe('portrait');
+    expect([component.serialized().text, component.job(), component.view()]).toEqual(['测试图片', job, 'studio']);
   });
 
   it('reuses a saved prompt after confirmation without generating or deleting data', async () => {
@@ -2437,6 +2479,185 @@ describe('线上灵感目录', () => {
     expect(component.catalogState()).toBe('online');
     expect(component.templates()).toEqual([fixtureTemplates[1]]);
     expect(localStorage.getItem(templateCatalogStorageKey)).toBe(saved);
+  });
+});
+
+describe('记住这个工作区的模型和参数', () => {
+  const gpt = {
+    id: 'gpt',
+    name: 'GPT',
+    credits: 3,
+    protocol: 'openai',
+    sizes: ['1024x1024', '1536x1024', '2048x1152', '1024x1536'],
+    qualities: ['low', 'high'],
+    counts: [1, 4],
+    supportsImageEditing: true
+  };
+  const other = { id: 'other', name: 'Other', credits: 1, protocol: 'openai', sizes: ['1024x1024'] };
+  const remembered = {
+    aspectRatio: '16:9',
+    size: '2048x1152',
+    resolution: '',
+    quality: 'high',
+    complexity: '',
+    thinkingLevel: '',
+    count: 4
+  };
+  type Rig = ReturnType<typeof rig>;
+  const remember = (r: Rig, model = 'gpt', parameters: object = remembered) => {
+    r.preferences.set('platform-model-v1', { payload: JSON.stringify(model), revision: 1 });
+    r.preferences.set('image-options-v1', { payload: JSON.stringify(parameters), revision: 1 });
+  };
+  const landscapeDraft = (r: Rig) =>
+    r.store.studioDraft.mockResolvedValue({
+      revision: 1,
+      state: { ...plainPrompt('存着的草稿'), aspectRatio: 'landscape' }
+    } as never);
+  const catalog = (...models: object[]) =>
+    vi
+      .mocked(fetch)
+      .mockImplementation(async input =>
+        String(input).endsWith('/api/models') ? Response.json({ models }) : Promise.reject(new Error('offline'))
+      );
+  const now = (r: Rig) => [r.component.modelId(), r.component.imageOptions.snapshot()];
+  const idle = (r: Rig) => vi.waitFor(() => expect(r.component.modelBusy()).toBe(false));
+
+  it('刷新后都在，宽高比也是原来那个；不写进草稿', async () => {
+    catalog(other, gpt);
+    const r = await boot(r => {
+      remember(r);
+      landscapeDraft(r);
+    });
+    await idle(r);
+    expect(now(r)).toEqual(['gpt', remembered]);
+    expect(r.component.modelMessage()).toBe('');
+    r.component.onPromptChanged(plainPrompt('改一个字'));
+    await vi.waitFor(() => expect(r.store.saveStudioDraft).toHaveBeenCalled());
+    expect(Object.keys(r.store.saveStudioDraft.mock.lastCall![0]).sort()).toEqual([
+      'aspectRatio',
+      'document',
+      'fields',
+      'values'
+    ]);
+    expect(JSON.parse(r.preferences.get('image-options-v1')!.payload)).toEqual(remembered);
+  });
+
+  it('断网时草稿照常打开，记住的不变，也不说成下架；重新联网后恢复', async () => {
+    const r = await boot(r => {
+      remember(r);
+      landscapeDraft(r);
+    });
+    await idle(r);
+    expect(r.component.serialized().text).toBe('存着的草稿');
+    expect([r.component.selectedModel(), r.component.modelMessage()]).toEqual([null, '测试禁止真实网络']);
+    r.component.onPromptChanged(plainPrompt('断网时接着写'));
+    catalog(other, gpt);
+    await r.component.refreshModels();
+    expect(now(r)).toEqual(['gpt', remembered]);
+    expect([r.component.modelMessage(), r.preferences.get('image-options-v1')!.revision]).toEqual(['', 1]);
+  });
+
+  it('模型下架时换成能用的并说明，提交的请求里只有目录里的选项；用过以后不再说', async () => {
+    catalog(other);
+    const r = await boot(r => {
+      remember(r);
+      landscapeDraft(r);
+    });
+    await idle(r);
+    expect(r.component.modelMessage()).toBe(
+      '上次用的模型已经不开放，换成了「Other」。「Other」不支持原来选的宽高比、分辨率、质量、张数，已换成默认值。'
+    );
+    expect(r.component.imageOptions.request(r.component.selectedModel()!)).toEqual({ size: '1024x1024' });
+    // 只是打开过，不改掉记着的
+    expect(JSON.parse(r.preferences.get('platform-model-v1')!.payload)).toBe('gpt');
+
+    r.component.setImageSize('1024x1024');
+    await vi.waitFor(() => expect(JSON.parse(r.preferences.get('platform-model-v1')!.payload)).toBe('other'));
+    await r.component.refreshModels();
+    expect(r.component.modelMessage()).toBe('');
+  });
+
+  it('另一个标签页换了模型就跟着换，自己选的参数留着', async () => {
+    catalog(gpt, { ...gpt, id: 'second', name: 'Second' });
+    const r = await boot(r => remember(r));
+    await idle(r);
+    r.component.setImageCount(1);
+    await vi.waitFor(() => expect(r.preferences.get('image-options-v1')!.revision).toBe(2));
+    r.preferences.set('platform-model-v1', { payload: '"second"', revision: 2 });
+    r.updates.next(null);
+    await vi.waitFor(() => expect(r.component.modelId()).toBe('second'));
+    expect(r.component.imageOptions.snapshot()).toEqual({ ...remembered, count: 1 });
+  });
+
+  it('接连换模型和参数：存的时候读到旧的不会退回去，最后存下的是最后选的', async () => {
+    catalog(gpt, { ...gpt, id: 'second', name: 'Second' });
+    const r = await boot(r => remember(r));
+    await idle(r);
+    const first = deferred<number[]>();
+    r.store.savePreferences.mockReturnValueOnce(first.promise);
+    const saving = r.component.chooseModel('second');
+    await vi.waitFor(() => expect(r.store.savePreferences).toHaveBeenCalled());
+    r.updates.next(null);
+    r.component.setImageCount(1);
+    await r.component.refreshModels();
+    expect([r.component.modelId(), r.component.imageCount()]).toEqual(['second', 1]);
+    first.resolve([2, 2]);
+    await saving;
+    expect(JSON.parse(r.preferences.get('platform-model-v1')!.payload)).toBe('second');
+    expect(JSON.parse(r.preferences.get('image-options-v1')!.payload)).toEqual({ ...remembered, count: 1 });
+  });
+
+  it('存不进去时照用现在选的，并说明刷新后会变回去', async () => {
+    catalog(gpt, other);
+    const r = await boot(r => remember(r));
+    await idle(r);
+    r.store.savePreferences.mockRejectedValueOnce(new Error('disk full'));
+    await r.component.chooseModel('other');
+    expect(r.component.modelId()).toBe('other');
+    expect(r.component.modelMessage()).toBe('没能记住这次选的模型和参数，刷新后会变回原来的。');
+  });
+
+  it('换到另一个工作区，不留着上一个的「已换成默认值」', async () => {
+    catalog(gpt, other);
+    const r = await boot(r => remember(r));
+    await idle(r);
+    await r.component.chooseModel('other');
+    expect(r.component.modelMessage()).toContain('不支持原来选的');
+    const next = memoryStore();
+    next.preferences.set('platform-model-v1', { payload: '"other"', revision: 1 });
+    vi.mocked(LocalMediaStore.open).mockResolvedValue(next.store as unknown as LocalMediaStore);
+    await r.component.selectWorkspace(nextProfileId);
+    await vi.waitFor(() => expect(r.component.localStatus()).toBe('ready'));
+    expect([r.component.modelId(), r.component.modelMessage()]).toEqual(['other', '']);
+  });
+
+  it('换到另一个工作区用它自己的，等上一个存完才换', async () => {
+    catalog(gpt, other);
+    const r = await boot(r => remember(r));
+    await idle(r);
+    const next = memoryStore();
+    next.preferences.set('platform-model-v1', { payload: '"gpt"', revision: 1 });
+    vi.mocked(LocalMediaStore.open).mockResolvedValue(next.store as unknown as LocalMediaStore);
+    const save = r.store.savePreferences.getMockImplementation()!;
+    let release!: () => void;
+    r.store.savePreferences.mockImplementationOnce(async changes => {
+      await new Promise<void>(resolve => (release = resolve));
+      return save(changes);
+    });
+    r.component.imageOptions.setImageQuality('low');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    const switching = r.component.selectWorkspace(nextProfileId);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(r.component.currentProfileId()).not.toBe(nextProfileId);
+    release();
+    await switching;
+    await vi.waitFor(() => expect(r.component.currentProfileId()).toBe(nextProfileId));
+    await vi.waitFor(() => expect(r.component.localStatus()).toBe('ready'));
+    expect(JSON.parse(r.preferences.get('image-options-v1')!.payload)).toEqual({ ...remembered, quality: 'low' });
+    expect(r.component.imageOptions.snapshot()).toMatchObject({ aspectRatio: '1:1', quality: 'low', count: 1 });
+    r.component.setImageCount(4);
+    await vi.waitFor(() => expect(next.preferences.has('image-options-v1')).toBe(true));
+    expect(r.preferences.get('image-options-v1')!.revision).toBe(2);
   });
 });
 

@@ -81,7 +81,14 @@ import {
   type BackupWorkspace
 } from './backup-workspaces';
 import { Composer } from './create/composer';
-import { formatImageSize, ImageOptions } from './create/image-options';
+import {
+  formatImageSize,
+  imageModelKey,
+  ImageOptions,
+  imageParametersKey,
+  readImageParameters,
+  saveImageOptions
+} from './create/image-options';
 import { CreditsPanel } from './credits-panel';
 import {
   cardSizeOptions,
@@ -362,6 +369,14 @@ const heldNotices = {
   ready:
     '导出视频时没有换本机工作区，现在打开的还是原来那一份。换过去以后，才能提交新的生成任务。原来那一份的内容和没做完的任务都会留着。'
 };
+/** 模型不支持、没能留下的几项。 */
+function replacedNotice(model: string, lost: string[]): string {
+  const options = lost.filter(label => label !== '参考图');
+  return (
+    (options.length ? `「${model}」不支持原来选的${options.join('、')}，已换成默认值。` : '') +
+    (lost.includes('参考图') ? `「${model}」不支持参考图，已移除。` : '')
+  );
+}
 /** 等着换副本时，各页的提交按钮旁边说的。 */
 const switchReasons = {
   exporting: '正在导出视频。结束或取消以后，请点页面最上面的「现在换过去」，才能提交新的生成任务。',
@@ -492,6 +507,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 灵感请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
   private catalogReloadPending = false;
   private dirtyInput = false;
+  /** 正在存模型和参数，存的时候又改了就再存一次。 */
+  private optionsSaving: Promise<void> | null = null;
+  private readonly rememberingOptions = signal(false);
+  private optionsChanged = false;
+  /** 本机记着的模型或参数已经不开放，现在用的是换上的。 */
+  private optionsReplaced = false;
+  /** 已经读过哪一份工作区记着的参数。 */
+  private optionsEpoch = -1;
   private readonly subscriptions = new Subscription();
   private library?: WorkLibrarySession;
   private workMetadata?: WorkMetadataSession;
@@ -533,6 +556,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     },
     state => this.remotePreviews.set(state)
   );
+  /** 上次提交以后又动过表单。 */
+  preparingNext = false;
   readonly resultMimeType = signal<ImageMimeType | null>(null);
   readonly imageExtension = imageExtension;
   readonly formatBytes = formatBytes;
@@ -701,10 +726,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly promptState = signal<PromptState>(plainPrompt(''));
   readonly serialized = computed(() => serializePrompt(this.promptState()));
   readonly imageOptions = new ImageOptions({
-    locked: () => this.inFlight(),
-    ratioChanged: () => this.keepDraft()
+    locked: () => this.optionsLocked(),
+    ratioChanged: () => this.keepDraft(),
+    changed: () => void this.rememberOptions()
   });
-  // 外壳和现有用例还按这些名字读写。创作台换新布局时改成直接用 imageOptions
   readonly models = this.imageOptions.models;
   readonly modelId = this.imageOptions.modelId;
   readonly selectedModel = this.imageOptions.selectedModel;
@@ -749,6 +774,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
 
   readonly modelBusy = signal(false);
   readonly modelMessage = signal('');
+  readonly referenceMessage = signal('');
   readonly creditAccount = signal<CreditAccount | null>(null);
   readonly creditBusy = signal(false);
   readonly creditMessage = signal('');
@@ -844,9 +870,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly syncBlocksAdoption = computed(() => this.previousCopies().some(copy => copy.synced && copy.adoptable));
   readonly adoptingWorkspace = signal(false);
   readonly taskBusy = computed(() => this.uncertain() || this.activityBusy());
-  /** 不能换掉正在写的内容：有任务在跑，或者页面收着。只是在核对该用哪一份副本时可以。 */
-  readonly editingBlocked = computed(() => this.taskBusy() || this.workspaceSwitching() || this.identityBlocked());
-  readonly inFlight = computed(() => this.editingBlocked() || this.workspaceChecking());
+  /** 不能换掉正在写的内容：本机数据正在变动，或者页面收着。有任务在跑不算，写的是下一次的；只是在核对该用哪一份副本时也可以。 */
+  readonly editingBlocked = computed(
+    () => this.dataBusy() || this.sync().busy || this.workspaceSwitching() || this.identityBlocked()
+  );
+  /** 模型和参数存在本机，读出来以前也先不能改。 */
+  readonly optionsLocked = computed(() => this.editingBlocked() || this.localStatus() !== 'ready');
+  /** 不能动任务和作品，也不能再提交。 */
+  readonly inFlight = computed(() => this.taskBusy() || this.editingBlocked() || this.workspaceChecking());
   /** 导出只读本机数据，等人核对的任务不挡住它：核对要登录，没登录也要能备份。 */
   readonly exportBlocked = computed(
     () => this.activityBusy() || this.workspaceSwitching() || this.identityBlocked() || this.workspaceChecking()
@@ -938,8 +969,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       .filter(Boolean)
       .join(' · ');
   });
-  readonly canGenerate = computed(
-    () =>
+  /** 要先登录平台账号才能提交。正在核对保存着的登录时还不知道，先等它。 */
+  readonly needsSignIn = computed(
+    () => this.targetKind() !== 'platform' || !['signed-in', 'checking'].includes(this.authStatus())
+  );
+  /** 没登录时随时可以点，点了去登录。 */
+  readonly canGenerate = computed(() =>
+    this.needsSignIn() ?
+      !this.working()
+    : this.authStatus() === 'signed-in' &&
       this.localStatus() === 'ready' &&
       this.editorReady() &&
       this.serialized().valid &&
@@ -949,18 +987,26 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       !this.inFlight()
   );
   readonly generateLabel = computed(() =>
-    this.sending() ? '正在生成…'
+    this.working() ? '正在生成…'
+    : this.needsSignIn() ? '登录后生成图片'
+    : this.authStatus() === 'checking' ? '正在核对账号…'
     : this.modelBusy() ? '正在读取模型…'
     : this.sync().busy ? '正在同步…'
     : this.taskBusy() ? '请先核对原请求'
-    : this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform' ? '登录后生成图片'
+    : this.selectedModel() ? `✧ 生成图片 · ${this.imageOptions.totalCredits()} 积分`
     : '✧ 生成图片'
+  );
+  /** 现在不能提交的原因，写在生成按钮旁边。 */
+  readonly submitReason = computed(
+    () => this.switchReason() || (this.working() ? '这一次完成后才能再提交。现在改的内容用在下一次。' : '')
   );
   /** 失败和待核对的原因写在结果旁边，表单里不重复。 */
   readonly composerNotice = computed(() => this.relayNotice() || (this.panelError() ? '' : this.error()));
   readonly draftMessage = computed(
     () =>
-      ({
+      // 参数和提示词各存各的，都存完才算存好
+      (this.rememberingOptions() && ['ready', 'saved'].includes(this.draftStatus()) && '正在保存输入…') ||
+      {
         inactive: '本机保存不可用',
         loading: '正在恢复本机草稿…',
         ready: '输入会自动保存到本机',
@@ -970,7 +1016,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         failed: '草稿保存失败，当前输入仍保留',
         conflict: '另一标签页已修改草稿，请选择保留或载入',
         closed: '本机数据已关闭'
-      })[this.draftStatus()]
+      }[this.draftStatus()]
   );
 
   constructor() {
@@ -1418,8 +1464,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.models.set(models);
       await this.readSettings();
       if (!current()) return;
-      if (!this.store) this.modelId.set(models[0]?.id ?? '');
-      if (this.selectedModel()) this.imageOptions.normalize(this.selectedModel()!);
+      if (!this.store && models.length) this.imageOptions.adopt(models[0]);
       if (!models.length) this.modelMessage.set('平台暂未开放模型，请稍后刷新。');
     } catch (error) {
       if (!current()) return;
@@ -1431,36 +1476,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   async chooseModel(id: string): Promise<void> {
-    const store = this.store,
-      epoch = this.epoch;
-    if (
-      this.settingsBusy() ||
-      this.localStatus() !== 'ready' ||
-      !this.models().some(model => model.id === id) ||
-      !store
-    )
-      return;
-    const version = ++this.modelVersion;
-    const current = () =>
-      !this.disposed && epoch === this.epoch && store === this.store && version === this.modelVersion;
-    const previous = this.modelId();
-    this.modelId.set(id);
-    this.imageOptions.reset(this.selectedModel()!);
-    this.modelBusy.set(true);
-    try {
-      const row = await store.preference('platform-model-v1');
-      if (!current()) return;
-      await store.savePreference('platform-model-v1', JSON.stringify(id), row?.revision ?? null);
-      if (current()) this.modelMessage.set('');
-    } catch {
-      if (current()) {
-        this.modelId.set(previous);
-        if (this.selectedModel()) this.imageOptions.reset(this.selectedModel()!);
-        this.modelMessage.set('模型选择未保存，请刷新后重试。');
-      }
-    } finally {
-      if (current()) this.finishModelOperation();
-    }
+    if (this.optionsLocked() || !this.models().some(model => model.id === id)) return;
+    const lost = this.imageOptions.choose(id);
+    this.modelMessage.set(replacedNotice(this.selectedModel()!.name, lost));
+    this.referenceMessage.set('');
+    await this.rememberOptions();
   }
   async refreshCredits(): Promise<void> {
     const version = ++this.creditVersion,
@@ -1495,7 +1515,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   async generate() {
     if (!this.canGenerate()) return;
-    if (this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform') {
+    if (this.needsSignIn()) {
       await this.openGenerationAccount();
       return;
     }
@@ -1509,8 +1529,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       file = this.referenceImage(),
       epoch = this.epoch;
     const options = this.imageOptions.request(model);
+    this.preparingNext = false;
     this.sending.set(true);
     this.error.set('');
+    // 用了换上的模型或参数，下次打开就不用再说明一遍
+    if (this.optionsReplaced) void this.rememberOptions();
     try {
       await this.refreshCredits();
       if (identity !== this.authUser()?.id || this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform')
@@ -1519,7 +1542,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (!balance) throw new Error(this.creditMessage() || '积分暂不可确认，未发送生成请求。');
       const requiredCredits = model.credits * count;
       if (balance.available < requiredCredits)
-        throw new Error(`可用积分不足：当前 ${balance.available}，本次最多需要 ${requiredCredits}。未发送生成请求。`);
+        throw new Error(
+          `可用积分不足：当前 ${balance.available}，本次最多需要 ${requiredCredits}，还差 ${requiredCredits - balance.available}。未发送生成请求。`
+        );
       const access = await this.adminApi.authorization();
       if (
         access.userId !== identity ||
@@ -1680,72 +1705,65 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const waiting = '正在核对本机工作区，请稍后再选择图片。';
-    if (this.workspaceChecking()) {
-      this.error.set(waiting);
-      return;
-    }
     const epoch = this.epoch;
+    // 换了副本会丢掉选好的图，等核对完再选
+    const refused = () => {
+      if (!this.workspaceChecking() && !this.editingBlocked()) return false;
+      this.referenceMessage.set(
+        `${this.workspaceChecking() ? '正在核对本机工作区' : '本机数据正在更新'}，请稍后再选择图片。`
+      );
+      return true;
+    };
+    if (refused()) return;
     if (
       !model?.supportsImageEditing ||
-      this.inFlight() ||
       !['image/png', 'image/jpeg'].includes(file.type) ||
       !file.size ||
       file.size > 4 * 1024 * 1024
     ) {
-      this.error.set('参考图片仅支持不超过 4 MiB 的 PNG/JPEG。');
+      this.referenceMessage.set('参考图片仅支持不超过 4 MiB 的 PNG/JPEG。');
       return;
     }
     let decoded: ImageBitmap;
     try {
       decoded = await createImageBitmap(file);
     } catch {
-      this.error.set('参考图片无法解码。');
+      this.referenceMessage.set('参考图片无法解码。');
       return;
     }
     try {
       if (decoded.width > 2048 || decoded.height > 2048) {
-        this.error.set('参考图片尺寸不能超过 2048 × 2048。');
+        this.referenceMessage.set('参考图片尺寸不能超过 2048 × 2048。');
         return;
       }
     } finally {
       decoded.close();
     }
-    if (epoch !== this.epoch || model !== this.selectedModel() || this.disposed) return;
-    if (this.workspaceChecking()) {
-      this.error.set(waiting);
-      return;
-    }
-    if (this.inFlight()) return;
+    if (epoch !== this.epoch || !this.selectedModel()?.supportsImageEditing || this.disposed || refused()) return;
     this.imageOptions.setReferenceImage(file);
-    this.error.set('');
+    this.referenceMessage.set('');
   }
   async reloadDraft() {
-    if (this.settingsBusy()) return;
+    if (this.editingBlocked()) return;
     await this.studio?.reload();
     await this.reconcileIdentity();
   }
   async overwriteDraft() {
-    if (this.settingsBusy()) return;
+    if (this.editingBlocked()) return;
     await this.studio?.keepCurrent();
     await this.reconcileIdentity();
   }
   async applyTemplate(template: PromptTemplate) {
-    if (this.inFlight()) {
-      this.notify('请先等待当前图片任务完成。');
-      return;
-    }
-    // 存着的草稿读出来以前，看不出会不会盖掉改过的内容
-    if (this.localStatus() === 'opening') {
-      this.notify('正在读取本机草稿，请稍后再套用。');
-      return;
-    }
+    if (this.keepsPrompt()) return;
     const issue = applyIssue(template, false);
     if (issue) {
       this.notify(issue);
       return;
     }
-    if (this.promptEdited() && !(await this.confirm(`用「${template.title}」替换当前输入？改过的内容不会保留。`)))
+    if (
+      this.promptEdited() &&
+      !(await this.confirmReplacing(`用「${template.title}」替换当前输入？改过的内容不会保留。`))
+    )
       return;
     this.useTemplate(template);
     this.selectedVersion.set(this.catalog()?.find(entry => entry.template.id === template.id)?.revision ?? 1);
@@ -1756,6 +1774,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.failedTemplateImages.update(ids => new Set([...ids, id]));
   }
   async newImage() {
+    // 会收起正在跑的任务，所以要等它完成
+    if (this.taskBusy()) {
+      this.navigate('studio');
+      return;
+    }
     if (this.keepsPrompt()) return;
     if (this.serialized().text.trim() && !(await this.confirm('开始新的创作并清空当前输入？'))) return;
     this.job.set(null);
@@ -1855,7 +1878,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   async reuseWork(work: Work) {
     if (this.keepsPrompt()) return;
-    if (this.serialized().text.trim() && !(await this.confirm('用这张图片的提示词替换当前输入？'))) return;
+    if (this.serialized().text.trim() && !(await this.confirmReplacing('用这张图片的提示词替换当前输入？'))) return;
     this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
     this.navigate('studio');
@@ -3063,8 +3086,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     clearInterval(this.elapsedTimer);
     this.elapsedTimer = undefined;
   }
-  /** The stacked narrow layout puts the result below the form, so progress and outcomes are scrolled into view. */
+  /**
+   * The stacked narrow layout puts the result below the form, so progress and outcomes are scrolled into view.
+   * 提交以后已经在表单里准备下一次的，不把页面从手底下滚走。
+   */
   private revealResult() {
+    if (this.preparingNext) return;
     afterNextRender(
       () => {
         const panel = document.querySelector<HTMLElement>('.result-panel'),
@@ -3126,7 +3153,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
   private async readyToLeave(): Promise<boolean> {
-    await this.studio?.flush();
+    await Promise.all([this.studio?.flush(), this.optionsSaving]);
     await this.film()?.flush();
     const text = this.mediaText();
     const kept = keepReturnPage({
@@ -3267,15 +3294,25 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async confirm(message: string): Promise<boolean> {
     return (await this.ask(message)) === true;
   }
-  /** 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。 */
-  private async ask(message: string): Promise<boolean | null> {
+  /** 只换掉正在写的内容：窗口开着时任务完成了也照做。 */
+  private async confirmReplacing(message: string): Promise<boolean> {
+    return (await this.ask(message, this.editingBlocked)) === true;
+  }
+  /**
+   * 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。
+   * `busy` 是不能做这件事的情形，回答时和问的时候不一样就不做。
+   */
+  private async ask(
+    message: string,
+    busy: () => boolean = () => this.taskBusy() || this.editingBlocked()
+  ): Promise<boolean | null> {
     if (this.confirmationPending || this.disposed) return null;
     const profileId = this.profileId,
       identity = this.backupIdentity(),
       epoch = this.epoch,
       target = this.targetKind(),
-      blocked = this.editingBlocked(),
-      inFlight = this.inFlight();
+      blocked = busy(),
+      checking = this.workspaceChecking();
     this.confirmationPending = true;
     try {
       const accepted = await confirmAction(message);
@@ -3285,9 +3322,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         identity !== this.backupIdentity() ||
         epoch !== this.epoch ||
         target !== this.targetKind() ||
-        blocked !== this.editingBlocked() ||
+        blocked !== busy() ||
         // 问之前就在核对、现在核对完了，还是同一份：不算变化
-        (!inFlight && this.inFlight())
+        (!blocked && !checking && this.workspaceChecking())
       ) {
         if (accepted) this.notify('当前状态已变化，请重新确认。');
         return null;
@@ -3303,7 +3340,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 现在不能换掉正在写的内容时说明原因。 */
   private keepsPrompt(): boolean {
     if (this.workspaceSwitching()) this.notify('正在切换本机工作区，请稍后再试。');
-    else if (this.editingBlocked()) this.navigate('studio');
+    else if (this.editingBlocked()) this.notify('本机数据正在更新，请稍后再试。');
     // 存着的草稿读出来以前，看不出会不会盖掉它
     else if (this.localStatus() === 'opening') this.notify('正在读取本机草稿，请稍后再试。');
     else return false;
@@ -3468,7 +3505,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private attachWorkspace(store: LocalMediaStore, profile: WorkspaceProfile, initial = false): void {
-    this.imageOptions.clearReferenceImage();
+    this.imageOptions.forget();
+    // 换掉了哪几项说的是上一份；目录没读到的提示还用得上
+    if (this.models().length) this.modelMessage.set('');
+    this.referenceMessage.set('');
     const old = this.store;
     ++this.epoch;
     this.resetSyncScope();
@@ -3520,7 +3560,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.promptInput()?.forgetFocus();
       this.dirtyInput = false;
       this.promptState.set(plainPrompt(''));
-      this.ratio.set('square');
       this.useTemplate(null);
     }
     this.localStatus.set('opening');
@@ -3534,7 +3573,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         state => {
           if (epoch !== this.epoch) return;
           this.promptState.set(state);
-          this.imageOptions.restoreRatio(state.aspectRatio ?? 'square');
+          this.imageOptions.restoreRatio(state.aspectRatio ?? null);
           this.draftTemplateId = state.templateId ?? null;
           this.resolveDraftTemplate();
           this.selectedVersion.set(state.templateVersion ?? 1);
@@ -3599,6 +3638,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (this.sending() || this.dataBusy() || this.modelBusy()) throw new Error('当前操作尚未完成，请稍后切换。');
     await this.studio?.checkpoint();
     await this.film()?.checkpoint();
+    await this.optionsSaving;
   }
   /** 要换成另一份副本：收起页面，把刚写的存回现在这份。存不进去就抛错，留在现在这份。 */
   private async leaveWorkspace(to: string): Promise<void> {
@@ -3615,6 +3655,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.application.tick();
     await this.studio?.checkpoint();
     await this.film()?.leave();
+    await this.optionsSaving;
   }
   /** 换好了，或者没换成：新的那份读完草稿再让人写，不然刚打的几个字会盖掉存着的草稿。 */
   private async showWorkspace(): Promise<void> {
@@ -3625,7 +3666,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 自动保存要等一会儿才写，关库前先把最后的输入写完。 */
   private async closeStore(): Promise<void> {
     const { studio, store } = this;
-    await Promise.all([studio?.flush(), this.film()?.flush()]);
+    await Promise.all([studio?.flush(), this.film()?.flush(), this.optionsSaving]);
     studio?.close();
     await store?.close();
   }
@@ -4090,22 +4131,66 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const store = this.store,
       epoch = this.epoch;
     if (!store) return;
-    const [selection, legacy] = await Promise.all([
-      store.preference('platform-model-v1'),
+    const [selection, parameters, legacy] = await Promise.all([
+      store.preference(imageModelKey),
+      store.preference(imageParametersKey),
       store.preference('providers-v1')
     ]);
     if (epoch !== this.epoch || store !== this.store) return;
-    const selected: unknown = selection ? JSON.parse(selection.payload) : '';
-    if (typeof selected !== 'string') throw new Error('本机模型选择无效。');
-    const model = this.models().find(model => model.id === selected) ?? this.models()[0];
-    if (this.modelId() !== (model?.id ?? '')) {
-      this.modelId.set(model?.id ?? '');
-      if (model) this.imageOptions.reset(model);
-      else this.imageOptions.clearReferenceImage();
+    if (this.optionsEpoch !== epoch) {
+      this.optionsEpoch = epoch;
+      this.imageOptions.recall(readImageParameters(parameters?.payload));
     }
+    // 刚选的还没存完时，读到的是旧的
+    this.useModel(
+      this.optionsSaving ? this.modelId()
+      : selection ? JSON.parse(selection.payload)
+      : ''
+    );
     const old = legacy ? (JSON.parse(legacy.payload) as { providers: unknown[]; defaultId: string }) : null;
     this.legacyProviders = old ? old.providers.map(publicProvider) : [];
     this.legacyDefaultId = old?.defaultId ?? '';
+  }
+  /** 用本机记着的模型和参数，已经不开放的换成能用的并说明。目录没读到时都先留着，不当成下架。 */
+  private useModel(selected: unknown): void {
+    if (typeof selected !== 'string') throw new Error('本机模型选择无效。');
+    const models = this.models(),
+      model = models.find(model => model.id === selected) ?? models[0];
+    if (!model) {
+      this.modelId.set('');
+      return;
+    }
+    const switched = model.id !== this.modelId(),
+      lost = this.imageOptions.adopt(model);
+    const withdrawn = selected && model.id !== selected ? `上次用的模型已经不开放，换成了「${model.name}」。` : '';
+    const notice = withdrawn + replacedNotice(model.name, lost);
+    this.optionsReplaced = !!notice;
+    if (notice || switched) this.modelMessage.set(notice);
+  }
+  /** 记住这个工作区现在选的模型和参数。接连改几次时，存完一次再存最后的样子。 */
+  private rememberOptions(): Promise<void> {
+    this.optionsChanged = true;
+    this.optionsReplaced = false;
+    this.rememberingOptions.set(true);
+    this.optionsSaving ??= this.saveOptions().finally(() => {
+      this.optionsSaving = null;
+      this.rememberingOptions.set(false);
+    });
+    return this.optionsSaving;
+  }
+  private async saveOptions(): Promise<void> {
+    while (this.optionsChanged) {
+      this.optionsChanged = false;
+      const store = this.store,
+        epoch = this.epoch;
+      if (!store) return;
+      try {
+        await saveImageOptions(store, this.modelId(), this.imageOptions.snapshot());
+      } catch {
+        if (epoch === this.epoch && !this.disposed)
+          this.modelMessage.set('没能记住这次选的模型和参数，刷新后会变回原来的。');
+      }
+    }
   }
   /** Follows one task to a settled state: a saved image, a definite failure, or a locked uncertain outcome. */
   private async runTask(
@@ -4475,7 +4560,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private watchPreferences(store: LocalMediaStore): void {
     this.workspaceSubscriptions.add(
       store
-        .preference$('platform-model-v1')
+        .preference$(imageModelKey)
         .pipe(
           concatMap(() => this.readSettings().catch(() => this.storageMessage.set('模型选择读取失败，请刷新后重试。')))
         )

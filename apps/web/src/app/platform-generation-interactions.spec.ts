@@ -9,6 +9,7 @@ import { LocalImageMvp } from './local-image-mvp';
 import { plainPrompt } from './prompts/prompt-state';
 import * as relay from './relay-task-client';
 import type { ProductAuthorization } from './supabase-auth';
+import { cacheFixtureCatalog } from './template-catalog.fixture';
 
 const owner = '10000000-0000-4000-8000-000000000001';
 const model: PlatformModel = { id: 'standard', name: '平台生图', credits: 3, protocol: 'openai' };
@@ -169,6 +170,15 @@ describe('平台生图交互', () => {
     expect(r.element.querySelector('#provider-name, #provider-model, #provider-key')).toBeNull();
     expect(r.render()).not.toContain('浏览器直连');
   });
+  it('连按两次提交的组合键只提交一次；没写提示词、有任务在跑时不提交', async () => {
+    const r = rig();
+    r.component.promptState.set(plainPrompt('  '));
+    await r.component.generate();
+    expect(r.credits).not.toHaveBeenCalled();
+    r.component.promptState.set(plainPrompt('窗边的猫'));
+    await Promise.all([r.component.generate(), r.component.generate()]);
+    expect(r.run).toHaveBeenCalledOnce();
+  });
   it('未登录点击生成只打开平台账号入口，不写任务、不访问模型', async () => {
     const r = rig(false),
       login = vi.spyOn(r.component, 'openGenerationAccount').mockResolvedValue();
@@ -184,11 +194,6 @@ describe('平台生图交互', () => {
   });
   it('切换型号只展示有效组合，清理参考图，不覆盖同画幅的较高分辨率', async () => {
     const r = rig();
-    r.component.localStatus.set('opening');
-    r.render();
-    await r.fixture.whenStable();
-    expect(r.element.querySelector<HTMLSelectElement>('#selected-model')?.disabled).toBe(true);
-    r.component.localStatus.set('ready');
     r.component.models.set(
       validatePlatformModels({
         models: [
@@ -225,7 +230,7 @@ describe('平台生图交互', () => {
     const r = rig();
     r.credits.mockResolvedValue(snapshot(2));
     await r.component.generate();
-    expect(r.component.error()).toContain('当前 2，本次最多需要 3');
+    expect(r.component.error()).toContain('当前 2，本次最多需要 3，还差 1');
     expect(r.run).not.toHaveBeenCalled();
     expect(r.preferences.has('tasks-v1')).toBe(false);
   });
@@ -246,7 +251,7 @@ describe('平台生图交互', () => {
     ]);
     await r.component.chooseModel('standard');
     r.component.setImageCount(2);
-    expect(r.render()).toContain('本次 2 张');
+    expect(r.render()).toContain('✧ 生成图片 · 6 积分');
     r.component.editorReady.set(true);
     r.credits.mockResolvedValue(snapshot(5));
     await r.component.generate();
@@ -265,6 +270,64 @@ describe('平台生图交互', () => {
       expect.objectContaining({ size: '1024x1024', quality: 'high', complexity: 'high' }),
       expect.objectContaining({ size: '1024x1024', quality: 'high', complexity: 'high' })
     ]);
+  });
+  it('一次生成几张时改掉提示词、模型、参数和参考图，再套用模板：后面几张仍按提交时的内容，新写的都还在', async () => {
+    cacheFixtureCatalog();
+    const r = rig();
+    const [first, second] = validatePlatformModels({
+      models: [
+        {
+          ...model,
+          sizes: ['1024x1024', '1536x1024'],
+          qualities: ['low', 'high'],
+          counts: [1, 4],
+          supportsImageEditing: true
+        },
+        { ...model, id: 'second', name: '第二个', counts: [1, 2] }
+      ]
+    });
+    r.component.models.set([first, second]);
+    r.component.imageOptions.adopt(first);
+    r.component.setAspectRatioValue('3:2');
+    r.component.imageOptions.setImageQuality('high');
+    r.component.setImageCount(4);
+    // jsdom 的文件没有 arrayBuffer
+    const picture = (name: string) =>
+      Object.assign(new File([name], `${name}.png`, { type: 'image/png' }), {
+        arrayBuffer: async () => new TextEncoder().encode(name).buffer
+      });
+    r.component.imageOptions.setReferenceImage(picture('old'));
+    r.credits.mockResolvedValue(snapshot(100));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const next = plainPrompt('写给下一次的');
+    r.run.mockImplementationOnce(async () => {
+      r.component.onPromptChanged(plainPrompt('先改一句'));
+      await r.component.applyTemplate(r.component.templates()[0]);
+      expect(r.component.selected()).toBe(r.component.templates()[0]);
+      r.component.onPromptChanged(next);
+      r.component.imageOptions.setReferenceImage(picture('new'));
+      await r.component.chooseModel('second');
+      r.component.setImageCount(2);
+      expect(r.component.canGenerate()).toBe(false);
+      return new Blob(['verified-image'], { type: 'image/png' });
+    });
+    await r.component.generate();
+    expect(r.run).toHaveBeenCalledTimes(4);
+    for (const [run] of r.run.mock.calls)
+      expect([run.dispatch, run.ratio]).toEqual([
+        {
+          modelId: 'standard',
+          accessToken: 'fixture-platform-session',
+          prompt: '测试图片',
+          aspectRatio: '3:2',
+          size: '1536x1024',
+          quality: 'high',
+          referenceImage: { mimeType: 'image/png', data: btoa('old') }
+        },
+        'landscape'
+      ]);
+    expect([r.component.promptState(), r.component.modelId(), r.component.imageCount()]).toEqual([next, 'second', 2]);
+    expect(r.component.canGenerate()).toBe(true);
   });
   it('一张生成失败后停止队列，已持久化任务不会自动补发', async () => {
     const r = rig();
