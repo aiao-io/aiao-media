@@ -199,10 +199,13 @@ describe('创作表单', () => {
 
     await r.open('image-parameters');
     r.field('image-count')!.focus();
+    const focus = vi.spyOn(trigger, 'focus');
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     r.fixture.detectChanges();
     expect(panel()).toBeNull();
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    // 按钮可能已经滚出画面，点一下空白处不该把页面拉回去
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
 
     await r.open('image-parameters');
     r.field('image-count')!.focus();
@@ -266,6 +269,7 @@ describe('创作表单', () => {
 
     await r.open('image-parameters');
     expect(r.options('image-resolution')).toEqual(['1K', '2K']);
+    expect(r.options('image-thinking-level')).toEqual(['minimal', 'high']);
     r.click('16:9');
     await r.choose('image-thinking-level', 'high');
     expect([r.options('image-resolution'), r.field('image-thinking-level')!.value]).toEqual([['2K'], 'high']);

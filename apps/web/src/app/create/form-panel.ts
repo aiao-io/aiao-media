@@ -57,13 +57,14 @@ export class FormPanel {
     this.open.set(false);
     this.trigger().nativeElement.focus();
   }
-  /** 点了面板外面。点的是别的输入框或按钮时，焦点该去那里。 */
+  /** 点了面板外面。点的是别的输入框或按钮时，焦点该去那里；按钮已经滚出画面时，不把页面拉回去。 */
   pressed(event: Event): void {
     if (!this.open() || this.contains(event.target)) return;
     this.open.set(false);
     setTimeout(() => {
       const active = document.activeElement;
-      if (!active || active === document.body || !active.isConnected) this.trigger().nativeElement.focus();
+      if (!active || active === document.body || !active.isConnected)
+        this.trigger().nativeElement.focus({ preventScroll: true });
     });
   }
   /** 用 Tab 走出了面板。 */

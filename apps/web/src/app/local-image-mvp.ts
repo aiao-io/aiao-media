@@ -1452,14 +1452,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.modelBusy.set(true);
     this.modelMessage.set('');
     try {
-      const response = await fetch(apiEndpoint('/api/models'), {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: this.lifetime.signal
-      });
-      if (!response.ok) throw new Error('平台模型暂不可用，请稍后刷新。');
-      const models = validatePlatformModels(await response.json());
+      const models = await this.readModels();
       if (!current()) return;
       this.models.set(models);
       await this.readSettings();
@@ -4126,6 +4119,21 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.syncAfterRelay = false;
     if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
       void this.product?.resume();
+  }
+  /** 没连上、服务出错或者读到的不对，用户能做的都是稍后再刷新。 */
+  private async readModels() {
+    try {
+      const response = await fetch(apiEndpoint('/api/models'), {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: this.lifetime.signal
+      });
+      if (response.ok) return validatePlatformModels(await response.json());
+    } catch {
+      // 和下面同一句说明
+    }
+    throw new Error('平台模型暂不可用，请稍后刷新。');
   }
   private async readSettings() {
     const store = this.store,

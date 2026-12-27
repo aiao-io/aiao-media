@@ -2542,6 +2542,20 @@ describe('记住这个工作区的模型和参数', () => {
     expect(JSON.parse(r.preferences.get('image-options-v1')!.payload)).toEqual(remembered);
   });
 
+  it('草稿的画幅档位和记着的不一样时按草稿的，别的参数不变，也不改掉记着的', async () => {
+    catalog(gpt);
+    const r = await boot(r => {
+      remember(r);
+      r.store.studioDraft.mockResolvedValue({
+        revision: 1,
+        state: { ...plainPrompt('竖版草稿'), aspectRatio: 'portrait' }
+      } as never);
+    });
+    await idle(r);
+    expect(r.component.imageOptions.snapshot()).toEqual({ ...remembered, aspectRatio: '2:3', size: '1024x1536' });
+    expect(JSON.parse(r.preferences.get('image-options-v1')!.payload)).toEqual(remembered);
+  });
+
   it('断网时草稿照常打开，记住的不变，也不说成下架；重新联网后恢复', async () => {
     const r = await boot(r => {
       remember(r);
@@ -2549,7 +2563,7 @@ describe('记住这个工作区的模型和参数', () => {
     });
     await idle(r);
     expect(r.component.serialized().text).toBe('存着的草稿');
-    expect([r.component.selectedModel(), r.component.modelMessage()]).toEqual([null, '测试禁止真实网络']);
+    expect([r.component.selectedModel(), r.component.modelMessage()]).toEqual([null, '平台模型暂不可用，请稍后刷新。']);
     r.component.onPromptChanged(plainPrompt('断网时接着写'));
     catalog(other, gpt);
     await r.component.refreshModels();

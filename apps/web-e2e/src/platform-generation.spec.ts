@@ -262,7 +262,7 @@ test('刷新、断网重开和重新联网后模型和参数都在；另一个�
   await expect(page.locator('[contenteditable=true]')).toHaveText('记住参数');
   await expect(summary(page)).toHaveCount(0);
   await expect(page.locator('#selected-model')).toHaveText('暂无可用模型');
-  await expect(page.locator('.composer-note')).not.toContainText('不开放');
+  await expect(page.locator('.composer-note')).toHaveText('平台模型暂不可用，请稍后刷新。');
   await context.unroute('**/api/models');
   await setupPlatform(context, { models });
   await page.getByRole('button', { name: '刷新模型', exact: true }).click();
