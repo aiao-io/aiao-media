@@ -70,7 +70,7 @@ export default class OperationsPage {
       operation: operationLabel(entry.action, entry.after),
       actor: personLabel(entry.actorId, data!.people),
       target: personLabel(entry.targetId, data!.people),
-      summary: operationSummary(entry.action, entry.after)
+      summary: operationSummary(entry.action, entry.before, entry.after)
     }));
   });
   /** 换页、换条件之后详情对应的那一行不在了，一起关掉。 */

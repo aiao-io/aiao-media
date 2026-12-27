@@ -105,6 +105,35 @@ describe('后台运营函数的调用', () => {
     });
   });
 
+  it('读取和修改图片上限；说明被拒绝的原因，不当成版本冲突', async () => {
+    const client = new ProductClient(async () => access);
+    const settings = {
+      imageLimit: 5,
+      revision: 1,
+      updatedAt: '2026-12-02T00:00:00+00:00',
+      updatedBy: actor,
+      people: { [actor]: { email: 'owner@example.test', displayName: '站长' } }
+    };
+    respond(settings);
+    expect(await client.consoleGenerationSettings()).toEqual(settings);
+    expect(sent()).toEqual({ url: 'media_console_generation_settings', body: {} });
+
+    respond({ ...settings, extra: '不认识的字段不留在页面上' });
+    expect(await client.consoleSetImageLimit(actor, { imageLimit: 5, revision: 0, requestId })).toEqual(settings);
+    expect(sent()).toEqual({
+      url: 'media_console_set_image_limit',
+      body: { p_image_limit: 5, p_revision: 0, p_request_id: requestId }
+    });
+
+    respond({ code: '22023', details: 'image_limit_invalid' }, 400);
+    await expect(client.consoleSetImageLimit(actor, { imageLimit: 0, revision: 1, requestId })).rejects.toMatchObject({
+      status: 400,
+      message: '请填写 1 到 10 的整数。'
+    });
+    respond({ imageLimit: 0, revision: 0, updatedAt: null, updatedBy: null, people: {} });
+    await expect(client.consoleGenerationSettings()).rejects.toMatchObject({ code: 'INVALID_RECEIPT' });
+  });
+
   it('打开确认框之后换了账号，写入不发出去', async () => {
     const client = new ProductClient(async () => access);
     await expect(

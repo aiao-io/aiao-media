@@ -35,7 +35,7 @@ describe('后台的菜单', () => {
       '媒体平台',
       '供应商密钥'
     ]);
-    expect(labels(menu, 'console-operations')).toEqual(['用户与积分', '任务与用量', '操作记录']);
+    expect(labels(menu, 'console-operations')).toEqual(['用户与积分', '任务与用量', '生成设置', '操作记录']);
     expect(labels(menu, 'space-settings')).toEqual(expect.arrayContaining(['成员与权限', '添加成员', '账户资料']));
     expect(menu.at(-1)?.id).toBe('space-settings');
   });
@@ -73,6 +73,7 @@ describe('后台的菜单', () => {
       for (const segment of [
         'users',
         'tasks',
+        'generation-settings',
         'operations',
         'dev-ledger',
         'platforms',

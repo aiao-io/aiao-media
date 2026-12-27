@@ -93,7 +93,8 @@ export async function setupPlatform(
     return route.fulfill({
       json: {
         account: { balance: state.balance, reserved: state.reserved, available: state.balance - state.reserved },
-        entries: state.entries
+        entries: state.entries,
+        limits: { concurrentImages: 3 }
       }
     });
   });

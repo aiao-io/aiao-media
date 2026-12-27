@@ -569,6 +569,38 @@ test('积分为零明确阻止接单且不创建任务', async ({ context, page 
   expect(relay.tasks.size).toBe(0);
 });
 
+for (const [reason, error] of [
+  ['account_limit', '同时生成的图片已到账号上限，请等其中一张完成后再提交；本次未扣积分。'],
+  ['server_busy', '服务器正忙，请稍后再提交；本次未扣积分。']
+])
+  test(`接单被拒（${reason}）时这一张记为失败，不变成待核对，之后照常生成`, async ({ context, page }) => {
+    await setupPlatform(context, { balance: 10 });
+    const png = await pngFixture();
+    const relay = await taskFixture(context, () => ({ json: { data: [{ b64_json: png.toString('base64') }] } }));
+    let refused = 0;
+    await context.route('**/api/relay/tasks/**', route => {
+      if (refused || route.request().method() !== 'PUT') return route.fallback();
+      refused++;
+      return route.fulfill({ status: 429, json: { error, reason } });
+    });
+    await platformAccount(page);
+    await prompt(page);
+    const generate = page.getByRole('button', { name: '✧ 生成图片' });
+    await generate.click();
+    const result = page.getByRole('region', { name: '生成结果' });
+    await expect(result.getByRole('heading', { name: '这次图片没有生成成功' })).toBeVisible();
+    await expect(result).toContainText('本次未扣积分');
+    await expect(page.getByText('待核对')).toHaveCount(0);
+    expect(refused).toBe(1);
+    expect(relay.tasks.size).toBe(0);
+    expect(relay.account).toMatchObject({ balance: 10, reserved: 0 });
+
+    await generate.click();
+    await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
+    await expect.poll(() => relay.account.balance).toBe(7);
+    expect(relay.calls).toBe(1);
+  });
+
 test('成功后仅消费模型配置积分，流水与任务一致，备份不含会话和设备令牌', async ({ context, page }) => {
   const account = await setupPlatform(context, { balance: 10 });
   const png = await pngFixture();
