@@ -23,6 +23,7 @@ owner: TBD
 - [ ] 移动设备验收（隔离验收，真机另验，[MEDIA-US-107](../stories/generation/MEDIA-US-107-mobile-verification.md)）
 - [ ] TTS、ASR、音乐与视频生成（[MEDIA-US-111](../stories/generation/MEDIA-US-111-multimodal-generation.md)）
 - [ ] 图文成片：图片、文案、配音和音乐在本机合成并导出（[MEDIA-US-116](../stories/generation/MEDIA-US-116-image-text-video.md)）
+- [ ] 创作台：提示词、模型、参数和生成按钮在同一屏，生成时可以准备下一次（[MEDIA-US-117](../stories/generation/MEDIA-US-117-creation-desk.md)）
 
 以下四项按 [D-27](../decisions.md#d-27从单个素材到成片分四个阶段) 排在后续阶段：
 
@@ -47,6 +48,7 @@ owner: TBD
 - [MEDIA-US-114 真实音乐与音效供应商](../stories/generation/MEDIA-US-114-music-and-sound-effects.md) (Medium)
 - [MEDIA-US-115 生成内容的 AI 标识](../stories/generation/MEDIA-US-115-ai-content-label.md) (High)
 - [MEDIA-US-116 图文成片](../stories/generation/MEDIA-US-116-image-text-video.md) (Medium)
+- [MEDIA-US-117 创作台](../stories/generation/MEDIA-US-117-creation-desk.md) (High)
 
 ## 非目标
 
