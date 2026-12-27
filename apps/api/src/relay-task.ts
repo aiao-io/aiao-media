@@ -3,7 +3,7 @@ import { relayResultKey, relayTaskTokenHash, relayTaskTokenHeader, sealRelayResu
 import { removeStoredMediaInput } from './media-input-api.ts';
 import { normalizeMediaResponse, type MediaDispatch, type MediaResultKind } from './media-provider.ts';
 import { MiniMaxSpeechRejected } from './minimax-speech.ts';
-import { bounded, DatabaseOutdatedError, errorBody, ProductApiError } from './product-http.ts';
+import { bounded, DatabaseOutdatedError, errorBody, ImageLimitError, ProductApiError } from './product-http.ts';
 import {
   BackendRelayCredits,
   type RelayCreditInput,
@@ -37,6 +37,8 @@ type RelayTaskRow = {
   usage_operation: RelayTaskUsage['operation'] | null;
   model_id: string | null;
   model_label: string | null;
+  // 图片生成结束后要告诉数据库让出名额：pending 还没写成，sent 已经写成。空值是不占名额的任务
+  generation_report: 'pending' | 'sent' | null;
 };
 type Dispatch = {
   taskId: string;
@@ -67,6 +69,8 @@ export const relayTaskLimits = {
 const definite = [400, 401, 403, 404, 413, 422, 429];
 const closed = (row: RelayTaskRow) => row.status === 'abandoned' || row.status === 'deleted';
 const running = (row: RelayTaskRow) => row.status === 'preparing' || row.status === 'dispatched';
+const usesImagePlace = (usage?: RelayTaskUsage) =>
+  usage?.operation === 'text-to-image' || usage?.operation === 'reference-image';
 const digest = async (value: string) =>
   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), byte =>
     byte.toString(16).padStart(2, '0')
@@ -120,29 +124,34 @@ export class RelayTask {
     const alarm = await this.ctx.storage.getAlarm?.();
     if (alarm == null) await this.schedule(row);
   }
-  alarm() {
-    return this.exclusive(async () => {
-      let row = this.row();
-      if (!row) return;
-      if (row.input_cleanup === 'pending' && row.status !== 'dispatched' && row.status !== 'preparing') {
-        try {
-          await this.cleanupInput(row);
-        } catch {
-          await this.ctx.storage.setAlarm(Date.now() + relayTaskLimits.creditRetryMs);
-          return;
-        }
-        row = this.row();
-        if (!row) return;
+  async alarm() {
+    await this.report(await this.exclusive(() => this.tick()));
+  }
+  /** 闹钟到点要做的事；图片已经生成好、名额还没让出时返回那一行。 */
+  private async tick(): Promise<RelayTaskRow | null> {
+    let row = this.row();
+    if (!row) return null;
+    if (row.input_cleanup === 'pending' && row.status !== 'dispatched' && row.status !== 'preparing') {
+      try {
+        await this.cleanupInput(row);
+      } catch {
+        await this.ctx.storage.setAlarm(Date.now() + relayTaskLimits.creditRetryMs);
+        return null;
       }
-      if (Date.now() >= row.created_at + relayTaskLimits.retentionMs) return this.expire(row);
-      if (running(row)) {
-        const recovered = row.status === 'dispatched' && (await this.env.RELAY_RESULTS.head(row.task_id));
-        const next = this.update(recovered ? 'received' : 'needs_review');
-        return recovered ? this.schedule(next) : this.releaseAndSchedule(next);
-      }
-      if (this.needsRelease(row)) return this.releaseAndSchedule(row);
-      await this.schedule(row);
-    });
+      row = this.row();
+      if (!row) return null;
+    }
+    if (Date.now() >= row.created_at + relayTaskLimits.retentionMs) {
+      await this.expire(row);
+      return null;
+    }
+    if (running(row)) {
+      const recovered = row.status === 'dispatched' && (await this.env.RELAY_RESULTS.head(row.task_id));
+      row = this.update(recovered ? 'received' : 'needs_review');
+    }
+    if (this.needsRelease(row)) await this.releaseAndSchedule(row);
+    else await this.schedule(row);
+    return this.row();
   }
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -200,7 +209,8 @@ export class RelayTask {
       ['input_cleanup', 'TEXT'],
       ['usage_operation', 'TEXT'],
       ['model_id', 'TEXT'],
-      ['model_label', 'TEXT']
+      ['model_label', 'TEXT'],
+      ['generation_report', 'TEXT']
     ])
       if (!columns.has(name)) this.ctx.storage.sql.exec(`ALTER TABLE relay_task ADD COLUMN ${name} ${type}`);
     return [...this.ctx.storage.sql.exec<RelayTaskRow>('SELECT * FROM relay_task')][0] ?? null;
@@ -224,7 +234,7 @@ export class RelayTask {
   private insert(taskId: string, hash: string, fingerprint: string, status: RelayTaskRow['status'], input?: Dispatch) {
     const created = Date.now();
     this.ctx.storage.sql.exec(
-      'INSERT INTO relay_task (task_id,token_hash,fingerprint,status,created_at,updated_at,owner_id,cost,credit_state,operation,result_kind,result_mime,result_manifest,provider_request_id,input_id,input_cleanup,usage_operation,model_id,model_label) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO relay_task (task_id,token_hash,fingerprint,status,created_at,updated_at,owner_id,cost,credit_state,operation,result_kind,result_mime,result_manifest,provider_request_id,input_id,input_cleanup,usage_operation,model_id,model_label,generation_report) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       taskId,
       hash,
       fingerprint,
@@ -243,7 +253,8 @@ export class RelayTask {
       input?.request?.operation === 'speech-to-text' ? 'pending' : null,
       input?.usage.operation ?? null,
       input?.usage.modelId ?? null,
-      input?.usage.modelLabel ?? null
+      input?.usage.modelLabel ?? null,
+      usesImagePlace(input?.usage) ? 'pending' : null
     );
     return this.row()!;
   }
@@ -287,6 +298,30 @@ export class RelayTask {
       !(row.status === 'needs_review' && row.operation !== null)
     );
   }
+  /** 已经结束、积分还要等设备取回才结算的图片：名额现在就该让出来。其余情况由退回或扣费一起让出。 */
+  private needsReport(row: RelayTaskRow) {
+    return (
+      row.generation_report === 'pending' &&
+      row.credit_state === 'reserved' &&
+      !running(row) &&
+      !this.needsRelease(row)
+    );
+  }
+  /** 告诉数据库图片已经生成好。不占队列，取结果不用等它；写不成就留给已经排好的闹钟再试。 */
+  private async report(row: RelayTaskRow | null) {
+    if (!row || !this.needsReport(row)) return;
+    try {
+      await this.credits.finish(row.task_id);
+    } catch (error) {
+      if (!(error instanceof ProductApiError && error.status === 404)) return;
+    }
+    await this.exclusive(async () => {
+      const latest = this.row();
+      if (!latest || !this.needsReport(latest)) return;
+      this.ctx.storage.sql.exec("UPDATE relay_task SET generation_report='sent'");
+      await this.schedule(this.row()!);
+    });
+  }
   private async cleanupInput(row: RelayTaskRow): Promise<void> {
     if (!row.input_id || row.input_cleanup === 'complete' || !row.owner_id) return;
     await removeStoredMediaInput(this.env, row.input_id, row.owner_id);
@@ -302,7 +337,7 @@ export class RelayTask {
   private schedule(row: RelayTaskRow) {
     const expires = row.created_at + relayTaskLimits.retentionMs;
     const at =
-      row.input_cleanup === 'pending' || this.needsRelease(row) ?
+      row.input_cleanup === 'pending' || this.needsRelease(row) || this.needsReport(row) ?
         Math.min(Date.now() + relayTaskLimits.creditRetryMs, expires)
       : expires;
     return this.ctx.storage.setAlarm(
@@ -328,6 +363,12 @@ export class RelayTask {
     try {
       receipt = await this.credits.reserve(this.creditInput(row));
     } catch (error) {
+      // 到上限时数据库什么都没有留下，这里也不留：记成已拒绝就会封存标识，之后不能再提交
+      if (error instanceof ImageLimitError) {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        throw error;
+      }
       // 数据库太旧时预占函数根本不存在，肯定没有占用积分，和余额不足一样算明确拒绝
       const refused =
         error instanceof DatabaseOutdatedError ||
@@ -493,8 +534,8 @@ export class RelayTask {
     const [status, upstreamStatus] = await this.answer(pending, key, taskId, input, authorization).catch(
       (): [RelayTaskStatus, null] => ['needs_review', null]
     );
-    await this.exclusive(async () => {
-      if (this.row()?.status !== 'dispatched') return;
+    const ended = await this.exclusive(async () => {
+      if (this.row()?.status !== 'dispatched') return null;
       const row = this.update(status, upstreamStatus);
       try {
         await this.cleanupInput(row);
@@ -504,7 +545,9 @@ export class RelayTask {
       const latest = this.row()!;
       if (status === 'received' || (status === 'needs_review' && input.resultKind)) await this.schedule(latest);
       else await this.releaseAndSchedule(row);
+      return this.row();
     });
+    await this.report(ended);
   }
   private async status(row: RelayTaskRow, seconds: number) {
     if (running(row) && seconds > 0 && !this.leaving)

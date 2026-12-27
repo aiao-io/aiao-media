@@ -22,7 +22,7 @@
 
 ## 第一次启用（自托管）
 
-先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 37。以下命令都在部署目录（`tmp/self-hosted`）里执行。
+先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 38。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
 1. **准备文件**。在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，域名和首次安装时相同，别名不用再写，会沿用。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
 

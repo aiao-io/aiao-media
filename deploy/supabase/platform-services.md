@@ -45,7 +45,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，最后 [38](#图片并发上限schema-38)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
@@ -88,6 +88,25 @@ SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' A
 6. 依次发布 API 与 Admin。
 
 联合部署不执行上面这几份，用发布包里的 `database/upgrade.sql`，它已经包含这些升级和 `media-sso.sql`。
+
+## 图片并发上限（schema 38）
+
+每个账号最多同时生成几张图片，默认 3，整个部署一个数，可以设成 1 到 10。生成好、还没取回的不算，配音、转写、音乐和视频不算。超过的在调用模型之前拒绝，不扣积分。背景见 [MEDIA-US-212](../../requirements/stories/account/MEDIA-US-212-image-concurrency-limit.md)。
+
+升级包 `upgrade-generation-limit.sql`（37 → 38）加一张设置表、一个可空的列和几个函数，不改已有数据，重复执行不会改掉已经设过的上限。新版 API 预占积分时调用这里的函数，旧版 API 在新库上照常工作，只是不受限制。所以**先升级数据库，再发布 API，最后发布 Admin**。
+
+1. 备份正式项目，确认数据库在 schema 37。
+2. 执行 `upgrade-generation-limit.sql`。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql` 里新增的授权。
+3. 发布 API，再发布 Admin。
+
+管理员在后台的「运营 → 生成设置」里改，保存后下一次提交就按新值判断。没有管理端的部署，由数据库属主在 SQL 编辑器里执行：
+
+```sql
+SELECT media_private.set_image_limit(2);
+-- 核对：操作者是全零标识，带改之前和改之后
+SELECT created_at, actor_id, before_data, after_data
+FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id DESC;
+```
 
 ## 首批提示词模板
 

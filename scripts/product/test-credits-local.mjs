@@ -76,18 +76,20 @@ try {
   // 预占和放弃按现行 API 的调用方式；只有「Reserve failed task」那一处仍用旧版 API 的五个参数，两种都要能用
   const usage = { p_operation: 'text-to-image', p_model_id: 'fixture-model', p_model_label: '验收模型' };
   const taskIds = Array.from({ length: 8 }, () => randomUUID());
-  const reservations = await Promise.all(
-    taskIds.map(task =>
-      admin.rpc('media_reserve_task', {
-        p_owner: owner.id,
-        p_task: task,
-        p_cost: 7,
-        p_fingerprint: 'a'.repeat(64),
-        p_token_hash: 'b'.repeat(64),
-        ...usage
-      })
-    )
-  );
+  const reserveAll = (tasks, user, cost) =>
+    Promise.all(
+      tasks.map(task =>
+        admin.rpc('media_reserve_generation', {
+          p_owner: user.id,
+          p_task: task,
+          p_cost: cost,
+          p_fingerprint: 'a'.repeat(64),
+          p_token_hash: 'b'.repeat(64),
+          ...usage
+        })
+      )
+    );
+  const reservations = await reserveAll(taskIds, owner, 7);
   assert.equal(reservations.filter(result => !result.error).length, 1);
   assert.ok(reservations.filter(result => result.error).every(result => result.error.code === 'PT402'));
   const task = taskIds[reservations.findIndex(result => !result.error)];
@@ -124,12 +126,42 @@ try {
     ...usage
   };
   ok(await admin.rpc('media_abort_task', abandoned), 'Seal before delayed reservation');
-  const delayed = ok(await admin.rpc('media_reserve_task', abandoned), 'Reject delayed reservation');
+  const delayed = ok(await admin.rpc('media_reserve_generation', abandoned), 'Reject delayed reservation');
   assert.deepEqual(delayed, { state: 'released' });
   assert.equal((await (await handleCredits(request(owner, 'credits'), environment)).json()).account.available, 3);
   assert.ok((await owner.client.rpc('media_abort_task', abandoned)).error);
   console.log(
     'PASS abandoned task seals its identifier before delayed reservation and cannot be forged by an ordinary user'
+  );
+
+  // 只剩一个名额时，两台设备同时提交，只能进去一张：真的并发要有多个数据库连接，进程内的 PostgreSQL 验不了
+  const funded = { delta: 100, reason: '验收并发上限', requestId: randomUUID() };
+  assert.equal(
+    (await handleAdmin(request(actor, `admin/users/${other.id}/credits`, 'POST', funded), environment)).status,
+    200
+  );
+  const { limits } = await (await handleCredits(request(other, 'credits'), environment)).json();
+  const accepted = [];
+  const crowd = async places => {
+    const tasks = Array.from({ length: limits.concurrentImages + 8 }, () => randomUUID());
+    const results = await reserveAll(tasks, other, 1);
+    const entered = tasks.filter((_, index) => !results[index].error);
+    assert.equal(entered.length, places);
+    assert.ok(results.filter(result => result.error).every(result => result.error.code === 'PT429'));
+    accepted.push(...entered);
+  };
+  await crowd(limits.concurrentImages);
+  ok(await admin.rpc('media_finish_generation', { p_task: accepted[0] }), 'Free one place');
+  await crowd(1);
+  assert.ok((await other.client.rpc('media_finish_generation', { p_task: accepted[1] })).error);
+  const crowded = await (await handleCredits(request(other, 'credits'), environment)).json();
+  assert.deepEqual(crowded.account, { balance: 100, reserved: accepted.length, available: 100 - accepted.length });
+  assert.equal(
+    ok(await admin.from('media_credit_reservations').select('task_id').eq('user_id', other.id), 'List holds').length,
+    accepted.length
+  );
+  console.log(
+    'PASS real PostgreSQL concurrent image requests never exceed the account limit and refused ones leave nothing behind'
   );
 
   ok(

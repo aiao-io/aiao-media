@@ -31,6 +31,7 @@ async function fixture(run) {
       return Response.json([{ user_id: url.searchParams.get('user_id').slice(3), delta: 12 }]);
     if (path.endsWith('/media_admin_adjust_credits'))
       return Response.json({ request_id: JSON.parse(init.body).p_request_id });
+    if (path.endsWith('/media_generation_limits')) return Response.json({ imageLimit: 3 });
     throw new Error('Unexpected endpoint');
   };
   try {
@@ -45,11 +46,27 @@ test('用户积分查询只读取会话本人，返回可用余额、流水和�
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), {
       account: { balance: 12, reserved: 3, available: 9 },
-      entries: [{ user_id: owner, delta: 12 }]
+      entries: [{ user_id: owner, delta: 12 }],
+      limits: { concurrentImages: 3 }
     });
     assert.equal(result.headers.get('cache-control'), 'no-store');
     for (const call of calls.filter(item => item.url.pathname.includes('media_credit_')))
       assert.equal(call.url.searchParams.get('user_id'), `eq.${owner}`);
+  }));
+test('读不到图片上限时照常返回余额，不猜一个数', async () =>
+  fixture(async () => {
+    const backendFetch = globalThis.fetch;
+    for (const answer of [
+      () => Promise.reject(new Error('database unavailable')),
+      () => Response.json({ code: 'PGRST202' }, { status: 404 }),
+      () => Response.json({ imageLimit: 0 })
+    ]) {
+      globalThis.fetch = (input, init) =>
+        String(input).endsWith('/media_generation_limits') ? answer() : backendFetch(input, init);
+      const result = await handleCredits(request('credits'), env);
+      assert.equal(result.status, 200);
+      assert.deepEqual(Object.keys(await result.json()), ['account', 'entries']);
+    }
   }));
 test('后台积分调整使用实时管理员身份，字段不能伪造，原请求标识原样传递', async () =>
   fixture(async calls => {

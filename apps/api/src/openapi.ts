@@ -192,6 +192,12 @@ const CreditSnapshotSchema = z
     )
   })
   .openapi('CreditSnapshot');
+const MemberCreditsSchema = CreditSnapshotSchema.extend({
+  limits: z
+    .object({ concurrentImages: z.number().int().min(1).max(10).describe('每个账号最多同时生成几张图片') })
+    .optional()
+    .describe('暂时读不到时省略')
+}).openapi('MemberCredits');
 const CreditQuerySchema = z.object({
   before: z
     .string()
@@ -250,8 +256,8 @@ export const apiRoutes = {
     request: { headers: SessionHeadersSchema, query: CreditQuerySchema },
     responses: {
       200: {
-        description: '本人余额与最近五十条流水',
-        content: { 'application/json': { schema: CreditSnapshotSchema } }
+        description: '本人余额、最近五十条流水与图片上限',
+        content: { 'application/json': { schema: MemberCreditsSchema } }
       },
       401: { description: '账号未登录', content: { 'application/json': { schema: ApiErrorSchema } } }
     }

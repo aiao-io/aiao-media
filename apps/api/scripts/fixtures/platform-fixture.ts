@@ -15,6 +15,7 @@ export const fixtureModel = {
 export function platformFixture() {
   const holds = new Map<string, { state: string; cost: number; usage: (string | null)[] }>();
   const ledger = { balance: 10, reserved: 0, charges: 0, disabled: false };
+  const images = { limit: 3, generating: new Set<string>() };
   const env: WorkerEnv = {
     MEDIA_SUPABASE_URL: 'https://account.example.test',
     MEDIA_SUPABASE_ANON_KEY: 'fixture-public',
@@ -67,12 +68,22 @@ export function platformFixture() {
     };
     const hold = holds.get(value.p_task);
     const usage = [value.p_operation, value.p_model_id, value.p_model_label];
-    if (path.endsWith('/media_reserve_task')) {
+    if (path.endsWith('/media_generation_limits')) return Response.json({ imageLimit: images.limit });
+    if (path.endsWith('/media_reserve_generation')) {
       if (hold) return Response.json({ state: hold.state });
       if (ledger.balance - ledger.reserved < value.p_cost) return Response.json({ code: 'PT402' }, { status: 402 });
+      if (['text-to-image', 'reference-image'].includes(value.p_operation ?? '')) {
+        if (images.generating.size >= images.limit) return Response.json({ code: 'PT429' }, { status: 429 });
+        images.generating.add(value.p_task);
+      }
       ledger.reserved += value.p_cost;
       holds.set(value.p_task, { state: 'reserved', cost: value.p_cost, usage });
       return Response.json({ state: 'reserved' });
+    }
+    if (path.endsWith('/media_finish_generation')) {
+      if (!hold) return Response.json({ code: 'PT404' }, { status: 404 });
+      images.generating.delete(value.p_task);
+      return Response.json({ state: hold.state });
     }
     if (path.endsWith('/media_settle_credits')) {
       if (!hold || hold.state === 'released') return Response.json({ code: 'PT409' }, { status: 409 });
@@ -81,6 +92,7 @@ export function platformFixture() {
         ledger.reserved -= hold.cost;
         ledger.charges++;
         hold.state = 'charged';
+        images.generating.delete(value.p_task);
       }
       return Response.json({ state: hold.state });
     }
@@ -88,9 +100,10 @@ export function platformFixture() {
       if (hold?.state === 'reserved') ledger.reserved -= hold.cost;
       const next = hold?.state === 'charged' ? hold : { state: 'released', cost: value.p_cost, usage };
       holds.set(value.p_task, next);
+      images.generating.delete(value.p_task);
       return Response.json({ state: next.state });
     }
     throw new Error('Unexpected fixture ledger operation');
   };
-  return { env, ledger, holds, backendFetch };
+  return { env, ledger, holds, images, backendFetch };
 }

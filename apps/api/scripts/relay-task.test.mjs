@@ -141,6 +141,7 @@ function mediaSetup(
     env,
     calls,
     holds: fixture.holds,
+    images: fixture.images,
     task,
     name,
     create: data => send('PUT', '', { data }),
@@ -379,6 +380,34 @@ test('多模态结果保存清洗后的供应商回执 ID，并在重复查询�
     'https://fixture-media.example.test'
   ])
     assert.ok(!stored.includes(secret), secret);
+});
+
+test('图片名额占满时配音照常接单，也不占图片的名额', async context => {
+  const t = mediaSetup(context);
+  t.images.limit = 1;
+  t.images.generating.add(crypto.randomUUID());
+  const backendFetch = globalThis.fetch;
+  const called = [];
+  context.mock.method(globalThis, 'fetch', (input, init) => {
+    called.push(String(input).split('/').at(-1));
+    return backendFetch(input, init);
+  });
+  const request = {
+    kind: 'audio',
+    operation: 'text-to-speech',
+    providerInstanceId: '10000000-0000-4000-8000-000000000001',
+    providerRevision: 1,
+    modelId: 'fixture-tts',
+    language: 'zh-CN',
+    voiceId: 'alloy',
+    speed: 1,
+    text: 'fixture speech'
+  };
+  assert.equal((await t.create(request)).status, 202);
+  await t.settled();
+  assert.equal((await t.view()).status, 'received');
+  assert.equal(t.images.generating.size, 1);
+  assert.ok(!called.includes('media_finish_generation'));
 });
 
 test('接单立即返回回执，上游在页面断开后继续，结果只以密文暂存', async context => {

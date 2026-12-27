@@ -142,7 +142,7 @@ check('009 AC19：发布包里的升级文件用 psql 一次升完；还没装�
   await upgrade();
   assert.equal(
     await value(`SELECT obj_description('media_private'::regnamespace, 'pg_namespace')`),
-    'aiao-media schema 37'
+    'aiao-media schema 38'
   );
   await executeSso(await readFile(join(release, 'database/seed-templates.sql'), 'utf8'), platform.app, platform.tenant);
   people.owner = await person('owner', ['use', 'admin']);

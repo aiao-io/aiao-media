@@ -23,3 +23,8 @@ export interface CreditSnapshot {
   account: CreditAccount;
   entries: CreditEntry[];
 }
+
+/** 用户查询本人积分时得到的内容。读不到上限时没有 `limits`，也可能是旧版服务端。 */
+export interface MemberCredits extends CreditSnapshot {
+  limits?: { concurrentImages: number };
+}

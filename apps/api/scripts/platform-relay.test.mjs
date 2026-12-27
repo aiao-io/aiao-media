@@ -192,7 +192,7 @@ test('预占应答丢失会释放或封存，原标识重试不再调用上游',
   const t = rig(context);
   context.mock.method(globalThis, 'fetch', async (input, init) => {
     const receipt = await t.backendFetch(input, init);
-    if (String(input).endsWith('/media_reserve_task')) throw new Error('lost reservation receipt');
+    if (String(input).endsWith('/media_reserve_generation')) throw new Error('lost reservation receipt');
     return receipt;
   });
   assert.equal((await t.create()).status, 502);
@@ -277,7 +277,7 @@ test('预占期间实例重置，不派发上游，恢复时释放迟到的预�
   });
   context.mock.method(globalThis, 'fetch', async (input, init) => {
     const receipt = await t.backendFetch(input, init);
-    if (String(input).endsWith('/media_reserve_task')) {
+    if (String(input).endsWith('/media_reserve_generation')) {
       reserved();
       await pending;
     }
@@ -368,7 +368,7 @@ test('预占和退回都带上能力和模型，用平台目录的标识与名�
   const sent = [];
   context.mock.method(globalThis, 'fetch', async (input, init) => {
     const name = new URL(String(input)).pathname.split('/').at(-1);
-    if (/^media_(reserve|abort)_task$/.test(name)) sent.push([name, JSON.parse(init.body)]);
+    if (/^media_(reserve_generation|abort_task)$/.test(name)) sent.push([name, JSON.parse(init.body)]);
     return t.backendFetch(input, init);
   });
   assert.equal((await t.create()).status, 202);
@@ -376,7 +376,7 @@ test('预占和退回都带上能力和模型，用平台目录的标识与名�
   assert.deepEqual(
     sent.map(([name, value]) => [name, value.p_operation, value.p_model_id, value.p_model_label]),
     [
-      ['media_reserve_task', 'text-to-image', 'standard', '平台生图'],
+      ['media_reserve_generation', 'text-to-image', 'standard', '平台生图'],
       ['media_abort_task', 'text-to-image', 'standard', '平台生图']
     ]
   );
@@ -395,8 +395,8 @@ test('升级前接的任务没有记过用途，退回时三个描述都为空',
       })
   );
   await t.create();
-  // 升级前的任务表没有这三列：重置实例后由新代码补上
-  for (const column of ['usage_operation', 'model_id', 'model_label'])
+  // 升级前的任务表没有这几列：重置实例后由新代码补上
+  for (const column of ['usage_operation', 'model_id', 'model_label', 'generation_report'])
     t.env.RELAY_TASKS.exec(t.name, `ALTER TABLE relay_task DROP COLUMN ${column}`);
   t.env.RELAY_TASKS.reset(t.name);
   respond(new Response('late', { status: 503 }));
@@ -411,9 +411,12 @@ test('数据库还没升级时明确说明，不占积分也不调用上游，�
   const t = rig(context);
   let outdated = true;
   context.mock.method(globalThis, 'fetch', async (input, init) =>
-    outdated && /\/media_(reserve|abort)_task$/.test(String(input)) ?
+    outdated && /\/media_(reserve_generation|abort_task)$/.test(String(input)) ?
       Response.json(
-        { code: 'PGRST202', message: 'Could not find the function public.media_reserve_task in the schema cache' },
+        {
+          code: 'PGRST202',
+          message: 'Could not find the function public.media_reserve_generation in the schema cache'
+        },
         { status: 404 }
       )
     : t.backendFetch(input, init)
@@ -456,4 +459,127 @@ test('即使知道任务令牌，另一个平台账号也不能用原标识接�
   assert.equal((await t.create()).status, 409);
   assert.equal(t.calls.length, 1);
   assert.equal(t.ledger.charges, 0);
+});
+/** 记下每次让出名额的调用；`answer` 可以换掉数据库的回答。 */
+function reports(context, t, answer = (input, init) => t.backendFetch(input, init)) {
+  const sent = [];
+  context.mock.method(globalThis, 'fetch', (input, init) => {
+    if (!String(input).endsWith('/media_finish_generation')) return t.backendFetch(input, init);
+    sent.push(JSON.parse(init.body));
+    return answer(input, init);
+  });
+  return sent;
+}
+test('图片到账号上限时在调用模型前拒绝，不留预占和记录，同一个标识之后还能提交', async context => {
+  const t = rig(context);
+  for (let index = 0; index < 3; index++) t.images.generating.add(crypto.randomUUID());
+  const refused = await t.create();
+  assert.equal(refused.status, 429);
+  assert.deepEqual(await refused.json(), {
+    error: '同时生成的图片已到账号上限，请等其中一张完成后再提交；本次未扣积分。',
+    reason: 'account_limit'
+  });
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.ledger.reserved, 0);
+  assert.equal(t.holds.size, 0);
+  assert.deepEqual(t.env.RELAY_TASKS.rows(t.name, "SELECT name FROM sqlite_master WHERE type='table'"), []);
+  assert.equal(t.env.RELAY_TASKS.alarmAt(t.name), null);
+  assert.equal((await t.send()).status, 404);
+  t.images.generating.delete([...t.images.generating][0]);
+  assert.equal((await t.create()).status, 202);
+  await t.settled();
+  assert.equal((await t.send('POST', '/confirm')).status, 204);
+  assert.equal(t.calls.length, 1);
+  assert.equal(t.ledger.charges, 1);
+});
+test('图片生成好就让出名额，不等设备取回，积分照旧等确认才扣', async context => {
+  const t = rig(context);
+  const sent = reports(context, t);
+  await t.create();
+  assert.ok(t.images.generating.has(t.id));
+  await t.settled();
+  assert.deepEqual(sent, [{ p_task: t.id }]);
+  assert.equal(t.images.generating.size, 0);
+  assert.equal(t.ledger.reserved, 3);
+  // 写成以后不再重试：闹钟只剩到期清理
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) > Date.now() + 23 * 60 * 60 * 1000);
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal(sent.length, 1);
+  assert.equal((await t.send('GET', '/result')).status, 200);
+  assert.equal((await t.send('POST', '/confirm')).status, 204);
+});
+test('数据库连不上时每 30 秒再让一次名额，直到写成；取结果不用等它', async context => {
+  const t = rig(context);
+  let respond;
+  const sent = reports(
+    context,
+    t,
+    () =>
+      new Promise((_, reject) => {
+        respond = () => reject(new Error('database unavailable'));
+      })
+  );
+  await t.create();
+  while (!sent.length) await new Promise(resolve => setTimeout(resolve, 1));
+  // 数据库还没有回答，结果已经能取
+  assert.equal((await t.send('GET', '/result')).status, 200);
+  respond();
+  await t.settled();
+  assert.ok(t.images.generating.has(t.id));
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) <= Date.now() + 30_000);
+  const recovered = reports(context, t);
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal(recovered.length, 1);
+  assert.equal(t.images.generating.size, 0);
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) > Date.now() + 23 * 60 * 60 * 1000);
+});
+test('还没让出名额就已经确认扣费的，不再重试', async context => {
+  const t = rig(context);
+  const sent = reports(context, t, () => Promise.reject(new Error('database unavailable')));
+  await t.create();
+  await t.settled();
+  assert.equal((await t.send('POST', '/confirm')).status, 204);
+  assert.equal(t.images.generating.size, 0);
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal(sent.length, 1);
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) > Date.now() + 23 * 60 * 60 * 1000);
+});
+test('看门狗把任务恢复成可取回时也让出名额；数据库里已经没有这笔时不再重试', async context => {
+  let respond;
+  const t = rig(
+    context,
+    () =>
+      new Promise(resolve => {
+        respond = resolve;
+      })
+  );
+  const sent = reports(context, t);
+  await t.create();
+  t.env.RELAY_TASKS.reset(t.name);
+  respond(Response.json({ data: [{ b64_json: 'restored-image' }] }));
+  await t.settled();
+  assert.equal(sent.length, 0);
+  t.holds.delete(t.id);
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal((await (await t.send()).json()).status, 'received');
+  assert.equal(sent.length, 1);
+  assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) > Date.now() + 23 * 60 * 60 * 1000);
+});
+test('升级前接的图片不占名额，生成结束也不去让名额', async context => {
+  let respond;
+  const t = rig(
+    context,
+    () =>
+      new Promise(resolve => {
+        respond = resolve;
+      })
+  );
+  const sent = reports(context, t);
+  await t.create();
+  t.env.RELAY_TASKS.exec(t.name, 'ALTER TABLE relay_task DROP COLUMN generation_report');
+  respond(Response.json({ data: [{ b64_json: 'older-image' }] }));
+  await t.settled();
+  assert.equal((await (await t.send()).json()).status, 'received');
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.deepEqual(sent, []);
 });

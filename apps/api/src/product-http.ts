@@ -33,6 +33,12 @@ export class DatabaseOutdatedError extends ProductApiError {
     super(503, '数据库版本低于当前服务，请联系管理员先升级数据库。');
   }
 }
+/** 账号同时生成的图片已到上限。数据库整笔回滚，什么都没有留下，等一会儿可以原样再提交。 */
+export class ImageLimitError extends ProductApiError {
+  constructor() {
+    super(429, '同时生成的图片已到账号上限，请等其中一张完成后再提交；本次未扣积分。', 'account_limit');
+  }
+}
 /** 判断外部标识是否为受支持的 UUID。 */
 export const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -190,6 +196,8 @@ export function backend(env: WorkerEnv) {
       if (result.status === 403 || code === '42501') reject(403, '没有此操作权限。');
       if (code === 'email_exists' || code === 'user_already_exists') reject(409, '账号已存在，请验证原密码。');
       if (code === 'PT402') reject(402, '可用积分不足，请查看当前余额。', 'insufficient_credits');
+      // 只认数据库自己的代码：网关也会回 429，那时不知道预占有没有写进去
+      if (code === 'PT429') throw new ImageLimitError();
       if (code === 'PT404') reject(404, '任务不存在。');
       if (code === '23503') reject(404, '目标记录已不存在。');
       if (result.status === 409 || ['40001', '23505', '23514', 'PT409'].includes(code))
