@@ -492,7 +492,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private readonly switchGrants = new Set<{ to: string | null }>();
   /** 别的窗口换了整组副本（导入了备份），这个页面要刷新才能跟上。 */
   private rootChanged = false;
-  /** 打开着的这一份最后是谁登录着在用。没归属的副本，要靠它看出登录的换了人。 */
+  /**
+   * 打开着的这一份是谁登录着在用，开始导出时重新记。没归属的副本，要靠它看出登录的换了人。
+   * 没登录时开始导出就是空的：途中登录的是同一个人，那是他自己的导出。
+   */
   private copyUser: string | null = null;
   private profileId = '';
   private epoch = 0;
@@ -883,6 +886,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (status === 'signed-out') return '请登录后继续这个任务。';
     if (this.authRefusal()) return this.authRefusal();
     if (failure instanceof MediaAccessRefused) return failure.message;
+    if (failure && this.switchHeld()) return '等着换本机工作区，先不取回这个任务的结果。任务留在现在这一份里。';
     if (failure) return '这个账号的本机副本还没有核对完，核对后会接着取回结果。';
     return status === 'unverified' || (status === 'checking' && this.accountRetries()) ?
         '账号还没有通过验证，验证后会接着取回结果。'
@@ -2613,6 +2617,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.notify(error instanceof Error ? error.message : '工作区切换未完成。');
     }
   }
+  /** 开始导出成片：导出的是现在登录的人的。会话只是还没验证成时，还算原来那个人的。 */
+  filmStarted(): void {
+    const user = this.authUser()?.id ?? null;
+    if (user || this.authStatus() === 'signed-out') this.copyUser = user;
+  }
   /** 成片导出结束了，不管做没做成。人在别的页面时说一声。途中拦下的换副本等用户来点，登录的是别人就马上换。 */
   async filmEnded(message: string): Promise<void> {
     // 主区收着时登录的是别人，不能让他看到成片的名字
@@ -3780,10 +3789,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (this.rootChanged || this.chosenElsewhere() || this.identitySelection !== this.identityKey()) return;
     this.switchHeld.set(false);
   }
-  /** 目录里选着另一份，现在的账号也打得开。 */
-  private chosenElsewhere(): boolean {
+  /** 目录里选着的另一份，现在的账号也打得开的才算。 */
+  private chosenElsewhere(): WorkspaceProfile | undefined {
     const chosen = this.registryState?.profiles.find(profile => profile.id === this.registryState?.selectedId);
-    return !!chosen && chosen.id !== this.profileId && this.canActivate(chosen);
+    return chosen && chosen.id !== this.profileId && this.canActivate(chosen) ? chosen : undefined;
   }
   /** 用户自己要换到 `to`（null 是哪一份都行），不用再等他点「现在换过去」。只管这一份，途中别的窗口换到哪里不算他答应的。 */
   private async allowSwitch<T>(to: string | null, operation: () => Promise<T>): Promise<T> {
@@ -3798,7 +3807,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 补上拦下的换副本：别的窗口选过就跟上它选的，没选过就换到账号的那一份。没换成时抛出原因。 */
   private async catchUpSwitches(): Promise<void> {
     await this.readRegistry();
-    const keep = this.chosenElsewhere();
+    const chosen = this.chosenElsewhere();
+    // 登录的换了人时，没归属的那一份可能是上一个人选的，不算
+    const keep = !!chosen && (!this.identityBlocked() || !!chosen.account);
     await this.followWorkspace(localStorage.getItem('aiao-local-profile-v1'));
     await this.reconcileIdentity({ keep, asked: true });
   }

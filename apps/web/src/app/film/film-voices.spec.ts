@@ -468,6 +468,9 @@ describe('按镜头配音', () => {
     page.paused.set(false);
     page.authReady.set(false);
     expect(voices.blocked()).toContain('登录');
+    page.switchReason.set('请先换过去');
+    expect([voices.blocked().includes('登录'), voices.switchFirst()]).toEqual([true, '']);
+    page.switchReason.set('');
     await voices.generate();
     expect(platform.calls).toEqual([]);
     fetcher.mockClear();
@@ -633,6 +636,23 @@ describe('按镜头配音', () => {
       expect(states()).toEqual(['ready']);
       expect(voices.problem()).toBe('');
     });
+  });
+
+  it.each([
+    ['任务没有记下来', 'savePreferences'],
+    ['提交标记没有记下来', 'markMediaSubmissionSent']
+  ] as const)('%s，什么都没有发出去：这一段也算在没有扣积分的里面', async (_name, call) => {
+    for (const [texts, left] of [
+      [['甲', '乙'], 2],
+      [['甲'], 1]
+    ] as const) {
+      const platform = fakePlatform();
+      const { voices, source } = await open(film(1, ...texts));
+      source.calls[call].mockRejectedValueOnce(new Error('本机空间不足。'));
+      await voices.generate();
+      expect(platform.submitted()).toEqual([]);
+      expect(voices.problem()).toBe(`本机空间不足。还有 ${left} 段没有生成，也没有扣积分。`);
+    }
   });
 
   it('登记被别处换掉，这时又先不能提交：这一段没有发出去，算在没有扣积分的里面', async () => {

@@ -300,7 +300,9 @@ describe('图文成片页面', () => {
       for (let round = 0; round < 4; round++) await r.settle();
     };
     await press('打开 第一句');
+    const started = vi.spyOn(r.component, 'filmStarted');
     await press('导出视频');
+    expect(started).toHaveBeenCalledOnce();
     const inner = r.component as unknown as { followWorkspace(id: string): Promise<void> };
     vi.spyOn(inner, 'followWorkspace').mockRejectedValue(new FilmExportRunning());
     r.component.onWorkspaceChanged(new StorageEvent('storage', { key: 'aiao-local-profile-v1', newValue: 'other' }));

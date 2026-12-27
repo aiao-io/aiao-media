@@ -126,6 +126,8 @@ export class FilmPage implements OnDestroy {
   readonly creditsChanged = output<void>();
   readonly openMusic = output<Event>();
   readonly openLibrary = output<Event>();
+  /** 开始导出了。 */
+  readonly exportStarted = output();
   /** 导出结束了，不管做没做成。内容是给人看的结果。 */
   readonly exportEnded = output<string>();
 
@@ -398,6 +400,7 @@ export class FilmPage implements OnDestroy {
     const exporter = this.exporter();
     if (!project || !exporter || exporter.busy()) return;
     this.preview()?.pause();
+    this.exportStarted.emit();
     await exporter.start(project, this.title(project));
     // 换了副本，或者页面已经关了
     if (this.destroyRef.destroyed || exporter !== this.exporter()) return;

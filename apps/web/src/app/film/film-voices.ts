@@ -202,8 +202,8 @@ export class FilmVoices {
   readonly cost = computed(() => this.needed().length * (this.capability()?.credits ?? 0));
   /** 提交过、还没有取回来的段数。 */
   readonly unfinished = computed(() => [...this.shots().values()].filter(state => state === 'waiting').length);
-  /** 其中现在的账号就能接着取的。 */
-  readonly fetchable = computed(() => this.unfetched().length);
+  /** 其中现在的账号就能接着取的。先不能提交时也不取，以后会自己接着取。 */
+  readonly fetchable = computed(() => (this.page.paused() ? 0 : this.unfetched().length));
   /** 以前配过、不花积分就能用上的镜头数。 */
   readonly reusable = computed(() => {
     const project = this.page.project();
@@ -219,10 +219,12 @@ export class FilmVoices {
   });
   /** 正在生成，或者要等平台，可以先停下。 */
   readonly stoppable = computed(() => this.generating() || (this.fetching() && this.retrieval()!.waiting));
+  /** 要用户先换本机工作区时的说明，不用换时是空的。没有登录时先说登录。 */
+  readonly switchFirst = computed(() => (this.page.authReady() ? this.page.switchReason() : ''));
   /** 现在不能生成的原因，能生成时是空的。 */
   readonly blocked = computed(() => {
     if (!this.page.authReady()) return '登录平台账号后才能生成配音，每段扣一次积分。';
-    if (this.page.paused()) return this.page.switchReason() || '正在核对本机工作区，核对完就能生成配音。';
+    if (this.page.paused()) return this.switchFirst() || '正在核对本机工作区，核对完就能生成配音。';
     if (this.batch() && !this.generating()) return '另一个成片的配音还在生成，做完就能在这里生成。';
     const catalog = this.catalog();
     if (!catalog) return this.catalogProblem() || '正在读取可用的声音…';
@@ -574,12 +576,14 @@ export class FilmVoices {
       signal,
       this.runner.exclusively(id, signal, () => this.runner.generate(this.store, request, submission, access, signal))
     ).catch((error: unknown) => {
+      // 发出去以后的错误都在里面处理，抛出来的是没记下来、没有发出去的
+      run.submitted.delete(text);
       if (messageOf(error) !== replacedSubmission) throw error;
       return 'replaced' as const;
     });
     if (signal.aborted) return false;
-    // 没有发出去，或者平台没有接单
-    if (refused === 'replaced' || refused === 'refused') run.submitted.delete(text);
+    // 平台没有接单
+    if (refused === 'refused') run.submitted.delete(text);
     // 登记以后、发送之前，别处又登记了同一句：这边什么都没发出去，重新看一遍由谁来做
     if (refused === 'replaced') return this.submit(text, run);
     if (refused === 'refused') await this.adoptUpdated(run, text);
@@ -621,7 +625,8 @@ export class FilmVoices {
     await this.refresh(signal);
     const project = this.page.project();
     if (project?.id !== projectId) throw new Error('打开了另一个工程，剩下的没有提交。');
-    if (this.page.paused()) throw new Error(this.page.switchReason() || '正在核对本机工作区，请稍后再点一次。');
+    // 要先换过去的，状态里会说；这里的话会留着，以后不用换了就不对，只说还有几段
+    if (this.page.paused()) throw new Error(this.switchFirst() ? '' : '正在核对本机工作区，请稍后再点一次。');
     if (!project.narration) throw new Error(unvoiced);
     const now = this.speaker();
     if (!now || !sameSpeaker(now, speaker)) throw new Error('工程的声音已经换过。');

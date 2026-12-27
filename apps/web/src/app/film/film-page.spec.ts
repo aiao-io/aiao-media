@@ -1548,8 +1548,13 @@ describe('成片工程页面', () => {
         expect(platform.submitted()).toEqual(['甲']);
         expect(status(page)).toBe(reason);
         const alert = () => page.element.querySelector('app-film-voice-panel [role=alert]')?.textContent?.trim();
-        expect(alert()).toBe(`${reason}还有 1 段没有生成，也没有扣积分。`);
+        expect(alert()).toBe('还有 1 段没有生成，也没有扣积分。');
         expect(page.element.textContent).not.toContain('正在核对');
+        // 不用换了：不再叫人点那个已经没有了的按钮
+        await wait(page, false);
+        expect(alert()).toBe('还有 1 段没有生成，也没有扣积分。');
+        expect(page.element.textContent).not.toContain('现在换过去');
+        await wait(page, true);
         await page.press('返回全部成片');
         await page.press('打开 子');
         expect([alert(), status(page)]).toEqual([undefined, reason]);
@@ -1573,13 +1578,23 @@ describe('成片工程页面', () => {
         await page.settle();
         const calls = platform.calls.length;
         await page.press('打开 子');
+        expect(page.element.textContent).not.toContain('接着取回没取完的配音');
         expect(page.shots()[1].textContent).not.toContain('已有配音');
         await wait(page, true);
         expect(page.shots()[1].textContent).toContain('已有配音');
         expect(page.shots()[2].textContent).not.toContain('已有配音');
         expect(platform.calls).toHaveLength(calls);
+        const later = '提交过的配音先不取回，不用换了或者换回这一份以后会接着取，不会重复扣积分。';
+        expect(page.element.textContent).toContain(later);
+        expect(page.element.textContent).not.toContain('接着取回没取完的配音');
+        // 登录的账号另有一份时，账号也没有核对完：先说要做什么
+        page.fixture.componentRef.setInput('accountNotice', '这个账号的本机副本还没有核对完');
+        await page.settle();
+        expect(status(page)).toBe(reason);
+        page.fixture.componentRef.setInput('accountNotice', '');
         await wait(page, false);
         expect(page.shots()[2].textContent).toContain('已有配音');
+        expect(page.element.textContent).not.toContain(later);
         expect(platform.submitted()).toEqual(['甲', '乙']);
       });
     });

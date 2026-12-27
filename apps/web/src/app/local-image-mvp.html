@@ -749,6 +749,7 @@
         [switchReason]="switchReason()"
         (creditsChanged)="refreshCredits()"
         (exportEnded)="filmEnded($event)"
+        (exportStarted)="filmStarted()"
         (openLibrary)="navigate('library', $event)"
         (openMusic)="navigate('music', $event)"
         (openStudio)="navigate('studio', $event)"

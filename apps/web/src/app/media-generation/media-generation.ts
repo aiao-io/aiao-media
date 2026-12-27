@@ -582,14 +582,14 @@ export class MediaGeneration implements OnDestroy {
     return isTranscriptResult(result) ? transcriptDownload(result) : null;
   }
 
-  /** 现在不能提交的原因。 */
+  /** 现在不能提交的原因。要先换过去的写在按钮旁边：这里的话会留着，以后不用换了就不对。 */
   private submitPaused(): string {
-    return `${this.switchReason() || '正在核对本机工作区，请稍后再提交；'}本次未扣积分。`;
+    return this.switchReason() ? '没有提交，本次未扣积分。' : '正在核对本机工作区，请稍后再提交；本次未扣积分。';
   }
 
   /** 现在不能上传音频的原因。 */
   private uploadPaused(): string {
-    return this.switchReason() || '正在核对本机工作区，请稍后再选择音频。';
+    return this.switchReason() ? '这段音频没有上传，请稍后再选一次。' : '正在核对本机工作区，请稍后再选择音频。';
   }
 
   private fail(text: string, about: MediaTask | MediaOperation = this.operation()): void {

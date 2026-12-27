@@ -2227,6 +2227,7 @@ describe('正在导出成片时换账号、换副本', () => {
       unsaved: () => false
     };
     Object.assign(r.component, { film: signal(film) });
+    r.component.filmStarted();
     return {
       film,
       busy,
@@ -2376,6 +2377,81 @@ describe('正在导出成片时换账号、换副本', () => {
       expect(now(r)).toEqual(waiting);
       await end();
       expect(now(r)).toEqual(waiting);
+    });
+
+    it.each([
+      ['统一登录', deployment],
+      ['独立部署', selfHosted]
+    ])(
+      '甲在别的窗口选了没归属的一份，乙登录后不算是乙选的：结束以后换到乙自己的那一份（%s）',
+      async (_name, config) => {
+        const r = await open({
+          config,
+          state: signedIn(accountA),
+          profiles: [unsynced(accountA, origin, local), unbound(second), unsynced(accountB, origin, third)]
+        });
+        const { end } = exporting(r);
+        await elsewhere(r, second);
+        await r.publish(signedOut);
+        await r.publish(signedIn(accountB));
+        expect(now(r)).toEqual({ current: local, selected: second, hidden: true, waiting: true });
+        await end();
+        expect(now(r)).toEqual({ current: third, selected: third, hidden: false, waiting: false });
+        await r.publish(signedIn(accountB));
+        expect(now(r)).toEqual({ current: third, selected: third, hidden: false, waiting: false });
+      }
+    );
+
+    it.each([
+      ['统一登录', deployment],
+      ['独立部署', selfHosted]
+    ])('主区收着时，乙在别的窗口选了自己的另一份：结束以后打开乙选的，不是默认的（%s）', async (_name, config) => {
+      const r = await open({
+        config,
+        state: signedIn(accountA),
+        profiles: [
+          unsynced(accountA, origin, local),
+          unsynced(accountB, origin, second),
+          unsynced(accountB, origin, third)
+        ]
+      });
+      const { end } = exporting(r);
+      await r.publish(signedOut);
+      await r.publish(signedIn(accountB));
+      await elsewhere(r, second);
+      expect(now(r)).toEqual({ current: local, selected: second, hidden: true, waiting: true });
+      await end();
+      expect(now(r)).toEqual({ current: second, selected: second, hidden: false, waiting: false });
+    });
+
+    it('甲退出以后没登录的人开始导出，途中登录成乙：是他自己的导出，页面和结果都留着，点了才换', async () => {
+      const r = await open({
+        state: signedIn(accountA),
+        profiles: [unbound(local), unsynced(accountB, origin, second)]
+      });
+      const notify = vi.spyOn(r.component as never, 'notify');
+      await r.publish(signedOut);
+      const { end } = exporting(r);
+      await r.publish(signedIn(accountB));
+      expect(now(r)).toEqual({ current: local, selected: local, hidden: false, waiting: true });
+      await end();
+      expect(now(r)).toEqual({ current: local, selected: local, hidden: false, waiting: true });
+      expect(notify).toHaveBeenCalledWith('「甲」已导出，存在图库里。');
+      await switchNow(r);
+      expect(now(r)).toEqual({ current: second, selected: second, hidden: false, waiting: false });
+    });
+
+    it('甲的会话还没验证成就开始导出，再换成乙：还是甲的导出，不给乙看', async () => {
+      const r = await open({
+        state: signedIn(accountA),
+        profiles: [unbound(local), unsynced(accountB, origin, second)]
+      });
+      await r.publish(offline);
+      const { end } = exporting(r);
+      await r.publish(signedIn(accountB));
+      expect(now(r)).toEqual({ current: local, selected: local, hidden: true, waiting: true });
+      await end();
+      expect(now(r)).toEqual({ current: second, selected: second, hidden: false, waiting: false });
     });
 
     it('甲退出以后没登录就换到另一份，乙在那里登录：不算甲在用，等乙点了才换', async () => {
@@ -2659,6 +2735,18 @@ describe('正在导出成片时换账号、换副本', () => {
     await end();
     expect(now(r)).toEqual({ current: local, selected: second, hidden: false, waiting: false });
     expect([r.component.mediaPaused(), r.component.canGenerate()]).toEqual([false, true]);
+  });
+
+  it('登录的账号另有一份，等着换：没做完的任务说留在现在这一份，不说核对完就取', async () => {
+    const r = await open({
+      state: signedOut,
+      profiles: [unbound(local), unsynced(accountA, origin, second)],
+      prepare: memory => waitingTask(memory, accountA)
+    });
+    const { end } = exporting(r);
+    await r.publish(signedIn(accountA));
+    await end();
+    expect(r.component.accountNotice()).toBe('等着换本机工作区，先不取回这个任务的结果。任务留在现在这一份里。');
   });
 
   it('等着换的时候说清先做什么，核对时不这么说', async () => {
