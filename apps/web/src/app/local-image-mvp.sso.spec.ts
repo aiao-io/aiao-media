@@ -497,15 +497,15 @@ describe('账号核对期间接着写', () => {
     const waiting = '正在核对本机工作区，请稍后再选择图片。';
     r.component.workspaceChecking.set(true);
     await pick();
-    expect(r.component.error()).toBe(waiting);
+    expect(r.component.referenceMessage()).toBe(waiting);
     r.component.workspaceChecking.set(false);
-    r.component.error.set('');
+    r.component.referenceMessage.set('');
     vi.stubGlobal('createImageBitmap', async () => {
       r.component.workspaceChecking.set(true);
       return { width: 8, height: 8, close: () => undefined };
     });
     await pick();
-    expect([r.component.error(), r.component.referenceImage()]).toEqual([waiting, null]);
+    expect([r.component.referenceMessage(), r.component.referenceImage()]).toEqual([waiting, null]);
   });
 
   it('打开着的是别人的副本时主区一直收着，核对期间就说明正在切换', async () => {

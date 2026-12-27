@@ -75,6 +75,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
   readonly disabled = input(false);
   readonly changed = output<PromptState>();
   readonly readiness = output<boolean>();
+  /** 按了 Ctrl/⌘ + 回车。 */
+  readonly submitted = output<void>();
   readonly host = viewChild.required<ElementRef<HTMLElement>>('host');
   readonly error = signal('');
   readonly ready = signal(false);
@@ -215,6 +217,7 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             });
             this.finishFields.add(finish);
             input.addEventListener('keydown', event => {
+              if (!composing && this.submitKey(event)) return;
               if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !composing) {
                 event.preventDefault();
                 if (event.shiftKey) editor.commands.redo();
@@ -251,6 +254,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             class: 'prompt-editor',
             id: 'image-prompt'
           },
+          // 编辑器原来把这个组合键当成换行，要先接住
+          handleKeyDown: (_view, event) => this.submitKey(event),
           handlePaste: (view, event) => {
             if (this.disabled()) return true;
             event.preventDefault();
@@ -327,6 +332,14 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       this.preview.set(true);
       this.message.set('复制失败，请在预览中手动选择正文');
     }
+  }
+  /** 是提交的组合键就处理掉。输入法组字时的不算，按住不放也只算一次。 */
+  private submitKey(event: KeyboardEvent): boolean {
+    if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.isComposing || event.keyCode === 229)
+      return false;
+    event.preventDefault();
+    if (!event.repeat) this.submitted.emit();
+    return true;
   }
   private finishComposing() {
     for (const finish of this.finishFields) finish();

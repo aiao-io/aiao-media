@@ -58,90 +58,79 @@
   }
 
   @if (!closed() || occupied()) {
-    <div class="media-workspace">
+    <div class="studio-grid">
       <form
-        class="media-form"
+        class="composer media-form"
         [attr.aria-busy]="busy() || inputBusy()"
         (submit)="submit(); $event.preventDefault()"
         novalidate
       >
-        <div class="media-form-head">
-          <div>
-            <p class="media-step">{{ closed() ? '任务状态' : '输入内容' }}</p>
-            <h2>{{ operationLabel() }}</h2>
-            @if (!closed()) {
-              <p class="media-form-intro">
-                {{
-                  operation() === 'speech-to-text' ? '上传一段 WAV 音频，生成可复制和下载的文字。' : (
-                    '填写内容并选择参数，生成结果会自动保存到本机。'
-                  )
-                }}
-              </p>
-            }
-          </div>
-          @if (selectedCapability(); as capability) {
-            <span class="media-cost">本次 {{ capability.credits }} 积分</span>
-          }
-        </div>
-
+        <!-- 页面标题已经写着了，只留给读屏软件 -->
+        <h2 [class.visually-hidden]="!closed()">{{ operationLabel() }}{{ closed() ? '的任务状态' : '' }}</h2>
         @if (closed()) {
           <!-- 只剩下面的任务状态 -->
         } @else if (operation() === 'speech-to-text') {
-          <div class="media-upload-card">
-            <label for="media-audio-file">
-              <span>{{ inputLabel() }}</span>
-              <input
-                id="media-audio-file"
-                [disabled]="!speechToTextCapability() || capabilityBusy() || inputBusy() || busy() || paused()"
-                (change)="selectFile($event)"
-                accept=".wav,audio/wav,audio/x-wav"
-                name="media-audio-file"
-                type="file"
-              />
-            </label>
-            <p class="media-field-help">支持 PCM WAV。文件会先上传到临时输入区，任务完成后自动清理。</p>
+          <label class="field-label" for="media-audio-file">{{ inputLabel() }}</label>
+          <div class="reference-row">
+            <input
+              class="visually-hidden"
+              id="media-audio-file"
+              [disabled]="!speechToTextCapability() || capabilityBusy() || inputBusy() || busy() || paused()"
+              (change)="selectFile($event)"
+              accept=".wav,audio/wav,audio/x-wav"
+              name="media-audio-file"
+              type="file"
+            />
+            <label class="secondary sm" for="media-audio-file">{{ inputName() ? '换一个' : '＋ 选择文件' }}</label>
             @if (inputName()) {
-              <p class="media-upload-name" role="status">{{ inputName() }}</p>
+              <span role="status">{{ inputName() }}</span>
             }
           </div>
+          <p class="composer-note">支持 PCM WAV。文件会先上传到临时输入区，任务完成后自动清理。</p>
           @if (speechToTextCapability(); as capability) {
-            <label for="media-asr-language">
-              识别语言
-              <select
-                id="media-asr-language"
-                [ngModel]="language()"
-                (ngModelChange)="language.set($event)"
-                name="media-asr-language"
-              >
-                <option value="">自动识别</option>
-                @for (item of capability.parameters.languages; track item) {
-                  <option [value]="item">{{ item }}</option>
-                }
-              </select>
-            </label>
+            <div class="model-options">
+              <label class="model-option" for="media-asr-language">
+                <span class="field-label">识别语言</span>
+                <select
+                  class="field"
+                  id="media-asr-language"
+                  [ngModel]="language()"
+                  (ngModelChange)="language.set($event)"
+                  name="media-asr-language"
+                >
+                  <option value="">自动识别</option>
+                  @for (item of capability.parameters.languages; track item) {
+                    <option [value]="item">{{ item }}</option>
+                  }
+                </select>
+              </label>
+            </div>
           }
         } @else {
-          <label class="media-field" for="media-prompt">
-            <span class="media-field-heading">
-              <span>{{ inputLabel() }}</span>
-              @if (textMaxLength(); as maxLength) {
-                <span class="media-count">{{ textCount() }} / {{ maxLength }}</span>
-              }
-            </span>
-            <textarea
-              id="media-prompt"
-              [attr.maxlength]="textMaxLength()"
-              [ngModel]="text()"
-              [placeholder]="inputPlaceholder()"
-              (ngModelChange)="text.set($event)"
-              name="media-prompt"
-            ></textarea>
-          </label>
-          <div class="media-fields">
+          <label class="field-label" for="media-prompt">{{ inputLabel() }}</label>
+          <textarea
+            class="field"
+            id="media-prompt"
+            [attr.maxlength]="textMaxLength()"
+            [ngModel]="text()"
+            [placeholder]="inputPlaceholder()"
+            (ngModelChange)="text.set($event)"
+            name="media-prompt"
+          ></textarea>
+          <div class="media-text-tools">
+            @if (text()) {
+              <button class="secondary sm" [disabled]="busy()" (click)="clearText()" type="button">清空</button>
+            }
+            @if (textMaxLength(); as maxLength) {
+              <span>{{ textCount() }} / {{ maxLength }}</span>
+            }
+          </div>
+          <div class="model-options">
             @if (textToSpeechCapability(); as capability) {
-              <label for="media-language">
-                语言
+              <label class="model-option" for="media-language">
+                <span class="field-label">语言</span>
                 <select
+                  class="field"
                   id="media-language"
                   [ngModel]="language()"
                   (ngModelChange)="language.set($event)"
@@ -152,17 +141,29 @@
                   }
                 </select>
               </label>
-              <label for="media-voice">
-                声音
-                <select id="media-voice" [ngModel]="voiceId()" (ngModelChange)="voiceId.set($event)" name="media-voice">
+              <label class="model-option" for="media-voice">
+                <span class="field-label">声音</span>
+                <select
+                  class="field"
+                  id="media-voice"
+                  [ngModel]="voiceId()"
+                  (ngModelChange)="voiceId.set($event)"
+                  name="media-voice"
+                >
                   @for (item of capability.parameters.voices; track item.id) {
                     <option [value]="item.id">{{ item.label }}</option>
                   }
                 </select>
               </label>
-              <label for="media-speed">
-                语速
-                <select id="media-speed" [ngModel]="speed()" (ngModelChange)="speed.set(+$event)" name="media-speed">
+              <label class="model-option" for="media-speed">
+                <span class="field-label">语速</span>
+                <select
+                  class="field"
+                  id="media-speed"
+                  [ngModel]="speed()"
+                  (ngModelChange)="speed.set(+$event)"
+                  name="media-speed"
+                >
                   @for (item of capability.parameters.speeds; track item) {
                     <option [value]="item">{{ item }}x</option>
                   }
@@ -170,9 +171,10 @@
               </label>
             }
             @if (textToMusicCapability(); as capability) {
-              <label for="media-music-duration">
-                时长
+              <label class="model-option" for="media-music-duration">
+                <span class="field-label">时长</span>
                 <select
+                  class="field"
                   id="media-music-duration"
                   [ngModel]="musicDuration()"
                   (ngModelChange)="musicDuration.set(+$event)"
@@ -183,9 +185,10 @@
                   }
                 </select>
               </label>
-              <label for="media-instrumental">
-                人声
+              <label class="model-option" for="media-instrumental">
+                <span class="field-label">人声</span>
                 <select
+                  class="field"
                   id="media-instrumental"
                   [ngModel]="musicInstrumental()"
                   (ngModelChange)="musicInstrumental.set($event === true || $event === 'true')"
@@ -197,9 +200,10 @@
               </label>
             }
             @if (textToVideoCapability(); as capability) {
-              <label for="media-video-ratio">
-                画幅
+              <label class="model-option" for="media-video-ratio">
+                <span class="field-label">画幅</span>
                 <select
+                  class="field"
                   id="media-video-ratio"
                   [ngModel]="videoRatio()"
                   (ngModelChange)="videoRatio.set($event)"
@@ -210,9 +214,10 @@
                   }
                 </select>
               </label>
-              <label for="media-video-duration">
-                时长
+              <label class="model-option" for="media-video-duration">
+                <span class="field-label">时长</span>
                 <select
+                  class="field"
                   id="media-video-duration"
                   [ngModel]="videoDuration()"
                   (ngModelChange)="videoDuration.set(+$event)"
@@ -223,9 +228,10 @@
                   }
                 </select>
               </label>
-              <label for="media-video-resolution">
-                分辨率
+              <label class="model-option" for="media-video-resolution">
+                <span class="field-label">分辨率</span>
                 <select
+                  class="field"
                   id="media-video-resolution"
                   [ngModel]="videoResolution()"
                   (ngModelChange)="videoResolution.set($event)"
@@ -242,28 +248,25 @@
 
         <div class="media-status-list">
           @if (operation() === 'speech-to-text' && inputMessage()) {
-            <p class="media-status" role="status">{{ inputMessage() }}</p>
+            <p class="composer-note" role="status">{{ inputMessage() }}</p>
           }
           @if (switchReason() && !closed()) {
-            <p class="media-status">{{ switchReason() }}</p>
+            <p class="composer-note">{{ switchReason() }}</p>
           }
           @if (taskNotice(); as notice) {
-            <p class="media-status" id="media-task-notice" role="status">{{ notice }}</p>
+            <p class="composer-note" id="media-task-notice" role="status">{{ notice }}</p>
           } @else if (closed()) {
             <!-- 不能提交，登录和核对的说明用不上 -->
           } @else if (!authReady()) {
-            <p class="media-status">登录平台账号并取得积分后即可生成媒体。</p>
+            <p class="composer-note">登录平台账号并取得积分后即可生成媒体。</p>
           } @else if (paused() && !switchReason()) {
-            <p class="media-status">正在核对本机工作区，核对完就能提交。</p>
-          }
-          @if (credits(); as account) {
-            <p class="media-status" role="status">可用积分 {{ account.available }} · 预占 {{ account.reserved }}</p>
+            <p class="composer-note">正在核对本机工作区，核对完就能提交。</p>
           }
           @if (error()) {
-            <p class="media-error" role="alert">{{ error() }}</p>
+            <p class="inline-alert" role="alert">{{ error() }}</p>
             @if (reviewTask(); as asked) {
               @if (reviewNotice()) {
-                <p class="media-status" id="media-review-notice" role="status">{{ reviewNotice() }}</p>
+                <p class="composer-note" id="media-review-notice" role="status">{{ reviewNotice() }}</p>
               }
               <button
                 class="secondary"
@@ -277,21 +280,10 @@
             }
           }
           @if (message()) {
-            <p class="media-status" role="status">{{ message() }}</p>
+            <p class="composer-note" role="status">{{ message() }}</p>
           }
           @if (deliveredAside()) {
-            <p class="media-status" role="status">最近一次提交的已经生成并保存到本机。</p>
-          }
-        </div>
-
-        <div class="media-actions">
-          @if (!closed()) {
-            <button class="primary" [disabled]="!canSubmit()" type="submit">
-              {{ busy() ? '正在处理…' : '生成媒体' }}
-            </button>
-            @if (operation() !== 'speech-to-text' && text()) {
-              <button class="secondary" [disabled]="busy()" (click)="clearText()" type="button">清空</button>
-            }
+            <p class="composer-note" role="status">最近一次提交的已经生成并保存到本机。</p>
           }
           @if (pageTask(); as current) {
             <span class="saved-badge" role="status">{{ statusLabel() }}</span>
@@ -308,23 +300,36 @@
             }
           }
         </div>
+
+        @if (!closed()) {
+          <div class="composer-submit">
+            @if (credits(); as account) {
+              <div class="composer-credits">
+                <span role="status">可用积分 {{ account.available }} · 预占 {{ account.reserved }}</span>
+              </div>
+            }
+            <button class="primary generate-button" [attr.aria-busy]="busy()" [disabled]="!canSubmit()" type="submit">
+              @if (busy()) {
+                正在处理…
+              } @else if (selectedCapability(); as capability) {
+                ✧ 生成媒体 · {{ capability.credits }} 积分
+              } @else {
+                ✧ 生成媒体
+              }
+            </button>
+          </div>
+        }
       </form>
 
       <section class="media-result-panel" aria-label="媒体结果" aria-live="polite">
         <div class="media-result-head">
-          <div>
-            <p class="media-result-kicker">输出结果</p>
-            <h2>
-              {{
-                result() ? resultTitle()
-                : busy() ? '任务处理中'
-                : '结果会显示在这里'
-              }}
-            </h2>
-          </div>
-          @if (pageTask(); as current) {
-            <span class="media-cost">{{ statusLabel() }}</span>
-          }
+          <h2>
+            {{
+              result() ? resultTitle()
+              : busy() ? '任务处理中'
+              : '结果会显示在这里'
+            }}
+          </h2>
         </div>
         @if (busy()) {
           <div class="media-progress" role="status">

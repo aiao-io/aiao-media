@@ -255,7 +255,8 @@ test('310 AC2、AC11：公开之后先提示缺密钥，设好密钥用户端才
 
   const visitor = await (await device()).newPage();
   await visitor.goto('/images');
-  await expect(visitor.getByLabel('平台模型').getByRole('option', { name: new RegExp(`画图 ${run}`) })).toBeAttached();
+  await visitor.locator('#selected-model').click();
+  await expect(visitor.locator('.composer-choices')).toContainText(`画图 ${run}`);
 
   // 刷新之后页面重新读一遍，再查留下了什么
   await page.reload();

@@ -1,11 +1,11 @@
-import type { CreditEntry } from '@aiao-media/api-contracts';
+import type { CreditEntry, PlatformModel } from '@aiao-media/api-contracts';
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { sealRelayAnswer } from './local-first.helpers.ts';
 import { routeTemplates } from './template-catalog.fixture.mts';
 
 export const platformAuthUrl = 'https://generation-auth.example.test';
 export const platformUserId = '10000000-0000-4000-8000-000000000099';
-export const platformModel = { id: 'standard', name: '平台测试模型', credits: 3, protocol: 'openai' };
+export const platformModel: PlatformModel = { id: 'standard', name: '平台测试模型', credits: 3, protocol: 'openai' };
 const user = {
   id: platformUserId,
   email: 'creator@example.test',
@@ -25,7 +25,13 @@ interface PlatformFixture {
 }
 export async function setupPlatform(
   context: BrowserContext,
-  options: { signedIn?: boolean; balance?: number; counts?: number[]; protocol?: 'openai' | 'minimax' } = {}
+  options: {
+    signedIn?: boolean;
+    balance?: number;
+    counts?: number[];
+    protocol?: 'openai' | 'minimax';
+    models?: PlatformModel[];
+  } = {}
 ) {
   const existing = accounts.get(context);
   const exp = existing?.expiresAt ?? Math.floor(Date.now() / 1000) + 3600;
@@ -75,7 +81,11 @@ export async function setupPlatform(
   await routeTemplates(context);
   await context.route('**/api/models', route =>
     route.fulfill({
-      json: { models: [{ ...platformModel, counts: options.counts ?? [1], protocol: options.protocol ?? 'openai' }] }
+      json: {
+        models: options.models ?? [
+          { ...platformModel, counts: options.counts ?? [1], protocol: options.protocol ?? 'openai' }
+        ]
+      }
     })
   );
   await context.route('**/api/credits', route => {

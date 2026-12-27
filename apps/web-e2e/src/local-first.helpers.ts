@@ -30,6 +30,23 @@ export async function prompt(page: Page, text = '一片绿色的森林') {
   await editor.fill(text);
   await expect(page.getByText('输入已保存到本机', { exact: true })).toBeVisible();
 }
+/** 打开模型面板选一个，等它选上。 */
+export async function chooseModel(page: Page, id: string) {
+  const trigger = page.locator('#selected-model');
+  await trigger.click();
+  await page.locator(`[data-model="${id}"]`).click();
+  await expect(trigger).toHaveAttribute('data-value', id);
+  await expect(page.locator('.draft-status')).not.toHaveText('正在保存输入…');
+}
+/** 打开参数面板，改完关上，等它存好。 */
+export async function setParameters(page: Page, change: (panel: Locator) => Promise<unknown>) {
+  await page.locator('#image-parameters').click();
+  const panel = page.getByRole('dialog', { name: '参数', exact: true });
+  await change(panel);
+  await panel.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.draft-status')).not.toHaveText('正在保存输入…');
+}
 /**
  * Seals a provider answer the way the relay stores it: AES-256-GCM with a key derived by HKDF-SHA-256 from the task
  * token (salt: task id, info: aiao-relay-result-v1), stored as a 12-byte IV followed by the ciphertext. Written
@@ -53,9 +70,9 @@ export async function sealRelayAnswer(task: { id: string; token: string }, answe
   );
   return Buffer.concat([iv, new Uint8Array(sealed)]);
 }
-export const pngFixture = () =>
+export const pngFixture = (width = 64, height = 64) =>
   sharp({
-    create: { width: 64, height: 64, channels: 3, background: '#8a9c62' }
+    create: { width, height, channels: 3, background: '#8a9c62' }
   })
     .png()
     .toBuffer();

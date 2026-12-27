@@ -569,6 +569,12 @@ main[data-view='providers'] > * {
   color: var(--muted);
   font-size: 13px;
 }
+/* 窗口矮的时候，先让表单放得下 */
+@media (max-height: 820px) {
+  .studio-heading {
+    padding: 18px 0 14px;
+  }
+}
 
 .media-tools-heading {
   align-items: flex-start;
@@ -685,24 +691,6 @@ main[data-view='providers'] > * {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.75;
-}
-.step-note {
-  display: flex;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font-size: 12px;
-}
-.step-note li {
-  padding: 4px 10px;
-  border-radius: 999px;
-}
-.step-note li[aria-current] {
-  background: var(--green-soft);
-  color: var(--green);
-  font-weight: 600;
 }
 footer {
   /* 分隔线与 main 的内边距盒等宽：在留白之内、正文两侧各多出一个页边距。 */
@@ -1194,11 +1182,6 @@ footer {
   font-weight: 600;
   letter-spacing: -0.5px;
 }
-.studio-library-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
 .studio-library .library-notice {
   width: 100%;
 }
@@ -1250,35 +1233,159 @@ footer {
   font-size: 15px;
   font-weight: 600;
 }
-.composer-title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+.composer > app-prompt-input {
+  display: block;
+  margin-bottom: 14px;
 }
-.composer-spark {
+.composer-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.reference-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.reference-row label {
+  cursor: pointer;
+}
+.reference-row input:focus-visible + label {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.reference-row input:disabled + label {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.reference-row img {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.reference-row span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 模型和参数：放得下就排一行。面板以这一行为准定位，所以和表单一样宽 */
+.composer-choices {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.panel-trigger,
+.model-name {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 40px;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-trigger {
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--field);
+}
+.panel-trigger:hover:not(:disabled),
+.panel-trigger[aria-expanded='true'] {
+  border-color: var(--green);
+}
+.panel-trigger span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-trigger .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.model-name small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.icon-button {
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
+  color: var(--muted);
+}
+.icon-button:hover:not(:disabled) {
   background: var(--green-soft);
   color: var(--green);
-  font-size: 20px;
 }
-.composer-settings > div {
-  min-width: 0;
+.icon-button .icon {
+  width: 16px;
+  height: 16px;
 }
-.composer-settings {
+.form-panel {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 8px);
+  right: 0;
+  left: 0;
+  max-height: min(70dvh, 520px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.form-panel > .secondary {
+  width: 100%;
+  margin-top: 14px;
+}
+.model-cards {
   display: grid;
-  /* 侧边的表单放不下两列就排成一列，否则宽高比和模型会被挤成几十像素；窗口中等宽度时表单独占一行，才排两列 */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px 20px;
-  align-items: start;
+  gap: 8px;
+}
+.model-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.model-card:hover:not(:disabled) {
+  border-color: #b9c7ab;
+}
+.model-card[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.model-tags {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .model-options {
-  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 12px;
   align-items: end;
 }
@@ -1289,36 +1396,18 @@ footer {
 .model-option .field-label {
   margin-bottom: 6px;
 }
-.reference-image-option {
-  align-content: start;
+.composer-submit {
+  margin-top: 16px;
 }
-.reference-image-add {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 38px;
-  width: fit-content;
-  cursor: pointer;
-}
-.reference-image-selection {
+.composer-credits {
   display: flex;
-  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin-bottom: 8px;
+  color: var(--muted);
   font-size: 12px;
-}
-.reference-image-selection img {
-  width: 38px;
-  height: 38px;
-  flex: none;
-  object-fit: cover;
-  border-radius: 4px;
-}
-.reference-image-selection span {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .panel-title .small {
   color: var(--muted);
@@ -1329,8 +1418,8 @@ footer {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 20px;
-  padding: 10px 12px;
+  margin-bottom: 14px;
+  padding: 8px 12px;
   border: 1px solid #e3e9da;
   border-radius: var(--radius-sm);
   background: #f2f5ec;
@@ -1344,12 +1433,6 @@ footer {
   object-fit: cover;
   border-radius: 4px;
 }
-.template-chip span {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-}
 .template-chip button {
   margin-left: auto;
   font-size: 12px;
@@ -1362,24 +1445,14 @@ footer {
   font-size: 13px;
   font-weight: 600;
 }
-.prompt-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 8px 0 20px;
-  font-size: 12px;
-}
-.prompt-hint {
-  color: var(--muted);
-}
 .draft-status {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin: 0;
   color: #4f6a45;
+  font-size: 12px;
+  font-weight: 400;
 }
 .draft-status::before {
   content: '';
@@ -1398,21 +1471,21 @@ footer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: -8px 0 18px;
+  margin: 0 0 14px;
 }
 .ratio-group {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 .ratio {
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 4px;
-  min-height: 76px;
-  padding: 10px 4px 8px;
+  gap: 2px;
+  min-height: 64px;
+  padding: 8px 4px 6px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   color: var(--ink-2);
@@ -1498,7 +1571,6 @@ footer {
 .generate-button {
   width: 100%;
   min-height: 48px;
-  margin-top: 22px;
   font-size: 15px;
 }
 .generate-button:disabled {
@@ -1507,12 +1579,6 @@ footer {
 }
 .generate-button[aria-busy='true'] {
   cursor: progress;
-}
-.under-button {
-  margin-top: 9px;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
 }
 .result-panel {
   position: sticky;
@@ -2859,9 +2925,6 @@ footer {
   .result-bottom {
     padding: 14px;
   }
-  .step-note {
-    display: none;
-  }
 }
 @media (min-width: 701px) and (max-width: 1000px) {
   .studio-grid {
@@ -3087,12 +3150,48 @@ footer {
     font-size: 12px;
     line-height: 1.6;
   }
+  .studio-heading {
+    display: none;
+  }
   .studio-grid {
     grid-template-columns: 1fr;
     gap: 18px;
+    padding: 14px 0 0;
   }
   .composer {
-    padding: 18px;
+    padding: 16px;
+  }
+  .composer-submit {
+    position: fixed;
+    z-index: 5;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 8px 20px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--paper);
+  }
+  /* 页面最下面和跳到的位置都让开固定的按钮 */
+  main:has(.composer-submit) + footer {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+  html:has(.composer-submit) {
+    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+  .composer-credits {
+    margin-bottom: 4px;
+  }
+  /* 从屏幕底部升起，盖住按钮 */
+  .form-panel {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-height: 75dvh;
+    padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
   .result-panel {
     position: static;
@@ -3264,13 +3363,6 @@ footer {
   background: var(--ink, #202027);
   color: white;
 }
-.media-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.72fr);
-  gap: 1rem;
-  align-items: start;
-}
-.media-form,
 .media-result-panel {
   display: grid;
   gap: 1rem;
@@ -3298,88 +3390,55 @@ footer {
   font-size: 0.85rem;
   line-height: 1.65;
 }
-.media-form-head,
 .media-result-head,
-.media-field-heading,
 .media-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
-  justify-content: space-between;
-}
-.media-step,
-.media-result-kicker {
-  margin: 0;
-  color: var(--green, #b93815);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .media-form h2,
 .media-result-panel h2 {
-  margin: 0.2rem 0 0;
+  margin: 0;
   font-size: 1.15rem;
 }
-.media-form-intro,
-.media-field-help,
+.media-form h2 {
+  margin-bottom: 14px;
+}
 .media-result-copy {
   margin: 0;
   color: var(--muted, #666673);
   font-size: 0.85rem;
   line-height: 1.65;
 }
-.media-cost,
-.media-count {
-  color: var(--muted, #666673);
-  font-size: 0.78rem;
-}
-.media-form label,
-.media-field {
-  display: grid;
-  gap: 0.4rem;
-}
-.media-field-heading {
-  justify-content: flex-start;
-}
-.media-field-heading .media-count {
-  margin-left: auto;
-}
 .media-form textarea {
-  min-height: 10rem;
+  min-height: 160px;
   resize: vertical;
 }
-.media-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: 0.75rem;
+.media-form .reference-row {
+  margin-bottom: 0;
 }
-.media-upload-card {
-  display: grid;
-  gap: 0.6rem;
-  padding: 1rem;
-  border: 1px dashed var(--line-strong, #d7d7e0);
-  border-radius: 12px;
-  background: var(--field, #fcfcfe);
+.media-form .model-options {
+  margin-top: 14px;
 }
-.media-upload-card label {
-  cursor: pointer;
+.media-text-tools {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
 }
-.media-upload-card input[type='file'] {
-  width: 100%;
-}
-.media-upload-name {
-  margin: 0;
-  overflow: hidden;
-  color: var(--ink-2, #464650);
-  font-size: 0.84rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.media-text-tools span {
+  margin-left: auto;
 }
 .media-status-list {
   display: grid;
-  gap: 0.45rem;
+  justify-items: start;
+}
+.media-status-list > .secondary,
+.media-status-list > .saved-badge {
+  margin-top: 10px;
 }
 .media-status,
 .media-error {
@@ -3392,15 +3451,6 @@ footer {
 }
 .media-error {
   color: #a32929;
-}
-.media-actions {
-  justify-content: flex-start;
-}
-.media-actions .saved-badge {
-  margin-left: auto;
-}
-.media-result-panel {
-  min-height: 100%;
 }
 .media-result-body {
   display: grid;
@@ -3453,13 +3503,5 @@ footer {
   }
   to {
     transform: translateX(280%);
-  }
-}
-@media (max-width: 760px) {
-  .media-workspace {
-    grid-template-columns: 1fr;
-  }
-  .media-actions .saved-badge {
-    margin-left: 0;
   }
 }

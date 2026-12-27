@@ -9,6 +9,7 @@ import {
   pngFixture,
   profile,
   prompt,
+  setParameters,
   verifyImageDownload
 } from './local-first.helpers';
 import { holdAccountCheck, platformAccount, setupPlatform, taskFixture } from './platform-fixture';
@@ -460,13 +461,13 @@ test('模板字段可撤销重做，刷新恢复画幅，换模板前先确认�
   await expect(product).toHaveValue('燕麦拿铁');
   const draftStatus = page.locator('.draft-status');
   await expect(draftStatus).toHaveText('输入已保存到本机');
-  const portraitRatio = page.getByRole('button', { name: '2:3', exact: true });
-  await portraitRatio.click();
-  await expect(portraitRatio).toHaveAttribute('aria-pressed', 'true');
+  const parameters = page.locator('#image-parameters');
+  await setParameters(page, panel => panel.getByRole('button', { name: '2:3', exact: true }).click());
+  await expect(parameters).toHaveText('2:3 · 1024 × 1536 · 1 张');
   await expect(draftStatus).toHaveText('输入已保存到本机');
   await page.reload();
   await expect(product).toHaveValue('燕麦拿铁');
-  await expect(portraitRatio).toHaveAttribute('aria-pressed', 'true');
+  await expect(parameters).toHaveText('2:3 · 1024 × 1536 · 1 张');
   await product.fill('不应进入下一模板的输入');
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page.getByRole('button', { name: '查看一件陶器，也有自己的年轮', exact: true }).click();
@@ -482,7 +483,7 @@ test('模板字段可撤销重做，刷新恢复画幅，换模板前先确认�
   await page.getByRole('button', { name: '关闭模板详情' }).click();
   await page.goBack();
   await expect(product).toHaveValue('不应进入下一模板的输入');
-  await expect(portraitRatio).toHaveAttribute('aria-pressed', 'true');
+  await expect(parameters).toHaveText('2:3 · 1024 × 1536 · 1 张');
 
   await page.getByRole('link', { name: '发现灵感', exact: true }).click();
   await page.getByRole('button', { name: '查看一件陶器，也有自己的年轮', exact: true }).click();

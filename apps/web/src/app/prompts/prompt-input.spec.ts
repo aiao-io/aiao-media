@@ -163,6 +163,52 @@ describe('prompt editor behavior', () => {
     expect(input.value).toBe('新的主体');
   });
 
+  it.each([
+    ['正文', '.ProseMirror'],
+    ['参数框', '.prompt-field input']
+  ])('在%s里按 Ctrl/⌘ + 回车提交，不换行；按住不放只算一次，只按回车不提交', async (_name, selector) => {
+    const r = await rig(fields);
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const target = r.element.querySelector<HTMLElement>(selector)!;
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const before = r.editor.getJSON();
+    expect([press({ ctrlKey: true }), press({ metaKey: true })]).toEqual([true, true]);
+    expect(submitted).toHaveBeenCalledTimes(2);
+    expect(press({ ctrlKey: true, repeat: true })).toBe(true);
+    expect(r.editor.getJSON()).toEqual(before);
+    press({});
+    press({ shiftKey: true });
+    expect(submitted).toHaveBeenCalledTimes(2);
+  });
+
+  it('输入法组字时按 Ctrl/⌘ + 回车不提交，选完字才算', async () => {
+    const r = await rig(fields);
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    const press = (target: HTMLElement, init: KeyboardEventInit = {}) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true, ...init })
+      );
+    press(input, { isComposing: true });
+    press(input, { keyCode: 229 });
+    press(r.element.querySelector<HTMLElement>('.ProseMirror')!, { isComposing: true });
+    input.dispatchEvent(new Event('compositionstart'));
+    // 有的浏览器组字时的按键不带标记
+    press(input);
+    expect(submitted).not.toHaveBeenCalled();
+    input.value = '燕麦拿铁';
+    input.dispatchEvent(new Event('compositionend'));
+    press(input);
+    expect(submitted).toHaveBeenCalledOnce();
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
+  });
+
   it('resets undo history when an external template replaces the document', async () => {
     const r = await rig();
     r.editor.commands.insertContent('旧草稿');
