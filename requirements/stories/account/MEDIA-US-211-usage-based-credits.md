@@ -61,7 +61,7 @@ tags: [credits, pricing, cost-limit, video]
 
 ## 技术笔记
 
-- 当前实现：`media-provider.ts` 的 `mediaProviderInput` 把 `capability.credits` 直接作为 `cost`，`relay-credits.ts` 用 `media_reserve_task` 预占，MEDIA-US-212 交付后换成那里新增的函数。以上来自阅读代码。
+- 当前实现：`media-provider.ts` 的 `mediaProviderInput` 把 `capability.credits` 直接作为 `cost`，`relay-credits.ts` 用 [MEDIA-US-212](MEDIA-US-212-image-concurrency-limit.md) 新增的 `media_reserve_generation` 预占。以上来自阅读代码。
 - 每日上限要和积分预占在同一个数据库事务里判断，否则第 7 条无法保证。并发上限的判断、拒绝原因和设置页沿用 MEDIA-US-212 的做法，不另做一套。
 - [PR #36](https://github.com/aiao-io/aiao-media/pull/36) 把能力和积分价格移到共享工作台。计价规则应加到那里的能力实体上，不要在旧的媒体平台页另做一套。
 - 价目依据：[MiniMax](https://platform.minimax.io/docs/guides/pricing-paygo.md)、[Seedance](https://docs.byteplus.com/docs/en/modelark/model-pricing.md)。Seedance 有限时折扣，录入时用原价。
