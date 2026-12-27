@@ -429,7 +429,7 @@ describe('创作表单', () => {
     r.fixture.detectChanges();
     prompt.readiness.emit(true);
     expect(r.shell.editorReady()).toBe(true);
-    prompt.submitted.emit();
+    prompt.submitted.emit(5000);
     expect(generate).toHaveBeenCalledOnce();
   });
 });

@@ -1395,6 +1395,39 @@ describe('联合部署：去统一登录再回来', () => {
     expect(after.component.mediaText()).toBe(text);
   });
 
+  it('首页快捷输入里还没带走的文字和媒体页的一样：登录回来还在，只用一次', async () => {
+    const before = await visit('/');
+    before.component.quickText.set('雨后的山谷');
+    before.component.mediaText.set(text);
+    await before.component.beginPlatformLogin();
+    expect([left(), confirm.mock.calls.length]).toEqual([true, 0]);
+    const { component } = await visit('/auth/callback?code=fixture');
+    expect([component.view(), component.quickText(), component.mediaText()]).toEqual(['discover', '雨后的山谷', text]);
+    expect((await visit('/')).component.quickText()).toBe('');
+  });
+
+  it('上一版记下的内容里没有首页的文字，照样打开', async () => {
+    sessionStorage.setItem('aiao-media-return-v1', JSON.stringify({ path: '/tts', hash: '', text, account: null }));
+    const { component } = await visit('/auth/callback?code=fixture');
+    expect([component.quickText(), component.mediaText()]).toEqual(['', text]);
+  });
+
+  it('首页快捷输入里的文字退出或换个人登录就清空，自己重新登录还在', async () => {
+    history.replaceState(null, '', '/');
+    const r = await open({ state: signedIn(accountA) });
+    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => r.publish(signedOut));
+    r.component.quickText.set('雨后的山谷');
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountA));
+    expect(r.component.quickText()).toBe('雨后的山谷');
+    await r.publish(signedOut);
+    await r.publish(signedIn(accountB));
+    expect(r.component.quickText()).toBe('');
+    r.component.quickText.set('第二个人写的');
+    await r.component.signOut();
+    expect(r.component.quickText()).toBe('');
+  });
+
   it('本机保存不可用时，写了一半的生图提示词也要先问', async () => {
     const { component } = await visit('/');
     component.draftStatus.set('inactive');
@@ -1440,8 +1473,13 @@ describe('联合部署：去统一登录再回来', () => {
     expect(confirm.mock.calls[0][0]).toContain('媒体页里的文字不会保留');
     expect(left()).toBe(false);
     component.mediaText.set('');
+    component.quickText.set('雨后的山谷');
     await component.beginPlatformLogin();
-    expect([confirm.mock.calls.length, left()]).toEqual([1, true]);
+    expect(confirm.mock.calls[1][0]).toBe('前往统一登录会离开这个页面，首页写的文字不会保留。仍要前往吗？');
+    expect(left()).toBe(false);
+    component.quickText.set('');
+    await component.beginPlatformLogin();
+    expect([confirm.mock.calls.length, left()]).toEqual([2, true]);
   });
 });
 

@@ -109,6 +109,7 @@ import {
 import { ElementWidthDirective } from './element-width.directive';
 import { CopyKept, SwitchUnconfirmed } from './film/film-export-running';
 import { FilmPage } from './film/film-page';
+import { QuickInput } from './home/quick-input';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
@@ -394,7 +395,8 @@ const switchReasons = {
     SyncTargetSettings,
     CreditsPanel,
     FilmPage,
-    MediaGeneration
+    MediaGeneration,
+    QuickInput
   ],
   templateUrl: './local-image-mvp.html',
   host: {
@@ -539,7 +541,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private readonly application = inject(ApplicationRef);
   private readonly composer = viewChild(Composer);
   private readonly promptInput = computed(() => this.composer()?.promptInput());
-  private readonly promptFocusRequested = signal(false);
+  /** 等创作页画好再放焦点；`end` 是把光标放到文字末尾。 */
+  private readonly promptFocusRequested = signal<boolean | 'end'>(false);
+  /** 上一次从首页快捷输入打开创作页的时间。 */
+  private quickOpenedAt = -Infinity;
   private confirmationPending = false;
   private elapsedTimer?: ReturnType<typeof setInterval>;
   private releaseViewerImage?: () => void;
@@ -744,6 +749,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly referenceImage = this.imageOptions.referenceImage;
   /** 媒体页里的文字和上传的音频名，去统一登录之前要看它们会不会丢。 */
   readonly mediaText = signal('');
+  /** 首页快捷输入里还没带走的文字，只在内存里，刷新后不保留。 */
+  readonly quickText = signal('');
   readonly mediaAudio = signal('');
   readonly editorReady = signal(false);
   readonly settingsTabs = settingsTabs;
@@ -1029,7 +1036,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (!this.mediaPageVisible()) this.mediaAudio.set('');
     });
     afterRenderEffect(() => {
-      if (!this.promptFocusRequested()) return;
+      const requested = this.promptFocusRequested();
+      if (!requested) return;
       if (this.view() !== 'studio') {
         this.promptFocusRequested.set(false);
         return;
@@ -1037,7 +1045,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       const prompt = this.promptInput();
       if (!prompt || this.workspaceSwitching() || this.identityBlocked() || prompt.disabled()) return;
       this.promptFocusRequested.set(false);
-      prompt.focus();
+      prompt.focus(requested === 'end');
     });
     afterRenderEffect(() => {
       if (!this.detail() && !this.feedbackOpen() && !this.authOpen() && !this.viewer() && !this.imageDeleteReview()) {
@@ -1067,6 +1075,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const kept = takeReturnPage();
     if (kept) {
       this.mediaText.set(kept.text);
+      this.quickText.set(kept.quickText ?? '');
       this.lastAccount = kept.account;
     }
     this.view.set(routeView(initialPath));
@@ -1509,6 +1518,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.changeSyncTarget('platform');
     if (this.targetKind() !== 'platform') this.error.set(this.targetMessage());
   }
+  /** 提示词里按了 Ctrl/⌘ + 回车。在首页连按两次时，第二次会落到这里：还没看到模型和积分，不能算提交。 */
+  generateFromPrompt(pressedAt: number) {
+    if (pressedAt - this.quickOpenedAt >= 1000) void this.generate();
+  }
   async generate() {
     if (!this.canGenerate()) return;
     if (this.needsSignIn()) {
@@ -1879,6 +1892,27 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
     this.navigate('studio');
+  }
+  /** 首页快捷输入：带着文字打开创作页，只换提示词，不提交。 */
+  async openQuickInput() {
+    const text = this.quickText();
+    if (text.trim()) {
+      if (this.keepsDraft()) return;
+      if (
+        this.promptEdited() &&
+        !this.promptInWorks() &&
+        !(await this.confirmReplacing('用首页写的文字替换创作页的输入？改过的内容不会保留。'))
+      )
+        return;
+      // 确认窗口开着时，另一个标签页可能改了草稿
+      if (this.keepsDraft()) return;
+      this.useTemplate(null);
+      this.onPromptChanged(plainPrompt(text));
+    }
+    this.quickText.set('');
+    this.navigate('studio');
+    this.promptFocusRequested.set('end');
+    this.quickOpenedAt = performance.now();
   }
   filterLibrary(event: Event) {
     event.preventDefault();
@@ -3158,10 +3192,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await Promise.all([this.studio?.flush(), this.optionsSaving]);
     await this.film()?.flush();
     const text = this.mediaText();
+    const quickText = this.quickText();
     const kept = keepReturnPage({
       path: location.pathname,
       hash: location.hash,
       text,
+      quickText,
       account: this.lastAccount
     });
     const lost = [
@@ -3171,7 +3207,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         '没有保存成功的生图草稿',
       this.film()?.unsaved() && '没有保存成功的成片工程',
       this.film()?.exporting() && '正在导出的成片',
-      !kept && text && '媒体页里的文字'
+      !kept && text && '媒体页里的文字',
+      !kept && quickText && '首页写的文字'
     ].filter(Boolean);
     if (!lost.length) return true;
     if (await this.confirm(`前往统一登录会离开这个页面，${lost.join('、')}不会保留。仍要前往吗？`)) return true;
@@ -3255,6 +3292,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 换了个人登录，上一个人没提交的文字、他的旧副本说明都不给看。 */
   private leaveAccount(): void {
     this.mediaText.set('');
+    this.quickText.set('');
     this.dropLeftNotice();
   }
   private dropLeftNotice(): void {
@@ -3284,6 +3322,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!nodes.some(node => (node.attrs ? values[node.attrs.fieldId] : node.text)?.trim())) return false;
     const template = this.selected();
     return !template || this.serialized().text !== serializePrompt(templateState(template)).text;
+  }
+  /** 从作品里还能找回正在写的文字。带参数的不算：作品里只有展开后的文字。 */
+  private promptInWorks(): boolean {
+    const { text } = this.serialized();
+    return (
+      !this.promptState().fields.length && this.works().some(work => work.status === 'saved' && work.prompt === text)
+    );
   }
   private useTemplate(template: PromptTemplate | null): void {
     this.draftTemplateId = template?.id ?? null;
@@ -3346,6 +3391,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     // 存着的草稿读出来以前，看不出会不会盖掉它
     else if (this.localStatus() === 'opening') this.notify('正在读取本机草稿，请稍后再试。');
     else return false;
+    return true;
+  }
+  /** 草稿现在不能换掉时说明原因。有冲突也不行：换了以后再选「载入另一标签页的草稿」，刚带来的就没了。 */
+  private keepsDraft(): boolean {
+    if (this.keepsPrompt()) return true;
+    if (this.draftStatus() !== 'conflict') return false;
+    this.notify('另一个标签页也改了草稿，请先到创作页选择保留哪一份。');
     return true;
   }
   private notify(text: string) {

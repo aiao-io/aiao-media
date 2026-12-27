@@ -1,0 +1,39 @@
+:host {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 760px;
+  margin: 18px auto 4px;
+  padding: 7px 7px 7px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 25px;
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+}
+:host:focus-within {
+  border-color: var(--green);
+  outline: 3px solid var(--focus);
+}
+textarea {
+  flex: 1;
+  min-width: 0;
+  /* 粘贴了几段就长高一点，再多就在里面滚动 */
+  field-sizing: content;
+  max-height: 120px;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+}
+textarea::placeholder {
+  color: var(--muted);
+}
+button {
+  flex: none;
+  border-radius: 999px;
+}

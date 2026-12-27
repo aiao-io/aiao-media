@@ -85,7 +85,7 @@ function home(width = 1168) {
 }
 
 describe('发现灵感首页', () => {
-  it('首页只有图片：每个灵感一张封面卡，没有英雄区、创作助手和生成表单', () => {
+  it('首页是图片和一行快捷输入：每个灵感一张封面卡，没有英雄区、创作助手和生成表单', () => {
     const r = home();
     expect(r.component.view()).toBe('discover');
     expect(r.cards()).toHaveLength(r.component.templates().length);
@@ -102,6 +102,27 @@ describe('发现灵感首页', () => {
     ])
       expect(r.element.querySelector(gone), gone).toBeNull();
     expect(r.element.querySelector('main h1')?.textContent?.trim()).toBe('发现灵感');
+    // 快捷输入在分类和搜索框上面
+    const quick = r.element.querySelector('.feed-section app-quick-input')!;
+    expect(
+      quick.compareDocumentPosition(r.element.querySelector('.feed-toolbar')!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    for (const word of ['积分', '模型', '生成图片']) expect(quick.textContent).not.toContain(word);
+  });
+
+  it('在首页写一句按回车：带着文字打开创作页，回到首页时输入行是空的', async () => {
+    const r = home();
+    const input = () => r.element.querySelector<HTMLTextAreaElement>('app-quick-input textarea')!;
+    input().value = '雨后的山谷';
+    input().dispatchEvent(new Event('input'));
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(r.component.view()).toBe('studio'));
+    expect(r.component.serialized().text).toBe('雨后的山谷');
+    r.settle();
+    r.component.navigate('discover');
+    r.settle();
+    await r.fixture.whenStable();
+    expect(input().value).toBe('');
   });
 
   it('按主区宽度分列，前五个灵感各占一列排在第一排', () => {
@@ -312,12 +333,14 @@ describe('灵感目录的几种状态', () => {
     expect(r.count()).toBe('');
     for (const gone of ['.feed-toolbar', '.feed', '.source-note'])
       expect(r.element.querySelector(gone), gone).toBeNull();
+    expect(r.element.querySelector('app-quick-input')).not.toBeNull();
     expect(r.element.textContent).not.toContain('没有找到相关灵感');
   });
 
   it('线上目录是空的：如实说明，给出去创作的入口，不出现任何模板', async () => {
     const r = await visit(() => Response.json({ templates: [] }));
     expect(r.status()).toBe('现在没有上架的灵感。');
+    expect(r.element.querySelector('app-quick-input')).not.toBeNull();
     expect(r.cards()).toHaveLength(0);
     expect(r.retry()).toBeNull();
     for (const template of fixtureTemplates) expect(r.element.textContent).not.toContain(template.title);
