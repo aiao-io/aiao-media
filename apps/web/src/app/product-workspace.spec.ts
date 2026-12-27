@@ -1,5 +1,5 @@
 import { MediaAccessRefused } from '@aiao-media/api-contracts';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ProductConflict, ProductRecord, ProductSyncResult } from '../local-data/product-sync-store';
 import { WorkspaceRegistry, type WorkspaceRegistryPort } from '../local-data/workspace-registry';
 import type { ProductClient } from './product-client';
@@ -156,6 +156,61 @@ describe('没有权限时断开实时连接', () => {
     await r.controller.checkAccount();
     expect(r.replica.close).not.toHaveBeenCalled();
     expect(r.controller.state).toMatchObject({ status: 'synced', message: '' });
+  });
+
+  describe('页面一直没有别的请求', () => {
+    const minute = 60_000;
+    let visible: MockInstance<() => DocumentVisibilityState>;
+    beforeEach(() => {
+      visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      vi.useFakeTimers();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('每分钟问一次账号，不能用就断开，再取一次授权让页面知道；断开以后不再问', async () => {
+      const r = await rig();
+      await r.controller.resume();
+      await vi.advanceTimersByTimeAsync(minute - 1);
+      expect(r.replica.accountCapabilities).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledOnce();
+      expect(r.api.authorization).toHaveBeenCalledOnce();
+      expect(r.controller.state.status).toBe('synced');
+
+      r.replica.accountCapabilities.mockRejectedValueOnce(refused());
+      await vi.advanceTimersByTimeAsync(minute);
+      expect(r.replica.close).toHaveBeenCalledOnce();
+      expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+      expect(r.api.authorization).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(minute * 5);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledTimes(2);
+    });
+
+    it('没问成时连接留着，下一分钟再问', async () => {
+      const r = await rig();
+      await r.controller.resume();
+      r.replica.accountCapabilities.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await vi.advanceTimersByTimeAsync(minute * 2);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledTimes(2);
+      expect(r.replica.close).not.toHaveBeenCalled();
+      expect(r.controller.state.status).toBe('synced');
+    });
+
+    it('页面在后台、停了同步、关了页面都不问', async () => {
+      const r = await rig();
+      await vi.advanceTimersByTimeAsync(minute);
+      await r.controller.resume();
+      visible.mockReturnValue('hidden');
+      await vi.advanceTimersByTimeAsync(minute);
+      visible.mockReturnValue('visible');
+      r.controller.pause();
+      await vi.advanceTimersByTimeAsync(minute);
+      await r.controller.resume();
+      r.controller.close();
+      await vi.advanceTimersByTimeAsync(minute);
+      expect(r.replica.accountCapabilities).not.toHaveBeenCalled();
+    });
   });
 
   it('断网、服务出错时连接留着', async () => {

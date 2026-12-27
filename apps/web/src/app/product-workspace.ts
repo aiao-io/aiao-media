@@ -43,6 +43,8 @@ type ReplicaFactory = (
   access: ProductAuthorization,
   signal: AbortSignal
 ) => Promise<ProductReplica>;
+/** 同步开着时，隔多久问一次账号还能不能用。 */
+const accountCheckInterval = 60_000;
 const removalPending = '图库移除意图已保存，本机原图保留；远端尚未确认，请联网后同步。';
 /** 新开的副本里草稿是空的，不算用户写的。 */
 const written = (entry: ProductEntry): boolean =>
@@ -92,6 +94,7 @@ export class ProductWorkspaceController {
   private openedProfileId: string | null = null;
   private connection?: AbortController;
   private captureTimer?: ReturnType<typeof setTimeout>;
+  private accountTimer?: ReturnType<typeof setInterval>;
   private plan: EnablePlan | null = null;
   private readonly frame = new BehaviorSubject<ProductWorkspaceState>({
     status: 'local',
@@ -139,6 +142,7 @@ export class ProductWorkspaceController {
     ++this.previewVersion;
     this.plan = null;
     if (this.captureTimer) clearTimeout(this.captureTimer);
+    clearInterval(this.accountTimer);
     this.connection?.abort();
     const old = this.replica;
     this.replica = null;
@@ -454,7 +458,17 @@ export class ProductWorkspaceController {
     }
     this.replica = replica;
     this.openedProfileId = profile.id;
+    clearInterval(this.accountTimer);
+    this.accountTimer = setInterval(() => void this.inspectAccount(), accountCheckInterval);
     return replica;
+  }
+
+  /** 页面一直没有别的请求时，靠它发现账号停用了。页面在后台时不问，回到前台登录库会重新核对。 */
+  private async inspectAccount(): Promise<void> {
+    if (document.visibilityState === 'hidden') return;
+    await this.checkAccount();
+    // 断开了就再取一次授权：是平台不让用的，页面才会说明原因，恢复以后重新获得焦点就能连上
+    if (!this.replica) await this.api.authorization().catch(() => undefined);
   }
 
   private async capture(version: number, generation: number): Promise<void> {
