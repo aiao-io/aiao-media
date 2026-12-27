@@ -221,14 +221,16 @@ export class FilmVoices {
   readonly stoppable = computed(() => this.generating() || (this.fetching() && this.retrieval()!.waiting));
   /** 要用户先换本机工作区时的说明，不用换时是空的。没有登录时先说登录。 */
   readonly switchFirst = computed(() => (this.page.authReady() ? this.page.switchReason() : ''));
+  /** 平台没有开放配音。目录还没有读到时不知道，不算。 */
+  readonly closed = computed(() => this.catalog()?.length === 0);
   /** 现在不能生成的原因，能生成时是空的。 */
   readonly blocked = computed(() => {
     if (!this.page.authReady()) return '登录平台账号后才能生成配音，每段扣一次积分。';
+    // 换过去、核对完也一样不能生成
+    if (this.closed()) return '平台还没有开放配音，请联系管理员。';
     if (this.page.paused()) return this.switchFirst() || '正在核对本机工作区，核对完就能生成配音。';
     if (this.batch() && !this.generating()) return '另一个成片的配音还在生成，做完就能在这里生成。';
-    const catalog = this.catalog();
-    if (!catalog) return this.catalogProblem() || '正在读取可用的声音…';
-    if (!catalog.length) return '平台还没有开放配音，请联系管理员。';
+    if (!this.catalog()) return this.catalogProblem() || '正在读取可用的声音…';
     return this.offered() ? '' : '选过的声音平台不再提供，请重新选一个。已有的配音照常可以用。';
   });
 

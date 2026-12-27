@@ -190,7 +190,7 @@ export class FilmVoicePanel {
     if (voices.generating()) return '正在核对本机的配音和现在的价格…';
     if (voices.checking()) return '正在核对本机的配音…';
     if (voices.stoppable()) return '正在取回以前提交的配音，不会重复扣积分。可以接着编辑。';
-    if (voices.switchFirst()) return voices.switchFirst();
+    if (voices.switchFirst() && !voices.closed()) return voices.switchFirst();
     if (voices.blocked()) return (voices.unfinished() && this.accountNotice()) || voices.blocked();
     if (voices.needed().length) return `还有 ${voices.needed().length} 段没有配音。`;
     if (voices.reusable()) return '以前生成过一样的配音，可以直接用。';

@@ -1560,6 +1560,32 @@ describe('成片工程页面', () => {
         expect([alert(), status(page)]).toEqual([undefined, reason]);
       });
 
+      it.each([
+        ['目录是空的', () => Response.json(speechCatalog())],
+        ['平台还没有这个接口', () => new Response('Not Found', { status: 404 })]
+      ])('平台没有开放配音（%s）：换过去也不能提交，不叫人先换；没取完的照样说明', async (_name, answer) => {
+        const release = hold(fakePlatform(), '甲');
+        const source = fakeStore(2);
+        source.saved.set(uuid(9), { project: film(9, '甲', '乙'), revision: 1 });
+        const page = await rig(source, true);
+        await page.press('打开 甲');
+        await page.press('生成配音（2 段，共 4 积分）');
+        await page.press('先停下');
+        release();
+        await page.press('返回全部成片');
+        vi.mocked(fetch).mockImplementation(async () => answer());
+        await wait(page, true);
+        await page.press('打开 甲');
+        const closed = '平台还没有开放配音，请联系管理员。';
+        expect(status(page)).toBe(closed);
+        expect(page.element.textContent).not.toContain('现在换过去');
+        expect(page.element.textContent).toContain('提交过的配音先不取回，不用换了或者换回这一份以后会接着取');
+        // 只是在核对时也一样
+        page.fixture.componentRef.setInput('switchReason', '');
+        await page.settle();
+        expect(status(page)).toBe(closed);
+      });
+
       it('打开工程照样用上本机已有的配音，但不去平台取没取完的；换过去或者不用换了再接着取', async () => {
         const platform = fakePlatform();
         const source = fakeStore(2);
