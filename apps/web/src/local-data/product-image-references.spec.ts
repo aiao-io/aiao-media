@@ -1,7 +1,10 @@
 import { MediaAccessRefused, productPayloadText, type PublicWorkPayload } from '@aiao-media/api-contracts';
-import { of } from 'rxjs';
+import type { AiaoRx } from '@aiao/rx';
+import { AiaoRxAdapterSupabase } from '@aiao/rx-adapter-supabase';
+import { SupabaseClient } from '@supabase/supabase-js';
+import { firstValueFrom, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProductSyncStore, type ProductConflict, type ProductRecord } from './product-sync-store';
+import { ProductRemote, ProductSyncStore, type ProductConflict, type ProductRecord } from './product-sync-store';
 
 const workspaceId = '10000000-0000-4000-8000-000000000001';
 const sourceId = '10000000-0000-4000-8000-000000000002';
@@ -272,5 +275,39 @@ describe('同步时分清没有权限和一时连不上', () => {
     const failure = await r.store.synchronize().catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Error);
     expect(failure).not.toBeInstanceOf(MediaAccessRefused);
+  });
+});
+
+describe('推送被拒以后，同步包读远端的行', () => {
+  /** `rows` 是远端读得到的行；读一行，返回结果和有没有问过账号。 */
+  function read(rows: object[], answer?: { data: unknown; error: unknown; status: number }) {
+    const r = rig();
+    if (answer) r.rpc.mockResolvedValueOnce(answer);
+    vi.spyOn(AiaoRxAdapterSupabase.prototype, 'findByIds').mockReturnValue(of(rows));
+    const confirm = Reflect.get(r.store, 'confirmAccount') as () => Promise<void>;
+    const client = new SupabaseClient('https://fixture.example', 'sb_publishable_fixture', {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const remote = new ProductRemote({} as AiaoRx, { client }, () => confirm.call(r.store));
+    return { result: firstValueFrom(remote.findByIds('public:MediaSyncRecord', [recordId])), asked: r.rpc };
+  }
+
+  it('账号停用以后一行都读不到：按没有权限报，不当作远端没有这一行', async () => {
+    const { result } = read([], { data: null, error: { code: '42501' }, status: 403 });
+    await expect(result).rejects.toBeInstanceOf(MediaAccessRefused);
+  });
+  it('读不到，账号也没问成：算一时失败，留到下一次', async () => {
+    const { result } = read([], { data: null, error: { message: 'fixture' }, status: 503 });
+    const failure = await result.catch((error: unknown) => error);
+    expect(failure).not.toBeInstanceOf(MediaAccessRefused);
+    expect(failure).toMatchObject({ message: '远程记录暂不可读，本机改动保留。' });
+  });
+  it('账号还能用却读不到，才是远端真的没有', async () => {
+    expect(await read([]).result).toEqual([]);
+  });
+  it('都读到了就不用再问账号', async () => {
+    const { result, asked } = read([record]);
+    expect(await result).toEqual([record]);
+    expect(asked).not.toHaveBeenCalled();
   });
 });
