@@ -1,8 +1,11 @@
 import type { PlatformModel } from '@aiao-media/api-contracts';
+import type { WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data/index';
 import { LocalImageMvp } from '../local-image-mvp';
+import { PromptInput } from '../prompts/prompt-input';
 import { plainPrompt } from '../prompts/prompt-state';
 import { cacheFixtureCatalog } from '../template-catalog.fixture';
 
@@ -58,7 +61,7 @@ afterEach(() => {
 });
 
 /** 只从页面上看和点，不看表单内部怎么分工。 */
-function rig() {
+function rig(nativeMode = false) {
   const fixture = TestBed.createComponent(LocalImageMvp),
     shell = fixture.componentInstance;
   const saved: string[] = [];
@@ -67,7 +70,7 @@ function rig() {
     savePreference: vi.fn(async (key: string, payload: string) => saved.push(`${key}=${payload}`)),
     close: vi.fn(async () => undefined)
   } as unknown as LocalMediaStore;
-  Object.assign(shell, { store });
+  Object.assign(shell, { store, nativeMode });
   shell.models.set([gpt, gemini]);
   shell.modelId.set('gpt');
   shell.localStatus.set('ready');
@@ -88,7 +91,10 @@ function rig() {
   };
   const field = (id: string) => form().querySelector<HTMLSelectElement>(`#${id}`);
   const choose = async (id: string, value: string) => {
+    await fixture.whenStable();
     const select = field(id)!;
+    // 停用的下拉框也会响应脚本发的事件，用户却选不了
+    expect(select.disabled).toBe(false);
     select.value = value;
     select.dispatchEvent(new Event('change'));
     await fixture.whenStable();
@@ -201,5 +207,52 @@ describe('创作表单', () => {
     r.fixture.detectChanges();
     expect(submit().textContent!.trim()).toBe('登录后生成图片');
     expect(r.text()).toContain('登录平台账号并取得积分后即可生成');
+  });
+
+  it('读积分、改设置、等着换副本时，写明原因并停用对应的按钮；安装版说清存在哪里', async () => {
+    const r = rig(true);
+    expect(r.text()).toContain('成功后保存到此应用的本机目录');
+    const prompt = r.fixture.debugElement.query(By.directive(PromptInput)).componentInstance as PromptInput;
+    expect([prompt.disabled(), prompt.state()]).toEqual([false, r.shell.promptState()]);
+    r.shell.sending.set(true);
+    r.fixture.detectChanges();
+    expect(prompt.disabled()).toBe(true);
+    r.shell.sending.set(false);
+
+    r.shell.creditMessage.set('积分暂时读不到。');
+    r.shell.modelMessage.set('模型选择未保存，请刷新后重试。');
+    r.shell.creditBusy.set(true);
+    r.fixture.detectChanges();
+    expect(r.text()).toContain('积分暂时读不到。');
+    expect(r.text()).toContain('模型选择未保存，请刷新后重试。');
+    expect(r.button('正在读取积分…').disabled).toBe(true);
+    expect(r.button('刷新模型').disabled).toBe(false);
+    r.shell.dataBusy.set(true);
+    r.fixture.detectChanges();
+    expect(r.button('刷新模型').disabled).toBe(true);
+    r.shell.dataBusy.set(false);
+
+    const submit = r.form().querySelector<HTMLButtonElement>('.generate-button')!;
+    expect([r.form().querySelector('#switch-reason'), submit.getAttribute('aria-describedby')]).toEqual([null, null]);
+    (r.shell as unknown as { switchHeld: WritableSignal<boolean> }).switchHeld.set(true);
+    r.fixture.detectChanges();
+    expect(r.form().querySelector('#switch-reason')!.textContent).toContain('现在换过去');
+    expect([submit.disabled, submit.getAttribute('aria-describedby')]).toEqual([true, 'switch-reason']);
+
+    r.shell.localStatus.set('unavailable');
+    r.fixture.detectChanges();
+    await r.fixture.whenStable();
+    expect(r.field('selected-model')!.disabled).toBe(true);
+    expect(r.text()).toContain('本机保存不可用');
+  });
+
+  it('提示词改了、编辑器准备好了，都告诉外壳', () => {
+    const r = rig();
+    const prompt = r.fixture.debugElement.query(By.directive(PromptInput)).componentInstance as PromptInput;
+    prompt.changed.emit(plainPrompt('雨后的街道'));
+    expect(r.shell.promptState()).toEqual(plainPrompt('雨后的街道'));
+    r.shell.editorReady.set(false);
+    prompt.readiness.emit(true);
+    expect(r.shell.editorReady()).toBe(true);
   });
 });
