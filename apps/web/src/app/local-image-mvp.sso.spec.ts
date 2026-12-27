@@ -2943,9 +2943,10 @@ describe('没有权限时断开实时连接', () => {
       expires_at: Math.floor(Date.now() / 1000) + 3600,
       user: { id: accountA }
     };
+    const getUser = vi.fn(async (): Promise<unknown> => ({ data: { user: session.user }, error: null }));
     const port = {
       getSession: async () => ({ data: { session }, error: null }),
-      getUser: async () => ({ data: { user: session.user }, error: null }),
+      getUser,
       stopAutoRefresh: async () => undefined
     } as unknown as SupabaseAuthPort;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -2976,13 +2977,15 @@ describe('没有权限时断开实时连接', () => {
     await r.component.synchronize();
     await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
     expect(connect).toHaveBeenCalledOnce();
-    return { ...r, platform, close, connect, session, accountCapabilities };
+    return { ...r, platform, close, connect, session, getUser, accountCapabilities };
   }
   type Syncing = Awaited<ReturnType<typeof syncing>>;
 
   /** 恢复权限以后窗口重新获得焦点。 */
   async function regain(r: Syncing) {
-    Object.assign(r.platform, { allowed: true, answer: unreachable });
+    // 还没取完的任务会接着取，平台说已经过期，取完才轮到同步
+    const answer = (url: string) => (url.includes('/api/relay/') ? new Response('{}', { status: 404 }) : unreachable());
+    Object.assign(r.platform, { allowed: true, answer });
     r.component.recheckAuth();
     await vi.waitFor(() => expect(r.connect).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
@@ -3004,6 +3007,35 @@ describe('没有权限时断开实时连接', () => {
     await request(r);
     expect(r.close).toHaveBeenCalledOnce();
     expect(r.component.authMessage()).toBe(noAccess);
+    await regain(r);
+  });
+
+  const renew = (r: Syncing) => (r.session.access_token = 'token-next');
+  const failing = (r: Syncing, status?: number) =>
+    r.getUser.mockResolvedValue({ data: { user: null }, error: { status } });
+  it.each<[string, (r: Syncing) => void]>([
+    ['切回页面时账号服务答 503', r => failing(r, 503)],
+    ['切回页面时断网', r => failing(r)],
+    ['切回页面时平台答 503', () => vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 503 }))],
+    ['续期以后账号服务答 503', r => (renew(r), failing(r, 503))],
+    ['续期以后断网', r => (renew(r), failing(r))]
+  ])('%s：没核对成不算被拒，连接和登录都留着', async (_name, fail) => {
+    const r = await syncing();
+    fail(r);
+    await r.component.restoreAuth();
+    await settle();
+    expect(r.close).not.toHaveBeenCalled();
+    expect(r.component.authStatus()).toBe('signed-in');
+    expect(r.component.sync().status).toBe('synced');
+  });
+
+  it('页面一直没有请求：每分钟问一次同步服务，账号不能用就断开，恢复以后重新打开', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const r = await syncing();
+    r.platform.allowed = false;
+    r.accountCapabilities.mockRejectedValueOnce(new MediaAccessRefused('账号已失去同步权限，本机副本保留。'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(r.component.authMessage()).toBe(noAccess));
     await regain(r);
   });
 
@@ -3030,6 +3062,16 @@ describe('没有权限时断开实时连接', () => {
       run.mockRestore();
       return r.component.generate();
     }
+    /** 刷新页面以后读到本机记着的平台任务。 */
+    async function reload(r: Syncing, change: object = {}) {
+      run.mockRestore();
+      remove.mockRestore();
+      waitingTask(r.memory, accountA, change);
+      const read = Reflect.get(r.component, 'readTasks') as () => Promise<void>;
+      await read.call(r.component);
+    }
+    /** 只有任务服务拒绝：取完以后刷新积分的请求也会被拒，分不清是谁发现的。 */
+    const relay = (url: string) => (url.includes('/api/relay/') ? denied() : unreachable());
     /** 上传前的检查都通过，写原图字节时才被存储服务拒绝。 */
     const storage = (url: string) => {
       if (url.includes('/storage/')) return storageDenied();
@@ -3042,7 +3084,9 @@ describe('没有权限时断开实时连接', () => {
       ['读积分', r => r.component.refreshCredits(), denied],
       ['检查同步服务', r => r.component.enableSync(), denied],
       ['检查图片同步服务', enableImages, denied],
-      ['提交生图任务', generate, denied]
+      ['提交生图任务', generate, denied],
+      ['刷新后续接生图任务', reload, relay],
+      ['清理已经存好的生图任务', r => reload(r, { status: 'completed', saved: true }), relay]
     ];
 
     it.each(requests)('%s：账号不能用了就关掉同步副本，恢复以后重新打开', async (_name, request, answer) => {

@@ -497,32 +497,38 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
   }
 });
 
+/** 看着页面的实时连接：`opened` 是建过的，`connected` 是现在加入了频道的条数。要在打开页面之前调。 */
+function watchRealtime(page: Page) {
+  const opened: WebSocket[] = [];
+  const joined = new Set<WebSocket>();
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.startsWith('/realtime/')) return;
+    opened.push(socket);
+    socket.on('framereceived', ({ payload }) => {
+      if (/"realtime:.*"phx_reply".*"status":"ok"/.test(String(payload))) joined.add(socket);
+    });
+  });
+  return { opened, connected: () => opened.filter(socket => joined.has(socket) && !socket.isClosed()).length };
+}
+const disableMedia = (id: string, disabled: boolean) =>
+  admin.from('media_accounts').update({ disabled }).eq('user_id', id).throwOnError();
+const lostAccess = '账号已失去同步权限，本机副本保留。';
+
 for (const action of ['立即同步', '刷新积分'])
   test(`媒体访问停用以后，点「${action}」就断开实时连接、不再重连，本机草稿还在；恢复以后重新连上`, async ({
     page
   }) => {
     const user = await account();
-    const opened: WebSocket[] = [];
-    const joined = new Set<WebSocket>();
-    page.on('websocket', socket => {
-      if (!new URL(socket.url()).pathname.startsWith('/realtime/')) return;
-      opened.push(socket);
-      socket.on('framereceived', ({ payload }) => {
-        if (/"realtime:.*"phx_reply".*"status":"ok"/.test(String(payload))) joined.add(socket);
-      });
-    });
-    const connected = () => opened.filter(socket => joined.has(socket) && !socket.isClosed()).length;
-    const disable = (disabled: boolean) =>
-      admin.from('media_accounts').update({ disabled }).eq('user_id', user.id).throwOnError();
+    const { opened, connected } = watchRealtime(page);
     const sync = page.getByLabel('工作区同步');
     await page.goto('/images');
     await editDraft(page, '停用前的草稿');
     await enableReplica(page, user);
     await expect.poll(connected, { timeout: 25000 }).toBe(1);
 
-    await disable(true);
+    await disableMedia(user.id, true);
     await page.getByRole('dialog', { name: '我的账号' }).getByRole('button', { name: action, exact: true }).click();
-    await expect(sync.getByText('账号已失去同步权限，本机副本保留。', { exact: true })).toBeVisible({ timeout: 25000 });
+    await expect(sync.getByText(lostAccess, { exact: true })).toBeVisible({ timeout: 25000 });
     await expect(sync.locator('p.sync-state')).toContainText('同步未完成');
     await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
     const before = opened.length;
@@ -532,13 +538,87 @@ for (const action of ['立即同步', '刷新积分'])
     await page.waitForTimeout(8000);
     expect(opened).toHaveLength(before);
 
-    await disable(false);
+    await disableMedia(user.id, false);
     await page.getByRole('button', { name: '我的账号', exact: true }).click();
     await synchronizePage(page);
     await expect.poll(connected, { timeout: 25000 }).toBe(1);
     await page.getByRole('button', { name: '关闭账号窗口' }).click();
     await expect(page.locator('[contenteditable=true]')).toContainText('停用以后接着写的草稿');
   });
+
+test('同步开着、页面一直不动：媒体访问停用以后，下一次每分钟的核对就断开', async ({ page }) => {
+  const user = await account();
+  const { opened, connected } = watchRealtime(page);
+  await page.clock.install();
+  await page.goto('/images');
+  await enableReplica(page, user);
+  await expect.poll(connected, { timeout: 25000 }).toBe(1);
+
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(2000);
+  expect(connected()).toBe(1);
+
+  await disableMedia(user.id, true);
+  await page.clock.fastForward(60_000);
+  await expect(page.getByLabel('工作区同步').getByText(lostAccess, { exact: true })).toBeVisible();
+  await expect.poll(() => opened.every(socket => socket.isClosed())).toBe(true);
+});
+
+test('推送途中媒体访问停用：断开，草稿留在本机；恢复以后再同步，照样推上去', async ({ page }) => {
+  const user = await account();
+  const { opened } = watchRealtime(page);
+  await page.goto('/images');
+  await editDraft(page, '停用前的草稿');
+  await enableReplica(page, user);
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+  await editDraft(page, '推送途中的草稿');
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  const pushing = '**/rest/v1/rpc/rx_mutations*';
+  await page.route(pushing, async route => {
+    await disableMedia(user.id, true);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: '立即同步', exact: true }).click();
+  const sync = page.getByLabel('工作区同步');
+  await expect(sync.getByText(lostAccess, { exact: true })).toBeVisible({ timeout: 25000 });
+  await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
+
+  await page.unroute(pushing);
+  await disableMedia(user.id, false);
+  await synchronizePage(page);
+  await expect(sync.getByRole('heading', { name: '草稿存在冲突', exact: true })).toHaveCount(0);
+  const { data } = await admin.from('media_sync_records').select('payload').eq('createdBy', user.id).single();
+  expect(data?.payload).toContain('推送途中的草稿');
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+  await expect(page.locator('[contenteditable=true]')).toContainText('推送途中的草稿');
+});
+
+test('同步开着时账号服务暂时不可用：切回页面没核对成，登录和实时连接都留着，恢复以后自己核对', async ({ page }) => {
+  const user = await account();
+  const { opened, connected } = watchRealtime(page);
+  await page.goto('/images');
+  await enableReplica(page, user);
+  await expect.poll(connected, { timeout: 25000 }).toBe(1);
+  const verification = '**/auth/v1/user';
+  await page.route(verification, route =>
+    route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '{}' })
+  );
+  const failed = page.waitForResponse(response => new URL(response.url()).pathname === '/auth/v1/user');
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  expect((await failed).status()).toBe(503);
+  await page.waitForTimeout(2000);
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  expect(connected()).toBe(1);
+
+  const verified = page.waitForResponse(
+    response => new URL(response.url()).pathname === '/auth/v1/user' && response.ok(),
+    { timeout: 25000 }
+  );
+  await page.unroute(verification);
+  await verified;
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  expect([opened.length, connected()]).toEqual([1, 1]);
+});
 
 test('加入已有工作区时断了，接着写的草稿在重试以后还在，和同步端的记成冲突', async ({ page, browser, baseURL }) => {
   const user = await account();
