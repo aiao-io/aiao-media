@@ -323,7 +323,7 @@ describe('verified product session authorization', () => {
     const rejected = expect(pending).rejects.toThrow('服务端验证');
     await vi.waitFor(() => expect(port.getUser).toHaveBeenCalledTimes(2));
     if (change === 'verification') {
-      port.getUser.mockRejectedValueOnce(new Error('revoked'));
+      port.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 403 } } as never);
       emit('SIGNED_IN');
       await vi.waitFor(() => expect(client.state.status).toBe('unverified'));
       expect(client.state.user).toBeNull();
@@ -753,6 +753,102 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
   });
 });
 
+describe('核对通过以后再核对，一时没成', () => {
+  const next = (change: Partial<Session> = {}): Session => ({ ...session(), access_token: 'next', ...change });
+  const unavailable = { data: { user: null }, error: { status: 503 } } as never;
+
+  /** 已经登录，之后账号服务一直答 503；`heard` 是登录状态又公布了几次。 */
+  async function down() {
+    vi.useFakeTimers();
+    const r = fixture();
+    await r.client.restore();
+    r.port.getUser.mockResolvedValue(unavailable);
+    const heard = vi.fn();
+    r.client.subscribe(heard);
+    heard.mockClear();
+    return { ...r, heard };
+  }
+
+  it.each<[string, AuthChangeEvent, Session]>([
+    ['切回页面', 'SIGNED_IN', session()],
+    ['续期以后', 'TOKEN_REFRESHED', next()]
+  ])('%s：仍然是已登录，隔一会儿自己再核对，恢复以后能取授权', async (_name, event, current) => {
+    const { client, port, emit, heard } = await down();
+    port.getSession.mockResolvedValue({ data: { session: current }, error: null });
+    emit(event, current);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(port.getUser).toHaveBeenLastCalledWith(current.access_token);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(port.getUser).toHaveBeenCalledTimes(3);
+    expect(client.state).toEqual({ status: 'signed-in', user: { id: user.id, email: user.email }, message: '' });
+    expect(heard).not.toHaveBeenCalled();
+    port.getUser.mockResolvedValue({ data: { user }, error: null });
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(await client.authorizeProduct()).toMatchObject({ session: { access_token: current.access_token } });
+    // 核对成了就不再自己核对
+    const calls = port.getUser.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(port.getUser).toHaveBeenCalledTimes(calls);
+  });
+
+  it('续期请求没连上，也算一时没成', async () => {
+    const { client, port, emit, heard } = await down();
+    port.getSession.mockResolvedValue({ data: { session: null }, error: { status: 0 } } as never);
+    emit('SIGNED_IN');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.state.status).toBe('signed-in');
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it('一直连不上，到上次核对通过的令牌到期才算没验证', async () => {
+    const { client, port, emit } = await down();
+    // 本机换成了续期后的令牌，它一直没核对成
+    port.getSession.mockResolvedValue({
+      data: { session: next({ expires_at: Math.floor(Date.now() / 1000) + 7200 }) },
+      error: null
+    });
+    emit('TOKEN_REFRESHED', next());
+    await vi.advanceTimersByTimeAsync(3590_000);
+    expect(client.state.status).toBe('signed-in');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(client.state).toMatchObject({ status: 'unverified', user: null });
+  });
+
+  it.each<[string, (r: Awaited<ReturnType<typeof down>>) => void]>([
+    [
+      '账号服务明确拒绝',
+      r => r.port.getUser.mockResolvedValue({ data: { user: null }, error: { status: 403 } } as never)
+    ],
+    [
+      '续期被拒绝',
+      r => r.port.getSession.mockResolvedValue({ data: { session: null }, error: { status: 400 } } as never)
+    ],
+    [
+      '换了账号，新账号没核对成',
+      r =>
+        r.port.getSession.mockResolvedValue({
+          data: { session: next({ user: { ...user, id: 'account-b' } }) },
+          error: null
+        })
+    ]
+  ])('%s：马上不算已登录', async (_name, change) => {
+    const r = await down();
+    change(r);
+    await r.client.restore();
+    expect(r.client.state).toMatchObject({ status: 'unverified', user: null });
+  });
+
+  it('退出以后不再自己核对', async () => {
+    const { client, port } = await down();
+    await client.restore();
+    await client.signOut();
+    const calls = port.getUser.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(port.getUser).toHaveBeenCalledTimes(calls);
+    expect(client.state.status).toBe('signed-out');
+  });
+});
+
 it('会话不是在这一页退出的：说明要重新登录；自己退出不说', async () => {
   const { client, port, emit } = fixture();
   await client.restore();
@@ -896,11 +992,17 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
     // 只是这一次没核对成，不是被拒绝
     expect(client.state.status).toBe('signed-in');
     await client.restore();
-    expect(client.state).toMatchObject({
+    expect(client.state.status).toBe('signed-in');
+    client.dispose();
+    // 重新打开页面，还没有核对通过过
+    const reopened = new SupabaseAuthClient(validateSupabaseAuthConfig(platform));
+    clients.push(reopened);
+    await reopened.restore();
+    expect(reopened.state).toMatchObject({
       status: 'unverified',
       message: '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
     });
-    expect(client.state.refused).toBeUndefined();
+    expect(reopened.state.refused).toBeUndefined();
     expect(saved()).toBe(old);
   });
 
