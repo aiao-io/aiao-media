@@ -325,11 +325,13 @@ select.field {
   border-radius: 10px;
   color: var(--muted);
   font-size: 14px;
+  white-space: nowrap;
   transition:
     color 0.15s,
     background-color 0.15s;
 }
 .main-nav .icon {
+  flex: none;
   width: 19px;
   height: 19px;
 }
@@ -342,6 +344,15 @@ select.field {
   color: var(--green);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
+}
+.nav-tag {
+  margin: 0 -4px 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
 }
 .media-nav {
   display: contents;
@@ -1259,7 +1270,8 @@ footer {
 }
 .composer-settings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr);
+  /* 侧边的表单放不下两列就排成一列，否则宽高比和模型会被挤成几十像素；窗口中等宽度时表单独占一行，才排两列 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 12px 20px;
   align-items: start;
 }
@@ -3266,6 +3278,25 @@ footer {
   border: 1px solid var(--line, #e7e7ed);
   border-radius: 16px;
   background: var(--paper, #fff);
+}
+.media-closed {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line, #e7e7ed);
+  border-radius: 16px;
+  background: var(--paper, #fff);
+}
+.media-closed h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.15rem;
+}
+.media-closed p {
+  margin: 0;
+  color: var(--muted, #666673);
+  font-size: 0.85rem;
+  line-height: 1.65;
 }
 .media-form-head,
 .media-result-head,

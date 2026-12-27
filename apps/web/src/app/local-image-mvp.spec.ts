@@ -1,4 +1,4 @@
-import type { GenerationJobSummary, PublicWorkPayload } from '@aiao-media/api-contracts';
+import type { GenerationJobSummary, MediaCapabilityCatalog, PublicWorkPayload } from '@aiao-media/api-contracts';
 import { createFilmProject, createFilmShot } from '@aiao-media/domain/film';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -146,6 +146,36 @@ describe('多媒体侧边栏导航', () => {
     expect(r.element.querySelector(`.app-sidebar a[href="${path}"].active`)).not.toBeNull();
     expect(r.element.querySelector('app-media-generation')).not.toBeNull();
     expect(r.component.mediaOperation()).toBe(operation);
+    r.session.close();
+  });
+
+  it('平台没有开放的入口标出来；目录还没有读到时不标，媒体页读到新的就跟着变', async () => {
+    vi.spyOn(MediaGeneration.prototype, 'loadCapabilities').mockResolvedValue();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const r = rig();
+    const tagged = () => {
+      r.text();
+      const links = [...r.element.querySelectorAll('.main-nav a')].filter(link => link.querySelector('.nav-tag'));
+      return links.map(link => link.getAttribute('href'));
+    };
+    expect(tagged()).toEqual([]);
+
+    const catalog = (...operations: string[]) =>
+      ({
+        revision: 1,
+        capabilities: operations.map(operation => ({ operation }))
+      }) as unknown as MediaCapabilityCatalog;
+    r.component.mediaCatalog.set(catalog('text-to-speech'));
+    expect(tagged()).toEqual(['/asr', '/music', '/video']);
+
+    r.component.navigate('video');
+    r.text();
+    await r.fixture.whenStable();
+    r.text();
+    const page = r.fixture.debugElement.query(By.directive(MediaGeneration)).componentInstance as MediaGeneration;
+    expect(page.knownClosed()).toBe(true);
+    page.catalogRead.emit(catalog('text-to-speech', 'text-to-video'));
+    expect(tagged()).toEqual(['/asr', '/music']);
     r.session.close();
   });
 });

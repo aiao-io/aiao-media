@@ -38,6 +38,66 @@ test('未登录可以编辑草稿，生成引导平台登录，不出现 Key 配
   await expect(page.locator('#provider-key, #provider-base')).toHaveCount(0);
 });
 
+for (const [width, height, columns] of [
+  [1440, 900, 1],
+  [1024, 768, 1],
+  [900, 900, 2],
+  [390, 844, 1]
+])
+  test(`创作表单的设置在 ${width}×${height} 下不被挤窄，宽高比横着排，模型名写得下`, async ({ context, page }) => {
+    await page.setViewportSize({ width, height });
+    await setupPlatform(context, { signedIn: false });
+    await page.goto('/images');
+    await expect(page.getByLabel('平台模型')).toHaveValue(platformModel.id);
+    const layout = await page.locator('.composer-settings').evaluate(settings => {
+      const gap = parseFloat(getComputedStyle(settings).columnGap);
+      const width = (selector: string) => settings.querySelector(selector)!.getBoundingClientRect().width;
+      const model = settings.querySelector<HTMLSelectElement>('#selected-model')!;
+      const text = document.createElement('canvas').getContext('2d')!;
+      text.font = getComputedStyle(model).font;
+      return {
+        whole: settings.getBoundingClientRect().width,
+        gap,
+        ratio: width('.ratio-setting'),
+        options: width('.model-options'),
+        provider: width('.provider-setting'),
+        rows: new Set([...settings.querySelectorAll('.ratio')].slice(0, 3).map(item => (item as HTMLElement).offsetTop))
+          .size,
+        modelRoom: model.clientWidth - text.measureText(model.selectedOptions[0].text.trim()).width
+      };
+    });
+    const each = (layout.whole - layout.gap * (columns - 1)) / columns;
+    expect(layout.ratio).toBeCloseTo(each, 0);
+    expect(layout.provider).toBeCloseTo(each, 0);
+    expect(layout.options).toBeCloseTo(layout.whole, 0);
+    expect(layout.rows).toBe(1);
+    // 左右内边距和下拉箭头约 40 像素
+    expect(layout.modelRoom).toBeGreaterThan(40);
+  });
+
+test('平台没有开放的音视频能力在入口和页面都写明；断网时说的是网络', async ({ context, page }) => {
+  await setupPlatform(context, { signedIn: false });
+  await context.route('**/api/media/capabilities', route => route.fulfill({ status: 404 }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const video = nav.getByRole('link', { name: '生成视频 未开放', exact: true });
+  await expect(nav.getByText('未开放', { exact: true })).toHaveCount(4);
+  // 标签不能把入口名挤成两行，也不能超出入口
+  const plain = (await nav.getByRole('link', { name: '发现灵感' }).boundingBox())!;
+  expect((await video.boundingBox())!.height).toBe(plain.height);
+  expect(await video.evaluate(link => link.scrollWidth - link.clientWidth)).toBe(0);
+  await video.click();
+  const notice = page.getByRole('status').filter({ hasText: '平台还没有开放「生成视频」' });
+  await expect(notice).toBeVisible();
+  await expect(page.locator('.media-form')).toHaveCount(0);
+
+  await context.route('**/api/media/capabilities', route => route.abort('internetdisconnected'));
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: '请检查网络后重新读取' })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(nav.getByText('未开放', { exact: true })).toHaveCount(0);
+});
+
 test('积分为零明确阻止接单且不创建任务', async ({ context, page }) => {
   await setupPlatform(context, { balance: 0 });
   const relay = await taskFixture(context, () => {

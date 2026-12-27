@@ -241,7 +241,7 @@ describe('多模态媒体独立页面配置', () => {
     expect(fixture.nativeElement.querySelector('.media-modes')).toBeNull();
   });
 
-  it('区分 ASR 目录读取失败和未配置，两种状态均禁止上传', async () => {
+  it('区分 ASR 目录读取失败和没有开放，两种状态都不能上传', async () => {
     const fetcher = vi
       .spyOn(globalThis, 'fetch')
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
@@ -263,9 +263,98 @@ describe('多模态媒体独立页面配置', () => {
     await vi.waitFor(() => expect(fixture.componentInstance.capabilityBusy()).toBe(false));
     fixture.detectChanges();
     expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fixture.nativeElement.textContent).toContain('平台还没有开放「ASR 转写」');
     expect(fixture.nativeElement.textContent).toContain('请联系管理员');
     expect(fixture.nativeElement.textContent).not.toContain('目录读取失败');
-    expect(fixture.nativeElement.querySelector('input[type=file]').disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('input[type=file]')).toBeNull();
+  });
+
+  describe('平台没有开放的能力', () => {
+    /** 打开 `operation` 这一页，按顺序用 `answers` 回答每次读取。 */
+    async function visit(
+      operation: (typeof musicCatalog)['capabilities'][number]['operation'],
+      answers: readonly (() => Promise<Response>)[],
+      knownClosed = false
+    ) {
+      const fetcher = vi.spyOn(globalThis, 'fetch');
+      for (const answer of answers) fetcher.mockImplementationOnce(answer);
+      const fixture = TestBed.createComponent(MediaGeneration);
+      const read = vi.fn();
+      fixture.componentInstance.catalogRead.subscribe(read);
+      fixture.componentRef.setInput('client', {} as ProductClient);
+      fixture.componentRef.setInput('initialOperation', operation);
+      fixture.componentRef.setInput('knownClosed', knownClosed);
+      fixture.detectChanges();
+      const element = fixture.nativeElement as HTMLElement;
+      const loaded = async () => {
+        await vi.waitFor(() => expect(fixture.componentInstance.capabilityBusy()).toBe(false));
+        fixture.detectChanges();
+      };
+      return { fixture, page: fixture.componentInstance, element, loaded, read };
+    }
+    const form = (element: HTMLElement) => element.querySelector('.media-form');
+
+    it.each([
+      ['目录是空的', () => Response.json({ revision: 1, capabilities: [] })],
+      ['目录里只有别的能力', () => Response.json(asrCatalog)],
+      ['平台还没有这个接口', () => new Response('Not Found', { status: 404 })]
+    ])('%s：说明没有开放，不显示点不动的表单', async (_name, answer) => {
+      for (const [operation, label] of [
+        ['text-to-speech', 'TTS 配音'],
+        ['text-to-music', '生成音乐'],
+        ['text-to-video', '生成视频']
+      ] as const) {
+        const r = await visit(operation, [async () => answer()]);
+        await r.loaded();
+        expect(r.element.querySelector('[role=status]')?.textContent).toContain(`平台还没有开放「${label}」`);
+        expect(r.element.textContent).not.toContain('请检查网络');
+        expect(form(r.element)).toBeNull();
+        expect(r.read).toHaveBeenCalledOnce();
+        r.fixture.destroy();
+      }
+    });
+
+    it.each([
+      ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
+      ['服务器出错', async () => new Response(null, { status: 503 })],
+      ['内容无效', async () => Response.json({ version: 1 })]
+    ])('%s：不当成没有开放，仍提示检查网络', async (_name, answer) => {
+      const r = await visit('text-to-video', [answer]);
+      await r.loaded();
+      expect(r.element.querySelector('[role=alert]')?.textContent).toContain('请检查网络后重新读取');
+      expect(r.element.textContent).not.toContain('还没有开放');
+      expect(form(r.element)).not.toBeNull();
+      expect(r.read).not.toHaveBeenCalled();
+    });
+
+    it('管理员开放以后，重新读取就能用', async () => {
+      const r = await visit('speech-to-text', [
+        async () => Response.json({ revision: 1, capabilities: [] }),
+        async () => Response.json(asrCatalog)
+      ]);
+      await r.loaded();
+      expect(form(r.element)).toBeNull();
+      r.element.querySelector<HTMLButtonElement>('.media-closed button')!.click();
+      r.fixture.detectChanges();
+      // 读的时候不闪出表单，按钮也还在，焦点不会丢
+      expect(form(r.element)).toBeNull();
+      expect(r.element.querySelector('.media-closed button')?.textContent?.trim()).toBe('正在读取…');
+      await r.loaded();
+      expect(r.element.querySelector('.media-closed, [role=alert]')).toBeNull();
+      expect(r.element.querySelector<HTMLInputElement>('input[type=file]')?.disabled).toBe(false);
+      expect(r.read).toHaveBeenLastCalledWith(asrCatalog);
+    });
+
+    it('外层已经知道没有开放时，读的过程中不闪出表单；这次读不到就照网络问题说', async () => {
+      let fail!: (error: Error) => void;
+      const r = await visit('text-to-video', [() => new Promise((_, reject) => (fail = reject))], true);
+      expect(form(r.element)).toBeNull();
+      expect(r.element.textContent).toContain('还没有开放');
+      fail(new TypeError('Failed to fetch'));
+      await r.loaded();
+      expect(r.element.textContent).toContain('请检查网络后重新读取');
+      expect(r.element.textContent).not.toContain('还没有开放');
+    });
   });
 
   it('非法 WAV 提示重新导出，合法 WAV 按内容验证并保留上传前选择的语言', async () => {
@@ -900,6 +989,12 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     await r.signIn(null);
     expect(r.text()).toContain('这个账号的本机副本还没有核对完');
     expect(r.text()).toContain(reason);
+    // 平台不再开放：换过去也不能提交，只说这个任务
+    r.page.capabilities.set({ revision: 2, capabilities: [] });
+    await r.signIn(null);
+    expect(r.text()).toContain('平台还没有开放「TTS 配音」');
+    expect(r.text()).toContain('这个账号的本机副本还没有核对完');
+    expect(r.text()).not.toContain(reason);
   });
 
   it('上一次的结果还在页面上，第二个任务等登录时要说明，登录后接着取', async () => {
@@ -1423,6 +1518,17 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       expect((await rows(r))[0].acknowledged).toBe(true);
       expect(r.remove).toHaveBeenCalledOnce();
       expect([r.reviewButton(), await r.read('relay-tasks-v1')]).toEqual([null, {}]);
+    });
+
+    it('平台后来不再开放这项能力：填写的部分收起来，没核对的任务照样能核对', async () => {
+      const r = await openReview(accountA);
+      r.page.capabilities.set({ revision: 2, capabilities: [] });
+      await r.signIn(accountA);
+      expect(r.text()).toContain('平台还没有开放「TTS 配音」');
+      expect(r.text()).not.toContain('生成媒体');
+      expect(r.reviewButton()).toEqual({ enabled: true, reason: null });
+      await r.click('记录已核查');
+      expect((await rows(r))[0].acknowledged).toBe(true);
     });
 
     it('别人登录时没有按钮，说明怎么登录、不说原账号是谁；本人回来能记录', async () => {

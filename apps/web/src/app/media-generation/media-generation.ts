@@ -24,6 +24,7 @@ import {
   input,
   model,
   OnDestroy,
+  output,
   signal,
   untracked,
   WritableSignal
@@ -155,6 +156,10 @@ export class MediaGeneration implements OnDestroy {
   readonly credits = input<CreditAccount | null>(null);
   readonly initialOperation = input<MediaOperation>('text-to-speech');
   readonly showOperationTabs = input(true);
+  /** 外层上次读到的目录里没有这一项：这次还没有读完时先不显示表单，免得闪一下又收起来。 */
+  readonly knownClosed = input(false);
+  /** 每次读到最新的目录。 */
+  readonly catalogRead = output<MediaCapabilityCatalog>();
 
   readonly operation = signal<MediaOperation>('text-to-speech');
   readonly capabilities = signal<MediaCapabilityCatalog | null>(null);
@@ -202,6 +207,14 @@ export class MediaGeneration implements OnDestroy {
 
   readonly selectedCapability = computed(
     () => this.capabilities()?.capabilities.find(item => item.operation === this.operation()) ?? null
+  );
+  /** 平台没有开放这一项。目录读不到时不知道有没有，不算。 */
+  readonly closed = computed(() =>
+    this.capabilities() ? !this.selectedCapability() : this.capabilityBusy() && this.knownClosed()
+  );
+  /** 没有开放也要显示的：以前提交的任务和它的结果，还有要处理的问题。 */
+  readonly occupied = computed(
+    () => this.busy() || !!(this.pageTask() || this.result() || this.error() || this.message())
   );
   readonly textToSpeechCapability = computed(() => {
     const capability = this.selectedCapability();
@@ -377,7 +390,9 @@ export class MediaGeneration implements OnDestroy {
     this.capabilityBusy.set(true);
     this.capabilityMessage.set('');
     try {
-      this.capabilities.set(await readMediaCapabilities(this.lifetime.signal));
+      const catalog = await readMediaCapabilities(this.lifetime.signal);
+      this.capabilities.set(catalog);
+      this.catalogRead.emit(catalog);
       this.resetOperationDefaults(this.selectedCapability());
     } catch {
       if (this.lifetime.signal.aborted) return;
