@@ -78,7 +78,7 @@
 
 #### 平台生图排队与用户提示（未来范围）
 
-以下为未来范围；当前平台任务按 [MEDIA-US-109](stories/generation/MEDIA-US-109-relay-durable-task.md) 独立推进，不做多张排队。
+以下说的是服务端排队，属于未来范围；当前平台任务按 [MEDIA-US-109](stories/generation/MEDIA-US-109-relay-durable-task.md) 独立推进。超出并发上限的图片在用户本机排队，是另一件事，见 [MEDIA-US-117](stories/generation/MEDIA-US-117-creation-desk.md) 的阶段 B。
 
 - 平台生图采用持久化任务记录与异步处理，接受请求后返回可查询的任务标识；用户刷新、关闭页面或换设备后可恢复查看自己的任务。
 - 用户能区分排队、生成、完成、失败、取消和结果待核对；“生成完成”与“已保存到本机”分别展示。
@@ -92,7 +92,7 @@
 
 - 用户、平台积分、任务台账与用量见 [MEDIA-US-203](stories/account/MEDIA-US-203-business-admin.md) 和 [MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)；成员与角色、模板、模型和音视频能力在共享工作台里管理，见 [MEDIA-EPIC-005](epics/MEDIA-EPIC-005.md)。模型价格、支付、退款和权威流水运维随 [MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 按 D-21 开展本机隔离验证。正式定价和商业运营仍属未来范围。
 - 每个管理操作在服务端独立授权；覆盖普通用户拒绝访问、管理员撤权、账号禁用和越权请求等场景。
-- 管理员可查看拥堵与失败原因，暂停接单或调整并发；对未知结果先核对，人工重试仍须经过任务和扣费幂等控制。
+- 管理员可查看拥堵与失败原因，暂停接单或调整并发（每个账号的图片并发上限见 [MEDIA-US-212](stories/account/MEDIA-US-212-image-concurrency-limit.md)）；对未知结果先核对，人工重试仍须经过任务和扣费幂等控制。
 - 额度、价格、退款、权限及服务策略变更保留操作者和审计记录；任务和用量以平台的积分流水为准。
 - 默认不展示平台凭据，不任意读取用户私有提示词、原图或同步数据；必要的用户授权支持流程另行定义。
 

@@ -6,8 +6,8 @@ status: Backlog
 priority: Medium
 epic: MEDIA-EPIC-006
 created: 2026-12-24
-updated: 2026-12-24
-dependsOn: [MEDIA-US-113, MEDIA-US-401]
+updated: 2026-12-27
+dependsOn: [MEDIA-US-113, MEDIA-US-117, MEDIA-US-401]
 tags: [canvas, batch, queue, storyboard]
 ---
 
@@ -29,7 +29,7 @@ tags: [canvas, batch, queue, storyboard]
 
 - 项目内的画布，节点为文字、图片、视频、音频、资产和生成步骤，连线表示输入关系。
 - 选择多个生成步骤一次提交。提交前显示总积分、预计任务数和缺少的输入。
-- 批量任务排队执行，受 MEDIA-US-211 的并发和成本上限约束。失败的可以单独重试。
+- 批量任务排队执行，受 [MEDIA-US-212](../account/MEDIA-US-212-image-concurrency-limit.md) 的图片并发上限，以及 [MEDIA-US-211](../account/MEDIA-US-211-usage-based-credits.md) 的其他任务并发上限和成本上限约束。失败的可以单独重试。
 - 上游结果更新后，下游步骤标为“输入已变化”，由用户决定是否重新生成。
 - 画布的位置、连线和任务状态保存在本机，刷新后恢复。
 - 画布上的操作都有键盘方式；同一内容可用镜头列表查看和操作。
@@ -61,7 +61,7 @@ tags: [canvas, batch, queue, storyboard]
 
 ## 技术笔记
 
-- 当前约束：D-15 与 MEDIA-US-109 AC10 规定任务未结清时不能发起新生成。本故事确认后要修改这一条，并保留单任务的幂等保证。
+- 当前约束：D-15 与 MEDIA-US-109 AC10 规定任务未结清时不能发起新生成。这一条由 [MEDIA-US-117](../generation/MEDIA-US-117-creation-desk.md) 的阶段 B 修改，本故事沿用它的队列，并保留单任务的幂等保证。那套队列只排图片，视频和音频的排队由本故事补上。那里排队的图片刷新后不保留，本故事的 AC3 要求刷新后续接的是已经提交的任务；画布要不要保存还没提交的步骤，实施计划中再定。
 - 每个任务仍是独立的服务端任务，批量只是用户端的提交和排队方式。推断不需要新的服务端队列，实施计划中验证。
 - 画布库尚未选型，要先核对可访问性、触控、性能和许可证。
 
@@ -77,5 +77,6 @@ tags: [canvas, batch, queue, storyboard]
 - [D-27 从素材到成片的四个阶段](../../decisions.md#d-27从单个素材到成片分四个阶段)
 - [MEDIA-US-401 项目、镜头与角色资产](MEDIA-US-401-project-and-assets.md)
 - [MEDIA-US-113 图生视频与多素材参考](../generation/MEDIA-US-113-reference-media.md)
+- [MEDIA-US-117 创作台](../generation/MEDIA-US-117-creation-desk.md)
 - [MEDIA-US-109 服务端任务与刷新续接](../generation/MEDIA-US-109-relay-durable-task.md)
 - [需求约定](../../CONVENTIONS.md)
