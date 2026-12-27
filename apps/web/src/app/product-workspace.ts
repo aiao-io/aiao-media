@@ -1,4 +1,4 @@
-import { validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
+import { MediaAccessRefused, validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
 import { BehaviorSubject } from 'rxjs';
 import type { ProductSnapshot } from '../local-data/product-projection';
 import type {
@@ -160,8 +160,8 @@ export class ProductWorkspaceController {
       };
       const newCopy = this.opensNewCopy(this.plan);
       this.publish({ confirmation: { existing: workspace !== null, newCopy, counts }, message: '' });
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -218,7 +218,7 @@ export class ProductWorkspaceController {
       this.port.registry(await this.registry.read());
       this.plan = null;
     } catch (error) {
-      if (this.current(generation)) this.fail(error instanceof CopyKept ? error.message : undefined);
+      if (this.current(generation)) this.fail(error, error instanceof CopyKept ? error.message : undefined);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -236,8 +236,8 @@ export class ProductWorkspaceController {
       this.accountMatches(access, profile.account);
       const replica = await this.open(access, profile.binding.remoteWorkspaceId, generation);
       if (replica) await this.round(replica, generation, false, options);
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -255,8 +255,8 @@ export class ProductWorkspaceController {
       if (!account) throw new Error('当前副本没有绑定账号。');
       this.accountMatches(access, account);
       if (this.current(generation)) await this.round(replica, generation, false, options);
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -281,8 +281,8 @@ export class ProductWorkspaceController {
       if (!this.current(generation)) return;
       await replica.enqueueReports(reports);
       if (this.current(generation)) await this.synchronize();
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -295,8 +295,8 @@ export class ProductWorkspaceController {
       if (!this.current(generation)) return;
       await replica.deleteDraft();
       if (this.current(generation)) await this.synchronize();
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -326,9 +326,10 @@ export class ProductWorkspaceController {
         this.accept(result);
         if (result.pending && !result.conflicts.length) this.publish({ message: removalPending });
       }
-    } catch {
-      if (this.current(generation) && saved) this.publish({ status: 'pending', message: removalPending });
-      else if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation) && saved && !(error instanceof MediaAccessRefused))
+        this.publish({ status: 'pending', message: removalPending });
+      else if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -357,8 +358,9 @@ export class ProductWorkspaceController {
         this.apply(snapshot, generation, choice === 'remote' ? new Set([conflict.recordId]) : undefined)
       );
       if (this.current(generation)) this.accept(result);
-    } catch {
-      if (this.current(generation)) {
+    } catch (error) {
+      if (this.current(generation) && error instanceof MediaAccessRefused) this.fail(error);
+      else if (this.current(generation)) {
         const conflicts = await replica.conflicts();
         if (this.current(generation))
           this.publish({
@@ -461,8 +463,8 @@ export class ProductWorkspaceController {
           : changed ? { status: 'pending' }
           : {})
         });
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -490,7 +492,10 @@ export class ProductWorkspaceController {
   private publish(update: Partial<ProductWorkspaceState>): void {
     if (!this.closed) this.frame.next({ ...this.frame.value, ...update });
   }
-  private fail(message = '同步操作未确认，本机内容和未确认改动保留。请重试或重新验证当前账号。'): void {
-    this.publish({ status: 'failed', message });
+  private fail(error: unknown, message = '同步操作未确认，本机内容和未确认改动保留。请重试或重新验证当前账号。'): void {
+    if (!(error instanceof MediaAccessRefused)) return this.publish({ status: 'failed', message });
+    // 没有权限：关掉副本，实时连接随之断开、不再重连；下次同步通过核对后重新打开
+    this.pause();
+    this.publish({ status: 'failed', message: error.message });
   }
 }

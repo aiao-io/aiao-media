@@ -421,6 +421,9 @@ try {
   await setPermission(false);
   assert.deepEqual(await read(media), []);
   assert.equal((await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() })).status, 403);
+  // 用户端凭这两个答复断开实时连接
+  assert.equal(await (await rpc('media_sso_member_authorized', media)).json(), false);
+  assert.equal((await rpc('media_sync_capabilities', media)).status, 403);
   console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');
 } finally {
   await db.end();

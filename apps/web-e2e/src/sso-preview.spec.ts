@@ -163,6 +163,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
       const body = request.postDataJSON() as { permission: string };
       return route.fulfill({ headers: cors, json: state[body.permission.endsWith(':admin') ? 'admin' : 'use'] });
     }
+    if (path === '/rest/v1/rpc/media_sso_member_authorized') return route.fulfill({ headers: cors, json: state.use });
     if (path === '/rest/v1/rpc/media_console_account') return route.fulfill({ headers: cors, json: adminAccount });
     if (path === '/rest/v1/rpc/media_console_users') return route.fulfill({ headers: cors, json: usersPage });
     if (path === '/rest/v1/rpc/media_sync_capabilities')

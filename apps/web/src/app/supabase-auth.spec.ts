@@ -435,11 +435,16 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     ({ data: { user: null }, error: { name: 'AuthError', message: 'private-upstream', status } }) as never;
 
   function joint() {
-    const access: { allowed: unknown; online: boolean } = { allowed: true, online: true };
+    const access: { allowed: unknown; member: boolean; online: boolean } = {
+      allowed: true,
+      member: true,
+      online: true
+    };
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         if (!access.online) throw new TypeError('Failed to fetch');
+        if (url.endsWith('media_sso_member_authorized')) return Response.json(access.member);
         return Response.json(
           url.endsWith('platform_get_tenant_context') ?
             { tenant_id: '00000000-0000-4000-8000-000000000002' }
@@ -542,6 +547,31 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     access.online = true;
     await vi.waitFor(async () => expect(await failure(client)).toBeNull());
     expect(client.state.status).toBe('signed-in');
+  });
+
+  it.each<[string, (r: Joint) => void, (r: Joint) => void]>([
+    ['撤了角色或停了应用', r => (r.access.allowed = false), r => (r.access.allowed = true)],
+    ['Media 账号停用', r => (r.access.member = false), r => (r.access.member = true)]
+  ])('取授权时被拒（%s），马上公布不能用，恢复以后再核对就能用', async (_name, revoke, grant) => {
+    const r = joint();
+    await r.client.restore();
+    const statuses: string[] = [];
+    r.client.subscribe(state => statuses.push(state.status));
+    revoke(r);
+    expect(await failure(r.client)).toBeInstanceOf(MediaAccessRefused);
+    expect(r.client.state).toMatchObject({ status: 'unverified', user: null, refused: true });
+    expect(statuses).toEqual(['signed-in', 'unverified']);
+    grant(r);
+    await r.client.restore();
+    expect(r.client.state.status).toBe('signed-in');
+  });
+
+  it('取授权时只是连不上，仍然是已登录', async () => {
+    const r = joint();
+    await r.client.restore();
+    r.access.online = false;
+    expect(await failure(r.client)).not.toBeInstanceOf(MediaAccessRefused);
+    expect(r.client.state.status).toBe('signed-in');
   });
 
   it('平台拒绝以后不自动反复核对', async () => {

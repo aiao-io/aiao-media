@@ -1,4 +1,4 @@
-import { productPayloadText, type PublicWorkPayload } from '@aiao-media/api-contracts';
+import { MediaAccessRefused, productPayloadText, type PublicWorkPayload } from '@aiao-media/api-contracts';
 import { of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProductSyncStore, type ProductConflict, type ProductRecord } from './product-sync-store';
@@ -79,7 +79,7 @@ function rig() {
     transaction: async (operation: (executor: { getRepository: typeof getRepository }) => Promise<unknown>) =>
       operation({ getRepository })
   };
-  const rpc = vi.fn(async (name: string): Promise<{ data: unknown; error: unknown }> => {
+  const rpc = vi.fn(async (name: string): Promise<{ data: unknown; error: unknown; status?: number }> => {
     if (name === 'media_sync_capabilities')
       return {
         data: { protocol: 1, rls: true, metadataOnly: true, ...(supported ? { imageReferences: 1 } : {}) },
@@ -234,5 +234,23 @@ describe('图片冲突远端引用', () => {
       )
     ).toBe(false);
     expect(r.syncManager.push).toHaveBeenCalledOnce();
+  });
+});
+describe('同步时分清没有权限和一时连不上', () => {
+  it.each([401, 403])('账号级的检查答 %i：按没有权限报', async status => {
+    const r = rig();
+    r.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501' }, status });
+    await expect(r.store.synchronize()).rejects.toBeInstanceOf(MediaAccessRefused);
+    expect(r.syncManager.push).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['断网', 0],
+    ['服务出错', 503]
+  ])('%s只算一时失败', async (_name, status) => {
+    const r = rig();
+    r.rpc.mockResolvedValueOnce({ data: null, error: { message: 'fixture' }, status });
+    const failure = await r.store.synchronize().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(MediaAccessRefused);
   });
 });

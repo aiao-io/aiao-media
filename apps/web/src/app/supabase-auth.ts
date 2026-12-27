@@ -260,7 +260,12 @@ export class SupabaseAuthClient {
       throw new Error('当前账号尚未通过服务端验证。');
     }
     if (this.config.mode === 'platform-sso')
-      await checkMediaPlatformAccess(this.config, data.session.access_token, 'use');
+      await checkMediaPlatformAccess(this.config, data.session.access_token, 'use').catch((error: unknown) => {
+        // 马上公布不能用，打开着的实时连接才会断开；旧令牌的结论不算
+        const current = this.verifiedSession?.access_token === data.session.access_token;
+        if (error instanceof MediaAccessRefused && current && !this.stale(generation)) this.refuse(error);
+        throw error;
+      });
     if (this.stale(generation)) throw new Error('账号会话已变化，远程操作未执行。');
     return { config: this.config, session: data.session, userId };
   }
@@ -387,20 +392,22 @@ export class SupabaseAuthClient {
       if (!this.validSession(session)) throw new Error('expired');
       this.accept(session, result.data.user);
     } catch (error) {
-      if (!this.stale(generation)) {
-        this.clearExpiry();
-        const refusal = this.config.mode === 'platform-sso' && error instanceof MediaAccessRefused ? error : null;
-        this.publish(
-          {
-            status: 'unverified',
-            user: null,
-            message: refusal?.message ?? '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
-          },
-          refusal
-        );
-      }
+      if (!this.stale(generation))
+        this.refuse(this.config.mode === 'platform-sso' && error instanceof MediaAccessRefused ? error : null);
       // Keep SDK refresh credentials on transient failures; never show them as a verified login.
     }
+  }
+  /** 当前会话不能用了。`refusal` 是平台明确的拒绝；null 是一时没核对成。 */
+  private refuse(refusal: MediaAccessRefused | null): void {
+    this.clearExpiry();
+    this.publish(
+      {
+        status: 'unverified',
+        user: null,
+        message: refusal?.message ?? '账号会话尚未验证，请联网后重试。本机创作仍可继续。'
+      },
+      refusal
+    );
   }
   private stale(generation: number) {
     return this.disposed || generation !== this.generation;

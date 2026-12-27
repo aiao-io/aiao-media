@@ -1,3 +1,4 @@
+import { MediaAccessRefused } from '@aiao-media/api-contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProductConflict, ProductRecord, ProductSyncResult } from '../local-data/product-sync-store';
 import { WorkspaceRegistry, type WorkspaceRegistryPort } from '../local-data/workspace-registry';
@@ -97,6 +98,58 @@ async function rig(active = true) {
   return { controller, registry, api, port, factory, replica, result };
 }
 afterEach(() => vi.useRealTimers());
+describe('没有权限时断开实时连接', () => {
+  type Rig = Awaited<ReturnType<typeof rig>>;
+  const refused = () => new MediaAccessRefused('账号已停用或没有此应用权限，请联系平台管理员。');
+
+  it.each<[string, (r: Rig) => unknown]>([
+    ['取授权', r => r.api.authorization.mockRejectedValueOnce(refused())],
+    ['同步', r => r.replica.synchronize.mockRejectedValueOnce(refused())]
+  ])('%s被拒：关掉副本、说明原因，恢复以后重新打开', async (_name, revoke) => {
+    const r = await rig();
+    await r.controller.resume();
+    revoke(r);
+    await r.controller.synchronize();
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({
+      status: 'failed',
+      busy: false,
+      message: '账号已停用或没有此应用权限，请联系平台管理员。'
+    });
+    await r.controller.synchronize();
+    expect(r.factory).toHaveBeenCalledTimes(2);
+    expect(r.controller.state.status).toBe('synced');
+  });
+
+  it('断网、服务出错时连接留着', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.synchronize.mockRejectedValueOnce(new Error('同步推送失败，本机改动保留。'));
+    await r.controller.synchronize();
+    expect(r.replica.close).not.toHaveBeenCalled();
+    expect(r.controller.state.status).toBe('failed');
+  });
+
+  it('处理冲突时被拒，同样断开', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    const local: ProductRecord = {
+      id: id(20),
+      sourceId: 'main',
+      workspaceId: id(4),
+      kind: 'draft',
+      payload: {} as ProductRecord['payload'],
+      revision: 1,
+      deleted: false
+    };
+    r.result.conflicts = [{ id: id(21), recordId: id(20), local, remote: null, latestRemote: null, reason: '' }];
+    await r.controller.synchronize();
+    r.replica.resolve.mockRejectedValueOnce(refused());
+    await r.controller.resolveConflict(id(21), 'remote');
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state.status).toBe('failed');
+  });
+});
 describe('explicit workspace sync activation', () => {
   it('never opens replication or creates remote workspaces before confirmation, and cancellation has no binding side effects', async () => {
     const r = await rig(false);

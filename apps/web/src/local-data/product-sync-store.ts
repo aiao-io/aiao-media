@@ -1,4 +1,5 @@
 import {
+  MediaAccessRefused,
   productPayloadText,
   productRecordId,
   validateSyncPayload,
@@ -676,8 +677,10 @@ export class ProductSyncStore {
   }
 
   private async negotiateImageReferences(): Promise<void> {
-    const { data, error } = await this.client.rpc('media_sync_capabilities');
+    const { data, error, status } = await this.client.rpc('media_sync_capabilities');
     this.assertActive();
+    // 这个函数只看账号能不能用；断网和 5xx 不是这两个状态码
+    if (status === 401 || status === 403) throw new MediaAccessRefused('账号已失去同步权限，本机副本保留。');
     if (error || !data || typeof data !== 'object') throw new Error('平台同步引用能力暂不可读，本机副本保留。');
     const capabilities = data as Record<string, unknown>;
     if (
