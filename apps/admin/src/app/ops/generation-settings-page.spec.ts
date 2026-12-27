@@ -139,6 +139,29 @@ describe('生成设置', () => {
     expect(write.mock.lastCall![1].requestId).not.toBe(first);
   });
 
+  it('重试的那次早就生效、这中间别人又改过：说清楚现在是多少，不说已改成自己填的', async () => {
+    const page = await mount();
+    write.mockRejectedValueOnce(new ProductRequestError(0, '服务没有及时响应，请重试。'));
+    await page.fill(FIELD, '5');
+    await page.click('保存');
+    await page.click('改成 5 张');
+    stored = changed(2, 2);
+    write.mockResolvedValueOnce(stored);
+    await page.click('重试');
+    expect(page.text('[role="alert"]')).toContain('设置已经被改过，现在是 2 张，由 peer@example.test 于');
+    expect(page.text()).not.toContain('已改成 5 张');
+  });
+
+  it('被别人抢先改过、重新读取又失败：仍然说明这次没有保存', async () => {
+    const page = await mount();
+    await page.fill(FIELD, '5');
+    await page.click('保存');
+    write.mockRejectedValueOnce(new ProductRequestError(409, '数据版本已变化，请重试。', 'PT409', 'revision_conflict'));
+    read.mockRejectedValueOnce(new ProductRequestError(0, '服务没有及时响应，请重试。'));
+    await page.click('改成 5 张');
+    expect(page.text()).toContain('设置已经被改过，这次修改没有保存。');
+  });
+
   it('保存没有得到答复、其实已经生效：重新读取后看得到新的上限', async () => {
     const page = await mount();
     write.mockImplementationOnce(async (_actor, change) => {

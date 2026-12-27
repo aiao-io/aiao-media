@@ -131,9 +131,12 @@ export default class GenerationSettingsPage {
     this.unanswered = null;
     this.notice.set(null);
     try {
-      await this.client.consoleSetImageLimit(owner, change);
+      const saved = await this.client.consoleSetImageLimit(owner, change);
       if (this.session.owner() !== owner) return;
       await this.settings.reload();
+      if (this.session.owner() !== owner) return;
+      // 重试一次早就生效的保存时，这中间别人可能又改过：返回的是现在的设置
+      if (saved.imageLimit !== change.imageLimit) return this.conflict(saved);
       this.notice.set({
         message: `已改成 ${change.imageLimit} 张，下一次提交就按新的上限判断。`,
         success: true
@@ -155,9 +158,10 @@ export default class GenerationSettingsPage {
         this.notice.set({ message: failure.message, success: false });
         return;
       }
+      this.notice.set({ message: '设置已经被改过，这次修改没有保存。', success: false });
       await this.settings.reload();
       const latest = this.current();
-      if (latest && !this.settings.failure()) this.conflict(latest);
+      if (this.session.owner() === owner && latest && !this.settings.failure()) this.conflict(latest);
     } finally {
       this.busy.set(false);
     }

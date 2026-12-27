@@ -74,6 +74,8 @@ class FileResults implements RelayResultStore {
 
 // uses 是正在用它的请求、闹钟和生成；用完了才能关数据库、删文件
 type Entry = { db: DatabaseSync; task: RelayTask; timer?: NodeJS.Timeout; uses: number; deleted: boolean };
+/** 一个正在接单或生成的任务占着的名额：预留的暂存空间，和正在用它的提交与生成有几个。 */
+type Slot = { bytes: number; uses: number };
 /** 整台服务器同时接几个任务的默认值，由所有账号、所有类型共用。 */
 const defaultMaxConcurrent = 2;
 interface RuntimeOptions {
@@ -90,7 +92,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   private readonly entries = new Map<string, Entry>();
   private readonly pending = new Set<Promise<unknown>>();
   // 正在接单或生成的任务，各自预留的暂存空间
-  private readonly slots = new Map<string, { bytes: number; uses: number }>();
+  private readonly slots = new Map<string, Slot>();
   private readonly results: FileResults;
   private readonly inputs = nodeMediaInputs();
   private lease?: DatabaseSync;
@@ -142,9 +144,10 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     const put = request.method === 'PUT';
     if (!known && !put && new URL(request.url).pathname !== '/abandon') return missingRelayTask();
     const bytes = Number(request.headers.get(relayResultBytesHeader)) || relayTaskLimits.mediaVideoBytes;
-    // 同一个标识的第二次提交跟着第一次的名额：第一次被拒绝以后，它可能接着接单
-    const creating = put && (!known || this.slots.has(id));
-    if (creating && !this.slots.has(id) && !this.hasCapacity(bytes))
+    // 同一个标识的第二次提交跟着第一次的名额：第一次被拒绝以后，它可能接着接单。它要的空间更大时，多出来的要另外算
+    const held = this.slots.get(id);
+    const creating = put && (!known || !!held);
+    if (creating && bytes > (held?.bytes ?? 0) && !this.hasCapacity(bytes, held))
       return Response.json(
         { error: '服务器正忙，请稍后再提交；本次未扣积分。', reason: 'server_busy' satisfies RelayRefusal },
         { status: 429, headers: { 'cache-control': 'no-store' } }
@@ -199,20 +202,25 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
   private leave(id: string, entry: Entry) {
     if (!--entry.uses && entry.deleted) this.purge(id, entry);
   }
-  private takeSlot(id: string, bytes: number) {
-    const slot = this.slots.get(id);
-    if (slot) slot.uses++;
-    else this.slots.set(id, { bytes, uses: 1 });
+  /** 不写 `bytes` 表示跟着已经占的名额；没有占过时不知道是哪种任务，按最大的算。 */
+  private takeSlot(id: string, bytes?: number) {
+    const slot = this.slots.get(id) ?? { bytes: bytes ?? relayTaskLimits.mediaVideoBytes, uses: 0 };
+    slot.uses++;
+    slot.bytes = Math.max(slot.bytes, bytes ?? 0);
+    this.slots.set(id, slot);
   }
   private leaveSlot(id: string) {
     const slot = this.slots.get(id)!;
     if (!--slot.uses) this.slots.delete(id);
   }
-  private hasCapacity(bytes: number) {
-    if (this.closing || this.slots.size >= (this.options.maxConcurrent ?? defaultMaxConcurrent)) return false;
+  /** 放不放得下一个要占 `bytes` 的任务；`held` 是它已经占着的名额，不重复算。 */
+  private hasCapacity(bytes: number, held?: Slot) {
+    if (this.closing) return false;
+    if (!held && this.slots.size >= (this.options.maxConcurrent ?? defaultMaxConcurrent)) return false;
     const directory = join(this.options.directory, 'results');
     const stored = readdirSync(directory).reduce((total, name) => total + statSync(join(directory, name)).size, 0);
-    const reserved = [...this.slots.values()].reduce((total, slot) => total + slot.bytes + 64, bytes + 64);
+    const others = [...this.slots.values()].filter(slot => slot !== held);
+    const reserved = others.reduce((total, slot) => total + slot.bytes + 64, bytes + 64);
     const disk = statfsSync(directory);
     return (
       stored + reserved <= (this.options.maxResultBytes ?? 512 * 1024 * 1024) &&
@@ -254,7 +262,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
       },
       waitUntil: operation => {
         entry.uses++;
-        this.takeSlot(id, relayTaskLimits.mediaVideoBytes);
+        this.takeSlot(id);
         void this.track(
           operation
             .catch(() => {
@@ -276,6 +284,8 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     clearTimeout(entry.timer);
     entry.timer = setTimeout(
       () => {
+        // 正在退出时不再开始新的收尾，不然数据库没有回应时会一直退不出去；闹钟留在任务文件里，下次启动接着做
+        if (this.closing) return;
         void this.track(
           this.alarm(id).catch(() => {
             console.error('Relay expiry operation failed');

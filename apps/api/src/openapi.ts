@@ -470,7 +470,10 @@ export const apiRoutes = {
         content: { 'application/json': { schema: RelayRefusedSchema } }
       },
       413: { description: '请求内容过大', content: { 'application/json': { schema: RelayRefusedSchema } } },
-      429: { description: '服务器正忙，未调用上游', content: { 'application/json': { schema: RelayRefusedSchema } } },
+      429: {
+        description: '这个账号同时生成的图片已到上限，或服务器正忙，用 reason 区分；都没有调用上游，未扣积分',
+        content: { 'application/json': { schema: RelayRefusedSchema } }
+      },
       403: {
         description: '请求来源未授权',
         content: { 'application/json': { schema: ApiErrorSchema } }

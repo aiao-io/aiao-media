@@ -147,11 +147,14 @@ export class RelayTask {
       await this.expire(row);
       return null;
     }
+    let interrupted = false;
     if (running(row)) {
       const recovered = row.status === 'dispatched' && (await this.env.RELAY_RESULTS.head(row.task_id));
+      interrupted = !recovered;
       row = this.update(recovered ? 'received' : 'needs_review');
     }
-    if (this.needsRelease(row)) await this.releaseAndSchedule(row);
+    // 中断的任务不分类型，马上退回；媒体任务自己走到待核对的，才留着积分等用户核对
+    if (interrupted || this.needsRelease(row)) await this.releaseAndSchedule(row);
     else await this.schedule(row);
     return this.row();
   }

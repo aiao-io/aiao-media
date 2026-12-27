@@ -120,8 +120,10 @@ BEGIN
   IF p_revision <> v_settings.revision THEN
     RAISE EXCEPTION 'Settings changed' USING ERRCODE = 'PT409', DETAIL = 'revision_conflict';
   END IF;
+  -- 只有一行也要写 WHERE：Supabase 的网关账号带着 safeupdate，不带条件的修改一律报错
   UPDATE media_private.generation_settings
-    SET image_limit = p_image_limit, revision = revision + 1, updated_at = pg_catalog.now(), updated_by = p_actor;
+    SET image_limit = p_image_limit, revision = revision + 1, updated_at = pg_catalog.now(), updated_by = p_actor
+    WHERE singleton;
   INSERT INTO public.media_admin_audit(actor_id, action, target_id, request_id, before_data, after_data)
     VALUES (p_actor, 'generation-settings', 'default', p_request_id,
       pg_catalog.jsonb_build_object('imageLimit', v_settings.image_limit, 'revision', v_settings.revision),

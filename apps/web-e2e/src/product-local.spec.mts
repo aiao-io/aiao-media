@@ -1757,11 +1757,11 @@ test('后台直连与兼容：图片上限改了马上生效并记进操作记�
       p_revision: (await current()).revision,
       p_request_id: randomUUID()
     });
-  const reserve = () => {
+  const reserve = (task = randomUUID()) => {
     const digest = createHash('sha256').update(randomUUID()).digest('hex');
     return admin.rpc('media_reserve_generation', {
       p_owner: owner.id,
-      p_task: randomUUID(),
+      p_task: task,
       p_cost: 1,
       p_fingerprint: digest,
       p_token_hash: digest,
@@ -1781,7 +1781,8 @@ test('后台直连与兼容：图片上限改了马上生效并记进操作记�
       p_request_id: randomUUID()
     });
     expect(funded.error).toBeNull();
-    for (let index = 0; index < 3; index++) expect((await reserve()).error).toBeNull();
+    const generating = Array.from({ length: 3 }, () => randomUUID());
+    for (const task of generating) expect((await reserve(task)).error).toBeNull();
     expect((await reserve()).error?.code).toBe('PT429');
 
     const region = page.getByRole('region', { name: '图片上限', exact: true });
@@ -1811,8 +1812,15 @@ test('后台直连与兼容：图片上限改了马上生效并记进操作记�
     await save(8);
     await expect(region.getByRole('alert')).toContainText(`设置已经被改过，现在是 1 张，由 ${colleague.email} 于`);
     await expect(field).toHaveValue('1');
+    // 改小以后，正在生成的照常结束和扣费
+    for (const task of generating) {
+      expect((await admin.rpc('media_finish_generation', { p_task: task })).error).toBeNull();
+      expect((await admin.rpc('media_settle_credits', { p_task: task, p_received: true })).data).toMatchObject({
+        state: 'charged'
+      });
+    }
 
-    // 普通用户改不了，也没有留下记录
+    // 普通用户改不了
     expect((await set(member, 9)).error?.code).toBe('42501');
     expect((await member.rpc('media_console_generation_settings')).error?.code).toBe('42501');
     expect((await current()).imageLimit).toBe(1);

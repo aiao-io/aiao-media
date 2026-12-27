@@ -392,6 +392,8 @@ test('209 AC7：命令服务停着时，用户页照样打开，能停用和恢�
     await expect(other.getByRole('region', { name: '用户列表' }).getByRole('row')).toBeVisible();
     await sidebar(other).getByRole('link', { name: '操作记录' }).click();
     await expect(other.getByRole('region', { name: '操作记录列表' }).getByRole('row')).toBeVisible();
+    await sidebar(other).getByRole('link', { name: '生成设置' }).click();
+    await expect(other.getByRole('region', { name: '图片上限' })).toContainText('现在是 3 张');
   } finally {
     await control('service/start');
   }

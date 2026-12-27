@@ -28,22 +28,22 @@ tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate`
 
 上线用上面的命令。这一节的变量和任务只用来在本机或预发环境单独验证：服务器上的同名变量由部署程序生成。
 
-| 变量                             | 用途                                                                                                        |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                                                               |
-| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                                                            |
-| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                                                           |
-| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好                                                    |
-| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                                                         |
-| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                                                                   |
-| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好                                          |
-| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                                                                 |
-| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                                                                  |
-| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                                                          |
-| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给                                            |
-| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在                                        |
-| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                                                                     |
-| `MEDIA_MAX_CONCURRENT_TASKS`     | 可选。整台服务器同时接几个生成任务，默认 2，说明见[自托管部署](../self-hosted/README.md#同时接几个生成任务) |
+| 变量                             | 用途                                                                              |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                                     |
+| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                                  |
+| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                                 |
+| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好                          |
+| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                               |
+| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                                         |
+| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好                |
+| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                                       |
+| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                                        |
+| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                                |
+| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给                  |
+| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在              |
+| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                                           |
+| `MEDIA_MAX_CONCURRENT_TASKS`     | 可选。整台服务器同时接几个生成任务，默认 2，改法见[联合发布](cohosted-release.md) |
 
 四个公开来源均填规范 HTTPS origin，不带末尾 `/`。真实 SSH 目标、部署目录、域名和秘密由发布环境维护，不写入提交。构建时不注入 `AIAO_SUPABASE_URL` 或 `AIAO_SUPABASE_ANON_KEY`；旧模式的构建时账号配置会让本打包任务拒绝产物。
 

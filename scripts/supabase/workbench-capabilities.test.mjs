@@ -468,6 +468,15 @@ test('AC10 AC12：主干上没有的连接设不了密钥；编辑、合并者�
       await assert.rejects(keys(db, user), denied);
       await assert.rejects(setKey(db, user, 'main'), denied);
       await assert.rejects(clearKey(db, user, 'main'), denied);
+      // 212 AC11：图片上限和密钥一样只归管理员，能合并也不行
+      for (const call of [
+        'media_console_generation_settings()',
+        'media_console_set_image_limit(5, 0, gen_random_uuid())'
+      ])
+        await assert.rejects(
+          as(db, user, () => db.query(`SELECT public.${call}`)),
+          denied
+        );
     }
     // 没有权限的人连地址格式对不对都问不出来
     await assert.rejects(setKey(db, people.editor, 'main', { url: 'x' }), denied);

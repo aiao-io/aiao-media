@@ -180,6 +180,20 @@ const save = (imageLimit, revision, { user = admin, request = crypto.randomUUID(
 const records = () =>
   rows('SELECT actor_id, action, target_id, before_data, after_data FROM public.media_admin_audit ORDER BY id');
 
+test('把上限改小以后，正在生成的照常结束和扣费；都让出来才接新的', async () => {
+  const [first, second, third] = await fill(3);
+  await save(1, 0);
+  await finish(first);
+  assert.equal((await settle(first, true)).state, 'charged');
+  await settle(second, true);
+  await assert.rejects(reserve(), limited);
+  await finish(third);
+  assert.deepEqual(await account(), { balance: 96, reserved: 2 });
+  assert.equal((await reserve()).state, 'reserved');
+  await settle(third, true);
+  assert.deepEqual(await account(), { balance: 94, reserved: 2 });
+});
+
 test('没有改过时是 3、修订号 0、没有操作者；改完马上按新值判断，记下操作者和改之前、改之后', async () => {
   assert.deepEqual(await read(), { imageLimit: 3, revision: 0, updatedAt: null, updatedBy: null, people: {} });
   await fill(3);

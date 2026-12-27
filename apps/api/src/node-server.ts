@@ -14,7 +14,8 @@ import type { WorkerEnv, WorkerSql } from './worker-env.ts';
 /** 整台服务器同时接几个任务，由所有账号、所有类型共用。没有填就用默认值；填错了不启动，免得悄悄按别的数跑。 */
 function maxConcurrentTasks(value: string | undefined) {
   if (!value) return undefined;
-  if (!/^[1-9]\d{0,3}$/.test(value)) throw new Error('MEDIA_MAX_CONCURRENT_TASKS must be a positive integer');
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new Error('MEDIA_MAX_CONCURRENT_TASKS must be a positive integer');
   return Number(value);
 }
 

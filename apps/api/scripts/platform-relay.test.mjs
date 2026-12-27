@@ -290,8 +290,10 @@ test('预占期间实例重置，不派发上游，恢复时释放迟到的预�
   assert.equal((await creating).status, 502);
   assert.equal(t.ledger.reserved, 3);
   assert.equal(t.calls.length, 0);
+  assert.equal(t.images.generating.size, 1);
   await t.env.RELAY_TASKS.alarm(t.name);
   assert.equal(t.ledger.reserved, 0);
+  assert.equal(t.images.generating.size, 0);
   assert.equal(t.ledger.charges, 0);
   assert.equal((await (await t.send()).json()).status, 'needs_review');
 });

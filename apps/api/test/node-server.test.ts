@@ -91,13 +91,14 @@ test('整台服务器同时接几个任务由部署配置决定，填错了不�
     return requests - refused;
   };
   try {
-    for (const value of ['0', '-1', '1.5', 'many', '1e3', ' 3'])
+    for (const value of ['0', '-1', '1.5', 'many', '1e3', ' 3', '9'.repeat(20)])
       await assert.rejects(
         startNodeServer({ ...environment, MEDIA_MAX_CONCURRENT_TASKS: value }),
         /MEDIA_MAX_CONCURRENT_TASKS must be a positive integer/,
         value
       );
     assert.equal(await accepted('5', 7), 5);
+    assert.equal(await accepted('10000', 7), 7);
     // Compose 里没有填的变量传进来是空的
     const standard = await accepted(undefined, 7);
     assert.ok(standard > 0 && standard < 7);

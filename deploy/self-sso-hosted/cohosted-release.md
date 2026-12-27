@@ -28,7 +28,13 @@ export MEDIA_PLATFORM_APP_ID=aiao-media
 
 `MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。
 
-`MEDIA_MAX_CONCURRENT_TASKS` 可以不给，这时整台服务器同时接 2 个生成任务。给了就要在每次部署时都给，说明见[同时接几个生成任务](../self-hosted/README.md#同时接几个生成任务)。
+`MEDIA_MAX_CONCURRENT_TASKS` 可以不给，这时整台服务器同时接 2 个生成任务。平台的部署程序还不写这一项，要改就手工改：在 `private/media.env` 里加一行 `MEDIA_MAX_CONCURRENT_TASKS=<数量>`，重新执行上面几条 `export`，再重建 API：
+
+```bash
+docker compose --env-file private/media.env -f "$MEDIA_RELEASE_DIR/compose.business.yaml" up -d --wait media
+```
+
+平台的 `setup`、`restore` 和更换密钥会重写 `private/media.env`，这一行会丢，之后要再加一次。两个上限的关系，以及调大之前要看的内存和磁盘，见[同时接几个生成任务](../self-hosted/README.md#同时接几个生成任务)；那里的 `.env` 和 `api` 服务名只用于独立部署。
 
 组织 ID 和 OAuth 客户端 ID 在 `private/registration.json`。数据库属主的连接不在 `media.env` 里，它只给一次性的命令用，自己写一个只有 root 能读的文件，用 `MEDIA_SSO_ADMIN_DATABASE_FILE` 指过去，用完删掉。
 

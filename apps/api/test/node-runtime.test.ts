@@ -278,6 +278,15 @@ test('同一个标识连着提交两次，第一次碰到账号上限，第二�
   }
 });
 
+const video = {
+  kind: 'video',
+  operation: 'text-to-video',
+  providerInstanceId: '10000000-0000-4000-8000-000000000004',
+  providerRevision: 1,
+  modelId: 'fixture-video',
+  prompt: 'fixture video',
+  parameters: { ratio: '16:9', durationSeconds: 5, resolution: '768P' }
+};
 test('暂存空间按每种结果允许的最大体积预留，不是一律按图片算', async context => {
   const finishes: ((response: Response) => void)[] = [];
   const t = await fixture(context, () => new Promise<Response>(resolve => finishes.push(resolve)), {
@@ -288,15 +297,6 @@ test('暂存空间按每种结果允许的最大体积预留，不是一律按�
     t.platform.ledger.balance = 1000;
     Object.assign(t.platform.env, fixtureMediaEnvironment());
     Object.assign(t.env, t.platform.env);
-    const video = {
-      kind: 'video',
-      operation: 'text-to-video',
-      providerInstanceId: '10000000-0000-4000-8000-000000000004',
-      providerRevision: 1,
-      modelId: 'fixture-video',
-      prompt: 'fixture video',
-      parameters: { ratio: '16:9', durationSeconds: 5, resolution: '768P' }
-    };
     assert.equal((await t.send('PUT', '', crypto.randomUUID(), t.token, video)).status, 202);
     // 视频预留 64 MiB，剩下的放得下一张图片（24 MiB），放不下两张
     assert.equal((await t.send('PUT')).status, 202);
@@ -306,6 +306,34 @@ test('暂存空间按每种结果允许的最大体积预留，不是一律按�
   } finally {
     for (const finish of finishes) finish(new Response('unavailable', { status: 503 }));
     await t.dispose();
+  }
+});
+
+test('同一个标识先提交图片被拒、接着改成视频：预留的空间跟着变大，放不下就说明服务器忙', async context => {
+  for (const [space, outcome] of [
+    [100, 202],
+    [50, 429]
+  ]) {
+    const finishes: ((response: Response) => void)[] = [];
+    const t = await fixture(context, () => new Promise<Response>(resolve => finishes.push(resolve)), {
+      maxConcurrent: 10,
+      maxResultBytes: space * 1024 * 1024
+    });
+    try {
+      t.platform.ledger.balance = 1000;
+      t.platform.images.limit = 0;
+      Object.assign(t.platform.env, fixtureMediaEnvironment());
+      Object.assign(t.env, t.platform.env);
+      const [image, changed] = await Promise.all([t.send('PUT'), t.send('PUT', '', t.id, t.token, video)]);
+      assert.equal(((await image.json()) as { reason: string }).reason, 'account_limit');
+      assert.equal(changed.status, outcome);
+      // 视频占着 64 MiB 时，100 MiB 里放不下第二个
+      const second = await t.send('PUT', '', crypto.randomUUID(), t.token, video);
+      assert.deepEqual([second.status, await second.json()], [429, busy]);
+    } finally {
+      for (const finish of finishes) finish(new Response('unavailable', { status: 503 }));
+      await t.dispose();
+    }
   }
 });
 
@@ -350,6 +378,44 @@ test('重启后补上没写成的让出名额；这时数据库没有回应，�
       await restarted.close();
     }
   } finally {
+    await t.dispose();
+  }
+});
+
+test('退出时不再开始新的收尾：到点的闹钟留到下次启动', async context => {
+  const t = await fixture(context);
+  try {
+    let reports = 0;
+    context.mock.method(globalThis, 'fetch', (input: string, init: RequestInit) => {
+      if (!input.endsWith('/media_finish_generation')) return t.platform.backendFetch(input, init);
+      reports++;
+      return Promise.reject(new Error('database unavailable'));
+    });
+    assert.equal((await t.send('PUT')).status, 202);
+    await t.runtime.settled();
+    assert.equal(reports, 1);
+    context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    // 重排一次闹钟，让它归模拟的时钟管
+    await t.runtime.close();
+    const restarted = new NodeRelayRuntime({ directory: t.directory, env: t.platform.env });
+    await restarted.start();
+    try {
+      context.mock.timers.tick(31_000);
+      await restarted.settled();
+      assert.equal(reports, 2);
+      const draining = restarted.drain();
+      context.mock.timers.tick(31_000);
+      await draining;
+      await restarted.settled();
+      assert.equal(reports, 2);
+    } finally {
+      await restarted.close();
+    }
+    const db = new DatabaseSync(join(t.directory, 'tasks', `${t.id}.sqlite`), { readOnly: true });
+    assert.equal(db.prepare('SELECT count(*) AS alarms FROM relay_alarm').get()!['alarms'], 1);
+    db.close();
+  } finally {
+    context.mock.timers.reset();
     await t.dispose();
   }
 });
