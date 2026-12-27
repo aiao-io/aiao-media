@@ -24,6 +24,8 @@ export type RelayTicket = { token: string; accepted: boolean } & (
 export type RelayAuthorization = () => Promise<string>;
 export interface RelayRun {
   authorize?: RelayAuthorization;
+  /** 发请求用的 {@link ProductClient.send}。 */
+  send: typeof fetch;
   id: string;
   ticket: RelayTicket;
   ratio: ImageAspectRatio;
@@ -169,22 +171,20 @@ async function bearer(authorize: RelayAuthorization, signal: AbortSignal): Promi
   }
 }
 async function send(
-  id: string,
-  token: string,
+  { id, ticket, signal, send: request }: Pick<RelayRun, 'id' | 'ticket' | 'signal' | 'send'>,
   path: string,
-  signal: AbortSignal,
   init: { method?: string; headers?: Record<string, string>; body?: string } = {},
   authorize?: RelayAuthorization
 ) {
   const authorization: Record<string, string> = authorize ? { authorization: await bearer(authorize, signal) } : {};
-  return fetch(apiEndpoint(`/api/relay/tasks/${id}${path}`), {
+  return request(apiEndpoint(`/api/relay/tasks/${id}${path}`), {
     cache: 'no-store',
     credentials: 'omit',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
     signal,
     ...init,
-    headers: { [relayTaskTokenHeader]: token, ...init.headers, ...authorization }
+    headers: { [relayTaskTokenHeader]: ticket.token, ...init.headers, ...authorization }
   });
 }
 const accessRevoked = (status: number, authorize?: RelayAuthorization) => !!authorize && [401, 403].includes(status);
@@ -226,7 +226,7 @@ async function accept(run: RelayRun, dispatch: NonNullable<RelayRun['dispatch']>
   let unconfirmed = false;
   const response = await settled(async () => {
     try {
-      const receipt = await send(run.id, run.ticket.token, '', run.signal, {
+      const receipt = await send(run, '', {
         method: 'PUT',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${dispatch.accessToken}` },
         body: JSON.stringify({
@@ -257,10 +257,7 @@ async function accept(run: RelayRun, dispatch: NonNullable<RelayRun['dispatch']>
   throw platformFailure(response.status);
 }
 async function abandon(run: RelayRun): Promise<RelayTaskView | null> {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, '/abandon', { method: 'POST' }, run.authorize), run.signal);
   if (response.ok) return taskView(response);
   await response.body?.cancel();
   if (response.status === 404) return null;
@@ -268,10 +265,7 @@ async function abandon(run: RelayRun): Promise<RelayTaskView | null> {
 }
 async function outcome(run: RelayRun): Promise<RelayTaskView> {
   for (;;) {
-    const response = await settled(
-      () => send(run.id, run.ticket.token, '?wait=25', run.signal, {}, run.authorize),
-      run.signal
-    );
+    const response = await settled(() => send(run, '?wait=25', {}, run.authorize), run.signal);
     if (!response.ok) {
       await response.body?.cancel();
       if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
@@ -283,10 +277,7 @@ async function outcome(run: RelayRun): Promise<RelayTaskView> {
   }
 }
 async function result(run: RelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, '/result', run.signal, {}, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, '/result', {}, run.authorize), run.signal);
   if (!response.ok) {
     await response.body?.cancel();
     if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
@@ -297,10 +288,7 @@ async function result(run: RelayRun): Promise<Uint8Array<ArrayBuffer>> {
   return openRelayResult(await relayResultKey(run.ticket.token, run.id, 'decrypt'), sealed);
 }
 async function settlement(run: RelayRun, action: 'confirm' | 'discard') {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, `/${action}`, { method: 'POST' }, run.authorize), run.signal);
   await response.body?.cancel();
   if (response.ok || (action === 'discard' && response.status === 404)) return;
   if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
@@ -357,9 +345,11 @@ export async function deleteRelayTask(
   id: string,
   ticket: RelayTicket,
   signal: AbortSignal,
+  request: typeof fetch,
   authorize?: RelayAuthorization
 ): Promise<boolean> {
-  const response = await settled(() => send(id, ticket.token, '', signal, { method: 'DELETE' }, authorize), signal);
+  const run = { id, ticket, signal, send: request };
+  const response = await settled(() => send(run, '', { method: 'DELETE' }, authorize), signal);
   await response.body?.cancel();
   if (!response.ok && response.status !== 404)
     throw new Error(`Relay task removal failed with HTTP ${response.status}`);
@@ -382,6 +372,8 @@ import {
 export type MediaRelayRequest = AudioJobRequest | AsrJobRequest | MusicJobRequest | VideoJobRequest;
 export interface MediaRelayRun {
   authorize?: RelayAuthorization;
+  /** 发请求用的 {@link ProductClient.send}。 */
+  send: typeof fetch;
   id: string;
   ticket: MediaRelayTicket;
   request: MediaRelayRequest | null;
@@ -405,7 +397,7 @@ async function acceptMedia(run: MediaRelayRun): Promise<RelayTaskView> {
   let unconfirmed = false;
   const response = await settled(async () => {
     try {
-      const receipt = await send(run.id, run.ticket.token, '', run.signal, {
+      const receipt = await send(run, '', {
         method: 'PUT',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${run.accessToken}` },
         body: JSON.stringify(run.request)
@@ -426,10 +418,7 @@ async function acceptMedia(run: MediaRelayRun): Promise<RelayTaskView> {
   throw platformFailure(response.status);
 }
 async function abandonMedia(run: MediaRelayRun): Promise<RelayTaskView | null> {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, '/abandon', run.signal, { method: 'POST' }, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, '/abandon', { method: 'POST' }, run.authorize), run.signal);
   if (response.ok) return taskView(response);
   await response.body?.cancel();
   if (response.status === 404) return null;
@@ -437,10 +426,7 @@ async function abandonMedia(run: MediaRelayRun): Promise<RelayTaskView | null> {
 }
 async function mediaOutcome(run: MediaRelayRun): Promise<RelayTaskView> {
   for (;;) {
-    const response = await settled(
-      () => send(run.id, run.ticket.token, '?wait=25', run.signal, {}, run.authorize),
-      run.signal
-    );
+    const response = await settled(() => send(run, '?wait=25', {}, run.authorize), run.signal);
     if (!response.ok) {
       await response.body?.cancel();
       if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
@@ -452,10 +438,7 @@ async function mediaOutcome(run: MediaRelayRun): Promise<RelayTaskView> {
   }
 }
 async function mediaResult(run: MediaRelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, '/result', run.signal, {}, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, '/result', {}, run.authorize), run.signal);
   if (!response.ok) {
     await response.body?.cancel();
     if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
@@ -468,10 +451,7 @@ async function mediaResult(run: MediaRelayRun): Promise<Uint8Array<ArrayBuffer>>
   );
 }
 async function mediaSettlement(run: MediaRelayRun, action: 'confirm' | 'discard') {
-  const response = await settled(
-    () => send(run.id, run.ticket.token, `/${action}`, run.signal, { method: 'POST' }, run.authorize),
-    run.signal
-  );
+  const response = await settled(() => send(run, `/${action}`, { method: 'POST' }, run.authorize), run.signal);
   await response.body?.cancel();
   if (response.ok || (action === 'discard' && response.status === 404)) return;
   if (accessRevoked(response.status, run.authorize)) throw reauthenticate();

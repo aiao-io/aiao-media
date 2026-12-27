@@ -34,6 +34,7 @@ export type ProductReplica = Pick<
   | 'enqueueReports'
   | 'deleteDraft'
   | 'removeWork'
+  | 'accountCapabilities'
   | 'close'
 >;
 type ReplicaFactory = (
@@ -259,6 +260,16 @@ export class ProductWorkspaceController {
       if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
+    }
+  }
+
+  /** 别的请求因为没有权限被拒以后：问同步服务账号还能不能用，不能用就断开。没问成不算。 */
+  async checkAccount(): Promise<void> {
+    const generation = this.generation;
+    try {
+      await this.replica?.accountCapabilities();
+    } catch (error) {
+      if (this.current(generation) && error instanceof MediaAccessRefused) this.fail(error);
     }
   }
 

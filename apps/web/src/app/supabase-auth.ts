@@ -242,8 +242,8 @@ export class SupabaseAuthClient {
       throw new Error('账号会话已变化，远程操作未执行。');
     const verified = await port.getUser(data.session.access_token);
     if (verified.error ? sessionRefused(verified.error) : verified.data.user.id !== userId) {
-      // 会话已经被撤销，页面不能还显示已登录：再核对一次，由它说明原因
-      if (this.config.mode === 'platform-sso' || sessionRevoked(verified.error)) void this.restore();
+      // 账号服务不认这份会话，页面不能还显示已登录：再核对一次，由它说明原因
+      void this.restore();
       throw new MediaAccessRefused('当前账号尚未通过服务端验证。');
     }
     if (

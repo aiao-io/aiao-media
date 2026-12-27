@@ -23,7 +23,7 @@ export class RemovedImageError extends Error {}
 export const storageDenied = (body: { statusCode?: unknown; code?: unknown } | null): boolean =>
   body?.code === 'AccessDenied' && (body.statusCode === '403' || body.statusCode === 403);
 
-/** 图片请求是不是因为没有权限被拒。不读走响应正文。 */
+/** 请求是不是因为没有权限被拒。不读走响应正文。 */
 export async function accessDenied(response: Response): Promise<boolean> {
   if (response.status !== 400) return response.status === 401 || response.status === 403;
   return storageDenied(

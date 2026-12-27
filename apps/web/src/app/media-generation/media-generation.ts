@@ -441,7 +441,7 @@ export class MediaGeneration implements OnDestroy {
         throw new Error(`音频超过 ${capability.input.maxDurationMs / 1000} 秒限制，请剪短后重新上传。`);
       const access = await this.client().authorization();
       if (this.paused()) throw new Error(this.uploadPaused());
-      const response = await fetch(apiEndpoint('/api/media/inputs'), {
+      const response = await this.client().send(apiEndpoint('/api/media/inputs'), {
         method: 'POST',
         cache: 'no-store',
         credentials: 'omit',
@@ -1043,7 +1043,7 @@ export class MediaGeneration implements OnDestroy {
     const reference = request.input;
     try {
       const access = await this.client().authorization();
-      const response = await fetch(apiEndpoint(`/api/media/inputs/${reference.id}`), {
+      const response = await this.client().send(apiEndpoint(`/api/media/inputs/${reference.id}`), {
         method: 'DELETE',
         cache: 'no-store',
         credentials: 'omit',

@@ -46,7 +46,7 @@ function rig() {
   };
   const host = {
     signal: new AbortController().signal,
-    client: vi.fn(),
+    client: () => ({ send: fetch }),
     appSessionRequired: () => false,
     account: () => 'user',
     current: () => true,

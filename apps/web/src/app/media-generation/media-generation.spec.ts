@@ -24,7 +24,7 @@ import type { LocalMediaStore } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
 import * as log from '../../local-data/media-submissions';
 import { ProviderFailure } from '../local-provider';
-import type { ProductClient } from '../product-client';
+import { ProductClient } from '../product-client';
 import * as relayApi from '../relay-task-client';
 import type { ProductAuthorization } from '../supabase-auth';
 import { MediaGeneration } from './media-generation';
@@ -32,6 +32,7 @@ import { freeLocks } from './queued-locks.fixture';
 
 const providerInstanceId = '10000000-0000-4000-8000-000000000001';
 const taskId = '10000000-0000-4000-8000-000000000010';
+const send: typeof fetch = (input, init) => fetch(input, init);
 const access: ProductAuthorization = {
   config: { url: 'https://account.example', anonKey: 'sb_publishable_fixture' },
   userId: '10000000-0000-4000-8000-000000000099',
@@ -360,7 +361,10 @@ describe('多模态媒体独立页面配置', () => {
   it('非法 WAV 提示重新导出，合法 WAV 按内容验证并保留上传前选择的语言', async () => {
     vi.spyOn(MediaGeneration.prototype, 'loadCapabilities').mockResolvedValue();
     const fixture = TestBed.createComponent(MediaGeneration);
-    fixture.componentRef.setInput('client', { authorization: vi.fn(async () => access) } as unknown as ProductClient);
+    fixture.componentRef.setInput('client', {
+      authorization: vi.fn(async () => access),
+      send
+    } as unknown as ProductClient);
     fixture.componentRef.setInput('initialOperation', 'speech-to-text');
     fixture.detectChanges();
     await fixture.whenStable();
@@ -452,7 +456,8 @@ describe('多模态媒体独立页面配置', () => {
     const fixture = TestBed.createComponent(MediaGeneration);
     fixture.componentRef.setInput('client', {
       authorization: vi.fn(async () => access),
-      credits: vi.fn(async () => ({ account: { available: 10 } }))
+      credits: vi.fn(async () => ({ account: { available: 10 } })),
+      send
     } as unknown as ProductClient);
     fixture.componentRef.setInput('store', Object.assign(store, submissions));
     fixture.componentRef.setInput('authReady', true);
@@ -679,7 +684,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     const remove = vi.spyOn(relayApi, 'deleteRelayTask').mockResolvedValue(true);
     const fixture = TestBed.createComponent(MediaGeneration);
     const set = (name: string, value: unknown) => fixture.componentRef.setInput(name, value);
-    set('client', { authorization: vi.fn(async () => ({ ...access, userId: current.account })) });
+    set('client', { authorization: vi.fn(async () => ({ ...access, userId: current.account })), send });
     set('store', store);
     set('workspaceKey', 'fixture-workspace');
     set('appSessionRequired', joint);
@@ -2597,6 +2602,23 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       expect(r.text()).not.toContain('已上传 录音.wav');
       await visit(r, 'speech-to-text');
       expect(r.text()).toContain('已上传 录音.wav');
+    });
+
+    it('上传和清理临时音频时没有权限被拒：告诉页面再核对账号', async () => {
+      const r = await openAsr({});
+      await r.signIn(accountA);
+      const denied = vi.fn();
+      r.set('client', new ProductClient(async () => access, denied));
+      r.page.capabilities.set(asrCatalog);
+      Object.assign(r.page, { wavDurationMs: vi.fn(async () => 1000) });
+      vi.mocked(fetch).mockImplementation(async () => new Response('{}', { status: 403 }));
+      const file = new NodeFile([new Uint8Array(76)], '录音.wav', { type: 'audio/wav' });
+      await r.page.selectFile({ target: { files: [file], value: '' } } as unknown as Event);
+      expect(r.page.error()).toBe('音频上传失败，请检查格式后重试。');
+      expect(denied).toHaveBeenCalledOnce();
+      const clean = Reflect.get(r.page, 'deleteInputIfHandled') as (used: object) => Promise<void>;
+      await clean.call(r.page, request);
+      expect(denied).toHaveBeenCalledTimes(2);
     });
 
     it('上传到一半换了本机副本：传完也不放进新的那份', async () => {

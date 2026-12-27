@@ -353,6 +353,18 @@ export class ProductSyncStore {
     return this.exchange(() => this.syncRound(apply, options));
   }
 
+  /**
+   * 问同步服务有哪些能力。它只看账号能不能用；断网和 5xx 不是这两个状态码。
+   *
+   * @throws MediaAccessRefused 账号不能用了
+   */
+  async accountCapabilities(): Promise<{ data: unknown; error: unknown }> {
+    const { data, error, status } = await this.client.rpc('media_sync_capabilities');
+    this.assertActive();
+    if (status === 401 || status === 403) throw new MediaAccessRefused('账号已失去同步权限，本机副本保留。');
+    return { data, error };
+  }
+
   enqueueReports(reports: TaskReport[]): Promise<void> {
     return this.exclusive(async () => {
       const adapter = await firstValueFrom(this.db.localAdapter$),
@@ -674,14 +686,6 @@ export class ProductSyncStore {
           })
         );
     await this.retainConflictImages({ ...snapshot, id: saved.id });
-  }
-
-  /** 这个函数只看账号能不能用；断网和 5xx 不是这两个状态码。 */
-  private async accountCapabilities() {
-    const { data, error, status } = await this.client.rpc('media_sync_capabilities');
-    this.assertActive();
-    if (status === 401 || status === 403) throw new MediaAccessRefused('账号已失去同步权限，本机副本保留。');
-    return { data, error };
   }
 
   private async negotiateImageReferences(): Promise<void> {

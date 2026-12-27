@@ -2923,18 +2923,21 @@ describe('正在导出成片时换账号、换副本', () => {
   });
 });
 
-describe('联合部署：没有权限时断开实时连接', () => {
+describe('没有权限时断开实时连接', () => {
   const pixel = Uint8Array.from(
     atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV1kAAAAASUVORK5CYII='),
     char => char.charCodeAt(0)
   );
   const denied = () => new Response('{}', { status: 403 });
+  const unreachable = (): Response => {
+    throw new Error('测试禁止真实网络');
+  };
   /** 存储服务的行级权限不通过时，HTTP 是 400，真正的状态写在正文里。 */
   const storageDenied = () => Response.json({ statusCode: '403', code: 'AccessDenied' }, { status: 400 });
 
-  /** 同步已经开着的页面。登录核对是真的，只有账号服务、平台、存储和同步副本是假的。 */
-  async function syncing() {
-    const platform: { allowed: boolean; image: (url: string) => Response } = { allowed: true, image: denied };
+  /** 同步已经开着的页面。登录核对是真的，只有账号服务、平台、Media 接口、存储和同步副本是假的。 */
+  async function syncing(config: object = deployment) {
+    const platform: { allowed: boolean; answer: (url: string) => Response } = { allowed: true, answer: unreachable };
     const session = {
       access_token: 'token-a',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -2950,13 +2953,13 @@ describe('联合部署：没有权限时断开实时连接', () => {
       if (url.endsWith('platform_get_tenant_context')) return Response.json({ tenant_id: local });
       if (url.endsWith('platform_has_shared_app_permission')) return Response.json(platform.allowed);
       if (url.endsWith('media_sso_member_authorized')) return Response.json(true);
-      if (!url.startsWith(origin)) throw new Error('测试禁止真实网络');
       if (init?.method === 'POST' && url.endsWith('/media_file_records'))
         return Response.json([{ ...JSON.parse(String(init.body)), id: remoteId, revision: 1, baseRevision: 0 }]);
-      return platform.image(url);
+      return platform.answer(url);
     });
     const result: ProductSyncResult = { records: [], conflicts: [], pending: 0 };
     const close = vi.fn(async () => undefined);
+    const accountCapabilities = vi.fn<ProductSyncStore['accountCapabilities']>(async () => ({ data: {}, error: null }));
     const connect = vi.spyOn(ProductSyncStore, 'open').mockImplementation(
       async () =>
         ({
@@ -2964,21 +2967,22 @@ describe('联合部署：没有权限时断开实时连接', () => {
           conflicts: async () => [],
           capture: async () => 0,
           synchronize: async () => result,
+          accountCapabilities,
           close
         }) as unknown as ProductSyncStore
     );
-    const r = await open({ port, profiles: [account(accountA, origin, local)] });
+    const r = await open({ port, config, profiles: [account(accountA, origin, local)] });
     await vi.waitFor(() => expect(r.component.authStatus()).toBe('signed-in'));
     await r.component.synchronize();
     await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
     expect(connect).toHaveBeenCalledOnce();
-    return { ...r, platform, close, connect, session };
+    return { ...r, platform, close, connect, session, accountCapabilities };
   }
   type Syncing = Awaited<ReturnType<typeof syncing>>;
 
   /** 恢复权限以后窗口重新获得焦点。 */
   async function regain(r: Syncing) {
-    r.platform.allowed = true;
+    Object.assign(r.platform, { allowed: true, answer: unreachable });
     r.component.recheckAuth();
     await vi.waitFor(() => expect(r.connect).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(r.component.sync().status).toBe('synced'));
@@ -3003,7 +3007,7 @@ describe('联合部署：没有权限时断开实时连接', () => {
     await regain(r);
   });
 
-  describe('已经取到授权，图片请求途中被拒', () => {
+  describe('已经取到授权，请求途中被拒', () => {
     const digest = 'a'.repeat(64);
     const work = { jobId: taskId, sha256: digest, bytes: 10, width: 1, height: 1, mimeType: 'image/png' } as never;
     async function upload(r: Syncing) {
@@ -3016,6 +3020,16 @@ describe('联合部署：没有权限时断开实时连接', () => {
       const save = Reflect.get(r.component, 'syncSavedImage') as (saved: object) => Promise<void>;
       await save.call(r.component, { ...task, status: 'completed' });
     }
+    function enableImages(r: Syncing) {
+      r.component.imageSyncChoice.set('future');
+      r.component.imageSyncSelection.set({ items: [], eligibleCount: 0 } as never);
+      return r.component.enableImageSync();
+    }
+    function generate(r: Syncing) {
+      ready(r);
+      run.mockRestore();
+      return r.component.generate();
+    }
     /** 上传前的检查都通过，写原图字节时才被存储服务拒绝。 */
     const storage = (url: string) => {
       if (url.includes('/storage/')) return storageDenied();
@@ -3024,14 +3038,18 @@ describe('联合部署：没有权限时断开实时连接', () => {
     const requests: [string, (r: Syncing) => Promise<unknown>, (url: string) => Response][] = [
       ['图片队列上传', upload, storage],
       ['取回原图', r => r.component.restoreRemoteWork(work), denied],
-      ['删除远端原图', r => r.component.prepareImageDelete(taskId, '测试图片', digest), denied]
+      ['删除远端原图', r => r.component.prepareImageDelete(taskId, '测试图片', digest), denied],
+      ['读积分', r => r.component.refreshCredits(), denied],
+      ['检查同步服务', r => r.component.enableSync(), denied],
+      ['检查图片同步服务', enableImages, denied],
+      ['提交生图任务', generate, denied]
     ];
 
-    it.each(requests)('%s：账号不能用了就关掉同步副本，恢复以后重新打开', async (_name, request, image) => {
+    it.each(requests)('%s：账号不能用了就关掉同步副本，恢复以后重新打开', async (_name, request, answer) => {
       const r = await syncing();
-      r.platform.image = url => {
+      r.platform.answer = url => {
         r.platform.allowed = false;
-        return image(url);
+        return answer(url);
       };
       await request(r);
       await vi.waitFor(() => expect(r.close).toHaveBeenCalledOnce());
@@ -3039,15 +3057,28 @@ describe('联合部署：没有权限时断开实时连接', () => {
       await regain(r);
     });
 
-    it.each(requests)('%s：只是这一张不能用，再核对一次账号，连接留着', async (_name, request, image) => {
+    it.each(requests)('%s：只是这一项不能用，再核对一次账号，连接留着', async (_name, request, answer) => {
       const r = await syncing();
-      r.platform.image = image;
-      const before = r.authorize.mock.calls.length;
+      r.platform.answer = answer;
       await request(r);
-      await vi.waitFor(() => expect(r.authorize.mock.calls.length).toBeGreaterThan(before + 1));
+      await vi.waitFor(() => expect(r.accountCapabilities).toHaveBeenCalled());
       await settle();
       expect(r.close).not.toHaveBeenCalled();
       expect(r.component.authStatus()).toBe('signed-in');
+    });
+
+    it('独立部署没有平台可问：由同步服务说账号停用了，同样断开', async () => {
+      const r = await syncing({ url: origin, anonKey: 'sb_publishable_fixture' });
+      const stopped = '账号已失去同步权限，本机副本保留。';
+      r.platform.answer = denied;
+      r.accountCapabilities.mockRejectedValue(new MediaAccessRefused(stopped));
+      await r.component.refreshCredits();
+      await vi.waitFor(() => expect(r.close).toHaveBeenCalledOnce());
+      expect(r.component.sync()).toMatchObject({ status: 'failed', message: stopped });
+      expect(r.connect).toHaveBeenCalledOnce();
+      await r.component.synchronize();
+      expect(r.connect).toHaveBeenCalledTimes(2);
+      expect(r.component.sync().status).toBe('synced');
     });
   });
 });

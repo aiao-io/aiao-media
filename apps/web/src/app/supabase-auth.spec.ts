@@ -204,6 +204,17 @@ describe('verified product session authorization', () => {
     await expect(client.authorizeProduct()).rejects.toThrow('服务端验证');
   });
 
+  it('账号服务明确不认这个账号（例如已经删除）：再核对一次，不再显示已登录，恢复以后能用', async () => {
+    const { client, port } = fixture();
+    await client.restore();
+    port.getUser.mockResolvedValue({ data: { user: null }, error: { status: 403, code: 'user_not_found' } } as never);
+    await expect(client.authorizeProduct()).rejects.toBeInstanceOf(MediaAccessRefused);
+    await vi.waitFor(() => expect(client.state).toMatchObject({ status: 'unverified', user: null }));
+    port.getUser.mockResolvedValue({ data: { user }, error: null });
+    await client.restore();
+    expect(await client.authorizeProduct()).toMatchObject({ userId: user.id });
+  });
+
   it.each([{ access_token: '' }, { expires_at: 1 }, { expires_at: undefined }, { user: { ...user, id: 'other' } }])(
     'rejects changed or expired local session material before product access',
     async patch => {

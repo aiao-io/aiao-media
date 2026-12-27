@@ -497,45 +497,48 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
   }
 });
 
-test('媒体访问停用以后，下一次同步断开实时连接、不再重连，本机草稿还在；恢复以后重新连上', async ({ page }) => {
-  const user = await account();
-  const opened: WebSocket[] = [];
-  const joined = new Set<WebSocket>();
-  page.on('websocket', socket => {
-    if (!new URL(socket.url()).pathname.startsWith('/realtime/')) return;
-    opened.push(socket);
-    socket.on('framereceived', ({ payload }) => {
-      if (/"realtime:.*"phx_reply".*"status":"ok"/.test(String(payload))) joined.add(socket);
+for (const action of ['立即同步', '检查远端配额'])
+  test(`媒体访问停用以后，点「${action}」就断开实时连接、不再重连，本机草稿还在；恢复以后重新连上`, async ({
+    page
+  }) => {
+    const user = await account();
+    const opened: WebSocket[] = [];
+    const joined = new Set<WebSocket>();
+    page.on('websocket', socket => {
+      if (!new URL(socket.url()).pathname.startsWith('/realtime/')) return;
+      opened.push(socket);
+      socket.on('framereceived', ({ payload }) => {
+        if (/"realtime:.*"phx_reply".*"status":"ok"/.test(String(payload))) joined.add(socket);
+      });
     });
+    const connected = () => opened.filter(socket => joined.has(socket) && !socket.isClosed()).length;
+    const disable = (disabled: boolean) =>
+      admin.from('media_accounts').update({ disabled }).eq('user_id', user.id).throwOnError();
+    const sync = page.getByLabel('工作区同步');
+    await page.goto('/images');
+    await editDraft(page, '停用前的草稿');
+    await enableReplica(page, user);
+    await expect.poll(connected, { timeout: 25000 }).toBe(1);
+
+    await disable(true);
+    await sync.getByRole('button', { name: action, exact: true }).click();
+    await expect(sync.getByText('账号已失去同步权限，本机副本保留。', { exact: true })).toBeVisible({ timeout: 25000 });
+    await expect(sync.locator('p.sync-state')).toContainText('同步未完成');
+    await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
+    const before = opened.length;
+    await page.getByRole('button', { name: '关闭账号窗口' }).click();
+    await editDraft(page, '停用以后接着写的草稿');
+    // 同步副本断线后 1 秒起重连，等过前几次
+    await page.waitForTimeout(8000);
+    expect(opened).toHaveLength(before);
+
+    await disable(false);
+    await page.getByRole('button', { name: '我的账号', exact: true }).click();
+    await synchronizePage(page);
+    await expect.poll(connected, { timeout: 25000 }).toBe(1);
+    await page.getByRole('button', { name: '关闭账号窗口' }).click();
+    await expect(page.locator('[contenteditable=true]')).toContainText('停用以后接着写的草稿');
   });
-  const connected = () => opened.filter(socket => joined.has(socket) && !socket.isClosed()).length;
-  const disable = (disabled: boolean) =>
-    admin.from('media_accounts').update({ disabled }).eq('user_id', user.id).throwOnError();
-  const sync = page.getByLabel('工作区同步');
-  await page.goto('/images');
-  await editDraft(page, '停用前的草稿');
-  await enableReplica(page, user);
-  await expect.poll(connected, { timeout: 25000 }).toBe(1);
-
-  await disable(true);
-  await sync.getByRole('button', { name: '立即同步', exact: true }).click();
-  await expect(sync.getByText('账号已失去同步权限，本机副本保留。', { exact: true })).toBeVisible({ timeout: 25000 });
-  await expect(sync.locator('p.sync-state')).toContainText('同步未完成');
-  await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
-  const before = opened.length;
-  await page.getByRole('button', { name: '关闭账号窗口' }).click();
-  await editDraft(page, '停用以后接着写的草稿');
-  // 同步副本断线后 1 秒起重连，等过前几次
-  await page.waitForTimeout(8000);
-  expect(opened).toHaveLength(before);
-
-  await disable(false);
-  await page.getByRole('button', { name: '我的账号', exact: true }).click();
-  await synchronizePage(page);
-  await expect.poll(connected, { timeout: 25000 }).toBe(1);
-  await page.getByRole('button', { name: '关闭账号窗口' }).click();
-  await expect(page.locator('[contenteditable=true]')).toContainText('停用以后接着写的草稿');
-});
 
 test('加入已有工作区时断了，接着写的草稿在重试以后还在，和同步端的记成冲突', async ({ page, browser, baseURL }) => {
   const user = await account();

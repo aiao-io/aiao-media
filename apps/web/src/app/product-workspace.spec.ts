@@ -55,6 +55,7 @@ async function rig(active = true) {
     enqueueReports: vi.fn(async () => undefined),
     deleteDraft: vi.fn(async () => undefined),
     removeWork: vi.fn<ProductReplica['removeWork']>(async () => undefined),
+    accountCapabilities: vi.fn<ProductReplica['accountCapabilities']>(async () => ({ data: {}, error: null })),
     close: vi.fn(async () => undefined)
   };
   const api = {
@@ -129,6 +130,32 @@ describe('没有权限时断开实时连接', () => {
     expect(r.replica.removeWork).toHaveBeenCalledWith(id(50));
     expect(r.replica.close).toHaveBeenCalledOnce();
     expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+  });
+
+  it('别的请求被拒以后再问一次：账号不能用就断开，恢复以后重新打开', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.accountCapabilities.mockRejectedValueOnce(refused());
+    await r.controller.checkAccount();
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+    await r.controller.checkAccount();
+    expect(r.replica.accountCapabilities).toHaveBeenCalledOnce();
+    await r.controller.synchronize();
+    expect(r.factory).toHaveBeenCalledTimes(2);
+    expect(r.controller.state.status).toBe('synced');
+  });
+
+  it.each<[string, (r: Rig) => unknown]>([
+    ['账号还能用', () => undefined],
+    ['没问成', r => r.replica.accountCapabilities.mockRejectedValueOnce(new Error('同步已暂停。'))]
+  ])('别的请求被拒以后再问一次：%s，连接和状态都不动', async (_name, answer) => {
+    const r = await rig();
+    await r.controller.resume();
+    answer(r);
+    await r.controller.checkAccount();
+    expect(r.replica.close).not.toHaveBeenCalled();
+    expect(r.controller.state).toMatchObject({ status: 'synced', message: '' });
   });
 
   it('断网、服务出错时连接留着', async () => {

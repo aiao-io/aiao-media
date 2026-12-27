@@ -44,6 +44,7 @@ function rig(options: Partial<RelayRun> = {}) {
     id,
     ratio: 'square',
     signal: new AbortController().signal,
+    send: (input, init) => fetch(input, init),
     dispatch: { modelId: 'standard', accessToken: 'platform-session', prompt: '测试图片', size: '1024x1024' },
     accepted,
     ...options,
@@ -300,6 +301,7 @@ describe('联合部署每次请求先取账号授权', () => {
       ticket: { token: createRelayTaskToken(), accepted: false, kind: 'media' },
       request: null,
       signal: new AbortController().signal,
+      send: fetch,
       accepted: async () => undefined
     }).catch(error => error);
     expect(media).toBeInstanceOf(RelayContinuationFailure);
@@ -323,12 +325,14 @@ describe('联合部署每次请求先取账号授权', () => {
     vi.useFakeTimers();
     const { ticket } = rig();
     await expect(
-      deleteRelayTask(id, ticket, new AbortController().signal, async () => Promise.reject(new MediaAccessRefused('x')))
+      deleteRelayTask(id, ticket, new AbortController().signal, fetch, async () =>
+        Promise.reject(new MediaAccessRefused('x'))
+      )
     ).rejects.toBeInstanceOf(RelayContinuationFailure);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 30000);
     const offline = vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')));
-    const pending = expect(deleteRelayTask(id, ticket, controller.signal, offline)).rejects.toMatchObject({
+    const pending = expect(deleteRelayTask(id, ticket, controller.signal, fetch, offline)).rejects.toMatchObject({
       name: 'AbortError'
     });
     await vi.advanceTimersByTimeAsync(30000);
@@ -336,6 +340,34 @@ describe('联合部署每次请求先取账号授权', () => {
     expect(offline.mock.calls.length).toBeGreaterThan(1);
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it('接单、查询、取结果、确认、封存和清理都走页面给的入口，被拒时页面才知道', async () => {
+  const t = rig();
+  const send = vi.fn(vi.mocked(fetch).getMockImplementation()!);
+  vi.mocked(fetch).mockRejectedValue(new Error('没有走页面给的入口'));
+  await runRelayTask({ ...t.run, send });
+  await runRelayTask({ ...t.run, send, dispatch: null }).catch(() => undefined);
+  const media = { ...t.ticket, protocol: undefined, kind: 'media' as const };
+  const request = { operation: 'text-to-speech' } as never;
+  const result = { id, ticket: media, request, accessToken: 'platform-session', signal: t.run.signal, send };
+  await runMediaRelayTask({ ...result, accepted: t.accepted }).catch(() => undefined);
+  await runMediaRelayTask({ ...result, request: null, accepted: t.accepted }).catch(() => undefined);
+  await deleteRelayTask(id, t.ticket, t.run.signal, send);
+  const path = `/api/relay/tasks/${id}`;
+  const sent = send.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${String(url)}`);
+  expect(new Set(sent)).toEqual(
+    new Set([
+      `PUT ${path}`,
+      `GET ${path}?wait=25`,
+      `GET ${path}/result`,
+      `POST ${path}/confirm`,
+      `POST ${path}/abandon`,
+      `POST ${path}/discard`,
+      `DELETE ${path}`
+    ])
+  );
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 describe('设备私有任务令牌', () => {
@@ -364,13 +396,13 @@ describe('设备私有任务令牌', () => {
   ])('删除 HTTP %i 才能忘记令牌，并说明平台上有没有这个任务', async (status, existed) => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status }));
-    await expect(deleteRelayTask(id, t.ticket, new AbortController().signal)).resolves.toBe(existed);
+    await expect(deleteRelayTask(id, t.ticket, new AbortController().signal, fetch)).resolves.toBe(existed);
     expect(calls()).toEqual([`DELETE /api/relay/tasks/${id}`]);
   });
   it('删除失败保留令牌，以便下次重试', async () => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 409 }));
-    await expect(deleteRelayTask(id, t.ticket, new AbortController().signal)).rejects.toThrow('409');
+    await expect(deleteRelayTask(id, t.ticket, new AbortController().signal, fetch)).rejects.toThrow('409');
   });
 });
 
