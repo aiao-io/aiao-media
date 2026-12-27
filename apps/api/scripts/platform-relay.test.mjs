@@ -82,10 +82,35 @@ test('平台生图只接受有效账号与平台模型，目录和任务不泄�
   assert.equal((await t.create()).status, 403);
   assert.equal(t.calls.length, 0);
 });
+test('参数或模型有问题时说明原因，和积分不足、服务没准备好分得开', async context => {
+  const t = rig(context);
+  for (const value of [
+    { ...body, model: 'withdrawn-model' },
+    { ...body, size: '1x1' },
+    { ...body, prompt: '' }
+  ]) {
+    const refused = await t.create(value);
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).reason, 'request_invalid');
+  }
+  t.env.MEDIA_PLATFORM_MODELS = '[]';
+  const withdrawn = await t.create();
+  assert.equal(withdrawn.status, 503);
+  assert.deepEqual(await withdrawn.json(), { error: '平台模型尚未启用。', reason: 'request_invalid' });
+  // 配置写坏了不是用户的参数有问题
+  t.env.MEDIA_PLATFORM_MODELS = '[{}]';
+  const broken = await t.create();
+  assert.equal(broken.status, 503);
+  assert.equal((await broken.json()).reason, undefined);
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.ledger.reserved, 0);
+});
 test('余额不足不发出上游请求，用户会话不会作为模型凭据发送', async context => {
   const t = rig(context);
   t.ledger.balance = 2;
-  assert.equal((await t.create()).status, 402);
+  const short = await t.create();
+  assert.equal(short.status, 402);
+  assert.deepEqual(await short.json(), { error: '可用积分不足，请查看当前余额。', reason: 'insufficient_credits' });
   assert.equal(t.calls.length, 0);
   assert.equal(t.ledger.reserved, 0);
   const other = rig(context);

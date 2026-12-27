@@ -37,7 +37,7 @@ interface Database {
 
 function postgresError(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-  if (code === 'PT402') return new ProductApiError(402, '可用积分不足，请查看当前余额。');
+  if (code === 'PT402') return new ProductApiError(402, '可用积分不足，请查看当前余额。', 'insufficient_credits');
   if (code === 'PT404') return new ProductApiError(404, '任务不存在。');
   if (code === 'PT409') return new ProductApiError(409, '任务结算状态已变化。');
   if (code === '42883') return new DatabaseOutdatedError();

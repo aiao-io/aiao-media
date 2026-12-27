@@ -1,3 +1,4 @@
+import type { RelayRefusal } from '@aiao-media/api-contracts';
 import type { WorkerEnv } from './worker-env.ts';
 
 /** 产品后端调用的认证方式与请求正文。 */
@@ -11,14 +12,21 @@ export interface BackendOptions {
 /** 产品后端的泛型 JSON 调用契约。 */
 export type BackendClient = ReturnType<typeof backend>;
 
-/** 携带可公开状态码和提示的产品接口错误。 */
+/** 携带可公开状态码和提示的产品接口错误；没有接单时再带上机器可读的原因。 */
 export class ProductApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  reason?: RelayRefusal;
+  constructor(status: number, message: string, reason?: RelayRefusal) {
     super(message);
     this.status = status;
+    this.reason = reason;
   }
 }
+/** 可公开错误的响应正文。 */
+export const errorBody = (error: ProductApiError) => ({
+  error: error.message,
+  ...(error.reason ? { reason: error.reason } : {})
+});
 /** 数据库里还没有当前服务要用的函数。先发布了服务、后升级数据库时会遇到，这时什么都没有写入。 */
 export class DatabaseOutdatedError extends ProductApiError {
   constructor() {
@@ -39,8 +47,8 @@ export const response = (data: unknown, status = 200) =>
     }
   });
 /** 中断当前操作并返回可公开的接口错误。 */
-export function reject(status: number, message: string): never {
-  throw new ProductApiError(status, message);
+export function reject(status: number, message: string, reason?: RelayRefusal): never {
+  throw new ProductApiError(status, message, reason);
 }
 /** 统一包装接口结果并隐藏内部异常。 */
 export async function endpoint(operation: () => unknown) {
@@ -48,10 +56,9 @@ export async function endpoint(operation: () => unknown) {
     const value = await operation();
     return value instanceof Response ? value : response(value);
   } catch (error) {
-    return response(
-      { error: error instanceof ProductApiError ? error.message : '服务暂不可用，请重试。' },
-      error instanceof ProductApiError ? error.status : 502
-    );
+    return error instanceof ProductApiError ?
+        response(errorBody(error), error.status)
+      : response({ error: '服务暂不可用，请重试。' }, 502);
   }
 }
 /** 判断请求是否来自同源页面或已启用的桌面端。 */
@@ -182,7 +189,7 @@ export function backend(env: WorkerEnv) {
       if (result.status === 401) reject(401, '账号会话已失效。');
       if (result.status === 403 || code === '42501') reject(403, '没有此操作权限。');
       if (code === 'email_exists' || code === 'user_already_exists') reject(409, '账号已存在，请验证原密码。');
-      if (code === 'PT402') reject(402, '可用积分不足，请查看当前余额。');
+      if (code === 'PT402') reject(402, '可用积分不足，请查看当前余额。', 'insufficient_credits');
       if (code === 'PT404') reject(404, '任务不存在。');
       if (code === '23503') reject(404, '目标记录已不存在。');
       if (result.status === 409 || ['40001', '23505', '23514', 'PT409'].includes(code))

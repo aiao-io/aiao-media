@@ -3,7 +3,7 @@ import { relayResultKey, relayTaskTokenHash, relayTaskTokenHeader, sealRelayResu
 import { removeStoredMediaInput } from './media-input-api.ts';
 import { normalizeMediaResponse, type MediaDispatch, type MediaResultKind } from './media-provider.ts';
 import { MiniMaxSpeechRejected } from './minimax-speech.ts';
-import { bounded, DatabaseOutdatedError, ProductApiError } from './product-http.ts';
+import { bounded, DatabaseOutdatedError, errorBody, ProductApiError } from './product-http.ts';
 import {
   BackendRelayCredits,
   type RelayCreditInput,
@@ -111,7 +111,7 @@ export class RelayTask {
     try {
       return await this.handle(request);
     } catch (error) {
-      if (error instanceof ProductApiError) return reply({ error: error.message }, error.status);
+      if (error instanceof ProductApiError) return reply(errorBody(error), error.status);
       throw error;
     }
   }

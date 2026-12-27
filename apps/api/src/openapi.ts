@@ -1,6 +1,14 @@
+import { relayRefusals } from '@aiao-media/api-contracts';
 import { createRoute, z } from '@hono/zod-openapi';
 
 const ApiErrorSchema = z.object({ error: z.string().openapi({ example: '请求数据无效。' }) }).openapi('ApiError');
+
+const RelayRefusedSchema = ApiErrorSchema.extend({
+  reason: z
+    .enum(relayRefusals)
+    .optional()
+    .openapi({ description: '没有接单的原因；前两种等一会儿就能用同一个标识再提交' })
+}).openapi('RelayRefused');
 
 const InstallationAuthSchema = z
   .object({
@@ -444,17 +452,19 @@ export const apiRoutes = {
         content: { 'application/json': { schema: RelayResponseSchema } }
       },
       401: { description: '需要有效平台账号', content: { 'application/json': { schema: ApiErrorSchema } } },
-      402: { description: '可用积分不足，未调用上游', content: { 'application/json': { schema: ApiErrorSchema } } },
+      402: { description: '可用积分不足，未调用上游', content: { 'application/json': { schema: RelayRefusedSchema } } },
       409: { description: '任务标识已封存或参数冲突', content: { 'application/json': { schema: ApiErrorSchema } } },
-      503: { description: '模型或持久任务服务未就绪', content: { 'application/json': { schema: ApiErrorSchema } } },
+      503: { description: '模型或持久任务服务未就绪', content: { 'application/json': { schema: RelayRefusedSchema } } },
       202: {
         description: '预占成功，任务已提交',
         content: { 'application/json': { schema: RelayResponseSchema } }
       },
       400: {
         description: '请求参数无效',
-        content: { 'application/json': { schema: ApiErrorSchema } }
+        content: { 'application/json': { schema: RelayRefusedSchema } }
       },
+      413: { description: '请求内容过大', content: { 'application/json': { schema: RelayRefusedSchema } } },
+      429: { description: '服务器正忙，未调用上游', content: { 'application/json': { schema: RelayRefusedSchema } } },
       403: {
         description: '请求来源未授权',
         content: { 'application/json': { schema: ApiErrorSchema } }

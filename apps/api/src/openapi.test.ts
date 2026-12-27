@@ -1,3 +1,4 @@
+import { relayRefusals } from '@aiao-media/api-contracts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import worker from './local-first-worker.ts';
@@ -43,6 +44,24 @@ test('公开 OpenAPI 文档包含稳定的产品接口', async () => {
   assert.ok(!serialized.includes('provider-api-key'));
   assert.ok(!serialized.includes('x-provider-base'));
   assert.deepEqual(Object.keys(document.paths['/api/relay/tasks/{taskId}']).sort(), ['delete', 'get', 'put']);
+});
+
+test('提交任务的契约写明每种拒绝能带的原因', async () => {
+  const response = await worker.fetch(new Request(`${origin}/api/openapi.json`), env);
+  const document = (await response.json()) as {
+    paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+    components: {
+      schemas: Record<string, { allOf: { $ref?: string; properties?: Record<string, { enum: string[] }> }[] }>;
+    };
+  };
+  const { responses } = document.paths['/api/relay/tasks/{taskId}'].put;
+  for (const status of ['400', '402', '413', '429', '503']) {
+    assert.ok(responses[status], `缺少 ${status}`);
+    assert.match(JSON.stringify(responses[status]), /RelayRefused/);
+  }
+  const [base, added] = document.components.schemas['RelayRefused'].allOf;
+  assert.equal(base.$ref, '#/components/schemas/ApiError');
+  assert.deepEqual(added.properties?.['reason'].enum, [...relayRefusals]);
 });
 
 test('Swagger UI 可从 API 文档端点打开', async () => {

@@ -16,6 +16,7 @@ import type { WorkerRequest } from '../src/worker-env.ts';
 const origin = 'https://47.103.117.118';
 const provider = 'https://provider.example.test/v1';
 const body = { model: 'standard', prompt: 'private prompt', n: 1, size: '1024x1024' };
+const busy = { error: '服务器正忙，请稍后再提交；本次未扣积分。', reason: 'server_busy' };
 
 async function fixture(
   context: TestContext,
@@ -127,6 +128,7 @@ test('退出前等在途任务做完：期间查询照常，新任务不再接�
       .get(crypto.randomUUID())
       .fetch('https://relay.internal/dispatch', { method: 'PUT', body: '{}' });
     assert.equal(refused.status, 429);
+    assert.deepEqual(await refused.json(), busy);
     assert.equal(drained, false);
     respond(Response.json({ data: [{ b64_json: 'image' }] }));
     await draining;
@@ -202,7 +204,9 @@ test('容量在派发前限制，删除后封存阻止重发，错误令牌不�
   try {
     assert.equal((await t.send('PUT')).status, 202);
     assert.equal((await t.send('PUT', '', crypto.randomUUID())).status, 202);
-    assert.equal((await t.send('PUT', '', crypto.randomUUID())).status, 429);
+    const refused = await t.send('PUT', '', crypto.randomUUID());
+    assert.equal(refused.status, 429);
+    assert.deepEqual(await refused.json(), busy);
     assert.equal((await t.send('GET', '', t.id, createRelayTaskToken())).status, 404);
     for (const finish of finishes.splice(0)) finish(Response.json({ data: [] }));
     await t.runtime.settled();
@@ -237,11 +241,12 @@ test('重启清理写入中断的临时文件及逾期密文，磁盘预算不�
     try {
       assert.deepEqual(await readdir(join(t.directory, 'results')), []);
       assert.deepEqual(await readdir(join(t.directory, 'tasks')), []);
-      assert.equal(
-        (await restarted.fetch(crypto.randomUUID(), new Request('https://relay-task.internal/', { method: 'PUT' })))
-          .status,
-        429
+      const refused = await restarted.fetch(
+        crypto.randomUUID(),
+        new Request('https://relay-task.internal/', { method: 'PUT' })
       );
+      assert.equal(refused.status, 429);
+      assert.deepEqual(await refused.json(), busy);
     } finally {
       await restarted.close();
     }

@@ -58,8 +58,8 @@ const input = (cost = 2) => ({
   tokenHash: 'b'.repeat(64),
   usage
 });
-const refused = (status: number, message: RegExp) => (error: unknown) =>
-  error instanceof ProductApiError && error.status === status && message.test(error.message);
+const refused = (status: number, message: RegExp, reason?: string) => (error: unknown) =>
+  error instanceof ProductApiError && error.status === status && message.test(error.message) && error.reason === reason;
 
 test('还没重跑 media-sso.sql 时启动就停下并说明原因，授权之后放行', async () => {
   await db.exec('SET ROLE media_sso_runtime');
@@ -81,7 +81,7 @@ test('联合部署的预占、放弃和结算走同一批新函数，台账记�
     assert.equal(await ledger.reserve(charged), 'reserved');
     assert.equal(await ledger.complete(charged.taskId), 'charged');
     assert.equal(await ledger.release({ ...released, usage: null }), 'released');
-    await assert.rejects(ledger.reserve(input(100)), refused(402, /积分不足/));
+    await assert.rejects(ledger.reserve(input(100)), refused(402, /积分不足/, 'insufficient_credits'));
     await assert.rejects(ledger.reserve({ ...charged, cost: 1 }), refused(409, /已变化/));
   } finally {
     await db.exec('RESET ROLE');

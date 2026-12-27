@@ -16,6 +16,11 @@ export const generationOperations = [
 /** 平台任务的一种能力类型。 */
 export type GenerationOperation = (typeof generationOperations)[number];
 
+/** 平台没有接单的原因。前两种等一会儿就能用同一个标识再提交。 */
+export const relayRefusals = ['account_limit', 'server_busy', 'insufficient_credits', 'request_invalid'] as const;
+/** 平台没有接单的一种原因。 */
+export type RelayRefusal = (typeof relayRefusals)[number];
+
 /** 查询代理任务时返回的视图，不含令牌、Key 或提示词。 */
 export interface RelayTaskView {
   status: RelayTaskStatus;

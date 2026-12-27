@@ -1,3 +1,4 @@
+import type { RelayRefusal } from '@aiao-media/api-contracts';
 import { existsSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -130,7 +131,7 @@ export class NodeRelayRuntime implements RelayTaskNamespace {
     if (!known && request.method !== 'PUT' && new URL(request.url).pathname !== '/abandon') return missingRelayTask();
     if (creating && !this.hasCapacity())
       return Response.json(
-        { error: 'Relay capacity reached' },
+        { error: '服务器正忙，请稍后再提交；本次未扣积分。', reason: 'server_busy' satisfies RelayRefusal },
         { status: 429, headers: { 'cache-control': 'no-store' } }
       );
     if (creating) this.reservations++;
