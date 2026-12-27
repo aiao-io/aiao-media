@@ -2013,6 +2013,188 @@ describe('drafts and browsing', () => {
     expect(store.delete).not.toHaveBeenCalled();
   });
 
+  describe('首页快捷输入', () => {
+    const sentence = '雨后的山谷，\n第二段';
+    /** 首页写了一句，创作页是 `draft`。 */
+    function home(draft = '', text = sentence) {
+      const r = rig();
+      r.component.promptState.set(plainPrompt(draft));
+      r.component.quickText.set(text);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const generate = vi.spyOn(r.component, 'generate').mockResolvedValue();
+      const arrived = () => [r.component.view(), r.component.serialized().text, r.component.quickText()];
+      return { ...r, confirm, generate, arrived };
+    }
+
+    it('带着文字打开创作页：换行都在，画幅和参数不变，清掉模板来源，不建任务；带走以后输入行是空的', async () => {
+      const r = home();
+      r.component.setRatio('landscape');
+      // 不带参数的模板：带参数的改成纯文字时本来就会去掉来源
+      await r.component.applyTemplate(r.component.templates()[1]);
+      r.component.navigate('discover');
+      vi.mocked(fetch).mockClear();
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['studio', sentence, '']);
+      expect([r.component.selected(), r.component.ratio(), r.component.modelId()]).toEqual([
+        null,
+        'landscape',
+        'standard'
+      ]);
+      expect(r.generate).not.toHaveBeenCalled();
+      expect(r.confirm).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('超过 2000 字也完整带过去', async () => {
+      const r = home('', '长'.repeat(2500));
+      await r.component.openQuickInput();
+      expect(r.component.serialized().text).toHaveLength(2500);
+    });
+
+    it.each(['', '  \n '])('没写内容（%j）时只打开创作页，草稿不变', async text => {
+      const r = home('写到一半的草稿', text);
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['studio', '写到一半的草稿', '']);
+      expect(r.confirm).not.toHaveBeenCalled();
+    });
+
+    it('创作页有改过的文字时先问：取消后都不变，确认后才换', async () => {
+      const r = home('写到一半的草稿');
+      await r.component.openQuickInput();
+      expect(r.confirm.mock.calls).toEqual([['用首页写的文字替换创作页的输入？改过的内容不会保留。']]);
+      expect(r.arrived()).toEqual(['discover', '写到一半的草稿', sentence]);
+      r.confirm.mockReturnValue(true);
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['studio', sentence, '']);
+    });
+
+    it('套用模板后改过的也先问：取消后模板来源还在，确认后清掉', async () => {
+      const r = home();
+      // 不带参数的模板，改过以后仍记着来源
+      const [, template] = r.component.templates();
+      await r.component.applyTemplate(template);
+      r.component.onPromptChanged(plainPrompt('改过的模板'));
+      r.component.navigate('discover');
+      await r.component.openQuickInput();
+      expect(r.confirm).toHaveBeenCalledOnce();
+      expect([r.component.selected(), r.arrived()[1]]).toEqual([template, '改过的模板']);
+      r.confirm.mockReturnValue(true);
+      await r.component.openQuickInput();
+      expect([r.component.selected(), r.arrived()[1]]).toEqual([null, sentence]);
+    });
+
+    it('文字已经生成并保存、还在作品里时不问；作品删掉或打不开以后照常问', async () => {
+      const r = home('已经生成过的文字');
+      r.component.works.set([{ ...work, prompt: '已经生成过的文字' }]);
+      await r.component.openQuickInput();
+      expect(r.confirm).not.toHaveBeenCalled();
+      expect(r.arrived()).toEqual(['studio', sentence, '']);
+      for (const works of [
+        [],
+        [{ ...work, prompt: '已经生成过的文字', status: 'broken' as const }],
+        [{ ...work, prompt: '别的文字' }]
+      ]) {
+        const next = home('已经生成过的文字');
+        next.component.works.set(works);
+        next.confirm.mockClear();
+        await next.component.openQuickInput();
+        expect(next.confirm).toHaveBeenCalledOnce();
+        expect(next.component.view()).toBe('discover');
+      }
+    });
+
+    it('带参数的草稿就算生成并保存过也先问：作品里只有展开后的文字', async () => {
+      const r = home();
+      await r.component.applyTemplate(parametrizedTemplate);
+      const state = templateState(parametrizedTemplate);
+      state.values[state.fields[0].id] = '改过的值';
+      r.component.onPromptChanged(state);
+      r.component.navigate('discover');
+      const { text } = r.component.serialized();
+      r.component.works.set([{ ...work, prompt: text }]);
+      await r.component.openQuickInput();
+      expect(r.confirm).toHaveBeenCalledOnce();
+      expect(r.arrived()).toEqual(['discover', text, sentence]);
+      expect([r.component.promptState(), r.component.selected()]).toEqual([state, parametrizedTemplate]);
+      r.confirm.mockReturnValue(true);
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['studio', sentence, '']);
+      expect([r.component.promptState().fields, r.component.selected()]).toEqual([[], null]);
+    });
+
+    it.each([
+      [
+        '草稿还没读出来',
+        (c: LocalImageMvp) => c.localStatus.set('opening'),
+        (c: LocalImageMvp) => c.localStatus.set('ready'),
+        '正在读取本机草稿，请稍后再试。'
+      ],
+      [
+        '本机数据正在更新',
+        (c: LocalImageMvp) => c.dataBusy.set(true),
+        (c: LocalImageMvp) => c.dataBusy.set(false),
+        '本机数据正在更新，请稍后再试。'
+      ],
+      [
+        '正在切换工作区',
+        (c: LocalImageMvp) => c.workspaceSwitching.set(true),
+        (c: LocalImageMvp) => c.workspaceSwitching.set(false),
+        '正在切换本机工作区，请稍后再试。'
+      ],
+      [
+        '两个标签页的草稿有冲突',
+        (c: LocalImageMvp) => c.draftStatus.set('conflict'),
+        (c: LocalImageMvp) => c.draftStatus.set('saved'),
+        '另一个标签页也改了草稿，请先到创作页选择保留哪一份。'
+      ]
+    ])('%s时说明原因，文字留在输入行；恢复后再按就能带过去', async (_name, start, end, reason) => {
+      const r = home();
+      start(r.component);
+      await r.component.openQuickInput();
+      expect(r.component.toast()).toBe(reason);
+      expect(r.arrived()).toEqual(['discover', '', sentence]);
+      expect(r.confirm).not.toHaveBeenCalled();
+      end(r.component);
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['studio', sentence, '']);
+    });
+
+    it('确认窗口开着时另一个标签页改了草稿：点了确定也不换，两份都还在', async () => {
+      const r = home('写到一半的草稿');
+      r.confirm.mockImplementation(() => {
+        r.component.draftStatus.set('conflict');
+        return true;
+      });
+      await r.component.openQuickInput();
+      expect(r.arrived()).toEqual(['discover', '写到一半的草稿', sentence]);
+      expect(r.component.toast()).toContain('另一个标签页也改了草稿');
+    });
+
+    it.each([
+      ['写了一句', sentence],
+      ['没写', '']
+    ])('%s时连按两次 Ctrl/⌘ + 回车不会提交；过了 1 秒再按才算，生成按钮不受影响', async (_name, text) => {
+      const r = home('已经生成过的文字', text);
+      r.component.works.set([{ ...work, prompt: '已经生成过的文字' }]);
+      const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+      await r.component.openQuickInput();
+      // 页面卡住时按键会晚很久才处理，看的是什么时候按的
+      now.mockReturnValue(9000);
+      r.component.generateFromPrompt(5900);
+      expect(r.generate).not.toHaveBeenCalled();
+      r.component.generateFromPrompt(6000);
+      expect(r.generate).toHaveBeenCalledOnce();
+    });
+
+    it('套用模板、去别的页面都不影响还没带走的文字', async () => {
+      const r = home();
+      await r.component.applyTemplate(r.component.templates()[0]);
+      r.component.navigate('library');
+      r.component.navigate('discover');
+      expect(r.component.quickText()).toBe(sentence);
+    });
+  });
+
   it('validates library dates before replacing the current query and resets filters explicitly', async () => {
     const r = await boot();
     r.component.librarySearch.set('猫');

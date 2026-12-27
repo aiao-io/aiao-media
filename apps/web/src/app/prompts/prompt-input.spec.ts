@@ -322,6 +322,48 @@ describe('prompt editor behavior', () => {
     expect(document.activeElement).toBe(editor.view.dom);
   });
 
+  it.each([
+    ['要求放到末尾时光标在最后一个字后面', true, '第一段\n第二段，接着写'],
+    ['不要求时光标留在原处', false, '，接着写第一段\n第二段']
+  ])('%s', async (_name, atEnd, text) => {
+    const r = await rig(plainPrompt('第一段\n第二段'));
+    const run = captureFrames();
+    r.component.focus(atEnd);
+    r.fixture.detectChanges();
+    run();
+    expect(document.activeElement).toBe(r.editor.view.dom);
+    r.editor.commands.insertContent('，接着写');
+    expect(r.editor.getText({ blockSeparator: '\n' })).toBe(text);
+  });
+
+  it('在首页按住回车过来的，后面的重复不算换行；在这里自己按的照常', async () => {
+    const r = await rig(plainPrompt('雨后的山谷'));
+    const run = captureFrames();
+    const enter = (repeat: boolean) =>
+      r.editor.view.dom.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, repeat })
+      );
+    const lines = () => r.editor.getText({ blockSeparator: '\n' }).split('\n').length;
+    r.component.focus(true);
+    r.fixture.detectChanges();
+    run();
+    enter(true);
+    enter(true);
+    expect(lines()).toBe(1);
+    enter(false);
+    enter(true);
+    expect(lines()).toBe(3);
+  });
+
+  it('按 Ctrl/⌘ + 回车时一起交出按下的时间', async () => {
+    const r = await rig();
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const event = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    r.editor.view.dom.dispatchEvent(event);
+    expect(submitted.mock.calls).toEqual([[event.timeStamp]]);
+  });
+
   it('restores editor-owned focus after a temporary disabled cycle', async () => {
     const r = await rig();
     document.body.append(r.element);

@@ -77,8 +77,9 @@ test('模板改写可转为普通提示词并保留正文和焦点', async ({ pa
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
 });
 
-test('首页只有图片瀑布流：多列错落排开，点开详情完整显示并可用 Esc 关闭', async ({ page }) => {
+test('首页是图片瀑布流和一行快捷输入：多列错落排开，点开详情完整显示并可用 Esc 关闭', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByRole('textbox', { name: '描述你想要的图片' })).toBeVisible();
   await expect(page.locator('.feed-card')).toHaveCount(12);
   await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toHaveCount(0);
@@ -627,9 +628,10 @@ test('移动端首页、供应商页和创作页不产生横向溢出', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('手机宽度的首页只有图片卡片，点开能看到整张图，Esc 关闭回到卡片', async ({ page }) => {
+test('手机宽度的首页是图片卡片和一行快捷输入，点开能看到整张图，Esc 关闭回到卡片', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await expect(page.getByRole('textbox', { name: '描述你想要的图片' })).toBeVisible();
   await expect(page.locator('.feed-card')).toHaveCount(12);
   await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toHaveCount(0);

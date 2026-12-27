@@ -221,6 +221,7 @@
   @if (view() === 'discover') {
     <section class="feed-section" aria-labelledby="feed-title">
       <h1 class="sr-only" id="feed-title" tabindex="-1">发现灵感</h1>
+      <app-quick-input [(text)]="quickText" (opened)="openQuickInput()" />
       <!-- 说明为空时也留在页面上：读屏只播报已有区域里的变化。 -->
       <div
         [class.no-results]="!templates().length"
@@ -364,6 +365,7 @@
         (pointerdown)="preparingNext = true"
         (promptChanged)="onPromptChanged($event)"
         (promptReadiness)="editorReady.set($event)"
+        (promptSubmitted)="generateFromPrompt($event)"
         (referencePicked)="readReferenceFile($event)"
         (templateChange)="navigate('discover')"
         (templateImageFailed)="templateImageFailed($event)"

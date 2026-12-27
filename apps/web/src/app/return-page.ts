@@ -6,6 +6,8 @@ export interface ReturnPage {
   readonly hash: string;
   /** 媒体页里还没提交的文字 */
   readonly text: string;
+  /** 首页快捷输入里还没带走的文字，旧版本记下的没有这一项 */
+  readonly quickText?: string;
   /** 离开前最后核对过的账号：回来的是别人，文字就不给看。没登录过是 null */
   readonly account: string | null;
 }
