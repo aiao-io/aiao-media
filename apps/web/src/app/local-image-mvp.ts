@@ -80,6 +80,8 @@ import {
   rememberBackupWorkspace,
   type BackupWorkspace
 } from './backup-workspaces';
+import { Composer } from './create/composer';
+import { formatImageSize, ImageOptions } from './create/image-options';
 import { CreditsPanel } from './credits-panel';
 import {
   cardSizeOptions,
@@ -108,7 +110,6 @@ import { MediaGeneration, type MediaOperation } from './media-generation/media-g
 import { ProductClient, type RemoteWorkspace } from './product-client';
 import { ProductWorkspaceController, type ProductWorkspaceState } from './product-workspace';
 import { applyIssue, templateState, type PromptTemplate } from './prompts/prompt-catalog';
-import { PromptInput } from './prompts/prompt-input';
 import { plainPrompt, serializePrompt, type PromptState } from './prompts/prompt-state';
 import { StudioDraftSession, type StudioDraftStatus } from './prompts/studio-draft-session';
 import {
@@ -246,20 +247,6 @@ const ratioSizes: Record<ImageAspectRatio, string> = {
   landscape: '1536 × 1024',
   portrait: '1024 × 1536'
 };
-const aspectCategory = (value: string): ImageAspectRatio => {
-  const [width, height] = value.split(':').map(Number);
-  return (
-    width === height ? 'square'
-    : width > height ? 'landscape'
-    : 'portrait'
-  );
-};
-const dimensionsRatio = (size: string) => {
-  const [width, height] = size.split('x').map(Number);
-  const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
-  const common = divisor(width, height);
-  return `${width / common}:${height / common}`;
-};
 const encodeBase64 = (bytes: Uint8Array) => {
   let value = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000)
@@ -386,7 +373,7 @@ const switchReasons = {
   imports: [
     FormsModule,
     NgTemplateOutlet,
-    PromptInput,
+    Composer,
     WorkVisibleDirective,
     ElementWidthDirective,
     SyncTargetSettings,
@@ -527,7 +514,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private releaseAgain = false;
   private readonly injector = inject(Injector);
   private readonly application = inject(ApplicationRef);
-  private readonly promptInput = viewChild(PromptInput);
+  private readonly composer = viewChild(Composer);
+  private readonly promptInput = computed(() => this.composer()?.promptInput());
   private readonly promptFocusRequested = signal(false);
   private confirmationPending = false;
   private elapsedTimer?: ReturnType<typeof setInterval>;
@@ -712,19 +700,23 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly selected = signal<PromptTemplate | null>(null);
   readonly promptState = signal<PromptState>(plainPrompt(''));
   readonly serialized = computed(() => serializePrompt(this.promptState()));
-  readonly ratio = signal<ImageAspectRatio>('square');
-  readonly aspectRatioValue = signal('1:1');
-  readonly imageSize = signal('1024x1024');
-  readonly imageResolution = signal('');
-  readonly imageQuality = signal('');
-  readonly imageComplexity = signal('');
-  readonly imageThinkingLevel = signal('');
-  readonly imageCount = signal(1);
-  readonly referenceImage = signal<File | null>(null);
+  readonly imageOptions = new ImageOptions({
+    locked: () => this.inFlight(),
+    ratioChanged: () => this.keepDraft()
+  });
+  // 外壳和现有用例还按这些名字读写。创作台换新布局时改成直接用 imageOptions
+  readonly models = this.imageOptions.models;
+  readonly modelId = this.imageOptions.modelId;
+  readonly selectedModel = this.imageOptions.selectedModel;
+  readonly ratio = this.imageOptions.ratio;
+  readonly imageSize = this.imageOptions.imageSize;
+  readonly imageResolution = this.imageOptions.imageResolution;
+  readonly imageQuality = this.imageOptions.imageQuality;
+  readonly imageCount = this.imageOptions.imageCount;
+  readonly referenceImage = this.imageOptions.referenceImage;
   /** 媒体页里的文字和上传的音频名，去统一登录之前要看它们会不会丢。 */
   readonly mediaText = signal('');
   readonly mediaAudio = signal('');
-  readonly referencePreviewUrl = signal<string | null>(null);
   readonly editorReady = signal(false);
   readonly settingsTabs = settingsTabs;
   readonly settingsTab = signal<SettingsTab>('providers');
@@ -755,28 +747,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   });
   readonly filtersOpen = signal(false);
 
-  readonly models = signal<PlatformModel[]>([]);
-  readonly modelId = signal('');
-  readonly selectedModel = computed(() => this.models().find(model => model.id === this.modelId()) ?? null);
-  readonly selectedAspectRatios = computed(() => this.selectedModel()?.aspectRatios ?? []);
-  readonly selectedResolutions = computed(() => {
-    const model = this.selectedModel();
-    if (model?.protocol === 'gemini' && model.imageOptions)
-      return model.imageOptions
-        .filter(option => option.aspectRatio === this.aspectRatioValue())
-        .map(option => option.resolution);
-    return model?.resolutions ?? [];
-  });
-  readonly selectedQualities = computed(() => this.selectedModel()?.qualities ?? []);
-  readonly selectedComplexities = computed(() => this.selectedModel()?.complexities ?? []);
-  readonly selectedThinkingLevels = computed(() => this.selectedModel()?.thinkingLevels ?? []);
-  readonly selectedCounts = computed(() => this.selectedModel()?.counts ?? [1]);
-  readonly selectedSizes = computed(() => {
-    const model = this.selectedModel();
-    return (model?.sizes ?? []).filter(size => dimensionsRatio(size) === this.aspectRatioValue());
-  });
-  readonly selectedImageCount = computed(() => this.imageCount());
-  readonly totalGenerationCredits = computed(() => (this.selectedModel()?.credits ?? 0) * this.imageCount());
   readonly modelBusy = signal(false);
   readonly modelMessage = signal('');
   readonly creditAccount = signal<CreditAccount | null>(null);
@@ -956,7 +926,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const request = this.job()?.request,
       mimeType = this.resultMimeType();
     return [
-      request?.kind === 'image' && request.size ? this.formatImageSize(request.size)
+      request?.kind === 'image' && request.size ? formatImageSize(request.size)
       : request?.kind === 'image' && request.resolution ? request.resolution
       : request?.kind === 'image' && request.aspectRatio ? ratioSizes[request.aspectRatio]
       : '',
@@ -978,6 +948,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       !this.switchHeld() &&
       !this.inFlight()
   );
+  readonly generateLabel = computed(() =>
+    this.sending() ? '正在生成…'
+    : this.modelBusy() ? '正在读取模型…'
+    : this.sync().busy ? '正在同步…'
+    : this.taskBusy() ? '请先核对原请求'
+    : this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform' ? '登录后生成图片'
+    : '✧ 生成图片'
+  );
+  /** 失败和待核对的原因写在结果旁边，表单里不重复。 */
+  readonly composerNotice = computed(() => this.relayNotice() || (this.panelError() ? '' : this.error()));
   readonly draftMessage = computed(
     () =>
       ({
@@ -1085,7 +1065,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         );
   }
   ngOnDestroy() {
-    this.clearReferenceImage();
+    this.imageOptions.clearReferenceImage();
     this.disposed = true;
     ++this.epoch;
     this.lifetime.abort();
@@ -1439,7 +1419,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       await this.readSettings();
       if (!current()) return;
       if (!this.store) this.modelId.set(models[0]?.id ?? '');
-      if (this.selectedModel()) this.normalizeModelOptions(this.selectedModel()!);
+      if (this.selectedModel()) this.imageOptions.normalize(this.selectedModel()!);
       if (!models.length) this.modelMessage.set('平台暂未开放模型，请稍后刷新。');
     } catch (error) {
       if (!current()) return;
@@ -1465,7 +1445,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       !this.disposed && epoch === this.epoch && store === this.store && version === this.modelVersion;
     const previous = this.modelId();
     this.modelId.set(id);
-    this.resetModelOptions(this.selectedModel()!);
+    this.imageOptions.reset(this.selectedModel()!);
     this.modelBusy.set(true);
     try {
       const row = await store.preference('platform-model-v1');
@@ -1475,7 +1455,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     } catch {
       if (current()) {
         this.modelId.set(previous);
-        if (this.selectedModel()) this.resetModelOptions(this.selectedModel()!);
+        if (this.selectedModel()) this.imageOptions.reset(this.selectedModel()!);
         this.modelMessage.set('模型选择未保存，请刷新后重试。');
       }
     } finally {
@@ -1524,16 +1504,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       identity = this.authUser()?.id;
     if (!model || !identity) return;
     const ratio = this.ratio(),
-      aspectRatio = this.aspectRatioValue(),
+      aspectRatio = this.imageOptions.aspectRatioValue(),
       prompt = this.serialized().text,
       file = this.referenceImage(),
       epoch = this.epoch;
-    const options = {
-      ...(model.protocol === 'gemini' ? { resolution: this.imageResolution() } : { size: this.imageSize() }),
-      ...(this.imageQuality() ? { quality: this.imageQuality() } : {}),
-      ...(this.imageComplexity() ? { complexity: this.imageComplexity() } : {}),
-      ...(this.imageThinkingLevel() ? { thinkingLevel: this.imageThinkingLevel() } : {})
-    };
+    const options = this.imageOptions.request(model);
     this.sending.set(true);
     this.error.set('');
     try {
@@ -1685,60 +1660,19 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.product?.captureSoon();
   }
   setRatio(ratio: ImageAspectRatio) {
-    if (this.inFlight()) return;
-    const option = (this.selectedModel()?.aspectRatios ?? []).find(value => aspectCategory(value) === ratio);
-    if (option) this.setAspectRatioValue(option);
-    else this.ratio.set(ratio);
-    this.dirtyInput = true;
-    this.studio?.edit(this.draftState());
-    this.product?.captureSoon();
-  }
-  aspectShape(value: string): string {
-    const [width, height] = value.split(':').map(Number);
-    return (
-      width === height ? 'shape'
-      : width > height ? 'shape wide'
-      : 'shape tall'
-    );
-  }
-  formatImageSize(size: string): string {
-    return size.replace('x', ' × ');
+    this.imageOptions.setRatio(ratio);
   }
   setAspectRatioValue(value: string) {
-    const model = this.selectedModel();
-    if (this.inFlight() || !model?.aspectRatios?.includes(value)) return;
-    this.aspectRatioValue.set(value);
-    this.ratio.set(aspectCategory(value));
-    this.normalizeModelOptions(model);
-    this.dirtyInput = true;
-    this.studio?.edit(this.draftState());
-    this.product?.captureSoon();
+    this.imageOptions.setAspectRatioValue(value);
   }
   setImageSize(value: string) {
-    const model = this.selectedModel();
-    if (this.inFlight() || !model?.sizes?.includes(value)) return;
-    this.setAspectRatioValue(dimensionsRatio(value));
-    this.imageSize.set(value);
+    this.imageOptions.setImageSize(value);
   }
   setImageResolution(value: string) {
-    if (this.inFlight() || !this.selectedResolutions().includes(value)) return;
-    this.imageResolution.set(value);
-  }
-  setImageQuality(value: string) {
-    if (this.inFlight() || !this.selectedQualities().includes(value)) return;
-    this.imageQuality.set(value);
-  }
-  setImageComplexity(value: string) {
-    if (this.inFlight() || !this.selectedComplexities().includes(value)) return;
-    this.imageComplexity.set(value);
-  }
-  setImageThinkingLevel(value: string) {
-    if (this.inFlight() || !this.selectedThinkingLevels().includes(value)) return;
-    this.imageThinkingLevel.set(value);
+    this.imageOptions.setImageResolution(value);
   }
   setImageCount(value: number) {
-    if (this.inFlight() || !this.selectedCounts().includes(value)) return;
-    this.imageCount.set(value);
+    this.imageOptions.setImageCount(value);
   }
   async readReferenceFile(event: Event) {
     const model = this.selectedModel();
@@ -1783,16 +1717,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       return;
     }
     if (this.inFlight()) return;
-    this.clearReferenceImage();
-    this.referenceImage.set(file);
-    this.referencePreviewUrl.set(URL.createObjectURL(file));
+    this.imageOptions.setReferenceImage(file);
     this.error.set('');
-  }
-  clearReferenceImage() {
-    const preview = this.referencePreviewUrl();
-    if (preview) URL.revokeObjectURL(preview);
-    this.referenceImage.set(null);
-    this.referencePreviewUrl.set(null);
   }
   async reloadDraft() {
     if (this.settingsBusy()) return;
@@ -3542,7 +3468,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private attachWorkspace(store: LocalMediaStore, profile: WorkspaceProfile, initial = false): void {
-    this.clearReferenceImage();
+    this.imageOptions.clearReferenceImage();
     const old = this.store;
     ++this.epoch;
     this.resetSyncScope();
@@ -3608,16 +3534,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         state => {
           if (epoch !== this.epoch) return;
           this.promptState.set(state);
-          this.ratio.set(state.aspectRatio ?? 'square');
-          const model = this.selectedModel();
-          const ratioValue = model?.aspectRatios?.find(
-            value => aspectCategory(value) === (state.aspectRatio ?? 'square')
-          );
-          if (ratioValue) {
-            this.aspectRatioValue.set(ratioValue);
-            const size = model?.sizes?.find(option => dimensionsRatio(option) === ratioValue);
-            if (size) this.imageSize.set(size);
-          }
+          this.imageOptions.restoreRatio(state.aspectRatio ?? 'square');
           this.draftTemplateId = state.templateId ?? null;
           this.resolveDraftTemplate();
           this.selectedVersion.set(state.templateVersion ?? 1);
@@ -4183,8 +4100,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const model = this.models().find(model => model.id === selected) ?? this.models()[0];
     if (this.modelId() !== (model?.id ?? '')) {
       this.modelId.set(model?.id ?? '');
-      if (model) this.resetModelOptions(model);
-      else this.clearReferenceImage();
+      if (model) this.imageOptions.reset(model);
+      else this.imageOptions.clearReferenceImage();
     }
     const old = legacy ? (JSON.parse(legacy.payload) as { providers: unknown[]; defaultId: string }) : null;
     this.legacyProviders = old ? old.providers.map(publicProvider) : [];
@@ -4269,40 +4186,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       mimeType: file.type as 'image/png' | 'image/jpeg',
       data: encodeBase64(new Uint8Array(await file.arrayBuffer()))
     };
-  }
-  private resetModelOptions(model: PlatformModel) {
-    const aspectRatio = model.aspectRatios?.[0] ?? '1:1';
-    this.aspectRatioValue.set(aspectRatio);
-    this.ratio.set(aspectCategory(aspectRatio));
-    this.imageSize.set(model.sizes?.find(size => dimensionsRatio(size) === aspectRatio) ?? model.sizes?.[0] ?? '');
-    this.imageResolution.set(
-      model.protocol === 'gemini' && model.imageOptions ?
-        (model.imageOptions.find(option => option.aspectRatio === aspectRatio)?.resolution ?? '')
-      : (model.resolutions?.[0] ?? '')
-    );
-    this.imageQuality.set(model.qualities?.[0] ?? '');
-    this.imageComplexity.set(model.complexities?.[0] ?? '');
-    this.imageThinkingLevel.set(model.thinkingLevels?.[0] ?? '');
-    this.imageCount.set(model.counts?.[0] ?? 1);
-    this.clearReferenceImage();
-  }
-  private normalizeModelOptions(model: PlatformModel) {
-    const aspectRatio =
-      model.aspectRatios?.includes(this.aspectRatioValue()) ?
-        this.aspectRatioValue()
-      : (model.aspectRatios?.[0] ?? '1:1');
-    this.aspectRatioValue.set(aspectRatio);
-    this.ratio.set(aspectCategory(aspectRatio));
-    const sizes = (model.sizes ?? []).filter(size => dimensionsRatio(size) === aspectRatio);
-    if (!sizes.includes(this.imageSize())) this.imageSize.set(sizes[0] ?? model.sizes?.[0] ?? '');
-    if (!this.selectedResolutions().includes(this.imageResolution()))
-      this.imageResolution.set(this.selectedResolutions()[0] ?? '');
-    if (!model.qualities?.includes(this.imageQuality())) this.imageQuality.set(model.qualities?.[0] ?? '');
-    if (!model.complexities?.includes(this.imageComplexity())) this.imageComplexity.set(model.complexities?.[0] ?? '');
-    if (!model.thinkingLevels?.includes(this.imageThinkingLevel()))
-      this.imageThinkingLevel.set(model.thinkingLevels?.[0] ?? '');
-    if (!model.counts?.includes(this.imageCount())) this.imageCount.set(model.counts?.[0] ?? 1);
-    if (!model.supportsImageEditing) this.clearReferenceImage();
   }
   private async readTasks() {
     const store = this.store,
@@ -4617,6 +4500,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.resultUrl.set(null);
     this.resultBlob = null;
     this.resultMimeType.set(null);
+  }
+  private keepDraft() {
+    this.dirtyInput = true;
+    this.studio?.edit(this.draftState());
+    this.product?.captureSoon();
   }
   private draftState(): StudioPromptState {
     return {
