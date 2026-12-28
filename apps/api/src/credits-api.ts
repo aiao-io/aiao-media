@@ -1,5 +1,6 @@
-import type { CreditSnapshot } from '@aiao-media/api-contracts';
+import type { CreditSnapshot, MemberCredits } from '@aiao-media/api-contracts';
 import { body, endpoint, fields, member, reject, uuid, type BackendClient } from './product-http.ts';
+import { concurrentImages } from './relay-credits.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 /** 读取同一账户的余额与最近流水。 */
@@ -53,11 +54,16 @@ export async function manageCredits(request: Request, client: BackendClient, act
   return { entry };
 }
 
-/** 登录用户只能查看本人的余额与流水。 */
+/** 登录用户只能查看本人的余额、流水和图片上限。 */
 export function handleCredits(request: Request, env: WorkerEnv) {
-  return endpoint(async () => {
+  return endpoint(async (): Promise<MemberCredits> => {
     if (request.method !== 'GET') reject(405, '仅允许查询积分。');
     const { client, userId } = await member(request, env);
-    return creditSnapshot(client, userId, new URL(request.url).searchParams.get('before'));
+    const [snapshot, images] = await Promise.all([
+      creditSnapshot(client, userId, new URL(request.url).searchParams.get('before')),
+      // 用户端每次提交前都读余额，读不到上限不能挡住它
+      concurrentImages(env).catch(() => null)
+    ]);
+    return images === null ? snapshot : { ...snapshot, limits: { concurrentImages: images } };
   });
 }

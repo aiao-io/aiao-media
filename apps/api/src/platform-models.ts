@@ -59,7 +59,8 @@ function parsePlatformModels(env: WorkerEnv): PlatformImageModel[] {
   } catch {
     return reject(503, '平台模型配置无效。');
   }
-  if (!Array.isArray(values) || !values.length || values.length > 20) reject(503, '平台模型尚未启用。');
+  if (!Array.isArray(values) || values.length > 20) reject(503, '平台模型尚未启用。');
+  if (!values.length) reject(503, '平台模型尚未启用。', 'request_invalid');
   let allowed: Set<string>;
   try {
     allowed = providerAllowlist(env);

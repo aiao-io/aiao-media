@@ -60,3 +60,22 @@ test('private data remains app-owned while shared contracts are package-owned', 
   await assert.rejects(stat(resolve(webRoot, 'src/contracts')), { code: 'ENOENT' });
   assert.ok((await stat(resolve(application, 'packages/api-contracts/package.json'))).isFile());
 });
+
+// Supabase 的网关账号带着 safeupdate：函数里的修改和删除没有条件就报错，数据库属主执行却正常，只在进程内的 PostgreSQL 里跑的用例发现不了
+test('编号迁移里的修改和删除都写了 WHERE', async () => {
+  const directory = resolve(application, 'infra/supabase/migrations');
+  const { readdir } = await import('node:fs/promises');
+  let checked = 0;
+  for (const name of (await readdir(directory)).filter(file => file.endsWith('.sql'))) {
+    const sql = (await readFile(resolve(directory, name), 'utf8'))
+      .replace(/--.*$/gm, '')
+      .replace(/'(?:[^']|'')*'/g, "''");
+    for (const [, statement] of sql.matchAll(
+      /(?:^|[;($]|\b(?:BEGIN|THEN|ELSE|LOOP|AS)\b)\s*((?:UPDATE|DELETE\s+FROM)\s+[\w."]+[^;]*)/g
+    )) {
+      checked++;
+      assert.match(statement, /\bWHERE\b/, `${name}: ${statement}`);
+    }
+  }
+  assert.ok(checked > 20);
+});

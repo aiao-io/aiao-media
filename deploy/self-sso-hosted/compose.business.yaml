@@ -22,6 +22,8 @@ services:
       MEDIA_SSO_DATABASE_FILE: /etc/aiao/media-db-url
       MEDIA_DATA_DIRECTORY: /data
       PORT: ${MEDIA_API_PORT:?}
+      # 整台服务器同时接几个生成任务，不填用默认值
+      MEDIA_MAX_CONCURRENT_TASKS: ${MEDIA_MAX_CONCURRENT_TASKS:-}
     volumes:
       - ./api:/app:ro
       # 写成长格式，漏传这个文件时启动会报错；短格式会悄悄建一个同名的空目录

@@ -54,6 +54,7 @@ const pages = [
   ['platforms', '媒体平台'],
   ['users', '用户与积分'],
   ['tasks', '任务与用量'],
+  ['generation-settings', '生成设置'],
   ['operations', '操作记录'],
   ['pulls', '变更请求'],
   ['branches', '分支'],
@@ -215,7 +216,7 @@ test('209 AC2：菜单按内容、能力、运营、协作、设置分组，没�
   for (const [group, items] of [
     ['内容', ['提示词模板']],
     ['能力', ['图片模型', '音视频能力', '供应商连接', '媒体平台', '供应商密钥']],
-    ['运营', ['用户与积分', '任务与用量', '操作记录']],
+    ['运营', ['用户与积分', '任务与用量', '生成设置', '操作记录']],
     ['协作', ['变更请求', '分支', '协作审计']]
   ] as const)
     await expect(menu.getByRole('group').filter({ hasText: group }).getByRole('link')).toHaveText([...items]);
@@ -391,6 +392,8 @@ test('209 AC7：命令服务停着时，用户页照样打开，能停用和恢�
     await expect(other.getByRole('region', { name: '用户列表' }).getByRole('row')).toBeVisible();
     await sidebar(other).getByRole('link', { name: '操作记录' }).click();
     await expect(other.getByRole('region', { name: '操作记录列表' }).getByRole('row')).toBeVisible();
+    await sidebar(other).getByRole('link', { name: '生成设置' }).click();
+    await expect(other.getByRole('region', { name: '图片上限' })).toContainText('现在是 3 张');
   } finally {
     await control('service/start');
   }
@@ -423,6 +426,7 @@ test('209 AC9：编辑者看不到运营菜单，直接打开地址也看不到�
   for (const [path, name] of [
     ['users', '用户与积分'],
     ['tasks', '任务与用量'],
+    ['generation-settings', '生成设置'],
     ['operations', '操作记录'],
     ['platforms', '媒体平台'],
     ['account', '账户资料'],

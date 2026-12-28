@@ -72,6 +72,8 @@ export const procedures = [
   'media_console_audit',
   'media_console_tasks',
   'media_console_usage',
+  'media_console_generation_settings',
+  'media_console_set_image_limit',
   'media_console_add_member',
   'media_console_credentials',
   'media_console_set_credential',

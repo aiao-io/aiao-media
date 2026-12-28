@@ -66,9 +66,14 @@ describe('运营页面的显示格式', () => {
     expect(operationLabel('provider-credential', { configured: true })).toBe('设置供应商密钥');
     expect(operationLabel('provider-credential', { configured: false })).toBe('清除供应商密钥');
     expect(operationLabel('future-action', {})).toBe('future-action');
-    expect(operationSummary('credits-adjust', { delta: 20, reason: '活动补发' })).toBe('+20 积分，活动补发');
-    expect(operationSummary('content-save', { title: '海报' })).toBe('—');
-    expect(operationSummary('template-commit-release', { message: '调整海报' })).toBe('调整海报');
+    expect(operationSummary('credits-adjust', null, { delta: 20, reason: '活动补发' })).toBe('+20 积分，活动补发');
+    expect(operationSummary('content-save', null, { title: '海报' })).toBe('—');
+    expect(operationSummary('template-commit-release', null, { message: '调整海报' })).toBe('调整海报');
+    expect(operationLabel('generation-settings', { imageLimit: 5, revision: 1 })).toBe('修改生成设置');
+    expect(operationSummary('generation-settings', { imageLimit: 3 }, { imageLimit: 5 })).toBe(
+      '每个账号同时生成的图片 3 → 5 张'
+    );
+    expect(operationSummary('generation-settings', null, null)).toBe('—');
   });
 
   it('操作人优先显示邮箱和名称，查不到的账号显示标识', () => {

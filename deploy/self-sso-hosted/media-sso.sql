@@ -12,12 +12,12 @@ INSERT INTO media_private.sso_binding (app_id, tenant_id) VALUES (:'app_id', :'t
 SELECT set_config('media.expected_app', :'app_id', true), set_config('media.expected_tenant', :'tenant_id', true);
 DO $$
 BEGIN
-  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 37'
+  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 38'
     OR NOT EXISTS (SELECT 1 FROM media_private.sso_binding b JOIN platform_registry.apps a USING (app_id)
       JOIN public.tenants t ON t.id = b.tenant_id
       WHERE b.app_id = current_setting('media.expected_app') AND b.tenant_id::text = current_setting('media.expected_tenant')
         AND a.auth_mode = 'shared' AND a.oauth_client_id IS NOT NULL AND a.status IN ('active','disabled') AND t.status = 'active')
-  THEN RAISE EXCEPTION 'Media SSO requires schema 37 and the same registered app and tenant'; END IF;
+  THEN RAISE EXCEPTION 'Media SSO requires schema 38 and the same registered app and tenant'; END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION media_private.sso_permission(p_action text)
@@ -362,10 +362,11 @@ $$;
 REVOKE ALL ON FUNCTION media_private.sso_runtime_configuration(), media_private.sso_runtime_ready(text,uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA media_private, public TO media_sso_runtime;
--- 五个参数的两个留给还没升级的 API。
+-- media_reserve_task 和五个参数的两个留给还没升级的 API。
 GRANT EXECUTE ON FUNCTION media_private.sso_runtime_configuration(), media_private.sso_runtime_ready(text,uuid),
   public.media_reserve_task(uuid,uuid,integer,text,text,text,text,text), public.media_abort_task(uuid,uuid,integer,text,text,text,text,text),
   public.media_reserve_credits(uuid,uuid,integer,text,text), public.media_abort_credits(uuid,uuid,integer,text,text),
-  public.media_settle_credits(uuid,boolean) TO media_sso_runtime;
+  public.media_reserve_generation(uuid,uuid,integer,text,text,text,text,text), public.media_finish_generation(uuid),
+  public.media_generation_limits(), public.media_settle_credits(uuid,boolean) TO media_sso_runtime;
 NOTIFY pgrst, 'reload schema';
 COMMIT;

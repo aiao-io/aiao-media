@@ -148,6 +148,24 @@ export interface ConsoleCredentialChange {
   readonly requestId: string;
 }
 
+/** 生成设置。从来没有改过时修订号是 0，时间和操作者为空。 */
+export interface ConsoleGenerationSettings {
+  /** 每个账号最多同时生成几张图片 */
+  readonly imageLimit: number;
+  readonly revision: number;
+  readonly updatedAt: string | null;
+  readonly updatedBy: string | null;
+  readonly people: ConsolePeople;
+}
+export interface ConsoleImageLimitChange {
+  readonly imageLimit: number;
+  readonly revision: number;
+  readonly requestId: string;
+}
+export const IMAGE_LIMIT = { min: 1, max: 10 } as const;
+export const validImageLimit = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= IMAGE_LIMIT.min && (value as number) <= IMAGE_LIMIT.max;
+
 /** 回执缺字段或类型不对。调用方据此保留页面上已有的内容，不拿半截数据覆盖。 */
 export class InvalidReceipt extends Error {}
 
@@ -289,6 +307,18 @@ export function parseConnection(value: unknown): ConsoleConnection {
 export function parseCredentials(value: unknown): ConsoleCredentials {
   const credentials = row(value);
   return { enabled: flag(credentials['enabled']), connections: rows(credentials['connections'], parseConnection) };
+}
+
+export function parseGenerationSettings(value: unknown): ConsoleGenerationSettings {
+  const { imageLimit, revision, updatedAt, updatedBy, people: names } = row(value);
+  if (!validImageLimit(imageLimit)) throw new InvalidReceipt();
+  return {
+    imageLimit,
+    revision: count(revision),
+    updatedAt: optionalText(updatedAt),
+    updatedBy: optionalText(updatedBy),
+    people: people(names)
+  };
 }
 
 const taskKind = (value: Row) => ({

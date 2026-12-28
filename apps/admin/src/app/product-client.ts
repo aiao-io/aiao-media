@@ -8,12 +8,14 @@ import {
 } from './admin-profile';
 import type { CapabilityCommand } from './platforms/admin-capability-editor';
 import {
+  IMAGE_LIMIT,
   InvalidReceipt,
   parseAccountState,
   parseConnection,
   parseCredentials,
   parseCreditEntry,
   parseCredits,
+  parseGenerationSettings,
   parseOperations,
   parseTasks,
   parseUsage,
@@ -24,6 +26,8 @@ import {
   type ConsoleCredentials,
   type ConsoleCreditChange,
   type ConsoleCredits,
+  type ConsoleGenerationSettings,
+  type ConsoleImageLimitChange,
   type ConsoleOperationQuery,
   type ConsoleOperations,
   type ConsolePage,
@@ -186,6 +190,25 @@ export class ProductClient {
     return this.console('media_console_usage', { ...taskParams(query), p_timezone: timezone }, parseUsage, signal);
   }
 
+  consoleGenerationSettings(signal?: AbortSignal): Promise<ConsoleGenerationSettings> {
+    return this.console('media_console_generation_settings', {}, parseGenerationSettings, signal);
+  }
+
+  /** 修订号对不上说明别人先改过，数据库拒绝，不会盖掉。 */
+  consoleSetImageLimit(actor: string, change: ConsoleImageLimitChange): Promise<ConsoleGenerationSettings> {
+    return this.console(
+      'media_console_set_image_limit',
+      { p_image_limit: change.imageLimit, p_revision: change.revision, p_request_id: change.requestId },
+      parseGenerationSettings,
+      undefined,
+      actor
+    ).catch((error: unknown) => {
+      if (error instanceof ProductRequestError && error.reason === 'image_limit_invalid')
+        throw new ProductRequestError(error.status, IMAGE_LIMIT_HINT, error.code, error.reason);
+      throw error;
+    });
+  }
+
   consoleCredentials(signal?: AbortSignal): Promise<ConsoleCredentials> {
     return this.console('media_console_credentials', {}, parseCredentials, signal);
   }
@@ -322,6 +345,9 @@ export class ProductClient {
     );
   }
 }
+
+/** 图片上限填错时的说明；页面自己先查一遍，用同样的说法。 */
+export const IMAGE_LIMIT_HINT = `请填写 ${IMAGE_LIMIT.min} 到 ${IMAGE_LIMIT.max} 的整数。`;
 
 /** 设置供应商密钥被拒绝的原因；填写时页面自己先查一遍，用同样的说法。 */
 export const CREDENTIAL_REASONS = {

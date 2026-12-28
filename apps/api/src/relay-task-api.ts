@@ -1,8 +1,8 @@
 import { isRelayTaskToken, relayTaskTokenHeader } from '@aiao-media/api-contracts';
 import { mediaProviderInput } from './media-provider.ts';
 import { platformImageInput } from './platform-models.ts';
-import { endpoint, member, originAllowed, reject, uuid } from './product-http.ts';
-import { missingRelayTask, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
+import { ProductApiError, endpoint, member, originAllowed, reject, uuid } from './product-http.ts';
+import { missingRelayTask, relayResultBytesHeader, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 type ForwardOperation = { path: string; method: string; write?: boolean; body?: string };
@@ -23,12 +23,23 @@ const operations: Record<string, (url: URL, taskId: string) => ForwardOperation>
   'DELETE ': () => ({ path: '/', method: 'DELETE', write: true })
 };
 
+/** 模型、参数或素材有问题时说明原因，和积分不足、服务器忙分得开。 */
+async function checked<T>(input: Promise<T>): Promise<T> {
+  try {
+    return await input;
+  } catch (error) {
+    if (error instanceof ProductApiError && [400, 413].includes(error.status)) error.reason ??= 'request_invalid';
+    throw error;
+  }
+}
+
 /** 创建需要真实平台账号，续接和结清继续使用本机任务令牌。 */
 export function handleRelayTask(request: Request, env: WorkerEnv) {
   return endpoint(async () => {
     const url = new URL(request.url),
       [, taskId, action = ''] = route.exec(url.pathname) ?? [];
-    if (!uuid(taskId)) reject(404, '任务不存在。');
+    // 标识只收规范写法：小写的 uuid
+    if (!uuid(taskId) || taskId !== taskId.toLowerCase()) reject(404, '任务不存在。');
     const operation = `${request.method} ${action}`;
     if (operation !== 'PUT ' && !operations[operation]) reject(405, '任务操作无效。');
     if (!env.RELAY_TASKS || !env.RELAY_RESULTS) reject(503, '平台任务服务尚未启用。');
@@ -42,12 +53,13 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
         .json<Record<string, unknown>>()
         .catch(() => null);
       if (preview?.kind === 'audio' || preview?.kind === 'video') {
-        const input = await mediaProviderInput(request, env, userId);
+        const input = await checked(mediaProviderInput(request, env, userId));
         return task.fetch('https://relay-task.internal/', {
           method: 'PUT',
           headers: {
             authorization: input.authorization,
             [relayTaskTokenHeader]: token,
+            [relayResultBytesHeader]: String(input.maxResultBytes),
             'content-type': 'application/json'
           },
           body: JSON.stringify({
@@ -66,12 +78,13 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           })
         });
       }
-      const input = await platformImageInput(request, env);
+      const input = await checked(platformImageInput(request, env));
       return task.fetch('https://relay-task.internal/', {
         method: 'PUT',
         headers: {
           authorization: input.authorization,
           [relayTaskTokenHeader]: token,
+          [relayResultBytesHeader]: String(relayTaskLimits.resultBytes),
           'content-type': 'application/json'
         },
         body: JSON.stringify({

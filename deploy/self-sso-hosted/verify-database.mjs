@@ -338,15 +338,15 @@ try {
     await assert.rejects(runtimeDb.query('SELECT * FROM auth.users'), { code: '42501' });
     await assert.rejects(runtimeDb.query('SELECT * FROM public.media_credit_accounts'), { code: '42501' });
     const usage = ['text-to-image', 'fixture-model', '验收模型'];
-    const reservation = await runtimeDb.query('SELECT public.media_reserve_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
-      user,
-      task,
-      3,
-      'a'.repeat(64),
-      await relayTaskTokenHash(deviceToken),
-      ...usage
-    ]);
+    const reservation = await runtimeDb.query(
+      'SELECT public.media_reserve_generation($1,$2,$3,$4,$5,$6,$7,$8) receipt',
+      [user, task, 3, 'a'.repeat(64), await relayTaskTokenHash(deviceToken), ...usage]
+    );
     assert.deepEqual(reservation.rows[0].receipt, { state: 'reserved' });
+    const finished = await runtimeDb.query('SELECT public.media_finish_generation($1) receipt', [task]);
+    assert.deepEqual(finished.rows[0].receipt, { state: 'reserved' });
+    const limits = await runtimeDb.query('SELECT public.media_generation_limits() limits');
+    assert.deepEqual(limits.rows[0].limits, { imageLimit: 3 });
     const sealed = await runtimeDb.query('SELECT public.media_abort_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
       user,
       randomUUID(),

@@ -65,6 +65,49 @@ test('HTTP 桥接保留任务响应，优雅退出等待长轮询后才关闭数
   }
 });
 
+test('整台服务器同时接几个任务由部署配置决定，填错了不启动', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-node-total-'));
+  const environment = { MEDIA_DATA_DIRECTORY: directory, MEDIA_PUBLIC_ORIGIN: 'https://media.example.test', PORT: '0' };
+  /** 正文一直不结束的接单请求：占着一个位置，不用真的生成。 */
+  const accepted = async (value: string | undefined, requests: number) => {
+    const app = await startNodeServer({ ...environment, MEDIA_MAX_CONCURRENT_TASKS: value });
+    const bodies: ReadableStreamDefaultController[] = [];
+    const answers = Array.from({ length: requests }, () => {
+      const init = {
+        method: 'PUT',
+        headers: { authorization: 'Bearer fixture', 'x-media-result-bytes': '1' },
+        body: new ReadableStream({ start: controller => void bodies.push(controller) }),
+        duplex: 'half'
+      };
+      return app.runtime.fetch(crypto.randomUUID(), new Request('https://relay-task.internal/', init)).then(
+        response => response.status,
+        () => 0
+      );
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    for (const body of bodies) body.error(new Error('fixture stopped'));
+    const refused = (await Promise.all(answers)).filter(status => status === 429).length;
+    await app.close();
+    return requests - refused;
+  };
+  try {
+    for (const value of ['0', '-1', '1.5', 'many', '1e3', ' 3', '9'.repeat(20)])
+      await assert.rejects(
+        startNodeServer({ ...environment, MEDIA_MAX_CONCURRENT_TASKS: value }),
+        /MEDIA_MAX_CONCURRENT_TASKS must be a positive integer/,
+        value
+      );
+    assert.equal(await accepted('5', 7), 5);
+    assert.equal(await accepted('10000', 7), 7);
+    // Compose 里没有填的变量传进来是空的
+    const standard = await accepted(undefined, 7);
+    assert.ok(standard > 0 && standard < 7);
+    assert.equal(await accepted('', 7), standard);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('自托管首次安装持久化配置，服务重启后只能登录且公开地址不泄露内部 Supabase 地址', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-node-installation-'));
   const origin = 'https://media.example.test';

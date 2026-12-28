@@ -141,6 +141,7 @@ function mediaSetup(
     env,
     calls,
     holds: fixture.holds,
+    images: fixture.images,
     task,
     name,
     create: data => send('PUT', '', { data }),
@@ -344,20 +345,20 @@ for (const [label, envelope, status, credit] of [
   });
 }
 
+const fixtureSpeech = {
+  kind: 'audio',
+  operation: 'text-to-speech',
+  providerInstanceId: '10000000-0000-4000-8000-000000000001',
+  providerRevision: 1,
+  modelId: 'fixture-tts',
+  language: 'zh-CN',
+  voiceId: 'alloy',
+  speed: 1,
+  text: 'fixture speech'
+};
 test('多模态结果保存清洗后的供应商回执 ID，并在重复查询中继续返回', async context => {
   const t = mediaSetup(context);
-  const request = {
-    kind: 'audio',
-    operation: 'text-to-speech',
-    providerInstanceId: '10000000-0000-4000-8000-000000000001',
-    providerRevision: 1,
-    modelId: 'fixture-tts',
-    language: 'zh-CN',
-    voiceId: 'alloy',
-    speed: 1,
-    text: 'fixture speech'
-  };
-  assert.equal((await t.create(request)).status, 202);
+  assert.equal((await t.create(fixtureSpeech)).status, 202);
   await t.settled();
   const view = await t.view();
   assert.equal(view.status, 'received');
@@ -379,6 +380,23 @@ test('多模态结果保存清洗后的供应商回执 ID，并在重复查询�
     'https://fixture-media.example.test'
   ])
     assert.ok(!stored.includes(secret), secret);
+});
+
+test('图片名额占满时配音照常接单，也不占图片的名额', async context => {
+  const t = mediaSetup(context);
+  t.images.limit = 1;
+  t.images.generating.add(crypto.randomUUID());
+  const backendFetch = globalThis.fetch;
+  const called = [];
+  context.mock.method(globalThis, 'fetch', (input, init) => {
+    called.push(String(input).split('/').at(-1));
+    return backendFetch(input, init);
+  });
+  assert.equal((await t.create(fixtureSpeech)).status, 202);
+  await t.settled();
+  assert.equal((await t.view()).status, 'received');
+  assert.equal(t.images.generating.size, 1);
+  assert.ok(!called.includes('media_finish_generation'));
 });
 
 test('接单立即返回回执，上游在页面断开后继续，结果只以密文暂存', async context => {
@@ -493,6 +511,21 @@ test('等待中实例被重置：看门狗按 R2 是否已有密文恢复为可�
     assert.equal((await t.view()).status, expected);
     assert.equal(t.calls.length, 1);
   }
+});
+
+test('配音中途实例被重置：看门狗转为待核对并马上退回积分，不用等到期', async context => {
+  const upstream = deferred();
+  const t = mediaSetup(context, () => upstream.promise);
+  assert.equal((await t.create(fixtureSpeech)).status, 202);
+  assert.equal(t.holds.get(t.task.id).state, 'reserved');
+  t.env.RELAY_TASKS.reset(t.name);
+  upstream.reject(new Error('instance reset'));
+  await t.settled();
+  await t.env.RELAY_TASKS.alarm(t.name);
+  const view = await t.view();
+  assert.deepEqual([view.status, view.creditState], ['needs_review', 'released']);
+  assert.equal(t.holds.get(t.task.id).state, 'released');
+  assert.equal(t.calls.length, 1);
 });
 
 test('没有令牌或令牌错误时，与任务不存在返回相同结果，任务不变', async context => {

@@ -92,7 +92,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 40);
+    assert.equal(first.sources.length, 41);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -319,7 +319,8 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['workbench-foundation', 33, 34],
     ['console-operations', 34, 35],
     ['task-ledger', 35, 36],
-    ['provider-credentials', 36, 37]
+    ['provider-credentials', 36, 37],
+    ['generation-limit', 37, 38]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1534,6 +1535,8 @@ async function assertConsoleRefused(db, p_target) {
     ['media_console_credit_adjust', { p_target, p_delta: 5, p_reason: '发放', p_request_id }],
     ['media_console_audit', {}],
     ['media_console_rollbacks', { p_ids: [p_request_id] }],
+    ['media_console_generation_settings', {}],
+    ['media_console_set_image_limit', { p_image_limit: 9, p_revision: 0, p_request_id }],
     ['media_console_tasks', {}],
     ['media_console_usage', { p_from: '2026-12-01T00:00:00Z', p_to: '2026-12-02T00:00:00Z', p_timezone: 'UTC' }]
   ])
@@ -2677,7 +2680,7 @@ test('联合部署升级迁移之后漏跑 media-sso.sql：列表是空的，进
   try {
     const { owner, member } = await seedOrganization(db);
     await seedTask(db, member.userId, { at: '2026-12-01T01:00:00Z' });
-    for (const path of productionSources.filter(path => /\/03[1-7]-/.test(path)))
+    for (const path of productionSources.filter(path => /\/03[1-8]-/.test(path)))
       await apply(db, await readFile(resolve(application, path), 'utf8'));
     await actAs(db, owner.userId);
     for (const name of ['media_console_account', 'media_console_identity'])
@@ -2758,12 +2761,13 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
       '035-console-operations.sql',
       '036-task-ledger.sql',
       '037-provider-credentials.sql',
+      '038-generation-limit.sql',
       'media-sso.sql'
     ]
   );
   for (const source of sources)
     assert.ok(sql.includes(`-- SOURCE ${source.relativePath} sha256=${source.digest}`), source.relativePath);
-  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/037'));
+  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/038'));
   assert.ok(sql.indexOf(schemaMarker) < sql.indexOf('BEGIN SOURCE deploy/self-sso-hosted/media-sso.sql'));
 
   const statements = statementsOf(sql);
@@ -2779,7 +2783,7 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
   }
 });
 
-for (const version of [30, 32, 33, 36, 37])
+for (const version of [30, 32, 33, 36, 37, 38])
   test(`联合部署的库从 schema ${version} 一次升到最新，重跑一遍结果相同`, async () => {
     const db = await historicalJointProject(version);
     try {
@@ -3069,6 +3073,16 @@ test('联合部署的运营函数与独立部署同一套参数和形状，只�
       const reserved = await hold('media_reserve_task', usage);
       assert.deepEqual(reserved.rows[0].value, { state: 'reserved' });
       assert.equal((await hold('media_reserve_credits')).rows[0].value.state, 'reserved');
+      const limited = await hold('media_reserve_generation', usage);
+      assert.deepEqual(limited.rows[0].value, { state: 'reserved' });
+      assert.deepEqual((await db.query('SELECT public.media_generation_limits() AS value')).rows[0].value, {
+        imageLimit: 3
+      });
+      for (const statement of [
+        'SELECT * FROM media_private.generation_settings',
+        'SELECT media_private.set_image_limit(9)'
+      ])
+        await assert.rejects(db.query(statement), { code: '42501' }, statement);
       await db.exec('RESET ROLE');
     });
   } finally {

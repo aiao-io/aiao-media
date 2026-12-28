@@ -50,7 +50,8 @@ export const productionSources = [
   'infra/supabase/migrations/034-workbench-foundation.sql',
   'infra/supabase/migrations/035-console-operations.sql',
   'infra/supabase/migrations/036-task-ledger.sql',
-  'infra/supabase/migrations/037-provider-credentials.sql'
+  'infra/supabase/migrations/037-provider-credentials.sql',
+  'infra/supabase/migrations/038-generation-limit.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -286,6 +287,12 @@ export const productionUpgrades = [
     fromVersion: 36,
     toVersion: 37,
     required: ['public.media_platform_configuration', 'media_private.workbench']
+  },
+  {
+    name: 'generation-limit',
+    fromVersion: 37,
+    toVersion: 38,
+    required: ['public.media_credit_reservations', 'public.media_admin_audit']
   }
 ];
 
