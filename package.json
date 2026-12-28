@@ -36,7 +36,7 @@
     "@aiao/rx-plugin-sync": "0.0.31",
     "@aiao/rx-plugin-working-tree": "0.0.31",
     "@aiao/utils": "0.0.31",
-    "@angular/cdk": "22.3.4",
+    "@angular/cdk": "22.3.5",
     "@angular/common": "22.3.4",
     "@angular/compiler": "22.3.4",
     "@angular/core": "22.3.4",
@@ -66,8 +66,8 @@
     "zone.js": "0.16.4"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "^3.2.0",
-    "@analogjs/vitest-angular": "^3.2.0",
+    "@analogjs/vite-plugin-angular": "^3.2.1",
+    "@analogjs/vitest-angular": "^3.2.1",
     "@angular-devkit/architect": "0.2203.2",
     "@angular-devkit/core": "22.3.2",
     "@angular-devkit/schematics": "22.3.2",
@@ -95,7 +95,7 @@
     "@visactor/vtable-editors": "1.26.9",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
-    "angular-eslint": "22.8.0",
+    "angular-eslint": "22.9.0",
     "entities": "9.0.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
