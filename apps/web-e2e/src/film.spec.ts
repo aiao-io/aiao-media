@@ -185,6 +185,8 @@ async function switchWorkspace(page: Page, label: string) {
 test('最后一句还没写进本机就切换工作区：写完才切，另一个工作区看不到，切回来还在', async ({ page }) => {
   const imported = await importLibrary(page);
   await createFilm(page, '开头一句');
+  // 成片页在本机工作区准备好之前就能用，而准备的过程也要用下面这把锁：先等它准备好，再占住
+  await expect(page.getByText('创作自动保存在此设备', { exact: true })).toBeVisible();
   // 占住本机数据的锁，后面的保存只能等着
   await page.evaluate(
     lock =>

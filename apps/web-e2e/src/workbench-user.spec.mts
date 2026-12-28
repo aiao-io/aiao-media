@@ -12,11 +12,13 @@ import {
   expect,
   field,
   fillTemplate,
+  firstEntry,
   landing,
   merge,
   newAccount,
   newBranch,
   openTemplate,
+  position,
   publicTemplate,
   push,
   restoring,
@@ -331,6 +333,8 @@ test('209 AC17：管理端联网打开过一次，断网冷启动仍能看和改
   await context.setOffline(true);
   const cold = await context.newPage();
   await cold.goto('/admin/entities/media/PromptTemplate');
+  // 断网时推拉按钮不能用，等不了 workbenchReady。回到断网前的分支时列表会重画，先等位置定下来，按键才不会丢
+  await expect(position(cold)).toContainText(`分支：断网改 ${item.key}`, firstEntry);
   const form = await openTemplate(cold, item.key);
   await expect(field(form, 'prompt').getByRole('textbox')).toHaveValue('断网时也要看得到的一句');
   await fillTemplate(form, { name: `断网改的 ${item.key}` });
