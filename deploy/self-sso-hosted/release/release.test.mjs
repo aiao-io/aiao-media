@@ -4,10 +4,21 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { runRelease } from './cli.mjs';
 import { gateResult } from './gate.mjs';
 import { createPackage } from './package.mjs';
 import { connect } from './remote.mjs';
-import { parseTag, planVersion, pushTag, readTag, readTags, releasableCommit, tagName } from './tag.mjs';
+import {
+  describeCommit,
+  parseTag,
+  planVersion,
+  pushTag,
+  readTag,
+  readTags,
+  releasableCommit,
+  requireForward,
+  tagName
+} from './tag.mjs';
 import { compareVersions, nextVersion } from './version.mjs';
 
 const [first, second, third] = ['a', 'b', 'c'].map(letter => letter.repeat(40));
@@ -106,6 +117,31 @@ test('只发布已经合进 main 而且没有本地改动的提交，tag 推到�
   git('checkout', '-q', '--', '.');
   await commit('two');
   await assert.rejects(releasableCommit(work), /不在 origin\/main/);
+});
+
+test('比上次发布更早的提交不能当成新版本，手工推的 tag 也一样', async t => {
+  const { work, git, commit } = await repository(t);
+  const [oldest, released, latest] = [await commit('one'), await commit('two'), await commit('three')];
+  git('push', '-q', 'origin', 'main');
+  git('tag', '-a', 'self-hosted/demo/v0.0.2', released, '-m', 'demo');
+  git('tag', '-a', 'self-hosted/other/v0.0.1', oldest, '-m', 'other');
+  git('push', '-q', 'origin', '--tags');
+  const tags = await readTags(work);
+  const forward = (environment, version, id) => requireForward(work, { tags, environment, version, commit: id });
+  await forward('demo', 'v0.0.3', latest);
+  await forward('demo', 'v0.0.2', released);
+  await forward('other', 'v0.0.2', released);
+  await forward('new', 'v0.0.3', oldest);
+  await assert.rejects(forward('demo', 'v0.0.3', oldest), /不包含 demo 上次发布的 v0\.0\.2.*rollback/);
+  assert.equal(await describeCommit(work, latest), `${git('rev-parse', '--short', latest)} three`);
+  assert.match(await describeCommit(work, oldest), /one（origin\/main 上还有 2 个更新的提交没包含）$/);
+
+  const project = { app: 'platform', root: work, server: async () => ({}), commands: {} };
+  git('checkout', '-q', oldest);
+  await assert.rejects(runRelease(project, ['demo', 'patch']), /不包含 demo 上次发布的/);
+  assert.equal(git('tag', '--list', 'self-hosted/demo/*'), 'self-hosted/demo/v0.0.2', '拒绝时不打 tag');
+  git('tag', '-a', 'self-hosted/demo/v0.0.3', oldest, '-m', 'by hand');
+  await assert.rejects(runRelease(project, ['plan', 'self-hosted/demo/v0.0.3']), /不包含 demo 上次发布的/);
 });
 
 test('推送失败时本地也不留 tag', async t => {

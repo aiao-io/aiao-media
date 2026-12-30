@@ -80,11 +80,35 @@ export async function requireMerged(cwd, commit) {
   });
 }
 
-/** 打附注 tag 并推送。说明里写明由谁部署，GitHub 看到 `Deploy: local` 就不再部署一遍。 */
-export async function pushTag(cwd, { app, environment, version, local }) {
-  const tag = tagName(environment, version);
-  const message = `${app} ${version} → ${environment}\n\nDeploy: ${local ? 'local' : 'github'}`;
-  await git(cwd, 'tag', '--annotate', tag, '--message', message);
+/**
+ * 这次的提交要包含这个环境上一个版本的提交。
+ *
+ * 服务器只比版本号大小，拿更早的代码打一个更大的号，它也会当成新版本启用。
+ * 只和比这次小的版本比：重跑以前的发布时版本号本来就小，由服务器拒绝。
+ */
+export async function requireForward(cwd, { tags, environment, version, commit }) {
+  const earlier = tags.filter(tag => tag.environment === environment && compareVersions(tag.version, version) < 0);
+  const previous = earlier.find(tag => tag.version === newest(earlier));
+  if (!previous) return;
+  await git(cwd, 'merge-base', '--is-ancestor', previous.commit, commit).catch(cause => {
+    const [now, before] = [commit, previous.commit].map(id => id.slice(0, 7));
+    throw new Error(
+      `提交 ${now} 不包含 ${environment} 上次发布的 ${previous.version}（${before}），发出去会丢掉已经上线的改动。先更新到最新的 main；要退回旧版本用 rollback`,
+      { cause }
+    );
+  });
+}
+
+/** 给人看的一行：要发布哪个提交，main 上还有几个没包含进来。 */
+export async function describeCommit(cwd, commit) {
+  const subject = await git(cwd, 'show', '--no-patch', '--format=%h %s', commit);
+  const missing = Number(await git(cwd, 'rev-list', '--count', `${commit}..origin/main`));
+  return missing ? `${subject}（origin/main 上还有 ${missing} 个更新的提交没包含）` : subject;
+}
+
+/** 打附注 tag 并推送。 */
+export async function pushAnnotatedTag(cwd, { tag, commit = 'HEAD', message }) {
+  await git(cwd, 'tag', '--annotate', tag, '--message', message, commit);
   await git(cwd, 'push', '--quiet', 'origin', `refs/tags/${tag}`).catch(async error => {
     // 没推上去就不留在本地，不然下次会以为已经发过
     await git(cwd, 'tag', '--delete', tag);
@@ -92,6 +116,13 @@ export async function pushTag(cwd, { app, environment, version, local }) {
   });
   return tag;
 }
+
+/** 打发布 tag。说明里写明由谁部署，GitHub 看到 `Deploy: local` 就不再部署一遍。 */
+export const pushTag = (cwd, { app, environment, version, local }) =>
+  pushAnnotatedTag(cwd, {
+    tag: tagName(environment, version),
+    message: `${app} ${version} → ${environment}\n\nDeploy: ${local ? 'local' : 'github'}`
+  });
 
 /** 读一个 tag 的提交，以及是不是由本机部署。没有附注的 tag 按 GitHub 部署处理。 */
 export async function readTag(cwd, tag) {

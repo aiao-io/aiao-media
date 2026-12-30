@@ -3,7 +3,17 @@ import { parseArgs } from 'node:util';
 import { gateResult } from './gate.mjs';
 import { connect } from './remote.mjs';
 import { show } from './run.mjs';
-import { parseTag, planVersion, pushTag, readTag, readTags, releasableCommit, requireMerged } from './tag.mjs';
+import {
+  describeCommit,
+  parseTag,
+  planVersion,
+  pushTag,
+  readTag,
+  readTags,
+  releasableCommit,
+  requireForward,
+  requireMerged
+} from './tag.mjs';
 
 /**
  * 发版命令，平台和 Media 两个仓库共用这一份（`release/` 整个目录相同，改了要同步过去）。
@@ -53,7 +63,10 @@ async function release(project, environment, request, { local }) {
   const { root, app } = project;
   await project.server(environment);
   const commit = await releasableCommit(root);
-  const { version, exists } = planVersion({ tags: await readTags(root), environment, commit, request });
+  const tags = await readTags(root);
+  const { version, exists } = planVersion({ tags, environment, commit, request });
+  await requireForward(root, { tags, environment, version, commit });
+  console.log(`${app} ${version} → ${environment}：${await describeCommit(root, commit)}`);
   if (exists) console.log(`提交 ${commit.slice(0, 7)} 在 ${environment} 已经是 ${version}`);
   const tag = async () => {
     if (!exists) console.log(`已推送 ${await pushTag(root, { app, environment, version, local })}`);
@@ -75,10 +88,11 @@ async function release(project, environment, request, { local }) {
 /** 只给 GitHub 用的两步，写成 `release.mjs plan <tag>`：先核对 tag 该不该在这里部署（不用装依赖），再打包部署。 */
 const automation = {
   plan: async ({ root }, tag) => {
-    const { environment, commit, local } = await readTag(root, tag);
+    const { environment, version, commit, local } = await readTag(root, tag);
     const name = environment.toUpperCase().replaceAll('-', '_');
     if (!local) {
       await requireMerged(root, commit);
+      await requireForward(root, { tags: await readTags(root), environment, version, commit });
       await requireGate(root, commit);
     } else console.log('这个 tag 由本机部署，GitHub 不再部署一遍');
     const outputs = { environment, name, deploy: String(!local) };

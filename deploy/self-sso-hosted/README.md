@@ -11,7 +11,7 @@ pnpm release <环境> status           # 线上版本、服务状态和最近的
 pnpm release <环境> rollback         # 退回上一个启用过的版本，数据库不退
 ```
 
-tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate` 检查通过的提交。版本号还可以写 `minor`、`major` 或 `v1.2.3`。
+tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate` 检查通过的提交，而且要包含这个环境上次发布的提交：本地停在更早的代码上会直接拒绝，退回旧版本用 `rollback`。打 tag 之前会显示要发布哪个提交，以及 `main` 上还有几个没包含进来。版本号还可以写 `minor`、`major` 或 `v1.2.3`。
 
 服务器由平台仓库 `aiao-enterprise` 安装和管理：数据库等公共服务、登录服务、公网入口和部署程序都在那边，环境配置也写在那边的 `deploy/self-hosted/environments/<环境>.yml`。本仓库只负责把 Media 发上去。**全新的环境要先发布一次 Media，再发布平台**，顺序反了会直接拒绝。
 
