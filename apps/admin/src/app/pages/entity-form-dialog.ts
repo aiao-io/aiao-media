@@ -1,14 +1,23 @@
 import { AiaoRx, getEntityStatus } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData, EntityListComponent } from '@aiao/rx-model-angular';
 import {
-  entityToFormData,
   type EntityFormController,
   type EntityFormData,
   type FormFieldConfig,
-  type FormFieldValidationError
+  type FormFieldValidationError,
+  type FormIssue
 } from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
-import { afterRenderEffect, computed, effect, getDebugNode, signal, untracked, type Injector } from '@angular/core';
+import {
+  afterRenderEffect,
+  computed,
+  effect,
+  getDebugNode,
+  signal,
+  untracked,
+  type Injector,
+  type Signal
+} from '@angular/core';
 import type { Observable } from 'rxjs';
 import { isFilled, type EntityForm, type EntityFormContext } from '../entities/entity-form';
 import { entityFormOf } from '../entities/entity-forms';
@@ -69,9 +78,18 @@ interface OpenForm {
   readonly setInput: (name: 'formFields' | 'creationChain', value: unknown) => void;
 }
 
-/** 表单的控制器只对子类开放，这里绕过去：公开的写法（`formData`、`onFormDataChanged`）会整份换掉数据。 */
-const controllerOf = (detail: EntityDetailComponent) =>
-  (detail as unknown as { detailForm(): Pick<EntityFormController, 'snapshot' | 'setData' | 'setField'> }).detailForm();
+/** 组件里只对子类开放、这里又要用到的部分。 */
+interface DetailInternals {
+  /** 公开的写法（`formData`、`onFormDataChanged`）会整份换掉数据，所以直接用控制器。 */
+  detailForm(): Pick<EntityFormController, 'setField'>;
+  /** 表单自己的校验错误和保存失败，已经显示出来的那些。 */
+  readonly issues: Signal<readonly FormIssue[]>;
+  /** 传给表单、显示在字段旁边的错误。组件没有公开的入口让宿主加自己的，见 {@link showChecks}。 */
+  saveFieldErrors: Signal<readonly FormFieldValidationError[]>;
+}
+
+const internalsOf = (detail: EntityDetailComponent) => detail as unknown as DetailInternals;
+const controllerOf = (detail: EntityDetailComponent) => internalsOf(detail).detailForm();
 
 /**
  * 让表单跟着填的内容变：该显示哪些字段、说明怎么写、有什么问题。
@@ -100,7 +118,8 @@ export function attachEntityForm<R, C>(ref: DialogRef<R, C>, data: unknown): voi
     fieldsEffect(open, () => [...savedTabs(), ...draftTabs()]),
     { injector }
   );
-  effect(checksEffect(open, duplicate), { injector });
+  showChecks(open, duplicate);
+  component.changeDetectorRef.markForCheck();
   open.detail.fieldChanged.subscribe(({ field, value }) => {
     for (const [name, next] of Object.entries(form.stored?.(field, value) ?? {}))
       controllerOf(open.detail).setField(name, next);
@@ -203,33 +222,12 @@ function fieldsEffect(open: OpenForm, usedTabs: () => readonly string[]): () => 
     const nextFields = visibility.apply(data.formFields, draft, { usedTabs: used, view, nested: data.delegateSave });
     const nextTabs = hiddenTabsOf(open, draft, used);
     // 换字段会让表单重新给出数据，内容一样时不再换，免得来回触发
-    if (JSON.stringify(nextFields) !== fields) {
-      if (data.formMode === 'edit') untracked(() => keepTyped(detail, nextFields));
-      setInput('formFields', nextFields);
-    }
+    if (JSON.stringify(nextFields) !== fields) setInput('formFields', nextFields);
     if (form.unusedTabs && nextTabs.join() !== hiddenTabs)
       setInput('creationChain', [...(data.creationChain ?? []), ...nextTabs]);
     fields = JSON.stringify(nextFields);
     hiddenTabs = nextTabs.join();
   };
-}
-
-/**
- * 换字段之前，让正在填的内容留得住。
- *
- * @remarks 换字段时表单会按记录重新算一遍数据，和它开始时的不一样就整份换掉：保存没成功、或者别处改了这条记录之后，
- * 填过的会全部变回记录里的样子。所以先把开始时的数据换成记录现在的，再把填过的放回去，表单就不会再换。
- */
-function keepTyped(detail: EntityDetailComponent, fields: readonly FormFieldConfig[]): void {
-  const record = detail.parentEntityForRelation() as unknown as Record<string, unknown> | null;
-  const controller = controllerOf(detail);
-  const { data, errors } = controller.snapshot;
-  // 记录还没读进表单，没有填过的内容
-  if (!record || data['id'] !== record['id']) return;
-  controller.setData(entityToFormData(record, [...fields]));
-  const current = controller.snapshot.data;
-  for (const [field, value] of Object.entries(data)) if (current[field] !== value) controller.setField(field, value);
-  for (const { field, reason } of errors) if (reason?.kind === 'parse') controller.setField(field, reason.value);
 }
 
 /** 表单自己多出来的字段，记录里读不到，载入之后按真正的字段填上。 */
@@ -241,26 +239,18 @@ function fillDerived(form: EntityForm, detail: EntityDetailComponent, draft: Ent
 /**
  * 边填边查：表单内容一变就跑一遍记录检查，问题显示在对应字段下面。
  *
- * @remarks 只提醒，不拦保存：草稿允许没填完，把关在送审和合并时。表单自己的校验结果（必填、格式）保留，
- * 同一个字段不再重复报。
+ * @remarks 只提醒，不拦保存：草稿允许没填完，把关在送审和合并时。表单自己报了错的字段（必填、格式、保存失败）不再重复报。
  */
-function checksEffect({ form, detail }: OpenForm, duplicate: () => FormFieldValidationError | null): () => void {
-  let shown: readonly FormFieldValidationError[] = [];
-  return () => {
-    const current = detail.formErrors()?.errors ?? [];
-    const own = current.filter(error => !shown.includes(error));
-    const taken = new Set(own.map(error => error.field));
-    const problems = form.errors(detail.draftFormData());
+function showChecks({ form, detail }: OpenForm, duplicate: () => FormFieldValidationError | null): void {
+  const internals = internalsOf(detail);
+  const saveErrors = internals.saveFieldErrors;
+  const problems = computed(() => {
+    const found = form.errors(detail.draftFormData());
     const repeated = duplicate();
-    if (repeated && !problems.some(({ field }) => field === repeated.field)) problems.push(repeated);
-    const next = problems.filter(error => !taken.has(error.field));
-    const visible = current.filter(error => shown.includes(error));
-    if (same(next, visible)) return;
-    shown = next;
-    detail.formErrors.set(own.length + next.length ? { valid: false, errors: [...own, ...next] } : null);
-  };
+    return repeated && !found.some(({ field }) => field === repeated.field) ? [...found, repeated] : found;
+  });
+  internals.saveFieldErrors = computed(() => {
+    const taken = new Set(internals.issues().flatMap(({ fields }) => fields));
+    return [...saveErrors(), ...problems().filter(({ field }) => !taken.has(field))];
+  });
 }
-
-const same = (a: readonly FormFieldValidationError[], b: readonly FormFieldValidationError[]): boolean =>
-  a.length === b.length &&
-  a.every((error, index) => error.field === b[index].field && error.message === b[index].message);

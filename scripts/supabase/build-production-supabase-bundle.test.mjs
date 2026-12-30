@@ -92,7 +92,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 41);
+    assert.equal(first.sources.length, 42);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -320,7 +320,8 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['console-operations', 34, 35],
     ['task-ledger', 35, 36],
     ['provider-credentials', 36, 37],
-    ['generation-limit', 37, 38]
+    ['generation-limit', 37, 38],
+    ['rx-unique-handoff', 38, 39]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1480,7 +1481,7 @@ test('升级库的变更历史与变更通知同样限定到工作区，升级�
   }
 });
 
-test('平台 SQL 升到 0.0.31：变更通知带事务编号，产品对日志的收紧仍在', async () => {
+test('schema 33 重放平台 SQL：变更通知带事务编号，产品对日志的收紧仍在', async () => {
   const db = await supabaseProject();
   const directory = await mkdtemp(join(tmpdir(), 'aiao-media-record-count-'));
   const protocol = async () => (await db.query('SELECT public.rx_server_protocol() AS value')).rows[0].value;
@@ -1502,7 +1503,7 @@ test('平台 SQL 升到 0.0.31：变更通知带事务编号，产品对日志�
 
     await upgradeToLatest(db, 32);
     const upgraded = await protocol();
-    assert.equal(upgraded.release, '0.0.31');
+    assert.equal(upgraded.release, '0.0.33');
     assert.equal(upgraded.pullRecordCount, 1);
     await assertAccountIsolation(db);
     const notices = (await db.query('SELECT payload FROM realtime.sent')).rows.flatMap(row => row.payload.changes);
@@ -2743,6 +2744,38 @@ const statementsOf = sql =>
     .map(statement => statement.trim())
     .filter(Boolean);
 
+test('平台 SQL 升到 0.0.33：旧库升级后的函数、权限和策略与新装库逐项相同', async () => {
+  const policies = async db =>
+    (await db.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows;
+  // 收回再授权会改变权限列表里的先后，内容相同就算相同
+  const objects = async db =>
+    JSON.parse(await productState(db)).map(row => ({ ...row, acl: row.acl?.slice(1, -1).split(',').sort() }));
+  const fresh = await historicalProject(39);
+  const db = await historicalProject(38);
+  try {
+    // historicalProject 装的是仓库里现在的平台 SQL：把升级要换掉的东西退回 0.0.31 的样子，才证明得了升级真的换了
+    await db.exec(`
+      CREATE OR REPLACE FUNCTION public.rx_server_protocol() RETURNS jsonb LANGUAGE sql AS $$
+        SELECT '{"release":"0.0.31"}'::jsonb
+      $$;
+      ALTER POLICY rx_change_read_by_bucket ON public.rx_change USING (
+        (auth.role() = 'authenticated' AND bucket IS NULL)
+        OR (bucket IS NOT NULL AND bucket = ANY(public.rx_caller_buckets()))
+      );
+    `);
+    assert.notDeepEqual(await objects(db), await objects(fresh));
+    assert.notDeepEqual(await policies(db), await policies(fresh));
+
+    await upgradeToLatest(db, 38);
+    assert.deepEqual(await objects(db), await objects(fresh));
+    assert.deepEqual(await policies(db), await policies(fresh));
+    assert.equal((await db.query('SELECT public.rx_server_protocol() AS value')).rows[0].value.release, '0.0.33');
+  } finally {
+    await db.close();
+    await fresh.close();
+  }
+});
+
 test('联合部署的升级是一个文件、一个事务：先查名字，再按顺序执行全部迁移，media-sso.sql 在最后', async () => {
   const { sql, sources } = await buildJointUpgrade();
   assert.deepEqual(
@@ -2762,12 +2795,18 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
       '036-task-ledger.sql',
       '037-provider-credentials.sql',
       '038-generation-limit.sql',
+      '04-rx-utils-functions.sql',
+      'rx-change-grants.sql',
+      '003-rx-product-permissions.sql',
+      '031-change-owner-scope.sql',
+      '033-rx-record-count.sql',
+      '039-rx-unique-handoff.sql',
       'media-sso.sql'
     ]
   );
   for (const source of sources)
     assert.ok(sql.includes(`-- SOURCE ${source.relativePath} sha256=${source.digest}`), source.relativePath);
-  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/038'));
+  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/039'));
   assert.ok(sql.indexOf(schemaMarker) < sql.indexOf('BEGIN SOURCE deploy/self-sso-hosted/media-sso.sql'));
 
   const statements = statementsOf(sql);
@@ -2783,7 +2822,7 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
   }
 });
 
-for (const version of [30, 32, 33, 36, 37, 38])
+for (const version of [30, 32, 33, 36, 37, 38, 39])
   test(`联合部署的库从 schema ${version} 一次升到最新，重跑一遍结果相同`, async () => {
     const db = await historicalJointProject(version);
     try {

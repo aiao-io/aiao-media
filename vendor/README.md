@@ -12,8 +12,8 @@
 
 `aiao-rx-collaboration-<平台版本>-file.h<内容摘要>.tgz`（包名 `@aiao/rx-collaboration`，2026-12-24 之前叫 `@rx-admin-template/collaboration`）是 aiao-io/aiao 仓库 `packages/rx-collaboration` 的编译产物，管理端用它的客户端，命令服务用它的服务端、迁移和安装基线。
 
-| 文件                                                          | 来源提交   | sha256                                                             |
-| ------------------------------------------------------------- | ---------- | ------------------------------------------------------------------ |
-| `rx-admin-template-collaboration-0.0.31-file.h028f832b45.tgz` | `cb43766a` | `b1610694566035baf36065aeda79b3e60f442e664263072d10ec41ca87bc8b5c` |
+| 文件                                                | 来源提交   | sha256                                                             |
+| --------------------------------------------------- | ---------- | ------------------------------------------------------------------ |
+| `aiao-rx-collaboration-0.0.33-file.h4e3f6910e1.tgz` | `fcdf6ee0` | `561ba55325424990f8081c52022ae03f90af22c2ba0d99ca1d4341a00f506dc6` |
 
 在上游仓库执行 `pnpm nx run rx-collaboration:pack` 打包，把 `dist/tarball/` 里的文件复制到这里，改 `apps/admin` 和 `apps/workbench` 的引用后重新安装，再更新上表。它依赖的 `@aiao/*` 由应用自己安装，必须与文件名里的平台版本相同，`scripts/ci/rx-version.mjs` 会检查。本仓库不带它的源码，要改的地方提给上游。

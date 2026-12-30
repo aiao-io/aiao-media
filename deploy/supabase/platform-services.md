@@ -45,12 +45,12 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，最后 [38](#图片并发上限schema-38)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38)，最后 [39](#平台同步-sql-0033schema-39)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
 
-以后给工作台加内容类型时注意：已经登记过的实体不能再加字段，可空的也不行。打开过旧版本的浏览器得不到新的列，会读不了也写不了这个实体。要加信息就新建实体；`scripts/schema-manifest.mjs` 会拒绝这种改动。
+以后给工作台加内容类型时注意：已经登记过的实体只能加可以为空、不必填的字段，其余要加的信息就新建实体，规则见[内容工作台](workbench.md)。`scripts/schema-manifest.mjs` 会拒绝不支持的改动。
 
 ### 供应商运行策略不再起作用
 
@@ -107,6 +107,15 @@ SELECT media_private.set_image_limit(2);
 SELECT created_at, actor_id, before_data, after_data
 FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id DESC;
 ```
+
+## 平台同步 SQL 0.0.33（schema 39）
+
+`@aiao/*` 升到 0.0.33，数据库里的推送函数和读取权限随之更新：一次推送里先改名或删除、再用原来的名字新建时，不再整批报唯一冲突；变更日志和变更频道的读取权限每条语句只判断一次。表结构不变，也不动已有数据。
+
+1. 备份正式项目，确认数据库在 schema 38。
+2. 执行 `upgrade-rx-unique-handoff.sql`（38 → 39）。它在一个事务里重放平台 SQL 04 与生产权限脚本，接着重放产品迁移 003、031、033；重复执行没有副作用。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
+3. 装过工作台的库重跑它的安装：04 会把工作台用的授权函数换回平台默认，见[内容工作台](workbench.md)。
+4. 发布新版 API、Web、Admin 与桌面。
 
 ## 首批提示词模板
 

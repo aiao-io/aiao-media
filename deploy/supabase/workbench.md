@@ -22,7 +22,7 @@
 
 ## 第一次启用（自托管）
 
-先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 38。以下命令都在部署目录（`tmp/self-hosted`）里执行。
+先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 39。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
 1. **准备文件**。在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，域名和首次安装时相同，别名不用再写，会沿用。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
 
@@ -171,7 +171,9 @@ SELECT to_regnamespace('admin_private') IS NOT NULL AS installed,
 
 这个查法是对比新旧两个包的 SQL 得出的：旧包没有 `admin_private.installed_in_host_mode()`，新包一定会建。在内存数据库里试过，旧包装的库再装新包，核对通过，原有数据不变；**还没有在真实的库上查过，也没有在真实的库上升级过**。
 
-改实体时**不要给已经登记的实体加字段**，可以为空的也不行：打开过旧版的浏览器补不上新列，那台设备上这种记录会既改不了也拉不下来。能做的是新增实体，或者只改约束。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
+改实体时能新增实体、给已经登记的实体加**可以为空、不必填**的字段，或者收紧约束。打开过旧版的浏览器会自己补上新列，已有记录的新字段是空的。加的字段不能带默认值，以后也不能改成不可为空；要求必填时写 `required: true`，并保留 `nullable: true`。删字段和改取值类型都不支持。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
+
+已有字段的约束不要放宽，例如给枚举加选项：打开过旧版的浏览器仍按原来的约束拒绝新值，要重新载入本机副本才恢复，生成清单时查不出来。第一次改实体之前，先请大家刷新或关掉升级到 `@aiao/*` 0.0.33 之前打开的后台页面。
 
 ## 回退
 

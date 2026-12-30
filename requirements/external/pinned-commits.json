@@ -1,8 +1,8 @@
 [
   {
     "repository": "aiao-io/aiao",
-    "commit": "595bb8c7383fca991c764b31726fa9299261c511",
-    "source": "aiao-io/aiao v0.0.31 release tag: the @aiao/rx* version in use; platform story mirror, docker/sql and aiao-rx-tauri in Cargo.lock are pinned here (scripts/ci/rx-version.mjs keeps them in step)"
+    "commit": "fcdf6ee033cdcac0062c91829dc30669dbb0e14c",
+    "source": "aiao-io/aiao v0.0.33 release tag: the @aiao/rx* version in use; platform story mirror, docker/sql and aiao-rx-tauri in Cargo.lock are pinned here (scripts/ci/rx-version.mjs keeps them in step)"
   },
   {
     "repository": "aiao-io/aiao",

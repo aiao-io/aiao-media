@@ -66,7 +66,7 @@ const refused = (status: number, message: RegExp, reason?: string) => (error: un
 test('还没重跑 media-sso.sql 时启动就停下并说明原因，授权之后放行', async () => {
   await db.exec('SET ROLE media_sso_runtime');
   try {
-    await assert.rejects(assertLedgerReady(db), /schema 38.*media-sso\.sql/);
+    await assert.rejects(assertLedgerReady(db), /schema 39.*media-sso\.sql/);
     await db.exec(`RESET ROLE; ${grants}; SET ROLE media_sso_runtime`);
     await assertLedgerReady(db);
   } finally {
@@ -123,7 +123,7 @@ test('联合部署按同一个上限拒绝图片，让出名额后同一个标�
 test('数据库还没有 038 时启动停下，运行中遇到也明确说明，这时什么都没有占用', async () => {
   const old = await database(migrations.slice(0, migrations.indexOf('036-task-ledger')));
   try {
-    await assert.rejects(assertLedgerReady(old), /schema 38/);
+    await assert.rejects(assertLedgerReady(old), /schema 39/);
     await assert.rejects(credits(old).reserve(input()), refused(503, /先升级数据库/));
     await assert.rejects(credits(old).release(input()), refused(503, /先升级数据库/));
   } finally {

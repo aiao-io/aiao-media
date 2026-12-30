@@ -7,7 +7,7 @@
  *   4. 平台故事镜像索引（requirements/external/rx-platform-stories.json 里每条 URL 钉住的提交）。
  *
  * 管理端与命令服务用的 `@aiao/rx-collaboration` 不发布到 npm，以文件装在 vendor/ 里，按同一个平台版本打包，
- * 版本形如 `0.0.31-file.h<内容摘要>`。它的平台版本要与上面四处相同，各清单引用同一个文件。
+ * 版本形如 `0.0.33-file.h<内容摘要>`。它的平台版本要与上面四处相同，各清单引用同一个文件。
  *
  * Dependabot 只会改第 1 处。分两步校验：
  *
