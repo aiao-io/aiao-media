@@ -1,5 +1,15 @@
 import type { MenuNode } from '@aiao/rx-admin';
 import type { AdminIcon } from '@aiao/rx-admin-angular';
+import {
+  deliveredSpaceRoutes,
+  filterSpaceMenu,
+  spaceEntityMenuPrefix,
+  spaceMenuGroupLabels,
+  spaceRoutes,
+  workbenchPath,
+  type SpaceGrants,
+  type SpaceMenuGroup
+} from '@aiao/rx-collaboration/auth';
 import type { I18n } from '@aiao/rx-i18n';
 import {
   LucideBell as Bell,
@@ -28,16 +38,6 @@ import {
   LucideUsers as Users,
   LucideVideo as Video
 } from '@lucide/angular';
-import {
-  deliveredSpaceRoutes,
-  filterSpaceMenu,
-  spaceEntityMenuPrefix,
-  spaceMenuGroupLabels,
-  spaceRoutes,
-  workbenchPath,
-  type SpaceGrants,
-  type SpaceMenuGroup
-} from '@rx-admin-template/collaboration/auth';
 import type { ConsoleAccount } from '../console/console-account';
 import { CONSOLE_PAGES, type ConsoleMenuGroup } from '../console/console-pages';
 import { visibleEntityEntries } from '../entities/entity-registry';

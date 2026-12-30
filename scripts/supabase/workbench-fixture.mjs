@@ -16,7 +16,7 @@ import { mediaSso, platformSchema, useClaims } from './platform-standin.mjs';
 const application = resolve(import.meta.dirname, '../..');
 const workbenchSql = join(application, 'infra/supabase/workbench');
 const fromWorkbench = createRequire(join(application, 'apps/workbench/package.json'));
-const packageDirectory = dirname(fromWorkbench.resolve('@rx-admin-template/collaboration/package.json'));
+const packageDirectory = dirname(fromWorkbench.resolve('@aiao/rx-collaboration/package.json'));
 const {
   CollaborationRepository,
   exampleMigrations,

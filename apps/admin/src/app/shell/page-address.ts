@@ -1,4 +1,4 @@
-import { routerPath, siteHref } from '@rx-admin-template/collaboration/auth';
+import { routerPath, siteHref } from '@aiao/rx-collaboration/auth';
 import './package-setup';
 
 /** 与浏览器地址打交道的几处都经这里：路由里用的地址不带 `/admin`，整页跳转的要带。 */

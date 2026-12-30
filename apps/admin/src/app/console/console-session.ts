@@ -7,13 +7,13 @@ import {
   type MediaPlatformSso
 } from '@aiao-media/api-contracts';
 import type { createPlatformAuth } from '@aiao/platform-auth';
-import { InjectionToken, makeEnvironmentProviders, signal, type EnvironmentProviders } from '@angular/core';
 import {
   AuthSession,
   registerAuthSession,
   type AuthConfig,
   type AuthSessionOptions
-} from '@rx-admin-template/collaboration/auth';
+} from '@aiao/rx-collaboration/auth';
+import { InjectionToken, makeEnvironmentProviders, signal, type EnvironmentProviders } from '@angular/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CONSOLE_ACCESS } from '../ops/console-access';
 import { ProductClient, ProductRequestError, unreachable, type ProductAuthorization } from '../product-client';

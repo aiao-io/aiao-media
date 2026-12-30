@@ -1,5 +1,5 @@
 import { workbenchRecordCheck } from '@aiao-media/domain/workbench';
-import { closeServer, collaborationService, listenPort } from '@rx-admin-template/collaboration/server';
+import { closeServer, collaborationService, listenPort } from '@aiao/rx-collaboration/server';
 import type { Server } from 'node:http';
 import type { Pool } from 'pg';
 import { consoleVerifier } from './identity-verifier.ts';

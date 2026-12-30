@@ -1,7 +1,7 @@
+import { spaceAccessOf, unknownGrants, type Permission } from '@aiao/rx-collaboration';
 import { Component, input, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { spaceAccessOf, unknownGrants, type Permission } from '@rx-admin-template/collaboration';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkbenchI18n } from '../i18n/workbench-i18n';
 import { SpaceAccessGate } from './space-access-gate';
@@ -12,8 +12,8 @@ const mocks = vi.hoisted(() => ({
   listeners: new Set<() => void>()
 }));
 vi.mock('./workbench-shell', () => ({ workbenchShell: mocks.shell }));
-vi.mock('@rx-admin-template/collaboration', async importOriginal => ({
-  ...(await importOriginal<typeof import('@rx-admin-template/collaboration')>()),
+vi.mock('@aiao/rx-collaboration', async importOriginal => ({
+  ...(await importOriginal<typeof import('@aiao/rx-collaboration')>()),
   defaultSyncWorkbench: () => ({
     get access() {
       return mocks.access;

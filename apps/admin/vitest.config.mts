@@ -25,7 +25,7 @@ export default defineConfig({
         // @aiao/rx-model 的发布产物直接 import @visactor/vtable-editors 的 es/ 目录，而该包 package.json
         // 没声明 "type": "module"，Node 原生加载会报 "Cannot use import statement outside a module"。
         // 这两个和引用它们的协作包都交给 Vite 转换，不走 Node 原生 ESM 加载。
-        inline: ['@aiao/rx-model', '@rx-admin-template/collaboration', '@visactor/vtable-editors']
+        inline: ['@aiao/rx-model', '@aiao/rx-collaboration', '@visactor/vtable-editors']
       }
     }
   }

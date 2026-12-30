@@ -52,11 +52,11 @@ describe('首屏', () => {
   const modules = firstLoad(resolve(source, 'main.ts'));
 
   it('用到协作包的轻量入口，说明确实走到了外壳', () => {
-    expect(modules.has('@rx-admin-template/collaboration/auth')).toBe(true);
+    expect(modules.has('@aiao/rx-collaboration/auth')).toBe(true);
   });
 
   it.each([
-    '@rx-admin-template/collaboration',
+    '@aiao/rx-collaboration',
     '@aiao/rx-model',
     '@aiao/rx-model-angular',
     '@aiao/rx-adapter-sqlite-wasm',

@@ -1,6 +1,6 @@
 import type { MenuNode } from '@aiao/rx-admin';
-import type { Permission } from '@rx-admin-template/collaboration';
-import { deliveredSpaceRoutes, setInvitationsEnabled } from '@rx-admin-template/collaboration/auth';
+import type { Permission } from '@aiao/rx-collaboration';
+import { deliveredSpaceRoutes, setInvitationsEnabled } from '@aiao/rx-collaboration/auth';
 import { describe, expect, it } from 'vitest';
 import { createWorkbenchI18n } from '../i18n/workbench-i18n';
 import type { ConsoleRole } from '../ops/console-access';

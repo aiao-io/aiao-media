@@ -1,7 +1,7 @@
+import { roleLabel } from '@aiao/rx-collaboration/auth';
 import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
-import { roleLabel } from '@rx-admin-template/collaboration/auth';
 import { filter, map } from 'rxjs';
 import { ConsoleAccount } from './console-account';
 import { CONSOLE_PAGES } from './console-pages';

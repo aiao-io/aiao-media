@@ -1,4 +1,4 @@
-import { setBasePath, setInvitationsEnabled } from '@rx-admin-template/collaboration/auth';
+import { setBasePath, setInvitationsEnabled } from '@aiao/rx-collaboration/auth';
 
 /**
  * 告诉协作包这个部署的两件事，要在挂载它的任何界面之前。外壳在模块顶层就建好了，所以这里也写在模块顶层，

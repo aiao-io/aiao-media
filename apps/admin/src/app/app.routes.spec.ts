@@ -1,8 +1,8 @@
+import { deliveredSpaceRoutes, retiredSpaceRoutes, workbenchPath } from '@aiao/rx-collaboration/auth';
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterOutlet, type Route } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { deliveredSpaceRoutes, retiredSpaceRoutes, workbenchPath } from '@rx-admin-template/collaboration/auth';
 import { describe, expect, it } from 'vitest';
 import { routes } from './app.routes';
 import { ConsoleAccount } from './console/console-account';

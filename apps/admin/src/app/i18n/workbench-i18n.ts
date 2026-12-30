@@ -1,7 +1,7 @@
 import { adminMessages } from '@aiao/rx-admin';
+import { collaborationZhMessages } from '@aiao/rx-collaboration/messages';
 import { I18n, type MessageCatalog } from '@aiao/rx-i18n';
 import { modelMessages } from '@aiao/rx-model/headless';
-import { collaborationZhMessages } from '@rx-admin-template/collaboration/messages';
 import { appConfig, type AppConfig } from '../app-config';
 import { domainZhMessages } from './domain-messages';
 import { pageZhMessages } from './page-messages';

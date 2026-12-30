@@ -60,7 +60,7 @@ async function loadDeclaration(entry, outDir) {
     stdin: {
       contents: [
         `export { ENTITIES, WORKBENCH_SCHEMA_VERSION } from ${JSON.stringify(entry)};`,
-        `export * from '@rx-admin-template/collaboration/schema';`
+        `export * from '@aiao/rx-collaboration/schema';`
       ].join('\n'),
       resolveDir: workbench,
       loader: 'ts'

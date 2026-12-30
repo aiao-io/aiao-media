@@ -1,6 +1,7 @@
 /** 工作台的安装、核对、停写、回退和清空（MEDIA-US-009 AC3、AC4、AC6、AC10，MEDIA-US-309 AC9、AC11、AC12 的 SQL 部分）。 */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   account,
@@ -9,6 +10,7 @@ import {
   catalogue,
   initialize,
   install,
+  installBaseline,
   installedProject,
   installPackage,
   mediaProject,
@@ -147,6 +149,9 @@ test('核对不改任何数据，也不留下登录身份', () =>
     assert.equal(await state(), before);
   }));
 
+/** 协作包的读取函数不再判定谁能读。 */
+const anyoneCanRead =
+  'CREATE OR REPLACE FUNCTION admin_private.can_read(wanted_team text, wanted_app text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$';
 /** 每一种改坏的方式，核对都要指出来。`break` 可以是 SQL，也可以是要重放的文件。 */
 const breakages = [
   [
@@ -242,9 +247,18 @@ const breakages = [
     /普通账号推送自己的记录被拒/
   ],
   [
-    '非成员能读工作台',
-    'CREATE OR REPLACE FUNCTION admin_private.can_read(wanted_team text, wanted_app text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$',
-    /不是成员的账号能用 public.admin_schemas/
+    '非成员能读工作台的表',
+    `CREATE OR REPLACE FUNCTION admin_private.caller_can_read() RETURNS text[] LANGUAGE sql STABLE SECURITY DEFINER AS $$
+       SELECT array_agg('team:' || team_id || ':app:' || app_id) FROM rx_team.workbenches
+     $$`,
+    /不是成员的账号能用 public\.admin_schemas$/
+  ],
+  ['非成员能用读取函数', anyoneCanRead, /不是成员的账号能用 public\.admin_pr_page\(\)$/],
+  [
+    '只有一个读取函数不再判定',
+    `CREATE OR REPLACE FUNCTION public.admin_review_inbox(p_team_id text, p_app_id text) RETURNS jsonb
+       LANGUAGE sql STABLE SECURITY DEFINER AS $$ SELECT '[]'::jsonb $$`,
+    /不是成员的账号能用 public\.admin_review_inbox\(\)$/
   ],
   [
     '旧函数又能写',
@@ -273,6 +287,25 @@ const breakages = [
   ],
   ['旧管理员表被改动', 'UPDATE public.media_admin_memberships SET enabled = false', /管理员与成员角色不一致/]
 ];
+test('协作包的读取函数核对时逐个试过：它加了一个，或者参数变得没法试，这里就会红', async () => {
+  const { functions } = await installBaseline();
+  const readers = Object.keys(functions)
+    .filter(name => /^admin_\w+\(p_team_id text, p_app_id text\b/.test(name))
+    .map(name => name.split('(')[0]);
+  const source = await readFile(workbenchSource('95-assertions.sql'), 'utf8');
+  const checked = [...source.match(/c_reads constant [\s\S]*?\];/)[0].matchAll(/'(admin_\w+)\(/g)].map(
+    match => match[1]
+  );
+  assert.deepEqual(checked, readers.toSorted());
+  await withDatabase(installedProject, async db => {
+    await db.exec(anyoneCanRead);
+    assert.deepEqual(
+      await problems(db),
+      checked.map(name => `不是成员的账号能用 public.${name}()`)
+    );
+  });
+});
+
 test('权限函数被换回默认、命令服务多一项权限等情况，核对都会指出来', () =>
   withDatabase(installedProject, async db => {
     const admin = await account(db, 'admin');

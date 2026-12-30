@@ -1,4 +1,4 @@
-import { CollaborationError } from '@rx-admin-template/collaboration/server';
+import { CollaborationError } from '@aiao/rx-collaboration/server';
 
 /** 不能继续的原因，直接写给操作的人看。`problems` 是逐条的问题。 */
 export class Refusal extends Error {

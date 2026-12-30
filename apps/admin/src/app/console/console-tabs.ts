@@ -1,4 +1,4 @@
-import type { SpaceTabs } from '@rx-admin-template/collaboration/auth';
+import type { SpaceTabs } from '@aiao/rx-collaboration/auth';
 
 /** 旧后台的两页，已经没有了：配置提交和供应商策略。 */
 export const RETIRED_SEGMENTS: readonly string[] = ['templates', 'policies'];

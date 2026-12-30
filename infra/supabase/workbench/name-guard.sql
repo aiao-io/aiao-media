@@ -31,11 +31,9 @@ BEGIN
       ) o(name)
       WHERE NOT v_ours AND o.name = ANY (c_names)
     UNION ALL
-    -- 协作包自己不会留下这两个名字，装过以后也要查
-    SELECT 'public.' || c.relname || t.reason FROM pg_catalog.pg_class c
-      JOIN (VALUES ('admin_presence', '（安装会连数据一起删掉它）'), ('shared_records', '（协作包装到一半会停下）')) AS t(name, reason)
-        ON t.name = c.relname
-      WHERE c.relnamespace = 'public'::regnamespace AND (c.relname = 'admin_presence' OR c.relkind IN ('r', 'p'))
+    -- 协作包自己不会留下叫这个名字的表，装过以后也要查
+    SELECT 'public.' || c.relname || '（协作包装到一半会停下）' FROM pg_catalog.pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'shared_records' AND c.relkind IN ('r', 'p')
     UNION ALL
     -- 客户端能执行的 rx_team_ 函数也一样
     SELECT '函数 ' || p.oid::regprocedure::text || '（客户端能执行，协作包装到一半会停下）' FROM pg_catalog.pg_proc p

@@ -1,12 +1,12 @@
 import { provideAdminShell, type AdminIcon } from '@aiao/rx-admin-angular';
 import { createTestShell, type TestShell } from '@aiao/rx-admin/testing';
+import { shellLocation, type AccountFollowHandlers } from '@aiao/rx-collaboration/auth';
 import type { I18n } from '@aiao/rx-i18n';
 import { provideI18n } from '@aiao/rx-i18n-angular';
 import { Component, inject, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { createApplication } from '@angular/platform-browser';
 import { provideRouter, Router, withEnabledBlockingInitialNavigation, type Route } from '@angular/router';
-import { shellLocation, type AccountFollowHandlers } from '@rx-admin-template/collaboration/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 import { ConsoleAccount } from './console/console-account';
@@ -82,8 +82,8 @@ vi.mock('./shell/workbench-shell', () => ({
   bindWorkbenchNavigator: vi.fn()
 }));
 
-vi.mock('@rx-admin-template/collaboration/auth', async importOriginal => ({
-  ...(await importOriginal<typeof import('@rx-admin-template/collaboration/auth')>()),
+vi.mock('@aiao/rx-collaboration/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@aiao/rx-collaboration/auth')>()),
   authSession: () => mocks.session,
   followSessionAccount: (_session: unknown, handlers: AccountFollowHandlers) => {
     mocks.follow = handlers;

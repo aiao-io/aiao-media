@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineShell, prepareOffline } from './offline-shell';
 
 const mocks = vi.hoisted(() => ({ prepare: vi.fn() }));
-vi.mock('@rx-admin-template/collaboration/offline-shell', () => ({ prepareOfflineShell: mocks.prepare }));
+vi.mock('@aiao/rx-collaboration/offline-shell', () => ({ prepareOfflineShell: mocks.prepare }));
 
 describe('后台的离线外壳', () => {
   beforeEach(() => {
