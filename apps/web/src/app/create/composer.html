@@ -1,0 +1,290 @@
+<section class="composer" aria-label="图片生成表单">
+  @if (template(); as t) {
+    <div class="template-chip">
+      @if (!templateImageBroken()) {
+        <img [src]="t.image" (error)="templateImageFailed.emit(t.id)" alt="" />
+      }
+      <div>{{ t.title }}</div>
+      <button class="text-link" (click)="templateChange.emit()" type="button">更换</button>
+    </div>
+  }
+  <div class="field-label">
+    描述你想要的图片
+    <p
+      class="draft-status"
+      [class.attention]="draftStatus() === 'failed' || draftStatus() === 'conflict'"
+      role="status"
+    >
+      {{ draftMessage() }}
+    </p>
+  </div>
+  <app-prompt-input
+    [disabled]="promptDisabled()"
+    [state]="promptState()"
+    (changed)="promptChanged.emit($event)"
+    (readiness)="promptReadiness.emit($event)"
+    (submitted)="promptSubmitted.emit($event)"
+  />
+  @if (draftStatus() === 'conflict') {
+    <div class="conflict-actions">
+      <button class="secondary sm" [disabled]="locked()" (click)="draftReload.emit()" type="button">
+        载入另一标签页的草稿
+      </button>
+      <button class="secondary sm" [disabled]="locked()" (click)="draftOverwrite.emit()" type="button">
+        保留本页输入
+      </button>
+    </div>
+  }
+  @let model = options().selectedModel();
+  @if (model?.supportsImageEditing) {
+    <div class="reference-row">
+      @if (options().referenceImage(); as file) {
+        @if (options().referencePreviewUrl(); as preview) {
+          <img [src]="preview" alt="参考图片预览" />
+        }
+        <span>{{ file.name }}</span>
+        <button
+          class="text-link"
+          [disabled]="locked()"
+          (click)="options().clearReferenceImage()"
+          aria-label="移除参考图"
+          type="button"
+        >
+          移除
+        </button>
+      } @else {
+        <input
+          class="visually-hidden"
+          id="reference-image-upload"
+          [disabled]="locked()"
+          (change)="referencePicked.emit($event)"
+          accept="image/png,image/jpeg"
+          type="file"
+        />
+        <label class="secondary sm" for="reference-image-upload">＋ 参考图</label>
+      }
+    </div>
+  }
+  @if (referenceMessage()) {
+    <p class="inline-alert" role="alert">{{ referenceMessage() }}</p>
+  }
+  <div class="composer-choices">
+    @if (options().models().length > 1) {
+      <app-form-panel
+        #models
+        [disabled]="locked()"
+        [summary]="model?.name ?? '选择模型'"
+        [value]="options().modelId()"
+        label="模型"
+        panelId="model-panel"
+        triggerId="selected-model"
+      >
+        <div class="model-cards">
+          @for (item of options().models(); track item.id) {
+            <button
+              class="model-card"
+              [attr.aria-pressed]="item.id === options().modelId()"
+              [attr.data-model]="item.id"
+              [disabled]="locked()"
+              (click)="models.close(); modelChosen.emit(item.id)"
+              type="button"
+            >
+              <strong>{{ item.name }}</strong>
+              <span>{{ item.credits }} 积分 / 张</span>
+              <span class="model-tags">
+                @for (tag of modelTags(item); track tag) {
+                  <span>{{ tag }}</span>
+                }
+              </span>
+            </button>
+          }
+        </div>
+        <button class="secondary sm" [disabled]="refreshing() || locked()" (click)="modelsRefresh.emit()" type="button">
+          刷新模型
+        </button>
+      </app-form-panel>
+    } @else {
+      <span class="model-name" id="selected-model" [attr.data-value]="options().modelId()">
+        @if (model) {
+          {{ model.name }}
+          <small>{{ model.credits }} 积分 / 张</small>
+        } @else {
+          {{ refreshing() ? '正在读取模型…' : '暂无可用模型' }}
+        }
+      </span>
+      <button
+        class="icon-button"
+        [disabled]="refreshing() || locked()"
+        (click)="modelsRefresh.emit()"
+        aria-label="刷新模型"
+        title="刷新模型"
+        type="button"
+      >
+        <svg class="icon" aria-hidden="true" viewBox="0 0 20 20">
+          <path d="M15.5 8A6 6 0 1 0 16 11.5M16 4v4h-4" />
+        </svg>
+      </button>
+    }
+    @if (model) {
+      <app-form-panel
+        #parameters
+        [disabled]="locked()"
+        [summary]="options().summary()"
+        label="参数"
+        panelId="parameter-panel"
+        triggerId="image-parameters"
+      >
+        <div class="field-label">宽高比</div>
+        <div class="ratio-group" aria-label="宽高比" role="group">
+          @for (value of options().aspectRatios(); track value) {
+            <button
+              class="ratio"
+              [attr.aria-pressed]="options().aspectRatioValue() === value"
+              [class.active]="options().aspectRatioValue() === value"
+              [disabled]="locked()"
+              (click)="options().setAspectRatioValue(value)"
+              type="button"
+            >
+              <span [class]="aspectShape(value)"></span>
+              {{ value }}
+            </button>
+          }
+        </div>
+        <div class="model-options">
+          @if (model.protocol === 'gemini') {
+            <label class="model-option" for="image-resolution">
+              <span class="field-label">分辨率</span>
+              <select
+                class="field"
+                id="image-resolution"
+                [disabled]="locked()"
+                [ngModel]="options().imageResolution()"
+                (ngModelChange)="options().setImageResolution($event)"
+              >
+                @for (value of options().resolutions(); track value) {
+                  <option [value]="value">{{ value }}</option>
+                }
+              </select>
+            </label>
+          } @else {
+            <label class="model-option" for="image-size">
+              <span class="field-label">分辨率</span>
+              <select
+                class="field"
+                id="image-size"
+                [disabled]="locked()"
+                [ngModel]="options().imageSize()"
+                (ngModelChange)="options().setImageSize($event)"
+              >
+                @for (value of options().sizes(); track value) {
+                  <option [value]="value">{{ formatImageSize(value) }}</option>
+                }
+              </select>
+            </label>
+          }
+          @if (options().qualities().length) {
+            <label class="model-option" for="image-quality">
+              <span class="field-label">质量</span>
+              <select
+                class="field"
+                id="image-quality"
+                [disabled]="locked()"
+                [ngModel]="options().imageQuality()"
+                (ngModelChange)="options().setImageQuality($event)"
+              >
+                @for (value of options().qualities(); track value) {
+                  <option [value]="value">{{ value }}</option>
+                }
+              </select>
+            </label>
+          }
+          @if (options().complexities().length) {
+            <label class="model-option" for="image-complexity">
+              <span class="field-label">复杂度</span>
+              <select
+                class="field"
+                id="image-complexity"
+                [disabled]="locked()"
+                [ngModel]="options().imageComplexity()"
+                (ngModelChange)="options().setImageComplexity($event)"
+              >
+                @for (value of options().complexities(); track value) {
+                  <option [value]="value">{{ value }}</option>
+                }
+              </select>
+            </label>
+          }
+          @if (options().thinkingLevels().length) {
+            <label class="model-option" for="image-thinking-level">
+              <span class="field-label">思考强度</span>
+              <select
+                class="field"
+                id="image-thinking-level"
+                [disabled]="locked()"
+                [ngModel]="options().imageThinkingLevel()"
+                (ngModelChange)="options().setImageThinkingLevel($event)"
+              >
+                @for (value of options().thinkingLevels(); track value) {
+                  <option [value]="value">{{ value }}</option>
+                }
+              </select>
+            </label>
+          }
+          <label class="model-option" for="image-count">
+            <span class="field-label">生成数量</span>
+            <select
+              class="field"
+              id="image-count"
+              [disabled]="locked()"
+              [ngModel]="options().imageCount()"
+              (ngModelChange)="options().setImageCount(+$event)"
+            >
+              @for (value of options().counts(); track value) {
+                <option [value]="value">{{ value }} 张</option>
+              }
+            </select>
+          </label>
+        </div>
+        <button class="secondary sm" (click)="parameters.close()" type="button">完成</button>
+      </app-form-panel>
+    }
+  </div>
+  @if (modelMessage()) {
+    <p class="composer-note" role="status">{{ modelMessage() }}</p>
+  }
+  @if (notice()) {
+    <p class="inline-alert" role="alert">{{ notice() }}</p>
+  } @else if (shortage()) {
+    <p class="inline-alert" role="status">
+      积分不足：可用 {{ credits()?.available }}，本次需要 {{ options().totalCredits() }}，还差
+      {{ shortage() }}。请联系平台管理员发放。
+    </p>
+  }
+  @if (submitReason()) {
+    <p class="composer-note" id="submit-reason">{{ submitReason() }}</p>
+  }
+  <div class="composer-submit">
+    @if (signedIn()) {
+      <div class="composer-credits">
+        @if (credits(); as balance) {
+          <span role="status">可用积分 {{ balance.available }} · 预占 {{ balance.reserved }}</span>
+        } @else if (creditMessage()) {
+          <span role="status">{{ creditMessage() }}</span>
+        }
+        <button class="text-link" [disabled]="creditBusy() || sending()" (click)="creditsRefresh.emit()" type="button">
+          {{ creditBusy() ? '正在读取积分…' : '刷新积分' }}
+        </button>
+      </div>
+    }
+    <button
+      class="primary generate-button"
+      [attr.aria-busy]="sending()"
+      [attr.aria-describedby]="submitReason() ? 'submit-reason' : null"
+      [disabled]="!canGenerate()"
+      (click)="generate.emit()"
+      type="button"
+    >
+      {{ generateLabel() }}
+    </button>
+  </div>
+</section>

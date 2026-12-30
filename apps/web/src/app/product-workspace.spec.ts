@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MediaAccessRefused } from '@aiao-media/api-contracts';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ProductConflict, ProductRecord, ProductSyncResult } from '../local-data/product-sync-store';
 import { WorkspaceRegistry, type WorkspaceRegistryPort } from '../local-data/workspace-registry';
 import type { ProductClient } from './product-client';
@@ -54,6 +55,7 @@ async function rig(active = true) {
     enqueueReports: vi.fn(async () => undefined),
     deleteDraft: vi.fn(async () => undefined),
     removeWork: vi.fn<ProductReplica['removeWork']>(async () => undefined),
+    accountCapabilities: vi.fn<ProductReplica['accountCapabilities']>(async () => ({ data: {}, error: null })),
     close: vi.fn(async () => undefined)
   };
   const api = {
@@ -97,6 +99,149 @@ async function rig(active = true) {
   return { controller, registry, api, port, factory, replica, result };
 }
 afterEach(() => vi.useRealTimers());
+describe('没有权限时断开实时连接', () => {
+  type Rig = Awaited<ReturnType<typeof rig>>;
+  const refused = () => new MediaAccessRefused('账号已停用或没有此应用权限，请联系平台管理员。');
+
+  it.each<[string, (r: Rig) => unknown]>([
+    ['取授权', r => r.api.authorization.mockRejectedValueOnce(refused())],
+    ['同步', r => r.replica.synchronize.mockRejectedValueOnce(refused())]
+  ])('%s被拒：关掉副本、说明原因，恢复以后重新打开', async (_name, revoke) => {
+    const r = await rig();
+    await r.controller.resume();
+    revoke(r);
+    await r.controller.synchronize();
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({
+      status: 'failed',
+      busy: false,
+      message: '账号已停用或没有此应用权限，请联系平台管理员。'
+    });
+    await r.controller.synchronize();
+    expect(r.factory).toHaveBeenCalledTimes(2);
+    expect(r.controller.state.status).toBe('synced');
+  });
+
+  it('图库移除已经存在本机、同步时被拒，同样断开，不说成等联网', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.synchronize.mockRejectedValueOnce(refused());
+    expect(await r.controller.removeWork(id(50))).toBe(true);
+    expect(r.replica.removeWork).toHaveBeenCalledWith(id(50));
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+  });
+
+  it('别的请求被拒以后再问一次：账号不能用就断开，恢复以后重新打开', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.accountCapabilities.mockRejectedValueOnce(refused());
+    await r.controller.checkAccount();
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+    await r.controller.checkAccount();
+    expect(r.replica.accountCapabilities).toHaveBeenCalledOnce();
+    await r.controller.synchronize();
+    expect(r.factory).toHaveBeenCalledTimes(2);
+    expect(r.controller.state.status).toBe('synced');
+  });
+
+  it.each<[string, (r: Rig) => unknown]>([
+    ['账号还能用', () => undefined],
+    ['没问成', r => r.replica.accountCapabilities.mockRejectedValueOnce(new Error('同步已暂停。'))]
+  ])('别的请求被拒以后再问一次：%s，连接和状态都不动', async (_name, answer) => {
+    const r = await rig();
+    await r.controller.resume();
+    answer(r);
+    await r.controller.checkAccount();
+    expect(r.replica.close).not.toHaveBeenCalled();
+    expect(r.controller.state).toMatchObject({ status: 'synced', message: '' });
+  });
+
+  describe('页面一直没有别的请求', () => {
+    const minute = 60_000;
+    let visible: MockInstance<() => DocumentVisibilityState>;
+    beforeEach(() => {
+      visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      vi.useFakeTimers();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('每分钟问一次账号，不能用就断开，再取一次授权让页面知道；断开以后不再问', async () => {
+      const r = await rig();
+      await r.controller.resume();
+      await vi.advanceTimersByTimeAsync(minute - 1);
+      expect(r.replica.accountCapabilities).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledOnce();
+      expect(r.api.authorization).toHaveBeenCalledOnce();
+      expect(r.controller.state.status).toBe('synced');
+
+      r.replica.accountCapabilities.mockRejectedValueOnce(refused());
+      await vi.advanceTimersByTimeAsync(minute);
+      expect(r.replica.close).toHaveBeenCalledOnce();
+      expect(r.controller.state).toMatchObject({ status: 'failed', busy: false, message: refused().message });
+      expect(r.api.authorization).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(minute * 5);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledTimes(2);
+    });
+
+    it('没问成时连接留着，下一分钟再问', async () => {
+      const r = await rig();
+      await r.controller.resume();
+      r.replica.accountCapabilities.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await vi.advanceTimersByTimeAsync(minute * 2);
+      expect(r.replica.accountCapabilities).toHaveBeenCalledTimes(2);
+      expect(r.replica.close).not.toHaveBeenCalled();
+      expect(r.controller.state.status).toBe('synced');
+    });
+
+    it('页面在后台、停了同步、关了页面都不问', async () => {
+      const r = await rig();
+      await vi.advanceTimersByTimeAsync(minute);
+      await r.controller.resume();
+      visible.mockReturnValue('hidden');
+      await vi.advanceTimersByTimeAsync(minute);
+      visible.mockReturnValue('visible');
+      r.controller.pause();
+      await vi.advanceTimersByTimeAsync(minute);
+      await r.controller.resume();
+      r.controller.close();
+      await vi.advanceTimersByTimeAsync(minute);
+      expect(r.replica.accountCapabilities).not.toHaveBeenCalled();
+    });
+  });
+
+  it('断网、服务出错时连接留着', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    r.replica.synchronize.mockRejectedValueOnce(new Error('同步推送失败，本机改动保留。'));
+    await r.controller.synchronize();
+    expect(r.replica.close).not.toHaveBeenCalled();
+    expect(r.controller.state.status).toBe('failed');
+  });
+
+  it('处理冲突时被拒，同样断开', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    const local: ProductRecord = {
+      id: id(20),
+      sourceId: 'main',
+      workspaceId: id(4),
+      kind: 'draft',
+      payload: {} as ProductRecord['payload'],
+      revision: 1,
+      deleted: false
+    };
+    r.result.conflicts = [{ id: id(21), recordId: id(20), local, remote: null, latestRemote: null, reason: '' }];
+    await r.controller.synchronize();
+    r.replica.resolve.mockRejectedValueOnce(refused());
+    await r.controller.resolveConflict(id(21), 'remote');
+    expect(r.replica.close).toHaveBeenCalledOnce();
+    expect(r.controller.state.status).toBe('failed');
+  });
+});
 describe('explicit workspace sync activation', () => {
   it('never opens replication or creates remote workspaces before confirmation, and cancellation has no binding side effects', async () => {
     const r = await rig(false);

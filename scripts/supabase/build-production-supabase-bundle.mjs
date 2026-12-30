@@ -50,7 +50,9 @@ export const productionSources = [
   'infra/supabase/migrations/034-workbench-foundation.sql',
   'infra/supabase/migrations/035-console-operations.sql',
   'infra/supabase/migrations/036-task-ledger.sql',
-  'infra/supabase/migrations/037-provider-credentials.sql'
+  'infra/supabase/migrations/037-provider-credentials.sql',
+  'infra/supabase/migrations/038-generation-limit.sql',
+  'infra/supabase/migrations/039-rx-unique-handoff.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -286,6 +288,27 @@ export const productionUpgrades = [
     fromVersion: 36,
     toVersion: 37,
     required: ['public.media_platform_configuration', 'media_private.workbench']
+  },
+  {
+    name: 'generation-limit',
+    fromVersion: 37,
+    toVersion: 38,
+    required: ['public.media_credit_reservations', 'public.media_admin_audit']
+  },
+  {
+    name: 'rx-unique-handoff',
+    fromVersion: 38,
+    toVersion: 39,
+    required: ['public.rx_change', 'public.rx_change_history'],
+    // 平台 SQL 随 @aiao/* 升到 0.0.33，只有 04 和生产权限脚本变了。同 rx-record-count，重放之后要把产品的覆盖装回来
+    sources: [
+      'docker/sql/04-rx-utils-functions.sql',
+      'docker/sql/production/rx-change-grants.sql',
+      'infra/supabase/migrations/003-rx-product-permissions.sql',
+      'infra/supabase/migrations/031-change-owner-scope.sql',
+      'infra/supabase/migrations/033-rx-record-count.sql',
+      'infra/supabase/migrations/039-rx-unique-handoff.sql'
+    ]
   }
 ];
 

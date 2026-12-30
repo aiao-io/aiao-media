@@ -18,12 +18,15 @@ export type PromptState = {
 };
 export const DEMO_PROMPT_LIMIT = 2000;
 export function plainPrompt(text: string): PromptState {
+  const lines = text.split('\n');
+  // 本机草稿最多存 1000 段：留 100 段给接着写的，多出来的行都放进最后一段，文字不变
+  if (lines.length > 900) lines.push(lines.splice(899).join('\n'));
   return {
     fields: [],
     values: {},
     document: {
       type: 'doc',
-      content: text.split('\n').map(line => ({
+      content: lines.map(line => ({
         type: 'paragraph',
         content: line ? [{ type: 'text', text: line }] : []
       }))

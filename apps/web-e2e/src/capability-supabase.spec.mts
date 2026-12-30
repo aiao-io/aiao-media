@@ -130,7 +130,7 @@ test('从已有 TTS 逐条维护 MiniMax ASR，生成文本、找回作品并核
   };
   await web.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: 'ASR 转写', exact: true }).click();
   await expect(web).toHaveURL(/\/asr$/);
-  await expect(web.getByText('本次 3 积分')).toBeVisible();
+  await expect(web.getByRole('button', { name: '生成媒体' })).toContainText('3 积分');
   const broken = web.getByRole('alert').filter({ hasText: /重新导出完整的 PCM WAV/ });
   await chooseAudio(web, 'broken.wav', Buffer.from('RIFF'), broken);
   await expect(web.getByRole('button', { name: '生成媒体' })).toBeDisabled();

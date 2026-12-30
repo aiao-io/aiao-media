@@ -4,7 +4,7 @@ import type { ProductAuthorization } from '../app/supabase-auth';
 import type { LocalMediaStore } from './browser-media';
 import type { ImageDeleteReview } from './image-delete';
 import { isImageFileVersion } from './image-file-identity';
-import { ImageTransferError, RemovedImageError } from './image-transfer-error';
+import { ImageTransferError, RemovedImageError, storageDenied } from './image-transfer-error';
 import { LocalImageSourceError } from './local-media-error';
 import { IMAGE_UPLOAD_CHUNK_BYTES, uploadImageChunks } from './resumable-image-upload';
 
@@ -52,7 +52,7 @@ async function checkObjectResponse(response: Response, operation: 'read' | 'writ
       .json()
       .catch(() => null);
     if (operation === 'write' && payload?.statusCode === '409' && payload.error === 'Duplicate') return;
-    if (payload?.code === 'AccessDenied' && (payload.statusCode === '403' || payload.statusCode === 403))
+    if (storageDenied(payload))
       throw new ImageTransferError(response.status, '存储服务拒绝访问原图。', 'authorization');
     if (
       operation === 'write' &&

@@ -131,7 +131,10 @@ describe('图片模型的表单存进数据库', { timeout: 60_000 }, () => {
     await type('name', '第一次');
     const refused = vi.spyOn(model, 'save').mockRejectedValue(new Error('disk full'));
     submit();
-    await vi.waitFor(() => expect(ref.componentInstance!.saveError()).toBeTruthy(), arriving);
+    await vi.waitFor(
+      () => expect(document.querySelector('[data-testid="entity-detail-errors"]')?.textContent?.trim()).toBeTruthy(),
+      arriving
+    );
     refused.mockRestore();
     await type('name', '第二次');
     await type('note', '后来填的');

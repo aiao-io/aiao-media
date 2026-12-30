@@ -123,6 +123,7 @@ async function platformRpc(
 
 /**
  * 使用当前应用会话向平台复核角色；业务 API 和 RLS 仍须独立执行授权。
+ * 用户端（`use`）还要问 Media 自己：账号在 Media 停用时平台权限还在。
  *
  * @throws MediaAccessRefused 平台明确拒绝；其他错误是一时连不上
  */
@@ -148,4 +149,7 @@ export async function checkMediaPlatformAccess(
     send
   );
   if (allowed !== true) throw new MediaAccessRefused('没有此应用权限，请联系平台管理员。');
+  // 后台不用问：停用账号之前必须先撤掉管理角色
+  if (access === 'use' && (await platformRpc(config, token, 'media_sso_member_authorized', {}, send)) !== true)
+    throw new MediaAccessRefused('账号已停用或没有此应用权限，请联系平台管理员。');
 }

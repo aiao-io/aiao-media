@@ -80,6 +80,15 @@ import {
   rememberBackupWorkspace,
   type BackupWorkspace
 } from './backup-workspaces';
+import { Composer } from './create/composer';
+import {
+  formatImageSize,
+  imageModelKey,
+  ImageOptions,
+  imageParametersKey,
+  readImageParameters,
+  saveImageOptions
+} from './create/image-options';
 import { CreditsPanel } from './credits-panel';
 import {
   cardSizeOptions,
@@ -100,6 +109,7 @@ import {
 import { ElementWidthDirective } from './element-width.directive';
 import { CopyKept, SwitchUnconfirmed } from './film/film-export-running';
 import { FilmPage } from './film/film-page';
+import { QuickInput } from './home/quick-input';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
@@ -108,7 +118,6 @@ import { MediaGeneration, type MediaOperation } from './media-generation/media-g
 import { ProductClient, type RemoteWorkspace } from './product-client';
 import { ProductWorkspaceController, type ProductWorkspaceState } from './product-workspace';
 import { applyIssue, templateState, type PromptTemplate } from './prompts/prompt-catalog';
-import { PromptInput } from './prompts/prompt-input';
 import { plainPrompt, serializePrompt, type PromptState } from './prompts/prompt-state';
 import { StudioDraftSession, type StudioDraftStatus } from './prompts/studio-draft-session';
 import {
@@ -246,20 +255,6 @@ const ratioSizes: Record<ImageAspectRatio, string> = {
   landscape: '1536 × 1024',
   portrait: '1024 × 1536'
 };
-const aspectCategory = (value: string): ImageAspectRatio => {
-  const [width, height] = value.split(':').map(Number);
-  return (
-    width === height ? 'square'
-    : width > height ? 'landscape'
-    : 'portrait'
-  );
-};
-const dimensionsRatio = (size: string) => {
-  const [width, height] = size.split('x').map(Number);
-  const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
-  const common = divisor(width, height);
-  return `${width / common}:${height / common}`;
-};
 const encodeBase64 = (bytes: Uint8Array) => {
   let value = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000)
@@ -375,6 +370,14 @@ const heldNotices = {
   ready:
     '导出视频时没有换本机工作区，现在打开的还是原来那一份。换过去以后，才能提交新的生成任务。原来那一份的内容和没做完的任务都会留着。'
 };
+/** 模型不支持、没能留下的几项。 */
+function replacedNotice(model: string, lost: string[]): string {
+  const options = lost.filter(label => label !== '参考图');
+  return (
+    (options.length ? `「${model}」不支持原来选的${options.join('、')}，已换成默认值。` : '') +
+    (lost.includes('参考图') ? `「${model}」不支持参考图，已移除。` : '')
+  );
+}
 /** 等着换副本时，各页的提交按钮旁边说的。 */
 const switchReasons = {
   exporting: '正在导出视频。结束或取消以后，请点页面最上面的「现在换过去」，才能提交新的生成任务。',
@@ -386,13 +389,14 @@ const switchReasons = {
   imports: [
     FormsModule,
     NgTemplateOutlet,
-    PromptInput,
+    Composer,
     WorkVisibleDirective,
     ElementWidthDirective,
     SyncTargetSettings,
     CreditsPanel,
     FilmPage,
-    MediaGeneration
+    MediaGeneration,
+    QuickInput
   ],
   templateUrl: './local-image-mvp.html',
   host: {
@@ -505,6 +509,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 灵感请求还没结束时网络恢复了：这一次若失败就再读一次，不会再有别的事件来提醒。 */
   private catalogReloadPending = false;
   private dirtyInput = false;
+  /** 正在存模型和参数，存的时候又改了就再存一次。 */
+  private optionsSaving: Promise<void> | null = null;
+  private readonly rememberingOptions = signal(false);
+  private optionsChanged = false;
+  /** 本机记着的模型或参数已经不开放，现在用的是换上的。 */
+  private optionsReplaced = false;
+  /** 已经读过哪一份工作区记着的参数。 */
+  private optionsEpoch = -1;
   private readonly subscriptions = new Subscription();
   private library?: WorkLibrarySession;
   private workMetadata?: WorkMetadataSession;
@@ -527,8 +539,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private releaseAgain = false;
   private readonly injector = inject(Injector);
   private readonly application = inject(ApplicationRef);
-  private readonly promptInput = viewChild(PromptInput);
-  private readonly promptFocusRequested = signal(false);
+  private readonly composer = viewChild(Composer);
+  private readonly promptInput = computed(() => this.composer()?.promptInput());
+  /** 等创作页画好再放焦点；`end` 是把光标放到文字末尾。 */
+  private readonly promptFocusRequested = signal<boolean | 'end'>(false);
+  /** 上一次从首页快捷输入打开创作页的时间。 */
+  private quickOpenedAt = -Infinity;
   private confirmationPending = false;
   private elapsedTimer?: ReturnType<typeof setInterval>;
   private releaseViewerImage?: () => void;
@@ -545,6 +561,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     },
     state => this.remotePreviews.set(state)
   );
+  /** 上次提交以后又动过表单。 */
+  preparingNext = false;
   readonly resultMimeType = signal<ImageMimeType | null>(null);
   readonly imageExtension = imageExtension;
   readonly formatBytes = formatBytes;
@@ -615,10 +633,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         failed: '同步未完成'
       })[this.sync().status]
   );
-  readonly adminApi = new ProductClient(() => {
-    if (!this.auth) throw new MediaAccessRefused('账号服务不可用。');
-    return this.auth.authorizeProduct();
-  });
+  readonly adminApi = new ProductClient(
+    () => {
+      if (!this.auth) throw new MediaAccessRefused('账号服务不可用。');
+      return this.auth.authorizeProduct();
+    },
+    () => void this.checkAccount()
+  );
   readonly nativeMode = nativeBackend;
   readonly view = signal<View>('discover');
   /** 打开过图文成片页才有。只用到类型，页面的代码仍然按需加载。 */
@@ -712,19 +733,25 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly selected = signal<PromptTemplate | null>(null);
   readonly promptState = signal<PromptState>(plainPrompt(''));
   readonly serialized = computed(() => serializePrompt(this.promptState()));
-  readonly ratio = signal<ImageAspectRatio>('square');
-  readonly aspectRatioValue = signal('1:1');
-  readonly imageSize = signal('1024x1024');
-  readonly imageResolution = signal('');
-  readonly imageQuality = signal('');
-  readonly imageComplexity = signal('');
-  readonly imageThinkingLevel = signal('');
-  readonly imageCount = signal(1);
-  readonly referenceImage = signal<File | null>(null);
+  readonly imageOptions = new ImageOptions({
+    locked: () => this.optionsLocked(),
+    ratioChanged: () => this.keepDraft(),
+    changed: () => void this.rememberOptions()
+  });
+  readonly models = this.imageOptions.models;
+  readonly modelId = this.imageOptions.modelId;
+  readonly selectedModel = this.imageOptions.selectedModel;
+  readonly ratio = this.imageOptions.ratio;
+  readonly imageSize = this.imageOptions.imageSize;
+  readonly imageResolution = this.imageOptions.imageResolution;
+  readonly imageQuality = this.imageOptions.imageQuality;
+  readonly imageCount = this.imageOptions.imageCount;
+  readonly referenceImage = this.imageOptions.referenceImage;
   /** 媒体页里的文字和上传的音频名，去统一登录之前要看它们会不会丢。 */
   readonly mediaText = signal('');
+  /** 首页快捷输入里还没带走的文字，只在内存里，刷新后不保留。 */
+  readonly quickText = signal('');
   readonly mediaAudio = signal('');
-  readonly referencePreviewUrl = signal<string | null>(null);
   readonly editorReady = signal(false);
   readonly settingsTabs = settingsTabs;
   readonly settingsTab = signal<SettingsTab>('providers');
@@ -755,30 +782,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   });
   readonly filtersOpen = signal(false);
 
-  readonly models = signal<PlatformModel[]>([]);
-  readonly modelId = signal('');
-  readonly selectedModel = computed(() => this.models().find(model => model.id === this.modelId()) ?? null);
-  readonly selectedAspectRatios = computed(() => this.selectedModel()?.aspectRatios ?? []);
-  readonly selectedResolutions = computed(() => {
-    const model = this.selectedModel();
-    if (model?.protocol === 'gemini' && model.imageOptions)
-      return model.imageOptions
-        .filter(option => option.aspectRatio === this.aspectRatioValue())
-        .map(option => option.resolution);
-    return model?.resolutions ?? [];
-  });
-  readonly selectedQualities = computed(() => this.selectedModel()?.qualities ?? []);
-  readonly selectedComplexities = computed(() => this.selectedModel()?.complexities ?? []);
-  readonly selectedThinkingLevels = computed(() => this.selectedModel()?.thinkingLevels ?? []);
-  readonly selectedCounts = computed(() => this.selectedModel()?.counts ?? [1]);
-  readonly selectedSizes = computed(() => {
-    const model = this.selectedModel();
-    return (model?.sizes ?? []).filter(size => dimensionsRatio(size) === this.aspectRatioValue());
-  });
-  readonly selectedImageCount = computed(() => this.imageCount());
-  readonly totalGenerationCredits = computed(() => (this.selectedModel()?.credits ?? 0) * this.imageCount());
   readonly modelBusy = signal(false);
   readonly modelMessage = signal('');
+  readonly referenceMessage = signal('');
   readonly creditAccount = signal<CreditAccount | null>(null);
   readonly creditBusy = signal(false);
   readonly creditMessage = signal('');
@@ -874,9 +880,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly syncBlocksAdoption = computed(() => this.previousCopies().some(copy => copy.synced && copy.adoptable));
   readonly adoptingWorkspace = signal(false);
   readonly taskBusy = computed(() => this.uncertain() || this.activityBusy());
-  /** 不能换掉正在写的内容：有任务在跑，或者页面收着。只是在核对该用哪一份副本时可以。 */
-  readonly editingBlocked = computed(() => this.taskBusy() || this.workspaceSwitching() || this.identityBlocked());
-  readonly inFlight = computed(() => this.editingBlocked() || this.workspaceChecking());
+  /** 不能换掉正在写的内容：本机数据正在变动，或者页面收着。有任务在跑不算，写的是下一次的；只是在核对该用哪一份副本时也可以。 */
+  readonly editingBlocked = computed(
+    () => this.dataBusy() || this.sync().busy || this.workspaceSwitching() || this.identityBlocked()
+  );
+  /** 模型和参数存在本机，读出来以前也先不能改。 */
+  readonly optionsLocked = computed(() => this.editingBlocked() || this.localStatus() !== 'ready');
+  /** 不能动任务和作品，也不能再提交。 */
+  readonly inFlight = computed(() => this.taskBusy() || this.editingBlocked() || this.workspaceChecking());
   /** 导出只读本机数据，等人核对的任务不挡住它：核对要登录，没登录也要能备份。 */
   readonly exportBlocked = computed(
     () => this.activityBusy() || this.workspaceSwitching() || this.identityBlocked() || this.workspaceChecking()
@@ -956,7 +967,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const request = this.job()?.request,
       mimeType = this.resultMimeType();
     return [
-      request?.kind === 'image' && request.size ? this.formatImageSize(request.size)
+      request?.kind === 'image' && request.size ? formatImageSize(request.size)
       : request?.kind === 'image' && request.resolution ? request.resolution
       : request?.kind === 'image' && request.aspectRatio ? ratioSizes[request.aspectRatio]
       : '',
@@ -968,8 +979,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       .filter(Boolean)
       .join(' · ');
   });
-  readonly canGenerate = computed(
-    () =>
+  /** 要先登录平台账号才能提交。正在核对保存着的登录时还不知道，先等它。 */
+  readonly needsSignIn = computed(
+    () => this.targetKind() !== 'platform' || !['signed-in', 'checking'].includes(this.authStatus())
+  );
+  /** 没登录时随时可以点，点了去登录。 */
+  readonly canGenerate = computed(() =>
+    this.needsSignIn() ?
+      !this.working()
+    : this.authStatus() === 'signed-in' &&
       this.localStatus() === 'ready' &&
       this.editorReady() &&
       this.serialized().valid &&
@@ -978,9 +996,27 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       !this.switchHeld() &&
       !this.inFlight()
   );
+  readonly generateLabel = computed(() =>
+    this.working() ? '正在生成…'
+    : this.needsSignIn() ? '登录后生成图片'
+    : this.authStatus() === 'checking' ? '正在核对账号…'
+    : this.modelBusy() ? '正在读取模型…'
+    : this.sync().busy ? '正在同步…'
+    : this.taskBusy() ? '请先核对原请求'
+    : this.selectedModel() ? `✧ 生成图片 · ${this.imageOptions.totalCredits()} 积分`
+    : '✧ 生成图片'
+  );
+  /** 现在不能提交的原因，写在生成按钮旁边。 */
+  readonly submitReason = computed(
+    () => this.switchReason() || (this.working() ? '这一次完成后才能再提交。现在改的内容用在下一次。' : '')
+  );
+  /** 失败和待核对的原因写在结果旁边，表单里不重复。 */
+  readonly composerNotice = computed(() => this.relayNotice() || (this.panelError() ? '' : this.error()));
   readonly draftMessage = computed(
     () =>
-      ({
+      // 参数和提示词各存各的，都存完才算存好
+      (this.rememberingOptions() && ['ready', 'saved'].includes(this.draftStatus()) && '正在保存输入…') ||
+      {
         inactive: '本机保存不可用',
         loading: '正在恢复本机草稿…',
         ready: '输入会自动保存到本机',
@@ -990,7 +1026,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         failed: '草稿保存失败，当前输入仍保留',
         conflict: '另一标签页已修改草稿，请选择保留或载入',
         closed: '本机数据已关闭'
-      })[this.draftStatus()]
+      }[this.draftStatus()]
   );
 
   constructor() {
@@ -1000,7 +1036,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (!this.mediaPageVisible()) this.mediaAudio.set('');
     });
     afterRenderEffect(() => {
-      if (!this.promptFocusRequested()) return;
+      const requested = this.promptFocusRequested();
+      if (!requested) return;
       if (this.view() !== 'studio') {
         this.promptFocusRequested.set(false);
         return;
@@ -1008,7 +1045,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       const prompt = this.promptInput();
       if (!prompt || this.workspaceSwitching() || this.identityBlocked() || prompt.disabled()) return;
       this.promptFocusRequested.set(false);
-      prompt.focus();
+      prompt.focus(requested === 'end');
     });
     afterRenderEffect(() => {
       if (!this.detail() && !this.feedbackOpen() && !this.authOpen() && !this.viewer() && !this.imageDeleteReview()) {
@@ -1038,6 +1075,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const kept = takeReturnPage();
     if (kept) {
       this.mediaText.set(kept.text);
+      this.quickText.set(kept.quickText ?? '');
       this.lastAccount = kept.account;
     }
     this.view.set(routeView(initialPath));
@@ -1085,7 +1123,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         );
   }
   ngOnDestroy() {
-    this.clearReferenceImage();
+    this.imageOptions.clearReferenceImage();
     this.disposed = true;
     ++this.epoch;
     this.lifetime.abort();
@@ -1426,20 +1464,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.modelBusy.set(true);
     this.modelMessage.set('');
     try {
-      const response = await fetch(apiEndpoint('/api/models'), {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: this.lifetime.signal
-      });
-      if (!response.ok) throw new Error('平台模型暂不可用，请稍后刷新。');
-      const models = validatePlatformModels(await response.json());
+      const models = await this.readModels();
       if (!current()) return;
       this.models.set(models);
       await this.readSettings();
       if (!current()) return;
-      if (!this.store) this.modelId.set(models[0]?.id ?? '');
-      if (this.selectedModel()) this.normalizeModelOptions(this.selectedModel()!);
+      if (!this.store && models.length) this.imageOptions.adopt(models[0]);
       if (!models.length) this.modelMessage.set('平台暂未开放模型，请稍后刷新。');
     } catch (error) {
       if (!current()) return;
@@ -1451,36 +1481,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   async chooseModel(id: string): Promise<void> {
-    const store = this.store,
-      epoch = this.epoch;
-    if (
-      this.settingsBusy() ||
-      this.localStatus() !== 'ready' ||
-      !this.models().some(model => model.id === id) ||
-      !store
-    )
-      return;
-    const version = ++this.modelVersion;
-    const current = () =>
-      !this.disposed && epoch === this.epoch && store === this.store && version === this.modelVersion;
-    const previous = this.modelId();
-    this.modelId.set(id);
-    this.resetModelOptions(this.selectedModel()!);
-    this.modelBusy.set(true);
-    try {
-      const row = await store.preference('platform-model-v1');
-      if (!current()) return;
-      await store.savePreference('platform-model-v1', JSON.stringify(id), row?.revision ?? null);
-      if (current()) this.modelMessage.set('');
-    } catch {
-      if (current()) {
-        this.modelId.set(previous);
-        if (this.selectedModel()) this.resetModelOptions(this.selectedModel()!);
-        this.modelMessage.set('模型选择未保存，请刷新后重试。');
-      }
-    } finally {
-      if (current()) this.finishModelOperation();
-    }
+    if (this.optionsLocked() || !this.models().some(model => model.id === id)) return;
+    const lost = this.imageOptions.choose(id);
+    this.modelMessage.set(replacedNotice(this.selectedModel()!.name, lost));
+    this.referenceMessage.set('');
+    await this.rememberOptions();
   }
   async refreshCredits(): Promise<void> {
     const version = ++this.creditVersion,
@@ -1513,9 +1518,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     await this.changeSyncTarget('platform');
     if (this.targetKind() !== 'platform') this.error.set(this.targetMessage());
   }
+  /** 提示词里按了 Ctrl/⌘ + 回车。在首页连按两次时，第二次会落到这里：还没看到模型和积分，不能算提交。 */
+  generateFromPrompt(pressedAt: number) {
+    if (pressedAt - this.quickOpenedAt >= 1000) void this.generate();
+  }
   async generate() {
     if (!this.canGenerate()) return;
-    if (this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform') {
+    if (this.needsSignIn()) {
       await this.openGenerationAccount();
       return;
     }
@@ -1524,18 +1533,16 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       identity = this.authUser()?.id;
     if (!model || !identity) return;
     const ratio = this.ratio(),
-      aspectRatio = this.aspectRatioValue(),
+      aspectRatio = this.imageOptions.aspectRatioValue(),
       prompt = this.serialized().text,
       file = this.referenceImage(),
       epoch = this.epoch;
-    const options = {
-      ...(model.protocol === 'gemini' ? { resolution: this.imageResolution() } : { size: this.imageSize() }),
-      ...(this.imageQuality() ? { quality: this.imageQuality() } : {}),
-      ...(this.imageComplexity() ? { complexity: this.imageComplexity() } : {}),
-      ...(this.imageThinkingLevel() ? { thinkingLevel: this.imageThinkingLevel() } : {})
-    };
+    const options = this.imageOptions.request(model);
+    this.preparingNext = false;
     this.sending.set(true);
     this.error.set('');
+    // 用了换上的模型或参数，下次打开就不用再说明一遍
+    if (this.optionsReplaced) void this.rememberOptions();
     try {
       await this.refreshCredits();
       if (identity !== this.authUser()?.id || this.authStatus() !== 'signed-in' || this.targetKind() !== 'platform')
@@ -1544,7 +1551,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       if (!balance) throw new Error(this.creditMessage() || '积分暂不可确认，未发送生成请求。');
       const requiredCredits = model.credits * count;
       if (balance.available < requiredCredits)
-        throw new Error(`可用积分不足：当前 ${balance.available}，本次最多需要 ${requiredCredits}。未发送生成请求。`);
+        throw new Error(
+          `可用积分不足：当前 ${balance.available}，本次最多需要 ${requiredCredits}，还差 ${requiredCredits - balance.available}。未发送生成请求。`
+        );
       const access = await this.adminApi.authorization();
       if (
         access.userId !== identity ||
@@ -1596,6 +1605,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
               runRelayTask({
                 id: task.id,
                 authorize: this.relayAuthorization(identity),
+                send: this.adminApi.send,
                 ticket,
                 ratio,
                 signal,
@@ -1685,60 +1695,19 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.product?.captureSoon();
   }
   setRatio(ratio: ImageAspectRatio) {
-    if (this.inFlight()) return;
-    const option = (this.selectedModel()?.aspectRatios ?? []).find(value => aspectCategory(value) === ratio);
-    if (option) this.setAspectRatioValue(option);
-    else this.ratio.set(ratio);
-    this.dirtyInput = true;
-    this.studio?.edit(this.draftState());
-    this.product?.captureSoon();
-  }
-  aspectShape(value: string): string {
-    const [width, height] = value.split(':').map(Number);
-    return (
-      width === height ? 'shape'
-      : width > height ? 'shape wide'
-      : 'shape tall'
-    );
-  }
-  formatImageSize(size: string): string {
-    return size.replace('x', ' × ');
+    this.imageOptions.setRatio(ratio);
   }
   setAspectRatioValue(value: string) {
-    const model = this.selectedModel();
-    if (this.inFlight() || !model?.aspectRatios?.includes(value)) return;
-    this.aspectRatioValue.set(value);
-    this.ratio.set(aspectCategory(value));
-    this.normalizeModelOptions(model);
-    this.dirtyInput = true;
-    this.studio?.edit(this.draftState());
-    this.product?.captureSoon();
+    this.imageOptions.setAspectRatioValue(value);
   }
   setImageSize(value: string) {
-    const model = this.selectedModel();
-    if (this.inFlight() || !model?.sizes?.includes(value)) return;
-    this.setAspectRatioValue(dimensionsRatio(value));
-    this.imageSize.set(value);
+    this.imageOptions.setImageSize(value);
   }
   setImageResolution(value: string) {
-    if (this.inFlight() || !this.selectedResolutions().includes(value)) return;
-    this.imageResolution.set(value);
-  }
-  setImageQuality(value: string) {
-    if (this.inFlight() || !this.selectedQualities().includes(value)) return;
-    this.imageQuality.set(value);
-  }
-  setImageComplexity(value: string) {
-    if (this.inFlight() || !this.selectedComplexities().includes(value)) return;
-    this.imageComplexity.set(value);
-  }
-  setImageThinkingLevel(value: string) {
-    if (this.inFlight() || !this.selectedThinkingLevels().includes(value)) return;
-    this.imageThinkingLevel.set(value);
+    this.imageOptions.setImageResolution(value);
   }
   setImageCount(value: number) {
-    if (this.inFlight() || !this.selectedCounts().includes(value)) return;
-    this.imageCount.set(value);
+    this.imageOptions.setImageCount(value);
   }
   async readReferenceFile(event: Event) {
     const model = this.selectedModel();
@@ -1746,80 +1715,65 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const waiting = '正在核对本机工作区，请稍后再选择图片。';
-    if (this.workspaceChecking()) {
-      this.error.set(waiting);
-      return;
-    }
     const epoch = this.epoch;
+    // 换了副本会丢掉选好的图，等核对完再选
+    const refused = () => {
+      if (!this.workspaceChecking() && !this.editingBlocked()) return false;
+      this.referenceMessage.set(
+        `${this.workspaceChecking() ? '正在核对本机工作区' : '本机数据正在更新'}，请稍后再选择图片。`
+      );
+      return true;
+    };
+    if (refused()) return;
     if (
       !model?.supportsImageEditing ||
-      this.inFlight() ||
       !['image/png', 'image/jpeg'].includes(file.type) ||
       !file.size ||
       file.size > 4 * 1024 * 1024
     ) {
-      this.error.set('参考图片仅支持不超过 4 MiB 的 PNG/JPEG。');
+      this.referenceMessage.set('参考图片仅支持不超过 4 MiB 的 PNG/JPEG。');
       return;
     }
     let decoded: ImageBitmap;
     try {
       decoded = await createImageBitmap(file);
     } catch {
-      this.error.set('参考图片无法解码。');
+      this.referenceMessage.set('参考图片无法解码。');
       return;
     }
     try {
       if (decoded.width > 2048 || decoded.height > 2048) {
-        this.error.set('参考图片尺寸不能超过 2048 × 2048。');
+        this.referenceMessage.set('参考图片尺寸不能超过 2048 × 2048。');
         return;
       }
     } finally {
       decoded.close();
     }
-    if (epoch !== this.epoch || model !== this.selectedModel() || this.disposed) return;
-    if (this.workspaceChecking()) {
-      this.error.set(waiting);
-      return;
-    }
-    if (this.inFlight()) return;
-    this.clearReferenceImage();
-    this.referenceImage.set(file);
-    this.referencePreviewUrl.set(URL.createObjectURL(file));
-    this.error.set('');
-  }
-  clearReferenceImage() {
-    const preview = this.referencePreviewUrl();
-    if (preview) URL.revokeObjectURL(preview);
-    this.referenceImage.set(null);
-    this.referencePreviewUrl.set(null);
+    if (epoch !== this.epoch || !this.selectedModel()?.supportsImageEditing || this.disposed || refused()) return;
+    this.imageOptions.setReferenceImage(file);
+    this.referenceMessage.set('');
   }
   async reloadDraft() {
-    if (this.settingsBusy()) return;
+    if (this.editingBlocked()) return;
     await this.studio?.reload();
     await this.reconcileIdentity();
   }
   async overwriteDraft() {
-    if (this.settingsBusy()) return;
+    if (this.editingBlocked()) return;
     await this.studio?.keepCurrent();
     await this.reconcileIdentity();
   }
   async applyTemplate(template: PromptTemplate) {
-    if (this.inFlight()) {
-      this.notify('请先等待当前图片任务完成。');
-      return;
-    }
-    // 存着的草稿读出来以前，看不出会不会盖掉改过的内容
-    if (this.localStatus() === 'opening') {
-      this.notify('正在读取本机草稿，请稍后再套用。');
-      return;
-    }
+    if (this.keepsPrompt()) return;
     const issue = applyIssue(template, false);
     if (issue) {
       this.notify(issue);
       return;
     }
-    if (this.promptEdited() && !(await this.confirm(`用「${template.title}」替换当前输入？改过的内容不会保留。`)))
+    if (
+      this.promptEdited() &&
+      !(await this.confirmReplacing(`用「${template.title}」替换当前输入？改过的内容不会保留。`))
+    )
       return;
     this.useTemplate(template);
     this.selectedVersion.set(this.catalog()?.find(entry => entry.template.id === template.id)?.revision ?? 1);
@@ -1830,6 +1784,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.failedTemplateImages.update(ids => new Set([...ids, id]));
   }
   async newImage() {
+    // 会收起正在跑的任务，所以要等它完成
+    if (this.taskBusy()) {
+      this.navigate('studio');
+      return;
+    }
     if (this.keepsPrompt()) return;
     if (this.serialized().text.trim() && !(await this.confirm('开始新的创作并清空当前输入？'))) return;
     this.job.set(null);
@@ -1929,10 +1888,31 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   async reuseWork(work: Work) {
     if (this.keepsPrompt()) return;
-    if (this.serialized().text.trim() && !(await this.confirm('用这张图片的提示词替换当前输入？'))) return;
+    if (this.serialized().text.trim() && !(await this.confirmReplacing('用这张图片的提示词替换当前输入？'))) return;
     this.useTemplate(null);
     this.onPromptChanged(plainPrompt(work.prompt));
     this.navigate('studio');
+  }
+  /** 首页快捷输入：带着文字打开创作页，只换提示词，不提交。 */
+  async openQuickInput() {
+    const text = this.quickText();
+    if (text.trim()) {
+      if (this.keepsDraft()) return;
+      if (
+        this.promptEdited() &&
+        !this.promptInWorks() &&
+        !(await this.confirmReplacing('用首页写的文字替换创作页的输入？改过的内容不会保留。'))
+      )
+        return;
+      // 确认窗口开着时，另一个标签页可能改了草稿
+      if (this.keepsDraft()) return;
+      this.useTemplate(null);
+      this.onPromptChanged(plainPrompt(text));
+    }
+    this.quickText.set('');
+    this.navigate('studio');
+    this.promptFocusRequested.set('end');
+    this.quickOpenedAt = performance.now();
   }
   filterLibrary(event: Event) {
     event.preventDefault();
@@ -2183,7 +2163,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
     this.authMessage.set('');
     try {
-      await verifySyncTarget(await this.adminApi.authorization());
+      await verifySyncTarget(await this.adminApi.authorization(), this.adminApi.send);
       if (
         signal.aborted ||
         version !== this.identityVersion ||
@@ -2267,7 +2247,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.imageSyncMessage.set('正在保存已确认的图片同步范围…');
     const signal = this.imageSyncScope.signal;
     try {
-      await verifyImageSyncTarget(await this.adminApi.authorization());
+      await verifyImageSyncTarget(await this.adminApi.authorization(), this.adminApi.send);
       signal.throwIfAborted();
       const queue = await this.imageUploadQueue(signal);
       if (scope === 'existing')
@@ -2878,13 +2858,18 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const { store, access, workspaceId } = await this.imageTransferAccess(signal);
     const { ImageDeleteController } = await import('../local-data/image-delete');
     signal.throwIfAborted();
-    return new ImageDeleteController(store, access, workspaceId, undefined, signal);
+    return new ImageDeleteController(store, access, workspaceId, this.adminApi.send, signal);
   }
   private async imageSyncController(signal = this.imageSyncScope.signal): Promise<ImageSyncController> {
     const { store, access, workspaceId } = await this.imageTransferAccess(signal);
     const { ImageSyncController } = await import('../local-data/image-sync');
     signal.throwIfAborted();
-    return new ImageSyncController(store, access, workspaceId, undefined, signal);
+    return new ImageSyncController(store, access, workspaceId, this.adminApi.send, signal);
+  }
+  /** 请求因为没有权限被拒，可能只是这一项，也可能账号已经不能用：再问一次账号服务和同步服务，账号不能用就断开实时连接。 */
+  private async checkAccount(): Promise<void> {
+    await this.auth?.authorizeProduct().catch(() => undefined);
+    await this.product?.checkAccount();
   }
   private async imageTransferAccess(signal: AbortSignal) {
     const store = this.requireStore(),
@@ -3137,8 +3122,12 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     clearInterval(this.elapsedTimer);
     this.elapsedTimer = undefined;
   }
-  /** The stacked narrow layout puts the result below the form, so progress and outcomes are scrolled into view. */
+  /**
+   * The stacked narrow layout puts the result below the form, so progress and outcomes are scrolled into view.
+   * 提交以后已经在表单里准备下一次的，不把页面从手底下滚走。
+   */
   private revealResult() {
+    if (this.preparingNext) return;
     afterNextRender(
       () => {
         const panel = document.querySelector<HTMLElement>('.result-panel'),
@@ -3200,13 +3189,15 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   }
   /** 去统一登录会离开这个页面：存好草稿，记下回来的地方；有存不下来的内容先问。 */
   private async readyToLeave(): Promise<boolean> {
-    await this.studio?.flush();
+    await Promise.all([this.studio?.flush(), this.optionsSaving]);
     await this.film()?.flush();
     const text = this.mediaText();
+    const quickText = this.quickText();
     const kept = keepReturnPage({
       path: location.pathname,
       hash: location.hash,
       text,
+      quickText,
       account: this.lastAccount
     });
     const lost = [
@@ -3216,7 +3207,8 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         '没有保存成功的生图草稿',
       this.film()?.unsaved() && '没有保存成功的成片工程',
       this.film()?.exporting() && '正在导出的成片',
-      !kept && text && '媒体页里的文字'
+      !kept && text && '媒体页里的文字',
+      !kept && quickText && '首页写的文字'
     ].filter(Boolean);
     if (!lost.length) return true;
     if (await this.confirm(`前往统一登录会离开这个页面，${lost.join('、')}不会保留。仍要前往吗？`)) return true;
@@ -3300,6 +3292,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 换了个人登录，上一个人没提交的文字、他的旧副本说明都不给看。 */
   private leaveAccount(): void {
     this.mediaText.set('');
+    this.quickText.set('');
     this.dropLeftNotice();
   }
   private dropLeftNotice(): void {
@@ -3330,6 +3323,13 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     const template = this.selected();
     return !template || this.serialized().text !== serializePrompt(templateState(template)).text;
   }
+  /** 从作品里还能找回正在写的文字。带参数的不算：作品里只有展开后的文字。 */
+  private promptInWorks(): boolean {
+    const { text } = this.serialized();
+    return (
+      !this.promptState().fields.length && this.works().some(work => work.status === 'saved' && work.prompt === text)
+    );
+  }
   private useTemplate(template: PromptTemplate | null): void {
     this.draftTemplateId = template?.id ?? null;
     this.selected.set(template);
@@ -3341,15 +3341,25 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private async confirm(message: string): Promise<boolean> {
     return (await this.ask(message)) === true;
   }
-  /** 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。 */
-  private async ask(message: string): Promise<boolean | null> {
+  /** 只换掉正在写的内容：窗口开着时任务完成了也照做。 */
+  private async confirmReplacing(message: string): Promise<boolean> {
+    return (await this.ask(message, this.editingBlocked)) === true;
+  }
+  /**
+   * 只有用户真的答了才是 true 或 false；窗口没能打开、回答时状态已经变了都是 null。
+   * `busy` 是不能做这件事的情形，回答时和问的时候不一样就不做。
+   */
+  private async ask(
+    message: string,
+    busy: () => boolean = () => this.taskBusy() || this.editingBlocked()
+  ): Promise<boolean | null> {
     if (this.confirmationPending || this.disposed) return null;
     const profileId = this.profileId,
       identity = this.backupIdentity(),
       epoch = this.epoch,
       target = this.targetKind(),
-      blocked = this.editingBlocked(),
-      inFlight = this.inFlight();
+      blocked = busy(),
+      checking = this.workspaceChecking();
     this.confirmationPending = true;
     try {
       const accepted = await confirmAction(message);
@@ -3359,9 +3369,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         identity !== this.backupIdentity() ||
         epoch !== this.epoch ||
         target !== this.targetKind() ||
-        blocked !== this.editingBlocked() ||
+        blocked !== busy() ||
         // 问之前就在核对、现在核对完了，还是同一份：不算变化
-        (!inFlight && this.inFlight())
+        (!blocked && !checking && this.workspaceChecking())
       ) {
         if (accepted) this.notify('当前状态已变化，请重新确认。');
         return null;
@@ -3377,10 +3387,17 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 现在不能换掉正在写的内容时说明原因。 */
   private keepsPrompt(): boolean {
     if (this.workspaceSwitching()) this.notify('正在切换本机工作区，请稍后再试。');
-    else if (this.editingBlocked()) this.navigate('studio');
+    else if (this.editingBlocked()) this.notify('本机数据正在更新，请稍后再试。');
     // 存着的草稿读出来以前，看不出会不会盖掉它
     else if (this.localStatus() === 'opening') this.notify('正在读取本机草稿，请稍后再试。');
     else return false;
+    return true;
+  }
+  /** 草稿现在不能换掉时说明原因。有冲突也不行：换了以后再选「载入另一标签页的草稿」，刚带来的就没了。 */
+  private keepsDraft(): boolean {
+    if (this.keepsPrompt()) return true;
+    if (this.draftStatus() !== 'conflict') return false;
+    this.notify('另一个标签页也改了草稿，请先到创作页选择保留哪一份。');
     return true;
   }
   private notify(text: string) {
@@ -3542,7 +3559,10 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     }
   }
   private attachWorkspace(store: LocalMediaStore, profile: WorkspaceProfile, initial = false): void {
-    this.clearReferenceImage();
+    this.imageOptions.forget();
+    // 换掉了哪几项说的是上一份；目录没读到的提示还用得上
+    if (this.models().length) this.modelMessage.set('');
+    this.referenceMessage.set('');
     const old = this.store;
     ++this.epoch;
     this.resetSyncScope();
@@ -3594,7 +3614,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       this.promptInput()?.forgetFocus();
       this.dirtyInput = false;
       this.promptState.set(plainPrompt(''));
-      this.ratio.set('square');
       this.useTemplate(null);
     }
     this.localStatus.set('opening');
@@ -3608,16 +3627,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         state => {
           if (epoch !== this.epoch) return;
           this.promptState.set(state);
-          this.ratio.set(state.aspectRatio ?? 'square');
-          const model = this.selectedModel();
-          const ratioValue = model?.aspectRatios?.find(
-            value => aspectCategory(value) === (state.aspectRatio ?? 'square')
-          );
-          if (ratioValue) {
-            this.aspectRatioValue.set(ratioValue);
-            const size = model?.sizes?.find(option => dimensionsRatio(option) === ratioValue);
-            if (size) this.imageSize.set(size);
-          }
+          this.imageOptions.restoreRatio(state.aspectRatio ?? null);
           this.draftTemplateId = state.templateId ?? null;
           this.resolveDraftTemplate();
           this.selectedVersion.set(state.templateVersion ?? 1);
@@ -3682,6 +3692,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (this.sending() || this.dataBusy() || this.modelBusy()) throw new Error('当前操作尚未完成，请稍后切换。');
     await this.studio?.checkpoint();
     await this.film()?.checkpoint();
+    await this.optionsSaving;
   }
   /** 要换成另一份副本：收起页面，把刚写的存回现在这份。存不进去就抛错，留在现在这份。 */
   private async leaveWorkspace(to: string): Promise<void> {
@@ -3698,6 +3709,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.application.tick();
     await this.studio?.checkpoint();
     await this.film()?.leave();
+    await this.optionsSaving;
   }
   /** 换好了，或者没换成：新的那份读完草稿再让人写，不然刚打的几个字会盖掉存着的草稿。 */
   private async showWorkspace(): Promise<void> {
@@ -3708,7 +3720,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   /** 自动保存要等一会儿才写，关库前先把最后的输入写完。 */
   private async closeStore(): Promise<void> {
     const { studio, store } = this;
-    await Promise.all([studio?.flush(), this.film()?.flush()]);
+    await Promise.all([studio?.flush(), this.film()?.flush(), this.optionsSaving]);
     studio?.close();
     await store?.close();
   }
@@ -4169,26 +4181,85 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     if (!this.syncPaused() && this.authStatus() === 'signed-in' && this.currentProfile()?.binding?.initialized)
       void this.product?.resume();
   }
+  /** 没连上、服务出错或者读到的不对，用户能做的都是稍后再刷新。 */
+  private async readModels() {
+    try {
+      const response = await fetch(apiEndpoint('/api/models'), {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: this.lifetime.signal
+      });
+      if (response.ok) return validatePlatformModels(await response.json());
+    } catch {
+      // 和下面同一句说明
+    }
+    throw new Error('平台模型暂不可用，请稍后刷新。');
+  }
   private async readSettings() {
     const store = this.store,
       epoch = this.epoch;
     if (!store) return;
-    const [selection, legacy] = await Promise.all([
-      store.preference('platform-model-v1'),
+    const [selection, parameters, legacy] = await Promise.all([
+      store.preference(imageModelKey),
+      store.preference(imageParametersKey),
       store.preference('providers-v1')
     ]);
     if (epoch !== this.epoch || store !== this.store) return;
-    const selected: unknown = selection ? JSON.parse(selection.payload) : '';
-    if (typeof selected !== 'string') throw new Error('本机模型选择无效。');
-    const model = this.models().find(model => model.id === selected) ?? this.models()[0];
-    if (this.modelId() !== (model?.id ?? '')) {
-      this.modelId.set(model?.id ?? '');
-      if (model) this.resetModelOptions(model);
-      else this.clearReferenceImage();
+    if (this.optionsEpoch !== epoch) {
+      this.optionsEpoch = epoch;
+      this.imageOptions.recall(readImageParameters(parameters?.payload));
     }
+    // 刚选的还没存完时，读到的是旧的
+    this.useModel(
+      this.optionsSaving ? this.modelId()
+      : selection ? JSON.parse(selection.payload)
+      : ''
+    );
     const old = legacy ? (JSON.parse(legacy.payload) as { providers: unknown[]; defaultId: string }) : null;
     this.legacyProviders = old ? old.providers.map(publicProvider) : [];
     this.legacyDefaultId = old?.defaultId ?? '';
+  }
+  /** 用本机记着的模型和参数，已经不开放的换成能用的并说明。目录没读到时都先留着，不当成下架。 */
+  private useModel(selected: unknown): void {
+    if (typeof selected !== 'string') throw new Error('本机模型选择无效。');
+    const models = this.models(),
+      model = models.find(model => model.id === selected) ?? models[0];
+    if (!model) {
+      this.modelId.set('');
+      return;
+    }
+    const switched = model.id !== this.modelId(),
+      lost = this.imageOptions.adopt(model);
+    const withdrawn = selected && model.id !== selected ? `上次用的模型已经不开放，换成了「${model.name}」。` : '';
+    const notice = withdrawn + replacedNotice(model.name, lost);
+    this.optionsReplaced = !!notice;
+    if (notice || switched) this.modelMessage.set(notice);
+  }
+  /** 记住这个工作区现在选的模型和参数。接连改几次时，存完一次再存最后的样子。 */
+  private rememberOptions(): Promise<void> {
+    this.optionsChanged = true;
+    this.optionsReplaced = false;
+    this.rememberingOptions.set(true);
+    this.optionsSaving ??= this.saveOptions().finally(() => {
+      this.optionsSaving = null;
+      this.rememberingOptions.set(false);
+    });
+    return this.optionsSaving;
+  }
+  private async saveOptions(): Promise<void> {
+    while (this.optionsChanged) {
+      this.optionsChanged = false;
+      const store = this.store,
+        epoch = this.epoch;
+      if (!store) return;
+      try {
+        await saveImageOptions(store, this.modelId(), this.imageOptions.snapshot());
+      } catch {
+        if (epoch === this.epoch && !this.disposed)
+          this.modelMessage.set('没能记住这次选的模型和参数，刷新后会变回原来的。');
+      }
+    }
   }
   /** Follows one task to a settled state: a saved image, a definite failure, or a locked uncertain outcome. */
   private async runTask(
@@ -4269,40 +4340,6 @@ export class LocalImageMvp implements OnInit, OnDestroy {
       mimeType: file.type as 'image/png' | 'image/jpeg',
       data: encodeBase64(new Uint8Array(await file.arrayBuffer()))
     };
-  }
-  private resetModelOptions(model: PlatformModel) {
-    const aspectRatio = model.aspectRatios?.[0] ?? '1:1';
-    this.aspectRatioValue.set(aspectRatio);
-    this.ratio.set(aspectCategory(aspectRatio));
-    this.imageSize.set(model.sizes?.find(size => dimensionsRatio(size) === aspectRatio) ?? model.sizes?.[0] ?? '');
-    this.imageResolution.set(
-      model.protocol === 'gemini' && model.imageOptions ?
-        (model.imageOptions.find(option => option.aspectRatio === aspectRatio)?.resolution ?? '')
-      : (model.resolutions?.[0] ?? '')
-    );
-    this.imageQuality.set(model.qualities?.[0] ?? '');
-    this.imageComplexity.set(model.complexities?.[0] ?? '');
-    this.imageThinkingLevel.set(model.thinkingLevels?.[0] ?? '');
-    this.imageCount.set(model.counts?.[0] ?? 1);
-    this.clearReferenceImage();
-  }
-  private normalizeModelOptions(model: PlatformModel) {
-    const aspectRatio =
-      model.aspectRatios?.includes(this.aspectRatioValue()) ?
-        this.aspectRatioValue()
-      : (model.aspectRatios?.[0] ?? '1:1');
-    this.aspectRatioValue.set(aspectRatio);
-    this.ratio.set(aspectCategory(aspectRatio));
-    const sizes = (model.sizes ?? []).filter(size => dimensionsRatio(size) === aspectRatio);
-    if (!sizes.includes(this.imageSize())) this.imageSize.set(sizes[0] ?? model.sizes?.[0] ?? '');
-    if (!this.selectedResolutions().includes(this.imageResolution()))
-      this.imageResolution.set(this.selectedResolutions()[0] ?? '');
-    if (!model.qualities?.includes(this.imageQuality())) this.imageQuality.set(model.qualities?.[0] ?? '');
-    if (!model.complexities?.includes(this.imageComplexity())) this.imageComplexity.set(model.complexities?.[0] ?? '');
-    if (!model.thinkingLevels?.includes(this.imageThinkingLevel()))
-      this.imageThinkingLevel.set(model.thinkingLevels?.[0] ?? '');
-    if (!model.counts?.includes(this.imageCount())) this.imageCount.set(model.counts?.[0] ?? 1);
-    if (!model.supportsImageEditing) this.clearReferenceImage();
   }
   private async readTasks() {
     const store = this.store,
@@ -4463,6 +4500,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         runRelayTask({
           id,
           authorize: this.relayAuthorization(this.taskOwners()[id]),
+          send: this.adminApi.send,
           ticket,
           ratio,
           signal,
@@ -4515,12 +4553,14 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.lifetime.signal.addEventListener('abort', stop, { once: true });
     const timer = setTimeout(stop, 30000);
     try {
-      for (const [id, ticket] of settled)
-        await deleteRelayTask(id, ticket, controller.signal, this.relayAuthorization(this.taskOwners()[id])).then(
+      for (const [id, ticket] of settled) {
+        const authorize = this.relayAuthorization(this.taskOwners()[id]);
+        await deleteRelayTask(id, ticket, controller.signal, this.adminApi.send, authorize).then(
           () => released.push(id),
           // The relay keeps the task until it expires; the ticket stays so a later read can retry.
           () => undefined
         );
+      }
     } finally {
       clearTimeout(timer);
       this.lifetime.signal.removeEventListener('abort', stop);
@@ -4592,7 +4632,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   private watchPreferences(store: LocalMediaStore): void {
     this.workspaceSubscriptions.add(
       store
-        .preference$('platform-model-v1')
+        .preference$(imageModelKey)
         .pipe(
           concatMap(() => this.readSettings().catch(() => this.storageMessage.set('模型选择读取失败，请刷新后重试。')))
         )
@@ -4617,6 +4657,11 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.resultUrl.set(null);
     this.resultBlob = null;
     this.resultMimeType.set(null);
+  }
+  private keepDraft() {
+    this.dirtyInput = true;
+    this.studio?.edit(this.draftState());
+    this.product?.captureSoon();
   }
   private draftState(): StudioPromptState {
     return {

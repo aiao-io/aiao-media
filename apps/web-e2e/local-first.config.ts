@@ -7,6 +7,7 @@ export default defineConfig({
     'local-reliability.spec.ts',
     'supabase-auth.spec.ts',
     'platform-generation.spec.ts',
+    'quick-input.spec.ts',
     'library.spec.ts',
     'film.spec.ts'
   ],

@@ -530,9 +530,18 @@ async function verifyCase(browser, settings, mode, ratio, file, record) {
     );
     record.stage = 'draft-setup';
     await prompt(page, text);
-    await page.locator('#selected-model').selectOption(settings.model);
+    const chosen = page.locator('#selected-model');
+    // 目录里只有一个模型时不用选
+    if (catalog.models.length > 1) {
+      await chosen.click();
+      await page.locator(`[data-model="${settings.model}"]`).click();
+    }
+    await expect(chosen).toHaveAttribute('data-value', settings.model);
     record.stage = 'aspect-selection';
-    await page.getByRole('button', { name: ratio.label, exact: true }).click();
+    await page.locator('#image-parameters').click();
+    const parameters = page.getByRole('dialog', { name: '参数', exact: true });
+    await parameters.getByRole('button', { name: ratio.label, exact: true }).click();
+    await parameters.getByRole('button', { name: '完成', exact: true }).click();
     const generated = page.waitForResponse(
       response => response.request().method() === 'PUT' && response.url().startsWith(endpoint),
       { timeout: 210000 }

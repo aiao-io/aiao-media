@@ -220,6 +220,8 @@ services:
       MEDIA_SUPABASE_ANON_KEY: ${ANON_KEY}
       MEDIA_SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
       MEDIA_INSTALLATION_BOOTSTRAP_SECRET: ${MEDIA_INSTALLATION_BOOTSTRAP_SECRET:?}
+      # 整台服务器同时接几个生成任务，不填用默认值
+      MEDIA_MAX_CONCURRENT_TASKS: ${MEDIA_MAX_CONCURRENT_TASKS:-}
     volumes:
       - ./api:/app:ro
       - ../data/relay:/data

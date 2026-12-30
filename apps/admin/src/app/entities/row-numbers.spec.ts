@@ -32,7 +32,7 @@ function firstColumn(groupBy: string | null): unknown[] {
   }
 }
 
-/** `patches/@aiao__rx-model@0.0.31.patch` 修的问题。升级到带这个修复的版本之后补丁可以删，这里照样要过。 */
+/** `@aiao/rx-model` 0.0.31 不分组时行号都显示 0，当时靠本仓库的补丁修，0.0.33 自带修复。 */
 describe('标准列表的行号', () => {
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {

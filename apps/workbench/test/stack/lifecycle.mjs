@@ -175,7 +175,7 @@ check('009 AC9：登记前不能按新的数据模式编辑，演练不改数据
       [next]
     );
 
-  // 下一版：可见范围不再必填。已有实体加字段不是支持的升级，旧浏览器补不上新列
+  // 下一版：可见范围不再必填
   const schema = JSON.parse(await readFile(join(root, 'schema/collaboration-schema.json'), 'utf8'));
   const { schemaVersion: version } = schema;
   schema.schemaVersion++;

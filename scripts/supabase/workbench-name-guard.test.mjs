@@ -115,7 +115,6 @@ const conflicts = [
      CREATE POLICY rx_scope_read ON public.orders FOR SELECT USING (scope IN (SELECT g.scope FROM public.rx_caller_grants() g))`,
     '策略 rx_scope_read on public.orders'
   ],
-  ['安装会删掉的表', 'CREATE TABLE public.admin_presence ()', 'public.admin_presence（安装会连数据一起删掉它）'],
   ['协作包见到就拒绝的表', 'CREATE TABLE public.shared_records ()', 'public.shared_records（协作包装到一半会停下）'],
   [
     '客户端能执行的团队函数',
@@ -158,15 +157,25 @@ test('协作包会从 public 删掉的东西都在检查里：包更新以后多
       match => match[1]
     )
   );
-  assert.ok(dropped.includes('admin_presence'));
+  // 上面的写法确实找得到删除语句，下面才不是空转
+  assert.ok(dropped.includes('admin_workspace_versions'));
   for (const name of new Set(dropped)) assert.ok(guarded.includes(`'${name}'`), name);
 });
 
-test('装好以后别的应用再建了会被安装删掉的表，下次安装也会停下，表还在', () =>
+test('装好以后别的应用再建了协作包见到就拒绝的表，下次安装也会停下', () =>
   withDatabase(mediaProject, async db => {
     await install(db);
+    await db.exec('CREATE TABLE public.shared_records (id int)');
+    await assert.rejects(guard(db), /public\.shared_records/);
+  }));
+
+test('协作包以前会删 admin_presence，现在不用这个名字：别的应用有这张表，安装和升级都照常，数据还在', () =>
+  withDatabase(mediaProject, async db => {
     await db.exec('CREATE TABLE public.admin_presence (id int); INSERT INTO public.admin_presence VALUES (1)');
-    await assert.rejects(guard(db), /public\.admin_presence/);
+    for (let times = 0; times < 2; times++) {
+      await guard(db);
+      await install(db);
+    }
     assert.equal(await value(db, 'SELECT count(*)::int FROM public.admin_presence'), 1);
   }));
 

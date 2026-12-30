@@ -110,7 +110,8 @@ const operationActions: Readonly<Record<string, string>> = {
   'config-commit-rollback': '回滚配置提交',
   'template-commit-release': '发布模板',
   'platform-configuration': '修改媒体平台配置',
-  'provider-credential': '设置或清除供应商密钥'
+  'provider-credential': '设置或清除供应商密钥',
+  'generation-settings': '修改生成设置'
 };
 export const operationActionOptions = Object.entries(operationActions).map(([code, label]) => ({ code, label }));
 
@@ -132,9 +133,14 @@ export function operationLabel(action: string, after: unknown): string {
     return configured ? '设置供应商密钥' : '清除供应商密钥';
   return labelled(operationActions, action);
 }
-export function operationSummary(action: string, after: unknown): string {
+export function operationSummary(action: string, before: unknown, after: unknown): string {
   const delta = field(after, 'delta');
-  const amount = action === 'credits-adjust' && typeof delta === 'number' ? `${formatDelta(delta)} 积分` : '';
+  const [old, limit] = [field(before, 'imageLimit'), field(after, 'imageLimit')];
+  const amount =
+    action === 'credits-adjust' && typeof delta === 'number' ? `${formatDelta(delta)} 积分`
+    : action === 'generation-settings' && typeof old === 'number' && typeof limit === 'number' ?
+      `每个账号同时生成的图片 ${old} → ${limit} 张`
+    : '';
   return [amount, operationReason(after)].filter(Boolean).join('，') || '—';
 }
 /** 模板发布没有单独填原因，用的是提交说明。 */

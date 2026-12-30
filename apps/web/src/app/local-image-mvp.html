@@ -236,6 +236,7 @@
   @if (view() === 'discover') {
     <section class="feed-section" aria-labelledby="feed-title">
       <h1 class="sr-only" id="feed-title" tabindex="-1">发现灵感</h1>
+      <app-quick-input [(text)]="quickText" (opened)="openQuickInput()" />
       <!-- 说明为空时也留在页面上：读屏只播报已有区域里的变化。 -->
       <div
         [class.no-results]="!templates().length"
@@ -342,281 +343,52 @@
     </section>
   }
   @if (view() === 'studio') {
-    <section class="page-heading">
+    <section class="page-heading studio-heading">
       <div>
         <h1>把想法，变成画面。</h1>
-        <p>左侧开始创作，右侧就是你的图片。</p>
       </div>
-      <ol class="step-note" aria-label="创作步骤">
-        <li>01 找到灵感</li>
-        <li aria-current="step">02 生成图片</li>
-        <li>03 保存喜欢</li>
-      </ol>
     </section>
     <div class="studio-grid">
-      <section class="composer" aria-label="图片生成表单">
-        <div class="panel-title">
-          <span class="composer-title">
-            <span class="composer-spark" aria-hidden="true">✧</span>
-            创作设置
-          </span>
-          <span class="small">图片生成 · 本次 {{ imageCount() }} 张</span>
-        </div>
-        @if (selected(); as t) {
-          <div class="template-chip">
-            @if (!failedTemplateImages().has(t.id)) {
-              <img [src]="t.image" (error)="templateImageFailed(t.id)" alt="" />
-            }
-            <div>
-              {{ t.title }}
-              <span>正文与行内参数均可编辑</span>
-            </div>
-            <button class="text-link" [disabled]="inFlight()" (click)="navigate('discover')">更换</button>
-          </div>
-        }
-        <div class="field-label">描述你想要的图片</div>
-        <app-prompt-input
-          [disabled]="sending() || sync().busy || workspaceSwitching()"
-          [state]="promptState()"
-          (changed)="onPromptChanged($event)"
-          (readiness)="editorReady.set($event)"
-        />
-        <div class="prompt-meta">
-          <span class="prompt-hint">试着描述主体、场景、风格和光线。</span>
-          <p
-            class="draft-status"
-            [class.attention]="draftStatus() === 'failed' || draftStatus() === 'conflict'"
-            role="status"
-          >
-            {{ draftMessage() }}
-          </p>
-        </div>
-        @if (draftStatus() === 'conflict') {
-          <div class="conflict-actions">
-            <button class="secondary sm" [disabled]="settingsBusy()" (click)="reloadDraft()">
-              载入另一标签页的草稿
-            </button>
-            <button class="secondary sm" [disabled]="settingsBusy()" (click)="overwriteDraft()">保留本页输入</button>
-          </div>
-        }
-        <div class="composer-settings">
-          @if (selectedModel(); as model) {
-            <div class="ratio-setting">
-              <div class="field-label">宽高比</div>
-              <div class="ratio-group" aria-label="宽高比" role="group">
-                @for (value of selectedAspectRatios(); track value) {
-                  <button
-                    class="ratio"
-                    [attr.aria-pressed]="aspectRatioValue() === value"
-                    [class.active]="aspectRatioValue() === value"
-                    [disabled]="inFlight()"
-                    (click)="setAspectRatioValue(value)"
-                  >
-                    <span [class]="aspectShape(value)"></span>
-                    {{ value }}
-                  </button>
-                }
-              </div>
-            </div>
-            <div class="model-options">
-              @if (model.protocol === 'gemini') {
-                <label class="model-option" for="image-resolution">
-                  <span class="field-label">分辨率</span>
-                  <select
-                    class="field"
-                    id="image-resolution"
-                    [disabled]="inFlight()"
-                    [ngModel]="imageResolution()"
-                    (ngModelChange)="setImageResolution($event)"
-                  >
-                    @for (value of selectedResolutions(); track value) {
-                      <option [value]="value">{{ value }}</option>
-                    }
-                  </select>
-                </label>
-              } @else {
-                <label class="model-option" for="image-size">
-                  <span class="field-label">分辨率</span>
-                  <select
-                    class="field"
-                    id="image-size"
-                    [disabled]="inFlight()"
-                    [ngModel]="imageSize()"
-                    (ngModelChange)="setImageSize($event)"
-                  >
-                    @for (value of selectedSizes(); track value) {
-                      <option [value]="value">{{ formatImageSize(value) }}</option>
-                    }
-                  </select>
-                </label>
-              }
-              @if (selectedQualities().length) {
-                <label class="model-option" for="image-quality">
-                  <span class="field-label">质量</span>
-                  <select
-                    class="field"
-                    id="image-quality"
-                    [disabled]="inFlight()"
-                    [ngModel]="imageQuality()"
-                    (ngModelChange)="setImageQuality($event)"
-                  >
-                    @for (value of selectedQualities(); track value) {
-                      <option [value]="value">{{ value }}</option>
-                    }
-                  </select>
-                </label>
-              }
-              @if (selectedComplexities().length) {
-                <label class="model-option" for="image-complexity">
-                  <span class="field-label">复杂度</span>
-                  <select
-                    class="field"
-                    id="image-complexity"
-                    [disabled]="inFlight()"
-                    [ngModel]="imageComplexity()"
-                    (ngModelChange)="setImageComplexity($event)"
-                  >
-                    @for (value of selectedComplexities(); track value) {
-                      <option [value]="value">{{ value }}</option>
-                    }
-                  </select>
-                </label>
-              }
-              @if (selectedThinkingLevels().length) {
-                <label class="model-option" for="image-thinking-level">
-                  <span class="field-label">思考强度</span>
-                  <select
-                    class="field"
-                    id="image-thinking-level"
-                    [disabled]="inFlight()"
-                    [ngModel]="imageThinkingLevel()"
-                    (ngModelChange)="setImageThinkingLevel($event)"
-                  >
-                    @for (value of selectedThinkingLevels(); track value) {
-                      <option [value]="value">{{ value }}</option>
-                    }
-                  </select>
-                </label>
-              }
-              <label class="model-option" for="image-count">
-                <span class="field-label">生成数量</span>
-                <select
-                  class="field"
-                  id="image-count"
-                  [disabled]="inFlight()"
-                  [ngModel]="imageCount()"
-                  (ngModelChange)="setImageCount(+$event)"
-                >
-                  @for (value of selectedCounts(); track value) {
-                    <option [value]="value">{{ value }} 张</option>
-                  }
-                </select>
-              </label>
-              @if (model.supportsImageEditing) {
-                <div class="model-option reference-image-option">
-                  <span class="field-label">参考图片</span>
-                  @if (referenceImage(); as file) {
-                    <div class="reference-image-selection">
-                      @if (referencePreviewUrl(); as preview) {
-                        <img [src]="preview" alt="参考图片预览" />
-                      }
-                      <span>{{ file.name }}</span>
-                      <button
-                        class="secondary sm"
-                        [disabled]="inFlight()"
-                        (click)="clearReferenceImage()"
-                        type="button"
-                      >
-                        移除
-                      </button>
-                    </div>
-                  } @else {
-                    <label class="secondary sm reference-image-add" for="reference-image-upload">添加图片</label>
-                    <input
-                      class="visually-hidden"
-                      id="reference-image-upload"
-                      [disabled]="inFlight()"
-                      (change)="readReferenceFile($event)"
-                      accept="image/png,image/jpeg"
-                      type="file"
-                    />
-                  }
-                </div>
-              }
-            </div>
-          }
-          <div class="provider-setting">
-            <label class="field-label" for="selected-model">平台模型</label>
-            <select
-              class="field"
-              id="selected-model"
-              [disabled]="settingsBusy() || localStatus() !== 'ready'"
-              [ngModel]="modelId()"
-              (ngModelChange)="chooseModel($event)"
-            >
-              <option disabled value="">暂无可用模型</option>
-              @for (model of models(); track model.id) {
-                <option [value]="model.id">{{ model.name }} · {{ model.credits }} 积分 / 张</option>
-              }
-            </select>
-            @if (selectedModel(); as model) {
-              <p>本次最多预占 {{ totalGenerationCredits() }} 积分；按张结算，失败与未开始的图片不扣。</p>
-            }
-            @if (authStatus() === 'signed-in' && targetKind() === 'platform') {
-              @if (creditAccount(); as balance) {
-                <p role="status">可用积分 {{ balance.available }} · 预占 {{ balance.reserved }}</p>
-                @if (selectedModel(); as model) {
-                  @if (balance.available < totalGenerationCredits()) {
-                    <p class="inline-alert">积分不足，请联系平台管理员发放积分。</p>
-                  }
-                }
-              }
-              <button class="text-link" [disabled]="creditBusy() || sending()" (click)="refreshCredits()" type="button">
-                {{ creditBusy() ? '正在读取积分…' : '刷新积分' }}
-              </button>
-            } @else {
-              <p>登录平台账号并取得积分后即可生成。草稿与本机作品无需登录。</p>
-            }
-            @if (creditMessage()) {
-              <p role="status">{{ creditMessage() }}</p>
-            }
-            @if (modelMessage()) {
-              <p role="status">{{ modelMessage() }}</p>
-            }
-            <button class="text-link" [disabled]="settingsBusy()" (click)="refreshModels()" type="button">
-              刷新模型
-            </button>
-          </div>
-        </div>
-        @if (relayNotice() || (error() && !panelError())) {
-          <p class="inline-alert" role="alert">{{ relayNotice() || error() }}</p>
-        }
-        @if (switchReason()) {
-          <p class="inline-alert" id="switch-reason">{{ switchReason() }}</p>
-        }
-        <button
-          class="primary generate-button"
-          [attr.aria-busy]="sending()"
-          [attr.aria-describedby]="switchReason() ? 'switch-reason' : null"
-          [disabled]="!canGenerate()"
-          (click)="generate()"
-        >
-          {{
-            sending() ? '正在生成…'
-            : modelBusy() ? '正在读取模型…'
-            : sync().busy ? '正在同步…'
-            : taskBusy() ? '请先核对原请求'
-            : authStatus() !== 'signed-in' || targetKind() !== 'platform' ? '登录后生成图片'
-            : '✧ 生成图片'
-          }}
-        </button>
-        <div class="under-button">需要联网 · 成功后保存到{{ nativeMode ? '此应用的本机目录' : '当前浏览器' }}</div>
-      </section>
+      <app-composer
+        [canGenerate]="canGenerate()"
+        [creditBusy]="creditBusy()"
+        [creditMessage]="creditMessage()"
+        [credits]="creditAccount()"
+        [draftMessage]="draftMessage()"
+        [draftStatus]="draftStatus()"
+        [generateLabel]="generateLabel()"
+        [locked]="optionsLocked()"
+        [modelMessage]="modelMessage()"
+        [notice]="composerNotice()"
+        [options]="imageOptions"
+        [promptDisabled]="sync().busy || workspaceSwitching()"
+        [promptState]="promptState()"
+        [referenceMessage]="referenceMessage()"
+        [refreshing]="modelBusy()"
+        [sending]="sending()"
+        [signedIn]="authStatus() === 'signed-in' && targetKind() === 'platform'"
+        [submitReason]="submitReason()"
+        [template]="selected()"
+        [templateImageBroken]="failedTemplateImages().has(selected()?.id ?? '')"
+        (creditsRefresh)="refreshCredits()"
+        (draftOverwrite)="overwriteDraft()"
+        (draftReload)="reloadDraft()"
+        (generate)="generate()"
+        (input)="preparingNext = true"
+        (modelChosen)="chooseModel($event)"
+        (modelsRefresh)="refreshModels()"
+        (pointerdown)="preparingNext = true"
+        (promptChanged)="onPromptChanged($event)"
+        (promptReadiness)="editorReady.set($event)"
+        (promptSubmitted)="generateFromPrompt($event)"
+        (referencePicked)="readReferenceFile($event)"
+        (templateChange)="navigate('discover')"
+        (templateImageFailed)="templateImageFailed($event)"
+      />
       <section class="studio-library" aria-label="我的图片">
         <div class="studio-library-heading">
           <div>
             <h2>我的图片</h2>
-            <p>边创作，边回看你的每一个想法。</p>
           </div>
           <a class="text-link" (click)="navigate('library', $event)" href="/library">展开图库 ↗</a>
         </div>
@@ -724,7 +496,7 @@
     </div>
   }
   @if (mediaPageVisible()) {
-    <section class="page-heading">
+    <section class="page-heading studio-heading">
       <div>
         <h1>{{ mediaPageTitle() }}</h1>
         <p>{{ mediaPageIntro() }}</p>
@@ -1675,7 +1447,7 @@
           <br />
           示例用于展示灵感，不是本产品生成结果。
         </small>
-        <button class="primary" [disabled]="inFlight() || localStatus() === 'opening'" (click)="applyTemplate(t)">
+        <button class="primary" [disabled]="editingBlocked() || localStatus() === 'opening'" (click)="applyTemplate(t)">
           {{ localStatus() === 'opening' ? '正在读取本机草稿…' : '用这个灵感创作' }}
         </button>
       </div>

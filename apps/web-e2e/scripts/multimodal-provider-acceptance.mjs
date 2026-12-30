@@ -301,11 +301,11 @@ async function runAttempt(browser, settings, directory, operation, previous, set
     await page.goto(`/${operation.id}`);
     await expect(panel.getByRole('heading', { name: operation.label, exact: true })).toBeVisible();
     const title = await inputFor(panel, operation, settings);
-    await expect(panel.getByRole('button', { name: '生成媒体', exact: true })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: '生成媒体' })).toBeEnabled();
     record.phase = 'dispatching';
     record.stage = 'generation-dispatch';
     await persist(file, record, settings);
-    await panel.getByRole('button', { name: '生成媒体', exact: true }).click();
+    await panel.getByRole('button', { name: '生成媒体' }).click();
     record.stage = 'generation-response';
     try {
       await expect(panel.getByRole('status').filter({ hasText: /^已保存到本机$/ })).toBeVisible({ timeout: 210_000 });

@@ -1,7 +1,7 @@
 import { mediaSsoRedirect, readMediaPlatformSso } from '@aiao-media/api-contracts';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { DatabaseOutdatedError, ProductApiError } from './product-http.ts';
+import { DatabaseOutdatedError, ImageLimitError, ProductApiError } from './product-http.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 const taskParameters = [
@@ -15,9 +15,17 @@ const taskParameters = [
   'p_model_label'
 ];
 const statements = {
-  media_reserve_task: {
-    sql: 'select public.media_reserve_task($1,$2,$3,$4,$5,$6,$7,$8) as result',
+  media_reserve_generation: {
+    sql: 'select public.media_reserve_generation($1,$2,$3,$4,$5,$6,$7,$8) as result',
     parameters: taskParameters
+  },
+  media_finish_generation: {
+    sql: 'select public.media_finish_generation($1) as result',
+    parameters: ['p_task']
+  },
+  media_generation_limits: {
+    sql: 'select public.media_generation_limits() as result',
+    parameters: []
   },
   media_abort_task: {
     sql: 'select public.media_abort_task($1,$2,$3,$4,$5,$6,$7,$8) as result',
@@ -37,7 +45,8 @@ interface Database {
 
 function postgresError(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-  if (code === 'PT402') return new ProductApiError(402, '可用积分不足，请查看当前余额。');
+  if (code === 'PT402') return new ProductApiError(402, '可用积分不足，请查看当前余额。', 'insufficient_credits');
+  if (code === 'PT429') return new ImageLimitError();
   if (code === 'PT404') return new ProductApiError(404, '任务不存在。');
   if (code === 'PT409') return new ProductApiError(409, '任务结算状态已变化。');
   if (code === '42883') return new DatabaseOutdatedError();
@@ -83,14 +92,16 @@ export async function assertLedgerReady(database: Database) {
      from unnest($1::text[]) name`,
     [
       [
-        'public.media_reserve_task(uuid,uuid,integer,text,text,text,text,text)',
+        'public.media_reserve_generation(uuid,uuid,integer,text,text,text,text,text)',
+        'public.media_finish_generation(uuid)',
+        'public.media_generation_limits()',
         'public.media_abort_task(uuid,uuid,integer,text,text,text,text,text)',
         'public.media_settle_credits(uuid,boolean)'
       ]
     ]
   );
   if (ready !== true)
-    throw new Error('Media SSO database is older than this service: upgrade it to schema 37 and re-run media-sso.sql');
+    throw new Error('Media SSO database is older than this service: upgrade it to schema 39 and re-run media-sso.sql');
 }
 
 /** SSO 专用数据库连接持有媒体角色，不读取中央项目密钥或旧安装数据库。 */
@@ -131,7 +142,14 @@ export async function startSsoRuntime(environment: NodeJS.ProcessEnv, origin: st
   )
     throw new Error('Media SSO database connection is invalid');
   if (url.searchParams.has('options')) throw new Error('Media SSO database URI may not change role settings');
-  const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 3000, statement_timeout: 5000 });
+  const pool = new pg.Pool({
+    connectionString,
+    max: 4,
+    connectionTimeoutMillis: 3000,
+    statement_timeout: 5000,
+    // 网络断开时数据库那边的超时传不回来，自己也要停，不然任务一直占着接单的位置
+    query_timeout: 6000
+  });
   pool.on('error', () => console.error('Media SSO database connection lost'));
   const ready = async () => {
     const result = await pool.query('select media_private.sso_runtime_ready($1,$2) as ready', [

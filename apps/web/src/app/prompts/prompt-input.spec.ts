@@ -163,6 +163,52 @@ describe('prompt editor behavior', () => {
     expect(input.value).toBe('新的主体');
   });
 
+  it.each([
+    ['正文', '.ProseMirror'],
+    ['参数框', '.prompt-field input']
+  ])('在%s里按 Ctrl/⌘ + 回车提交，不换行；按住不放只算一次，只按回车不提交', async (_name, selector) => {
+    const r = await rig(fields);
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const target = r.element.querySelector<HTMLElement>(selector)!;
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const before = r.editor.getJSON();
+    expect([press({ ctrlKey: true }), press({ metaKey: true })]).toEqual([true, true]);
+    expect(submitted).toHaveBeenCalledTimes(2);
+    expect(press({ ctrlKey: true, repeat: true })).toBe(true);
+    expect(r.editor.getJSON()).toEqual(before);
+    press({});
+    press({ shiftKey: true });
+    expect(submitted).toHaveBeenCalledTimes(2);
+  });
+
+  it('输入法组字时按 Ctrl/⌘ + 回车不提交，选完字才算', async () => {
+    const r = await rig(fields);
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const input = r.element.querySelector<HTMLInputElement>('.prompt-field input')!;
+    const press = (target: HTMLElement, init: KeyboardEventInit = {}) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true, ...init })
+      );
+    press(input, { isComposing: true });
+    press(input, { keyCode: 229 });
+    press(r.element.querySelector<HTMLElement>('.ProseMirror')!, { isComposing: true });
+    input.dispatchEvent(new Event('compositionstart'));
+    // 有的浏览器组字时的按键不带标记
+    press(input);
+    expect(submitted).not.toHaveBeenCalled();
+    input.value = '燕麦拿铁';
+    input.dispatchEvent(new Event('compositionend'));
+    press(input);
+    expect(submitted).toHaveBeenCalledOnce();
+    expect(r.changed).toHaveBeenLastCalledWith(expect.objectContaining({ values: { subject: '燕麦拿铁' } }));
+  });
+
   it('resets undo history when an external template replaces the document', async () => {
     const r = await rig();
     r.editor.commands.insertContent('旧草稿');
@@ -274,6 +320,48 @@ describe('prompt editor behavior', () => {
     runFrames();
     expect(focus).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(editor.view.dom);
+  });
+
+  it.each([
+    ['要求放到末尾时光标在最后一个字后面', true, '第一段\n第二段，接着写'],
+    ['不要求时光标留在原处', false, '，接着写第一段\n第二段']
+  ])('%s', async (_name, atEnd, text) => {
+    const r = await rig(plainPrompt('第一段\n第二段'));
+    const run = captureFrames();
+    r.component.focus(atEnd);
+    r.fixture.detectChanges();
+    run();
+    expect(document.activeElement).toBe(r.editor.view.dom);
+    r.editor.commands.insertContent('，接着写');
+    expect(r.editor.getText({ blockSeparator: '\n' })).toBe(text);
+  });
+
+  it('在首页按住回车过来的，后面的重复不算换行；在这里自己按的照常', async () => {
+    const r = await rig(plainPrompt('雨后的山谷'));
+    const run = captureFrames();
+    const enter = (repeat: boolean) =>
+      r.editor.view.dom.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, repeat })
+      );
+    const lines = () => r.editor.getText({ blockSeparator: '\n' }).split('\n').length;
+    r.component.focus(true);
+    r.fixture.detectChanges();
+    run();
+    enter(true);
+    enter(true);
+    expect(lines()).toBe(1);
+    enter(false);
+    enter(true);
+    expect(lines()).toBe(3);
+  });
+
+  it('按 Ctrl/⌘ + 回车时一起交出按下的时间', async () => {
+    const r = await rig();
+    const submitted = vi.fn();
+    r.component.submitted.subscribe(submitted);
+    const event = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    r.editor.view.dom.dispatchEvent(event);
+    expect(submitted.mock.calls).toEqual([[event.timeStamp]]);
   });
 
   it('restores editor-owned focus after a temporary disabled cycle', async () => {

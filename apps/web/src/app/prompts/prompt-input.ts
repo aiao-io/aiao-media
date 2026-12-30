@@ -68,6 +68,7 @@ export class PromptInput implements AfterViewInit, OnDestroy {
   /** 停用前焦点在哪里，恢复后放回去。 */
   private focusTarget: 'editor' | HTMLInputElement | null = null;
   private readonly focusPending = signal(false);
+  private caretAtEnd = false;
   /** 每个参数框结束选字的办法：输入法选到一半的字也交给编辑器。 */
   private readonly finishFields = new Set<() => void>();
   private historyBoundary?: () => void;
@@ -75,6 +76,8 @@ export class PromptInput implements AfterViewInit, OnDestroy {
   readonly disabled = input(false);
   readonly changed = output<PromptState>();
   readonly readiness = output<boolean>();
+  /** 按了 Ctrl/⌘ + 回车，值是按下的时间，和 `performance.now()` 同一个起点。 */
+  readonly submitted = output<number>();
   readonly host = viewChild.required<ElementRef<HTMLElement>>('host');
   readonly error = signal('');
   readonly ready = signal(false);
@@ -92,7 +95,10 @@ export class PromptInput implements AfterViewInit, OnDestroy {
           this.focusPending.set(false);
           return true;
         },
-        () => editor.view.focus()
+        () => {
+          if (this.caretAtEnd) editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+          editor.view.focus();
+        }
       );
     });
     effect(() => {
@@ -215,6 +221,7 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             });
             this.finishFields.add(finish);
             input.addEventListener('keydown', event => {
+              if (!composing && this.submitKey(event)) return;
               if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !composing) {
                 event.preventDefault();
                 if (event.shiftKey) editor.commands.redo();
@@ -251,6 +258,18 @@ export class PromptInput implements AfterViewInit, OnDestroy {
             class: 'prompt-editor',
             id: 'image-prompt'
           },
+          handleDOMEvents: {
+            // 在首页按住回车过来的，后面的重复不算在这里换行。iPad 和 Android 上 handleKeyDown 收到的回车
+            // 是编辑器补发的，看不出是不是重复，所以要看原来的按键
+            keydown: (_view, event) => {
+              const held = this.caretAtEnd && event.key === 'Enter' && event.repeat;
+              if (held) event.preventDefault();
+              else this.caretAtEnd = false;
+              return held;
+            }
+          },
+          // 编辑器原来把这个组合键当成换行，要先接住
+          handleKeyDown: (_view, event) => this.submitKey(event),
           handlePaste: (view, event) => {
             if (this.disabled()) return true;
             event.preventDefault();
@@ -302,8 +321,11 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       this.initializing = false;
     }
   }
-  focus() {
-    if (!this.destroyed && !this.disabled()) this.focusPending.set(true);
+  /** 默认不动光标；`atEnd` 放到文字末尾，接着往下写。 */
+  focus(atEnd = false) {
+    if (this.destroyed || this.disabled()) return;
+    this.caretAtEnd = atEnd;
+    this.focusPending.set(true);
   }
   undo() {
     if (!this.disabled()) this.editor?.commands.undo();
@@ -327,6 +349,14 @@ export class PromptInput implements AfterViewInit, OnDestroy {
       this.preview.set(true);
       this.message.set('复制失败，请在预览中手动选择正文');
     }
+  }
+  /** 是提交的组合键就处理掉。输入法组字时的不算，按住不放也只算一次。 */
+  private submitKey(event: KeyboardEvent): boolean {
+    if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.isComposing || event.keyCode === 229)
+      return false;
+    event.preventDefault();
+    if (!event.repeat) this.submitted.emit(event.timeStamp);
+    return true;
   }
   private finishComposing() {
     for (const finish of this.finishFields) finish();

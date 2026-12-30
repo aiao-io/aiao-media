@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type BrowserContext, type Page, type WebSocket } from '@playwright/test';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { seedRemoteImagePreviews } from './remote-image-preview.fixture.mts';
 import { storageObjectFixture } from './storage-object.fixture.mts';
 
 let admin: SupabaseClient;
+let serviceUrl: string;
 let anonKey: string;
 const ids = new Set<string>();
 const storageFixtures = new Set<Awaited<ReturnType<typeof storageObjectFixture>>>();
@@ -28,6 +29,7 @@ test.beforeAll(async () => {
         env: { SERVICE_ROLE_KEY: process.env['AIAO_FIXTURE_SERVICE']!, ANON_KEY: process.env['AIAO_FIXTURE_ANON']! }
       }
     : await localEnvironment();
+  serviceUrl = local.url;
   anonKey = local.env['ANON_KEY'];
   admin = createClient(local.url, local.env['SERVICE_ROLE_KEY'], {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
@@ -495,6 +497,129 @@ test('离线多次编辑与重开可推送，修改冲突和删除冲突保留�
   } finally {
     await context.close();
   }
+});
+
+/** 看着页面的实时连接：`opened` 是建过的，`connected` 是现在加入了频道的条数。要在打开页面之前调。 */
+function watchRealtime(page: Page) {
+  const opened: WebSocket[] = [];
+  const joined = new Set<WebSocket>();
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.startsWith('/realtime/')) return;
+    opened.push(socket);
+    socket.on('framereceived', ({ payload }) => {
+      if (/"realtime:.*"phx_reply".*"status":"ok"/.test(String(payload))) joined.add(socket);
+    });
+  });
+  return { opened, connected: () => opened.filter(socket => joined.has(socket) && !socket.isClosed()).length };
+}
+const disableMedia = (id: string, disabled: boolean) =>
+  admin.from('media_accounts').update({ disabled }).eq('user_id', id).throwOnError();
+const lostAccess = '账号已失去同步权限，本机副本保留。';
+
+for (const action of ['立即同步', '刷新积分'])
+  test(`媒体访问停用以后，点「${action}」就断开实时连接、不再重连，本机草稿还在；恢复以后重新连上`, async ({
+    page
+  }) => {
+    const user = await account();
+    const { opened, connected } = watchRealtime(page);
+    const sync = page.getByLabel('工作区同步');
+    await page.goto('/images');
+    await editDraft(page, '停用前的草稿');
+    await enableReplica(page, user);
+    await expect.poll(connected, { timeout: 25000 }).toBe(1);
+
+    await disableMedia(user.id, true);
+    await page.getByRole('dialog', { name: '我的账号' }).getByRole('button', { name: action, exact: true }).click();
+    await expect(sync.getByText(lostAccess, { exact: true })).toBeVisible({ timeout: 25000 });
+    await expect(sync.locator('p.sync-state')).toContainText('同步未完成');
+    await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
+    const before = opened.length;
+    await page.getByRole('button', { name: '关闭账号窗口' }).click();
+    await editDraft(page, '停用以后接着写的草稿');
+    // 同步副本断线后 1 秒起重连，等过前几次
+    await page.waitForTimeout(8000);
+    expect(opened).toHaveLength(before);
+
+    await disableMedia(user.id, false);
+    await page.getByRole('button', { name: '我的账号', exact: true }).click();
+    await synchronizePage(page);
+    await expect.poll(connected, { timeout: 25000 }).toBe(1);
+    await page.getByRole('button', { name: '关闭账号窗口' }).click();
+    await expect(page.locator('[contenteditable=true]')).toContainText('停用以后接着写的草稿');
+  });
+
+test('同步开着、页面一直不动：媒体访问停用以后，下一次每分钟的核对就断开', async ({ page }) => {
+  const user = await account();
+  const { opened, connected } = watchRealtime(page);
+  await page.clock.install();
+  await page.goto('/images');
+  await enableReplica(page, user);
+  await expect.poll(connected, { timeout: 25000 }).toBe(1);
+
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(2000);
+  expect(connected()).toBe(1);
+
+  await disableMedia(user.id, true);
+  await page.clock.fastForward(60_000);
+  await expect(page.getByLabel('工作区同步').getByText(lostAccess, { exact: true })).toBeVisible();
+  await expect.poll(() => opened.every(socket => socket.isClosed())).toBe(true);
+});
+
+test('推送途中媒体访问停用：断开，草稿留在本机；恢复以后再同步，照样推上去', async ({ page }) => {
+  const user = await account();
+  const { opened } = watchRealtime(page);
+  await page.goto('/images');
+  await editDraft(page, '停用前的草稿');
+  await enableReplica(page, user);
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+  await editDraft(page, '推送途中的草稿');
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  const pushing = '**/rest/v1/rpc/rx_mutations*';
+  await page.route(pushing, async route => {
+    await disableMedia(user.id, true);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: '立即同步', exact: true }).click();
+  const sync = page.getByLabel('工作区同步');
+  await expect(sync.getByText(lostAccess, { exact: true })).toBeVisible({ timeout: 25000 });
+  await expect.poll(() => opened.every(socket => socket.isClosed()), { timeout: 25000 }).toBe(true);
+
+  await page.unroute(pushing);
+  await disableMedia(user.id, false);
+  await synchronizePage(page);
+  await expect(sync.getByRole('heading', { name: '草稿存在冲突', exact: true })).toHaveCount(0);
+  const { data } = await admin.from('media_sync_records').select('payload').eq('createdBy', user.id).single();
+  expect(data?.payload).toContain('推送途中的草稿');
+  await page.getByRole('button', { name: '关闭账号窗口' }).click();
+  await expect(page.locator('[contenteditable=true]')).toContainText('推送途中的草稿');
+});
+
+test('同步开着时账号服务暂时不可用：切回页面没核对成，登录和实时连接都留着，恢复以后自己核对', async ({ page }) => {
+  const user = await account();
+  const { opened, connected } = watchRealtime(page);
+  await page.goto('/images');
+  await enableReplica(page, user);
+  await expect.poll(connected, { timeout: 25000 }).toBe(1);
+  const verification = '**/auth/v1/user';
+  await page.route(verification, route =>
+    route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '{}' })
+  );
+  const failed = page.waitForResponse(response => new URL(response.url()).pathname === '/auth/v1/user');
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  expect((await failed).status()).toBe(503);
+  await page.waitForTimeout(2000);
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  expect(connected()).toBe(1);
+
+  const verified = page.waitForResponse(
+    response => new URL(response.url()).pathname === '/auth/v1/user' && response.ok(),
+    { timeout: 25000 }
+  );
+  await page.unroute(verification);
+  await verified;
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  expect([opened.length, connected()]).toEqual([1, 1]);
 });
 
 test('加入已有工作区时断了，接着写的草稿在重试以后还在，和同步端的记成冲突', async ({ page, browser, baseURL }) => {
@@ -1490,7 +1615,7 @@ test('后台直连与兼容：没有启用工作台时运营和平台页面照�
   await signInAdmin(page, '', 'users');
   const menu = adminMenu(page);
   const entries = menu.getByRole('listitem').getByRole('link');
-  await expect(entries).toHaveText(['媒体平台', '用户与积分', '任务与用量', '操作记录']);
+  await expect(entries).toHaveText(['媒体平台', '用户与积分', '任务与用量', '生成设置', '操作记录']);
   await menu.getByRole('button', { name: '设置', exact: true }).click();
   await expect(entries).toHaveText(['账户资料']);
   await menu.getByRole('button', { name: '返回主菜单', exact: true }).click();
@@ -1499,6 +1624,7 @@ test('后台直连与兼容：没有启用工作台时运营和平台页面照�
     ['platforms', '媒体平台', '媒体平台配置'],
     ['users', '用户与积分', '用户与积分'],
     ['tasks', '任务与用量', '任务与用量'],
+    ['generation-settings', '生成设置', '生成设置'],
     ['operations', '操作记录', '操作记录']
   ]) {
     await entries.filter({ hasText: entry }).click();
@@ -1734,6 +1860,107 @@ test('后台直连与兼容：自己和其他管理员不能停用，权限被�
   // 页面先清空自己，外壳重新核对角色之后换成没有权限的说明
   await expect(page.getByRole('alert').filter({ hasText: '没有权限打开「用户与积分」' })).toBeVisible();
   await expect(page.getByText(colleague.email)).toHaveCount(0);
+});
+
+test('后台直连与兼容：图片上限改了马上生效并记进操作记录，两个管理员不会互相盖掉，普通用户改不了', async ({ page }) => {
+  const actor = await signInAdmin(page, 'generation-settings');
+  const [colleague, owner] = [await administrator(), await account()];
+  const sessionOf = async (user: { email: string; password: string }) => {
+    const client = createClient(serviceUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+    expect((await client.auth.signInWithPassword(user)).error).toBeNull();
+    return client;
+  };
+  const [second, member] = [await sessionOf(colleague), await sessionOf(owner)];
+  const current = async () => (await second.rpc('media_console_generation_settings')).data;
+  const set = async (client: SupabaseClient, limit: number) =>
+    client.rpc('media_console_set_image_limit', {
+      p_image_limit: limit,
+      p_revision: (await current()).revision,
+      p_request_id: randomUUID()
+    });
+  const reserve = (task = randomUUID()) => {
+    const digest = createHash('sha256').update(randomUUID()).digest('hex');
+    return admin.rpc('media_reserve_generation', {
+      p_owner: owner.id,
+      p_task: task,
+      p_cost: 1,
+      p_fingerprint: digest,
+      p_token_hash: digest,
+      p_operation: 'text-to-image',
+      p_model_id: 'fixture-model',
+      p_model_label: '验收模型'
+    });
+  };
+  // 整个部署共用一份，别的用例也按默认的 3 判断
+  expect((await current()).imageLimit).toBe(3);
+  try {
+    const funded = await admin.rpc('media_admin_adjust_credits', {
+      p_actor: actor.id,
+      p_target: owner.id,
+      p_delta: 100,
+      p_reason: '验收额度',
+      p_request_id: randomUUID()
+    });
+    expect(funded.error).toBeNull();
+    const generating = Array.from({ length: 3 }, () => randomUUID());
+    for (const task of generating) expect((await reserve(task)).error).toBeNull();
+    expect((await reserve()).error?.code).toBe('PT429');
+
+    const region = page.getByRole('region', { name: '图片上限', exact: true });
+    const field = region.getByLabel('每个账号最多同时生成几张图片', { exact: true });
+    const save = async (limit: number) => {
+      await field.fill(String(limit));
+      await region.getByRole('button', { name: '保存', exact: true }).click();
+      await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: `改成 ${limit} 张`, exact: true })
+        .click();
+    };
+    await expect(region).toContainText('现在是 3 张');
+    await field.fill('11');
+    await region.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(region.getByRole('alert')).toHaveText('请填写 1 到 10 的整数。');
+    await expect(field).toBeFocused();
+    await save(5);
+    await expect(region.getByRole('status')).toContainText('已改成 5 张');
+    await expect(region).toContainText(`现在是 5 张，上次由 ${actor.email} 于`);
+    // 不用重启：已经占着 3 张，还能再提交 2 张
+    for (let index = 0; index < 2; index++) expect((await reserve()).error).toBeNull();
+    expect((await reserve()).error?.code).toBe('PT429');
+
+    // 另一个管理员先改了，这边再保存不会盖掉
+    expect((await set(second, 1)).error).toBeNull();
+    await save(8);
+    await expect(region.getByRole('alert')).toContainText(`设置已经被改过，现在是 1 张，由 ${colleague.email} 于`);
+    await expect(field).toHaveValue('1');
+    // 改小以后，正在生成的照常结束和扣费
+    for (const task of generating) {
+      expect((await admin.rpc('media_finish_generation', { p_task: task })).error).toBeNull();
+      expect((await admin.rpc('media_settle_credits', { p_task: task, p_received: true })).data).toMatchObject({
+        state: 'charged'
+      });
+    }
+
+    // 普通用户改不了
+    expect((await set(member, 9)).error?.code).toBe('42501');
+    expect((await member.rpc('media_console_generation_settings')).error?.code).toBe('42501');
+    expect((await current()).imageLimit).toBe(1);
+
+    await page.goto('/admin/operations');
+    await page.getByRole('combobox', { name: '操作', exact: true }).selectOption('generation-settings');
+    await page.getByLabel('操作人或对象', { exact: true }).fill(actor.email);
+    await page.getByRole('button', { name: '查找', exact: true }).click();
+    const records = page.getByRole('region', { name: '操作记录列表' });
+    await expect(records).toContainText('共 1 条');
+    await records.getByRole('row', { name: '修改生成设置' }).press('Enter');
+    const record = page.getByRole('region', { name: '修改生成设置', exact: true });
+    await expect(record.getByRole('row', { name: '每个账号最多同时生成几张图片 3 5' })).toBeVisible();
+    await expect(record).toContainText(actor.email);
+  } finally {
+    expect((await set(second, 3)).error).toBeNull();
+  }
 });
 
 test('后台直连与兼容：任务列表与用量按能力和模型对得上，升级前的任务显示未记录', async ({ page }) => {

@@ -60,7 +60,7 @@ async function loadDeclaration(entry, outDir) {
     stdin: {
       contents: [
         `export { ENTITIES, WORKBENCH_SCHEMA_VERSION } from ${JSON.stringify(entry)};`,
-        `export * from '@rx-admin-template/collaboration/schema';`
+        `export * from '@aiao/rx-collaboration/schema';`
       ].join('\n'),
       resolveDir: workbench,
       loader: 'ts'
@@ -106,7 +106,12 @@ export async function runSchemaManifest(options = {}) {
     if (options.check) {
       if (lockValue === undefined)
         return { ok: false, lines: [`${path.basename(lockFile)} is missing; run the generator`], wrote: [] };
-      const lines = await tools.checkSchemaManifest(manifest, committed, tools.parseSchemaLock(lockValue));
+      const lines = await tools.checkSchemaManifest(
+        manifest,
+        committed,
+        tools.parseSchemaLock(lockValue),
+        tools.ENTITIES
+      );
       return { ok: lines.length === 0, lines, wrote: [] };
     }
     // 清单在而指纹表不在：指纹表是登记记录，丢了要从版本库找回，不能当成第一次生成
@@ -117,7 +122,7 @@ export async function runSchemaManifest(options = {}) {
         wrote: []
       };
     const lock = lockValue === undefined ? { versions: [] } : tools.parseSchemaLock(lockValue);
-    const plan = await tools.planSchemaGeneration(manifest, lock);
+    const plan = await tools.planSchemaGeneration(manifest, lock, tools.ENTITIES);
     if (plan.kind === 'rejected') return { ok: false, lines: plan.problems, wrote: [] };
     const wrote = [];
     if (committed === undefined || serialize(plan.manifest) !== serialize(committed)) {

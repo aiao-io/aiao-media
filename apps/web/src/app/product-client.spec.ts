@@ -177,3 +177,38 @@ it('授权期间切换账号会停止测试账本写入，同一账号只请求�
   await client.billing(userId, 'checkout', {});
   expect(fetch).toHaveBeenCalledWith('/api/platform/checkout', expect.objectContaining({ method: 'POST' }));
 });
+
+describe('带账号令牌的请求因为没有权限被拒', () => {
+  const storageDenied = () => Response.json({ statusCode: '403', code: 'AccessDenied' }, { status: 400 });
+
+  it.each<[string, () => Response]>([
+    ['401', () => new Response('{}', { status: 401 })],
+    ['403', () => new Response('{}', { status: 403 })],
+    ['存储服务用 400 答的没有权限', storageDenied]
+  ])('%s：说一声，答复原样交给调用方', async (_name, answer) => {
+    const denied = vi.fn();
+    const client = new ProductClient(async () => access, denied);
+    vi.mocked(fetch).mockImplementation(async () => answer());
+    const response = await client.send('https://account.example/storage/v1/object', { method: 'POST' });
+    expect(fetch).toHaveBeenCalledWith('https://account.example/storage/v1/object', { method: 'POST' });
+    expect(await response.text()).toBe(await answer().text());
+    expect(denied).toHaveBeenCalledOnce();
+    await expect(client.credits()).rejects.toThrow();
+    expect(denied).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([200, 400, 402, 404, 409, 429, 500, 503])('HTTP %i 不是没有权限，不说', async status => {
+    const denied = vi.fn();
+    respond({}, status);
+    await new ProductClient(async () => access, denied).credits().catch(() => undefined);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(denied).not.toHaveBeenCalled();
+  });
+
+  it('断网不是没有权限，不说', async () => {
+    const denied = vi.fn();
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(new ProductClient(async () => access, denied).credits()).rejects.toThrow('产品服务暂不可用');
+    expect(denied).not.toHaveBeenCalled();
+  });
+});

@@ -1,16 +1,16 @@
 import { AiaoRx, SyncType } from '@aiao/rx';
+import {
+  spaceAccessOf,
+  type CollaborationOptions,
+  type mountCollaboration,
+  type TeamDatabaseFactory
+} from '@aiao/rx-collaboration';
 import type { I18n } from '@aiao/rx-i18n';
 import { aiaoRxPluginSearch } from '@aiao/rx-plugin-search';
 import { Component, inject, provideZonelessChangeDetection, signal, type WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import {
-  spaceAccessOf,
-  type CollaborationOptions,
-  type mountCollaboration,
-  type TeamDatabaseFactory
-} from '@rx-admin-template/collaboration';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleAccount } from '../console/console-account';
 import { collaborationLabels } from '../entities/collaboration-labels';
@@ -44,8 +44,8 @@ const mocks = vi.hoisted(() => ({
 }));
 mocks.role = signal<ConsoleRole | null | undefined>(undefined);
 
-vi.mock('@rx-admin-template/collaboration', async importOriginal => {
-  const original = await importOriginal<typeof import('@rx-admin-template/collaboration')>();
+vi.mock('@aiao/rx-collaboration', async importOriginal => {
+  const original = await importOriginal<typeof import('@aiao/rx-collaboration')>();
   return {
     ...original,
     mountCollaboration: mocks.mount,
@@ -84,8 +84,8 @@ vi.mock('@aiao/rx-angular', () => ({ useAiaoRx: () => mocks.database }));
 // 实体页出口（SpaceDatabase）渲染时用：只翻译出口自己的提示
 vi.mock('@aiao/rx-i18n-angular', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../rx/team-database', () => ({ createTeamDatabase: mocks.createTeamDatabase }));
-vi.mock('@rx-admin-template/collaboration/auth', async importOriginal => ({
-  ...(await importOriginal<typeof import('@rx-admin-template/collaboration/auth')>()),
+vi.mock('@aiao/rx-collaboration/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@aiao/rx-collaboration/auth')>()),
   authSession: () => ({})
 }));
 vi.mock('../shell/offline-shell', () => ({ offlineShell: () => mocks.offlineShell }));

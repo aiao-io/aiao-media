@@ -1,4 +1,5 @@
 import {
+  MediaAccessRefused,
   productPayloadText,
   productRecordId,
   validateSyncPayload,
@@ -9,11 +10,11 @@ import {
 } from '@aiao-media/api-contracts';
 import type { TransactionExecutor } from '@aiao/rx';
 import { AiaoRx, AiaoRxSync, Entity, EntityBase, PropertyType, SyncType, type Conflict, type UUID } from '@aiao/rx';
-import { AiaoRxAdapterSupabase } from '@aiao/rx-adapter-supabase';
+import { AiaoRxAdapterSupabase, type SupabaseAdapterOptions } from '@aiao/rx-adapter-supabase';
 import { aiaoRxPluginHistory } from '@aiao/rx-plugin-history';
 import { aiaoRxPluginSync } from '@aiao/rx-plugin-sync';
 import { SupabaseClient } from '@supabase/supabase-js';
-import { firstValueFrom } from 'rxjs';
+import { concatMap, firstValueFrom, type Observable } from 'rxjs';
 import { serializePrompt } from '../app/prompts/prompt-state';
 import type { ProductAuthorization } from '../app/supabase-auth';
 import { configureLocalAdapter, localAdapterName } from '../platform/local-backend';
@@ -161,6 +162,29 @@ function models() {
   }
   return { Record, ConflictRow, PublishedWork, ReportOutbox, Baseline, Acknowledged };
 }
+/**
+ * 推送被拒以后，同步包会读一遍远端的行：读不到就当作远端没有，把本机的行也去掉。账号停用时远端一行都读不到，
+ * 本机的行一去掉，恢复权限以后修订号就对不上，再也推不上去。所以读不全时先确认账号还能用；没确认成就报错，
+ * 这一轮的回执不落库，下一次同步原样重推。
+ */
+export class ProductRemote extends AiaoRxAdapterSupabase {
+  constructor(
+    host: AiaoRx,
+    options: SupabaseAdapterOptions,
+    private readonly confirmAccount: () => Promise<void>
+  ) {
+    super(host, options);
+  }
+
+  override findByIds<T>(entityName: string, ids: string[]): Observable<T[]> {
+    return super.findByIds<T>(entityName, ids).pipe(
+      concatMap(async rows => {
+        if (rows.length < ids.length) await this.confirmAccount();
+        return rows;
+      })
+    );
+  }
+}
 const emptyWhere = { combinator: 'and' as const, rules: [] };
 
 /** 私有工作区之外的 DTO 副本；推拉、水位和出站变更由 AiaoRx 插件维护。 */
@@ -223,10 +247,14 @@ export class ProductSyncStore {
     db.adapter(
       'supabase',
       host =>
-        new AiaoRxAdapterSupabase(host, {
-          client,
-          rlsCheck: { failureMode: 'throw', tables: [{ schema: 'public', table: 'media_sync_records' }] }
-        })
+        new ProductRemote(
+          host,
+          {
+            client,
+            rlsCheck: { failureMode: 'throw', tables: [{ schema: 'public', table: 'media_sync_records' }] }
+          },
+          () => store.confirmAccount()
+        )
     );
     const store = new ProductSyncStore(db, client, types, replicaId, workspaceId, lifetime);
     try {
@@ -349,7 +377,19 @@ export class ProductSyncStore {
   }
 
   synchronize(apply?: ApplyProductSync, options: ProductSyncOptions = {}): Promise<ProductSyncResult> {
-    return this.exclusive(() => this.syncRound(apply, options));
+    return this.exchange(() => this.syncRound(apply, options));
+  }
+
+  /**
+   * 问同步服务有哪些能力。它只看账号能不能用；断网和 5xx 不是这两个状态码。
+   *
+   * @throws MediaAccessRefused 账号不能用了
+   */
+  async accountCapabilities(): Promise<{ data: unknown; error: unknown }> {
+    const { data, error, status } = await this.client.rpc('media_sync_capabilities');
+    this.assertActive();
+    if (status === 401 || status === 403) throw new MediaAccessRefused('账号已失去同步权限，本机副本保留。');
+    return { data, error };
   }
 
   enqueueReports(reports: TaskReport[]): Promise<void> {
@@ -383,7 +423,7 @@ export class ProductSyncStore {
     local?: { payload: ProductRecordPayload; deleted: boolean },
     apply?: ApplyProductSync
   ): Promise<ProductSyncResult> {
-    return this.exclusive(async () => {
+    return this.exchange(async () => {
       await this.negotiateImageReferences();
       await this.pull();
       const conflict = (await this.conflicts()).find(item => item.id === conflictId);
@@ -675,9 +715,13 @@ export class ProductSyncStore {
     await this.retainConflictImages({ ...snapshot, id: saved.id });
   }
 
+  private async confirmAccount(): Promise<void> {
+    const { error } = await this.accountCapabilities();
+    if (error) throw new Error('远程记录暂不可读，本机改动保留。');
+  }
+
   private async negotiateImageReferences(): Promise<void> {
-    const { data, error } = await this.client.rpc('media_sync_capabilities');
-    this.assertActive();
+    const { data, error } = await this.accountCapabilities();
     if (error || !data || typeof data !== 'object') throw new Error('平台同步引用能力暂不可读，本机副本保留。');
     const capabilities = data as Record<string, unknown>;
     if (
@@ -776,6 +820,15 @@ export class ProductSyncStore {
 
   private assertActive(): void {
     if (this.closed || this.lifetime.signal.aborted) throw new Error('同步已暂停。');
+  }
+  /** 和服务端来回要发好几个请求，途中账号可能被停用：没成时再问一次账号，账号还能用才照原来的原因报。 */
+  private exchange<T>(operation: () => Promise<T>): Promise<T> {
+    return this.exclusive(() =>
+      operation().catch(async (error: unknown) => {
+        if (!(error instanceof MediaAccessRefused)) await this.accountCapabilities();
+        throw error;
+      })
+    );
   }
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return navigator.locks.request(`aiao-media-sync-${this.replicaId}`, async () => {

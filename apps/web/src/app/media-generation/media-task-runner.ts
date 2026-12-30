@@ -301,6 +301,7 @@ export class MediaTaskRunner {
     const result = await runMediaRelayTask({
       id: task.id,
       authorize: this.relayAuthorization(this.owners()[task.id]),
+      send: this.host.client().send,
       ticket,
       request: null,
       ...submitted,
@@ -440,7 +441,7 @@ export class MediaTaskRunner {
     const ticket = this.tickets[id];
     if (!ticket) return false;
     const authorize = this.relayAuthorization(this.owners()[id]);
-    return deleteRelayTask(id, ticket, this.host.signal, authorize).catch(() => null);
+    return deleteRelayTask(id, ticket, this.host.signal, this.host.client().send, authorize).catch(() => null);
   }
 
   private async dropTicket(store: LocalMediaStore, id: string): Promise<boolean> {

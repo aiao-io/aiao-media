@@ -490,7 +490,7 @@ test('生成页右侧共用我的图片，筛选复用后生成的新图自动�
   await expect(page).toHaveURL(/\/images$/);
   await library.getByRole('button', { name: '清空筛选', exact: true }).click();
   await editor.fill('创作页新增的图片');
-  await page.getByRole('button', { name: '✧ 生成图片', exact: true }).click();
+  await page.getByRole('button', { name: '✧ 生成图片' }).click();
   await expect(cards).toHaveCount(7);
   await expect(cards.first()).toContainText('创作页新增的图片');
   await expect(cards.first().getByAltText('本机生成作品')).toBeVisible();

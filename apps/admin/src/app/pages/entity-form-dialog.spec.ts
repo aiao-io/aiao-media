@@ -1,8 +1,21 @@
 import { AiaoRx, getEntityMetadata } from '@aiao/rx';
 import type { EntityDetailComponent, EntityDetailDialogData } from '@aiao/rx-model-angular';
-import { buildFormFields, type FormFieldConfig, type FormValidationResult } from '@aiao/rx-model/headless';
+import {
+  buildFormFields,
+  type FormFieldConfig,
+  type FormFieldValidationError,
+  type FormIssue
+} from '@aiao/rx-model/headless';
 import type { DialogConfig, DialogRef } from '@angular/cdk/dialog';
-import { Component, input, output, provideZonelessChangeDetection, signal, type ComponentRef } from '@angular/core';
+import {
+  Component,
+  input,
+  output,
+  provideZonelessChangeDetection,
+  signal,
+  type ComponentRef,
+  type Signal
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
 import { describe, expect, it } from 'vitest';
@@ -23,14 +36,16 @@ class FormProbe {
   readonly formFields = input<FormFieldConfig[]>();
   readonly creationChain = input<string[]>();
   readonly draftFormData = signal<Record<string, unknown>>({});
-  readonly formErrors = signal<FormValidationResult | null>(null);
+  /** 表单自己报的错 */
+  readonly issues = signal<readonly FormIssue[]>([]);
+  /** 显示在字段旁边的错误，保存失败的排在前面 */
+  saveFieldErrors: Signal<readonly FormFieldValidationError[]> = signal([]);
   readonly options$ = new BehaviorSubject<unknown[]>([]);
   readonly parentEntityForRelation = signal({ id: 'record', options$: this.options$ });
   readonly draftEntitySignal = signal(null);
   readonly tabs = signal([]);
   readonly fieldChanged = output<{ field: string; value: unknown }>();
   readonly detailForm = () => ({
-    snapshot: { data: this.draftFormData(), errors: [] },
     setField: (field: string, value: unknown) => this.draftFormData.update(data => ({ ...data, [field]: value }))
   });
 }
@@ -58,11 +73,11 @@ async function setup(dialogData: unknown = data) {
     } as unknown as DialogRef<unknown, EntityDetailComponent>,
     dialogData
   );
-  const change = async (draft: Record<string, unknown>, errors = form.formErrors()) => {
+  const change = async (draft: Record<string, unknown>, issues: readonly FormIssue[] = []) => {
     form.draftFormData.set(draft);
-    form.formErrors.set(errors);
+    form.issues.set(issues);
     await fixture.whenStable();
-    return form.formErrors()?.errors.map(error => error.field) ?? [];
+    return form.saveFieldErrors().map(error => error.field);
   };
   const field = (name: string) => form.formFields()?.find(item => item.field === name);
   return { form, change, field, stable: () => fixture.whenStable() };
@@ -97,20 +112,19 @@ describe('实体表单的对话框', () => {
     expect(await change({ ...wrong, tags: '陶器' })).toEqual([]);
   });
 
-  it('表单自己的错误保留，同一个字段不重复报；表单清掉错误之后补回还没改对的', async () => {
-    const { form, change } = await setup();
+  it('表单自己报了错的字段不重复报；表单清掉错误之后补回还没改对的', async () => {
+    const { change } = await setup();
     const wrong = { name: '一只陶杯', key: 'Not A Key', visibility: 'internal', tags: '字'.repeat(61) };
-    const required = { valid: false, errors: [{ field: 'key', message: '必填' }] };
-    expect(await change(wrong, required)).toEqual(['key', 'tags']);
-    expect(form.formErrors()?.errors[0].message).toBe('必填');
-    expect((await change(wrong, null)).sort()).toEqual(['key', 'tags']);
+    const required: FormIssue = { key: 'field:key', source: 'validation', fields: ['key'], message: '必填' };
+    expect(await change(wrong, [required])).toEqual(['tags']);
+    expect((await change(wrong)).sort()).toEqual(['key', 'tags']);
   });
 
   it('标识和另一条记录重复时说出是哪条，改掉就消失；修改自己时不算', async () => {
     const { form, change } = await setup();
     const typed = { name: '一只陶杯', key: 'taken', visibility: 'internal' };
     expect(await change(typed)).toEqual(['key']);
-    expect(form.formErrors()?.errors[0].message).toBe('和「已有的」的标识重复，合并前要改成不同的');
+    expect(form.saveFieldErrors()[0].message).toBe('和「已有的」的标识重复，合并前要改成不同的');
     expect(await change({ ...typed, key: 'free' })).toEqual([]);
     TestBed.resetTestingModule();
     const own = await setup({ ...data, formMode: 'edit', entityId: 'other' });

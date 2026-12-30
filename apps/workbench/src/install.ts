@@ -3,7 +3,7 @@ import {
   readInstallBaseline,
   servicePasswordStatement,
   verifyInstallSet
-} from '@rx-admin-template/collaboration/server';
+} from '@aiao/rx-collaboration/server';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type pg from 'pg';

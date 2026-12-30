@@ -1,4 +1,4 @@
-import { redirectTarget } from '@rx-admin-template/collaboration/auth';
+import { redirectTarget } from '@aiao/rx-collaboration/auth';
 
 /** 平台统一登录期间暂存要回去的地址。放在标签页自己的存储里，两个标签页同时登录不会互相覆盖。 */
 const RETURN_KEY = 'aiao-media-admin-return-v1';

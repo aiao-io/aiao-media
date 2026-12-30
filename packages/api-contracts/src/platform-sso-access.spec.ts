@@ -65,6 +65,17 @@ describe('Media 子应用授权', () => {
     expect(failure).toBeInstanceOf(MediaAccessRefused);
     expect(failure.message).toBe(message);
   });
+  it('用户端还要问 Media 自己：账号停用了，平台权限还在也算拒绝', async () => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ tenant_id: tenant }))
+      .mockResolvedValueOnce(Response.json(true))
+      .mockResolvedValueOnce(Response.json(false));
+    const failure = await checkMediaPlatformAccess(config, 'user-session', 'use', send).catch(error => error);
+    expect(failure).toBeInstanceOf(MediaAccessRefused);
+    expect(failure.message).toBe('账号已停用或没有此应用权限，请联系平台管理员。');
+    expect(send).toHaveBeenNthCalledWith(3, `${config.url}/rest/v1/rpc/media_sso_member_authorized`, expect.anything());
+  });
   it.each<[string, typeof fetch]>([
     ['断网', async () => Promise.reject(new TypeError('Failed to fetch'))],
     ['平台出错', async () => new Response('{}', { status: 503 })]

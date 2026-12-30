@@ -94,6 +94,12 @@ test('国内部署不注入本地平台配置，模型由后台目录决定', as
   assert.equal(config.services.api.environment.MEDIA_DATA_DIRECTORY, '/data');
 });
 
+test('整台服务器同时接几个任务可以在 .env 里改，不填就交给 API 用默认值', async () => {
+  assert.equal((await configuration()).services.api.environment.MEDIA_MAX_CONCURRENT_TASKS, '');
+  const { api } = (await configuration({ MEDIA_MAX_CONCURRENT_TASKS: '6' })).services;
+  assert.equal(api.environment.MEDIA_MAX_CONCURRENT_TASKS, '6');
+});
+
 test('平台配置不能覆盖账号服务凭据、数据目录和公开来源', async () => {
   const config = await configuration({
     MEDIA_SUPABASE_SERVICE_ROLE_KEY: 'unexpected',

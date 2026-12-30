@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { clearPlatformConfiguration, fixtureAccount, isolatedDatabase, login } from './capability-fixture.mts';
-import { downloadBackup, pngFixture, verifyImageDownload } from './local-first.helpers';
+import { chooseModel, downloadBackup, pngFixture, setParameters, verifyImageDownload } from './local-first.helpers';
 
 test('GPT Image 编辑与文生图、Gemini 宽屏图经真实任务交付；参考图只随当前请求传输', async ({ page }) => {
   const db = isolatedDatabase();
@@ -72,11 +72,13 @@ test('GPT Image 编辑与文生图、Gemini 宽屏图经真实任务交付；参
     await expect(button).toBeEnabled();
   };
 
-  await page.locator('#selected-model').selectOption('image-gpt');
-  await page.getByRole('button', { name: '3:2', exact: true }).click();
-  await expect(page.locator('#image-size')).toHaveValue('1536x1024');
-  await page.locator('#image-quality').selectOption('high');
-  await expect(page.locator('#image-count option')).toHaveText(['1 张', '3 张']);
+  await chooseModel(page, 'image-gpt');
+  await setParameters(page, async panel => {
+    await panel.getByRole('button', { name: '3:2', exact: true }).click();
+    await expect(panel.locator('#image-size')).toHaveValue('1536x1024');
+    await panel.locator('#image-quality').selectOption('high');
+    await expect(panel.locator('#image-count option')).toHaveText(['1 张', '3 张']);
+  });
   const png = await pngFixture();
   const references = [
     { name: 'source.png', mimeType: 'image/png', buffer: png },
@@ -89,18 +91,24 @@ test('GPT Image 编辑与文生图、Gemini 宽屏图经真实任务交付；参
       file.mimeType + ' ' + createHash('sha256').update(file.buffer).digest('hex'),
       Array(index + 1).fill(-3)
     );
-    await page.getByRole('button', { name: '移除', exact: true }).click();
+    await page.getByRole('button', { name: '移除参考图', exact: true }).click();
   }
-  await page.locator('#image-count').selectOption('3');
-  await expect(page.getByText(/本次最多预占 9 积分/)).toBeVisible();
+  await setParameters(page, panel => panel.locator('#image-count').selectOption('3'));
+  await expect(page.getByRole('button', { name: '✧ 生成图片 · 9 积分', exact: true })).toBeEnabled();
   await generate('移除参考图片', [-3, -3, -3, -3, -3]);
-  await page.locator('#selected-model').selectOption('image-gemini');
-  await expect(page.locator('#reference-image-upload, #image-quality, #image-size')).toHaveCount(0);
-  await expect(page.locator('#image-count option')).toHaveText(['1 张']);
-  await expect(page.locator('#image-resolution option')).toHaveText(['1K']);
-  await page.getByRole('button', { name: '16:9', exact: true }).click();
-  await expect(page.locator('#image-resolution option')).toHaveText(['2K']);
-  await page.locator('#image-thinking-level').selectOption('high');
+  await chooseModel(page, 'image-gemini');
+  // 换之前选的是 3:2、high 和 3 张，这个模型都没有
+  await expect(page.getByText(/宽高比.*质量.*张数/)).toBeVisible();
+  await setParameters(page, async panel => {
+    await expect(page.locator('#reference-image-upload, #image-quality, #image-size')).toHaveCount(0);
+    await expect(panel.locator('#image-count option')).toHaveText(['1 张']);
+    await expect(panel.locator('#image-resolution option')).toHaveText(['2K']);
+    await panel.getByRole('button', { name: '1:1', exact: true }).click();
+    await expect(panel.locator('#image-resolution option')).toHaveText(['1K']);
+    await panel.getByRole('button', { name: '16:9', exact: true }).click();
+    await expect(panel.locator('#image-resolution option')).toHaveText(['2K']);
+    await panel.locator('#image-thinking-level').selectOption('high');
+  });
   await generate('宽屏风景', [-3, -3, -3, -3, -3, -5]);
 
   const originals = {

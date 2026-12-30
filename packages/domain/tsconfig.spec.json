@@ -5,8 +5,8 @@
     "rootDir": ".",
     "paths": {
       "@aiao-media/api-contracts": ["../api-contracts/src/index.ts"],
-      "@rx-admin-template/collaboration/server": [
-        "../../apps/workbench/node_modules/@rx-admin-template/collaboration/dist/server/index.d.ts"
+      "@aiao/rx-collaboration/server": [
+        "../../apps/workbench/node_modules/@aiao/rx-collaboration/dist/server/index.d.ts"
       ]
     }
   },

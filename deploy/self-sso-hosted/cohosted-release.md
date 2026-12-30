@@ -28,6 +28,14 @@ export MEDIA_PLATFORM_APP_ID=aiao-media
 
 `MEDIA_WORKBENCH_PORT`、`MEDIA_WORKBENCH_DATABASE_FILE`、`IDENTITY_PUBLIC_ORIGIN` 和 `SUPABASE_PUBLISHABLE_KEY` 给内容工作台用，部署机上执行 `docker compose` 时都要设好。还没装工作台时也要给：少一个，业务模式的每条 `docker compose` 命令都会报错。那时连接文件可以还不存在。
 
+`MEDIA_MAX_CONCURRENT_TASKS` 可以不给，这时整台服务器同时接 2 个生成任务。平台的部署程序还不写这一项，要改就手工改：在 `private/media.env` 里加一行 `MEDIA_MAX_CONCURRENT_TASKS=<数量>`，重新执行上面几条 `export`，再重建 API：
+
+```bash
+docker compose --env-file private/media.env -f "$MEDIA_RELEASE_DIR/compose.business.yaml" up -d --wait media
+```
+
+平台的 `setup`、`restore` 和更换密钥会重写 `private/media.env`，这一行会丢，之后要再加一次。两个上限的关系，以及调大之前要看的内存和磁盘，见[同时接几个生成任务](../self-hosted/README.md#同时接几个生成任务)；那里的 `.env` 和 `api` 服务名只用于独立部署。
+
 组织 ID 和 OAuth 客户端 ID 在 `private/registration.json`。数据库属主的连接不在 `media.env` 里，它只给一次性的命令用，自己写一个只有 root 能读的文件，用 `MEDIA_SSO_ADMIN_DATABASE_FILE` 指过去，用完删掉。
 
 ## 3. 决定身份主档与数据库准备方式
@@ -209,6 +217,8 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 
 第 9、10 步是第一次启用才做的。启用工作台之前的那个版本目录要留着，回退时还要用它的页面。
 
+**升级之前先查工作台是不是旧协作包装的**，查法见[内容工作台](../supabase/workbench.md#先查是不是旧协作包装的)。是的话先停下，在恢复出来的副本里走通再动中央数据库。
+
 **升级以后一定要执行 `install`**：在这之前，管理员以外的成员都进不了后台，命令服务也拒绝启动，并写明缺哪个函数。
 
 ### 7.5 其他命令
@@ -221,18 +231,18 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 
 | 报错                                                                  | 原因和做法                                                                                            |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `Refusing production upgrade: schema version does not match`          | 数据库不在 schema 30 到 37 之间，`DETAIL` 里是现在的版本。低于 30 的按第 3 节先升到 30。              |
+| `Refusing production upgrade: schema version does not match`          | 数据库不在 schema 30 到 39 之间，`DETAIL` 里是现在的版本。低于 30 的按第 3 节先升到 30。              |
 | `Refusing production upgrade: required product tables are missing`    | 连到了别的数据库，或者还没有执行平台迁移。                                                            |
 | `数据库里已经有别的应用在用工作台的名字，不安装`                      | 下面列出了是哪些。停下来，和平台侧一起确认，不要删别人的东西。                                        |
 | `数据库里已经有别的应用在用媒体的同步表或变更频道，不安装`            | 同上。那个应用的同步要换到自己的数据库，或者媒体不装在这个库里。                                      |
 | `Policy media_sso_session on … was not created by this file`          | 只是提醒，升级照常完成。处理办法见下面。                                                              |
 | `violates foreign key constraint "sso_binding_…"`                     | `app_id` 或 `tenant_id` 写错了，或者平台还没有登记这个应用、这个组织。                                |
-| `Media SSO requires schema 37 and the same registered app and tenant` | `app_id` 或 `tenant_id` 和上次绑定的不同；或者应用没有按共享登录登记、没有 OAuth 客户端，组织已停用。 |
+| `Media SSO requires schema 39 and the same registered app and tenant` | `app_id` 或 `tenant_id` 和上次绑定的不同；或者应用没有按共享登录登记、没有 OAuth 客户端，组织已停用。 |
 | `canceling statement due to lock timeout`                             | 有别的事务占着表，等了 5 秒没等到。换个空闲的时间再执行同一份。                                       |
 
 旧版的 `media-sso.sql` 按名字的前缀加登录限制，中央数据库里别的应用叫 `media_*`、`rx_*` 的表也会被加上，它们的用户就读不到、写不了。重跑现在的版本会自动去掉，只删和旧版写法完全一样的 `media_sso_session`。同名而写法不同的会留着，并给出上面那条提醒：请和那张表所属的应用一起看清是谁建的，确认是媒体误加的，再由数据库管理员执行 `DROP POLICY media_sso_session ON public.<表名>;`。
 
-升级因为有别的应用在用同步表而停下时，误加的限制也还在。数据库已经是 schema 37 的，可以先用同样的 `app_id` 和 `tenant_id` 单独执行 `media-sso.sql`，把别人的表放开，再处理同步的事。
+升级因为有别的应用在用同步表而停下时，误加的限制也还在。数据库已经是 schema 39 的，可以先用同样的 `app_id` 和 `tenant_id` 单独执行 `media-sso.sql`，把别人的表放开，再处理同步的事。
 
 ## 8. 交付状态与放行证据
 

@@ -35,6 +35,6 @@
   },
   "dependencies": {
     "@aiao-media/api-contracts": "workspace:*",
-    "@aiao/rx": "0.0.31"
+    "@aiao/rx": "0.0.33"
   }
 }

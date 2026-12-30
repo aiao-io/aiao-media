@@ -1,4 +1,4 @@
-import { packageFiles, teamSqlDirectory } from '@rx-admin-template/collaboration/server';
+import { packageFiles, teamSqlDirectory } from '@aiao/rx-collaboration/server';
 import { join, resolve } from 'node:path';
 
 /**

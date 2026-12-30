@@ -1,4 +1,4 @@
-import { validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
+import { MediaAccessRefused, validateSyncPayload, type TaskReport } from '@aiao-media/api-contracts';
 import { BehaviorSubject } from 'rxjs';
 import type { ProductSnapshot } from '../local-data/product-projection';
 import type {
@@ -34,6 +34,7 @@ export type ProductReplica = Pick<
   | 'enqueueReports'
   | 'deleteDraft'
   | 'removeWork'
+  | 'accountCapabilities'
   | 'close'
 >;
 type ReplicaFactory = (
@@ -42,6 +43,8 @@ type ReplicaFactory = (
   access: ProductAuthorization,
   signal: AbortSignal
 ) => Promise<ProductReplica>;
+/** 同步开着时，隔多久问一次账号还能不能用。 */
+const accountCheckInterval = 60_000;
 const removalPending = '图库移除意图已保存，本机原图保留；远端尚未确认，请联网后同步。';
 /** 新开的副本里草稿是空的，不算用户写的。 */
 const written = (entry: ProductEntry): boolean =>
@@ -91,6 +94,7 @@ export class ProductWorkspaceController {
   private openedProfileId: string | null = null;
   private connection?: AbortController;
   private captureTimer?: ReturnType<typeof setTimeout>;
+  private accountTimer?: ReturnType<typeof setInterval>;
   private plan: EnablePlan | null = null;
   private readonly frame = new BehaviorSubject<ProductWorkspaceState>({
     status: 'local',
@@ -138,6 +142,7 @@ export class ProductWorkspaceController {
     ++this.previewVersion;
     this.plan = null;
     if (this.captureTimer) clearTimeout(this.captureTimer);
+    clearInterval(this.accountTimer);
     this.connection?.abort();
     const old = this.replica;
     this.replica = null;
@@ -160,8 +165,8 @@ export class ProductWorkspaceController {
       };
       const newCopy = this.opensNewCopy(this.plan);
       this.publish({ confirmation: { existing: workspace !== null, newCopy, counts }, message: '' });
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -218,7 +223,7 @@ export class ProductWorkspaceController {
       this.port.registry(await this.registry.read());
       this.plan = null;
     } catch (error) {
-      if (this.current(generation)) this.fail(error instanceof CopyKept ? error.message : undefined);
+      if (this.current(generation)) this.fail(error, error instanceof CopyKept ? error.message : undefined);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -236,8 +241,8 @@ export class ProductWorkspaceController {
       this.accountMatches(access, profile.account);
       const replica = await this.open(access, profile.binding.remoteWorkspaceId, generation);
       if (replica) await this.round(replica, generation, false, options);
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -255,10 +260,20 @@ export class ProductWorkspaceController {
       if (!account) throw new Error('当前副本没有绑定账号。');
       this.accountMatches(access, account);
       if (this.current(generation)) await this.round(replica, generation, false, options);
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
+    }
+  }
+
+  /** 别的请求因为没有权限被拒以后：问同步服务账号还能不能用，不能用就断开。没问成不算。 */
+  async checkAccount(): Promise<void> {
+    const generation = this.generation;
+    try {
+      await this.replica?.accountCapabilities();
+    } catch (error) {
+      if (this.current(generation) && error instanceof MediaAccessRefused) this.fail(error);
     }
   }
 
@@ -281,8 +296,8 @@ export class ProductWorkspaceController {
       if (!this.current(generation)) return;
       await replica.enqueueReports(reports);
       if (this.current(generation)) await this.synchronize();
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -295,8 +310,8 @@ export class ProductWorkspaceController {
       if (!this.current(generation)) return;
       await replica.deleteDraft();
       if (this.current(generation)) await this.synchronize();
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -326,9 +341,10 @@ export class ProductWorkspaceController {
         this.accept(result);
         if (result.pending && !result.conflicts.length) this.publish({ message: removalPending });
       }
-    } catch {
-      if (this.current(generation) && saved) this.publish({ status: 'pending', message: removalPending });
-      else if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation) && saved && !(error instanceof MediaAccessRefused))
+        this.publish({ status: 'pending', message: removalPending });
+      else if (this.current(generation)) this.fail(error);
     } finally {
       if (this.current(generation)) this.publish({ busy: false });
     }
@@ -357,8 +373,9 @@ export class ProductWorkspaceController {
         this.apply(snapshot, generation, choice === 'remote' ? new Set([conflict.recordId]) : undefined)
       );
       if (this.current(generation)) this.accept(result);
-    } catch {
-      if (this.current(generation)) {
+    } catch (error) {
+      if (this.current(generation) && error instanceof MediaAccessRefused) this.fail(error);
+      else if (this.current(generation)) {
         const conflicts = await replica.conflicts();
         if (this.current(generation))
           this.publish({
@@ -441,7 +458,17 @@ export class ProductWorkspaceController {
     }
     this.replica = replica;
     this.openedProfileId = profile.id;
+    clearInterval(this.accountTimer);
+    this.accountTimer = setInterval(() => void this.inspectAccount(), accountCheckInterval);
     return replica;
+  }
+
+  /** 页面一直没有别的请求时，靠它发现账号停用了。页面在后台时不问，回到前台登录库会重新核对。 */
+  private async inspectAccount(): Promise<void> {
+    if (document.visibilityState === 'hidden') return;
+    await this.checkAccount();
+    // 断开了就再取一次授权：是平台不让用的，页面才会说明原因，恢复以后重新获得焦点就能连上
+    if (!this.replica) await this.api.authorization().catch(() => undefined);
   }
 
   private async capture(version: number, generation: number): Promise<void> {
@@ -461,8 +488,8 @@ export class ProductWorkspaceController {
           : changed ? { status: 'pending' }
           : {})
         });
-    } catch {
-      if (this.current(generation)) this.fail();
+    } catch (error) {
+      if (this.current(generation)) this.fail(error);
     }
   }
 
@@ -490,7 +517,10 @@ export class ProductWorkspaceController {
   private publish(update: Partial<ProductWorkspaceState>): void {
     if (!this.closed) this.frame.next({ ...this.frame.value, ...update });
   }
-  private fail(message = '同步操作未确认，本机内容和未确认改动保留。请重试或重新验证当前账号。'): void {
-    this.publish({ status: 'failed', message });
+  private fail(error: unknown, message = '同步操作未确认，本机内容和未确认改动保留。请重试或重新验证当前账号。'): void {
+    if (!(error instanceof MediaAccessRefused)) return this.publish({ status: 'failed', message });
+    // 没有权限：关掉副本，实时连接随之断开、不再重连；下次同步通过核对后重新打开
+    this.pause();
+    this.publish({ status: 'failed', message: error.message });
   }
 }

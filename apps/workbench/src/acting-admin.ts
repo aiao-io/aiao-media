@@ -1,4 +1,4 @@
-import { collaborationRuntime, nodeEntry, TokenRejection } from '@rx-admin-template/collaboration/server';
+import { collaborationRuntime, nodeEntry, TokenRejection } from '@aiao/rx-collaboration/server';
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { EditorClient } from './editor-client.ts';

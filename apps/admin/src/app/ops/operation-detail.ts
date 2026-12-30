@@ -24,6 +24,7 @@ const fieldLabels: Readonly<Record<string, string>> = {
   enabled: '已启用',
   configured: '已设置密钥',
   revision: '版本',
+  imageLimit: '每个账号最多同时生成几张图片',
   reason: '原因',
   delta: '变动',
   balance_after: '调整后余额',

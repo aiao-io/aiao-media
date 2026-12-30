@@ -1,5 +1,5 @@
+import type { AuthSession } from '@aiao/rx-collaboration/auth';
 import { signal } from '@angular/core';
-import type { AuthSession } from '@rx-admin-template/collaboration/auth';
 import type { ConsoleRole } from '../ops/console-access';
 import { ProductRequestError, type ProductClient } from '../product-client';
 

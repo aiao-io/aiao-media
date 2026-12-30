@@ -1,5 +1,5 @@
 import { createRelayTaskToken, validateAudioJobRequest } from '@aiao-media/api-contracts';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
 import { spoken } from '../film/film-fixture';
@@ -22,7 +22,7 @@ const request = validateAudioJobRequest({
   text: '测试文本'
 });
 
-function rig() {
+function rig(send: typeof fetch = () => Promise.reject(new Error('测试禁止真实网络'))) {
   const rows = new Map<string, { payload: string; revision: number }>();
   const write = (key: string, payload: string, revision: number | null) => {
     if ((rows.get(key)?.revision ?? null) !== revision) throw new LocalMediaError('conflict', '另一标签页已修改设置');
@@ -30,6 +30,9 @@ function rig() {
   };
   const store = {
     preference: vi.fn(async (key: string) => rows.get(key) ?? null),
+    collection: vi.fn(async (key: string) =>
+      (JSON.parse(rows.get(`${key}-v1`)?.payload ?? '[]') as object[]).map(row => ({ payload: JSON.stringify(row) }))
+    ),
     savePreference: vi.fn(async (key: string, payload: string, revision: number | null) =>
       write(key, payload, revision)
     ),
@@ -46,7 +49,7 @@ function rig() {
   };
   const host = {
     signal: new AbortController().signal,
-    client: vi.fn(),
+    client: () => ({ send }),
     appSessionRequired: () => false,
     account: () => 'user',
     current: () => true,
@@ -85,6 +88,31 @@ describe('音视频任务的提交和续接', () => {
     expect(run).toHaveBeenCalledOnce();
     expect(Object.keys(JSON.parse(rows.get('relay-tasks-v1')!.payload))).toEqual([id]);
     expect(JSON.parse(rows.get('tasks-v1')!.payload)).toHaveLength(1);
+  });
+
+  it('提交、续接和删除任务都走页面给的入口：没有权限被拒时，页面才会再核对账号', async () => {
+    vi.mocked(relayApi.deleteRelayTask).mockRestore();
+    vi.stubGlobal('navigator', { locks: { request: async (...rest: unknown[]) => (rest.at(-1) as () => unknown)() } });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const send = vi.fn<typeof fetch>(async () => new Response('{}', { status: 403 }));
+    const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('没有走页面给的入口'));
+    const sent = () => send.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${String(url)}`);
+    const path = `/api/relay/tasks/${id}`;
+
+    const submitted = rig(send);
+    expect(await submitted.generate()).toBe('refused');
+    expect(sent()).toEqual([`PUT ${path}`, `DELETE ${path}`]);
+
+    send.mockClear();
+    const resumed = rig(send);
+    const ticket = { token: createRelayTaskToken(), accepted: true, kind: 'media' };
+    const saved = JSON.parse(submitted.rows.get('tasks-v1')!.payload) as object[];
+    resumed.write('tasks-v1', JSON.stringify(saved.map(task => ({ ...task, status: 'processing' }))), null);
+    resumed.write('relay-tasks-v1', JSON.stringify({ [id]: ticket }), null);
+    const store = resumed.store as unknown as LocalMediaStore;
+    await resumed.runner.continueStored(store, id, new AbortController().signal);
+    expect(sent()[0]).toBe(`GET ${path}?wait=25`);
+    expect(direct).not.toHaveBeenCalled();
   });
 
   it('不是冲突的写入失败不重试，也不发请求', async () => {

@@ -1,5 +1,5 @@
-import type { HostVerifier } from '@rx-admin-template/collaboration/server';
-import { TokenRejection } from '@rx-admin-template/collaboration/server';
+import type { HostVerifier } from '@aiao/rx-collaboration/server';
+import { TokenRejection } from '@aiao/rx-collaboration/server';
 
 export interface ConsoleVerifierOptions {
   /** 命令服务访问 Supabase 网关的地址。 */

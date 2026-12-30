@@ -1,5 +1,5 @@
+import { prepareOfflineShell, type OfflineShellLocation } from '@aiao/rx-collaboration/offline-shell';
 import { isDevMode } from '@angular/core';
-import { prepareOfflineShell, type OfflineShellLocation } from '@rx-admin-template/collaboration/offline-shell';
 
 /**
  * 后台自己的离线脚本（`apps/admin/scripts/offline-worker.js`）。协作包自带的那个注册在站点根，会顶掉用户端的。

@@ -142,6 +142,16 @@ try {
     user,
     role
   ]);
+  // 平台不给没有应用角色的人发这个应用的令牌：另一个应用的角色要授上，下面才换得到它的令牌来证明读不到 Media
+  const otherRole = randomUUID();
+  await db.query(`INSERT INTO platform_registry.roles(id,app_id,name) VALUES ($1,'other-fixture','other-member')`, [
+    otherRole
+  ]);
+  await db.query(`INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)`, [
+    tenant,
+    user,
+    otherRole
+  ]);
   const signed = await client.auth.signInWithPassword({ email, password });
   assert.ifError(signed.error);
   const central = signed.data.session.access_token;
@@ -328,15 +338,15 @@ try {
     await assert.rejects(runtimeDb.query('SELECT * FROM auth.users'), { code: '42501' });
     await assert.rejects(runtimeDb.query('SELECT * FROM public.media_credit_accounts'), { code: '42501' });
     const usage = ['text-to-image', 'fixture-model', '验收模型'];
-    const reservation = await runtimeDb.query('SELECT public.media_reserve_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
-      user,
-      task,
-      3,
-      'a'.repeat(64),
-      await relayTaskTokenHash(deviceToken),
-      ...usage
-    ]);
+    const reservation = await runtimeDb.query(
+      'SELECT public.media_reserve_generation($1,$2,$3,$4,$5,$6,$7,$8) receipt',
+      [user, task, 3, 'a'.repeat(64), await relayTaskTokenHash(deviceToken), ...usage]
+    );
     assert.deepEqual(reservation.rows[0].receipt, { state: 'reserved' });
+    const finished = await runtimeDb.query('SELECT public.media_finish_generation($1) receipt', [task]);
+    assert.deepEqual(finished.rows[0].receipt, { state: 'reserved' });
+    const limits = await runtimeDb.query('SELECT public.media_generation_limits() limits');
+    assert.deepEqual(limits.rows[0].limits, { imageLimit: 3 });
     const sealed = await runtimeDb.query('SELECT public.media_abort_task($1,$2,$3,$4,$5,$6,$7,$8) receipt', [
       user,
       randomUUID(),
@@ -382,11 +392,12 @@ try {
       to,
       user
     ]);
-    await db.query('INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id) VALUES ($1,$2,$3)', [
-      to,
-      user,
-      role
-    ]);
+    // 他的角色全部跟着走，挪回来以后两个应用都还有角色
+    await db.query(
+      `INSERT INTO platform_registry.user_roles(tenant_id,user_id,role_id)
+      SELECT $1,user_id,role_id FROM platform_registry.user_roles WHERE tenant_id=$2 AND user_id=$3`,
+      [to, from, user]
+    );
     for (const table of ['user_roles', 'tenant_memberships'])
       await db.query(`DELETE FROM platform_registry.${table} WHERE tenant_id=$1 AND user_id=$2`, [from, user]);
   };
@@ -410,6 +421,26 @@ try {
   await setPermission(false);
   assert.deepEqual(await read(media), []);
   assert.equal((await rpc('media_ensure_workspace', media, { p_request_id: randomUUID() })).status, 403);
+  // 用户端凭这两个答复断开实时连接
+  assert.equal(await (await rpc('media_sso_member_authorized', media)).json(), false);
+  assert.equal((await rpc('media_sync_capabilities', media)).status, 403);
+  await setPermission(true);
+  // 用户端每分钟只问同步能力，另外三种撤权也要靠它发现
+  const capability = async () => (await rpc('media_sync_capabilities', resumed)).status;
+  const session = JSON.parse(Buffer.from(resumed.split('.')[1], 'base64url').toString()).session_id;
+  const account = disabled =>
+    db.query('UPDATE public.media_accounts SET disabled=$2 WHERE user_id=$1', [user, disabled]);
+  const application = status => db.query('UPDATE platform_registry.apps SET status=$2 WHERE app_id=$1', [app, status]);
+  assert.equal(await capability(), 200);
+  await account(true);
+  assert.equal(await capability(), 403, '停用 Media 账号');
+  await account(false);
+  await application('disabled');
+  assert.equal(await capability(), 403, '停用应用');
+  await application('active');
+  assert.equal(await capability(), 200);
+  await db.query('DELETE FROM auth.sessions WHERE id=$1', [session]);
+  assert.equal(await capability(), 403, '撤销会话');
   console.log('真实 GoTrue / PostgREST / PostgreSQL：应用、中央会话、租户与撤权隔离通过');
 } finally {
   await db.end();

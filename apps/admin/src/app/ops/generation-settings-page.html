@@ -1,0 +1,65 @@
+<app-ops-page
+  description="整个部署共用一份，保存后下一次提交就生效，不用重启。每次修改都记进操作记录。"
+  heading="生成设置"
+>
+  <section class="flex max-w-2xl flex-col gap-4 text-sm" aria-label="图片上限">
+    <app-ops-failure [list]="settings" />
+    @if (notice(); as message) {
+      <div
+        class="alert alert-soft text-base-content"
+        [attr.role]="message.success ? 'status' : 'alert'"
+        [class.alert-success]="message.success"
+        [class.alert-warning]="!message.success"
+      >
+        <span>{{ message.message }}</span>
+        @if (message.retry; as retry) {
+          <button class="btn btn-sm" (click)="retry()" type="button">重试</button>
+        }
+      </div>
+    }
+    @if (current()) {
+      <p>{{ state() }}</p>
+      <form class="border-base-300 rounded-box flex flex-col gap-3 border p-4" (ngSubmit)="save()" novalidate>
+        <label class="flex flex-col gap-1">
+          每个账号最多同时生成几张图片
+          <input
+            class="input input-sm w-32"
+            #field
+            [attr.aria-invalid]="invalid() || null"
+            [max]="range.max"
+            [min]="range.min"
+            [ngModel]="value()"
+            (ngModelChange)="edit($event)"
+            aria-describedby="image-limit-hint"
+            inputmode="numeric"
+            name="imageLimit"
+            required
+            step="1"
+            type="number"
+          />
+        </label>
+        @if (invalid()) {
+          <p class="text-error" id="image-limit-hint" role="alert">{{ hint }}</p>
+        } @else {
+          <p class="text-base-content/70" id="image-limit-hint">
+            可以填 {{ range.min }} 到 {{ range.max }}。改小时，正在生成的照常完成。
+          </p>
+        }
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn btn-primary btn-sm" [attr.aria-disabled]="busy() || null" type="submit">保存</button>
+          <button class="btn btn-sm" (click)="refresh()" type="button">刷新</button>
+          @if (settings.loading() || busy()) {
+            <span class="text-base-content/70" role="status">{{ busy() ? '正在提交…' : '正在读取…' }}</span>
+          }
+        </div>
+      </form>
+      <ul class="text-base-content/70 list-disc pl-5">
+        <li>只限制图片，包括文字生成和参考图生成。配音、转写、音乐和视频不受影响。</li>
+        <li>生成好、还没取回的图片不占名额。</li>
+        <li>
+          自建服务器另有同时接单的总数，由所有账号、所有类型共用，在部署配置里设置。两个上限各管各的，先到的那个生效。
+        </li>
+      </ul>
+    }
+  </section>
+</app-ops-page>

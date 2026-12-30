@@ -1,4 +1,4 @@
-import { rolePresets, type RoleId } from '@rx-admin-template/collaboration/auth';
+import { rolePresets, type RoleId } from '@aiao/rx-collaboration/auth';
 import { ProductRequestError, type ProductAuthorization, type ProductClient } from '../product-client';
 import type { ConsoleUser } from '../product-client-console';
 

@@ -81,8 +81,17 @@ test('实体声明写错时，生成和门禁都失败，并指出哪个实体�
       // 工作台放不下数组和 JSON
       [declaration(1, [name, `{ name: 'tags', type: PropertyType.stringArray }`]), /"media\/Note" field "tags"/],
       [declaration(2, [name, `{ name: 'extra', type: PropertyType.json }`]), /"media\/Note" field "extra"/],
-      // 登记过的实体不能加字段、改取值类型
+      // 登记过的实体不能加不可空或必填的字段、不能改取值类型
       [declaration(2, [name, `{ name: 'extra', type: PropertyType.string }`]), /media\/Note\.extra: field added/],
+      [
+        declaration(2, [name, `{ name: 'extra', type: PropertyType.string, nullable: true, required: true }`]),
+        /media\/Note\.extra: field added/
+      ],
+      // 默认值只有注册清单里有，生成的清单里看不出
+      [
+        declaration(2, [name, `{ name: 'extra', type: PropertyType.string, nullable: true, default: 'x' }`]),
+        /media\/Note\.extra: a field added to an existing entity/
+      ],
       [declaration(2, [`{ name: 'name', type: PropertyType.integer }`]), /media\/Note\.name: value type changed/]
     ];
     for (const [source, expected] of wrong)
@@ -130,18 +139,25 @@ test('清单没跟着实体声明改时门禁失败；编号没提高时也不�
   });
 });
 
-// 打开过旧版的浏览器不会给本机的表补新列，加了字段就写不进、也拉不下来，所以可空的也不行
-test('已经登记的实体加字段时，提高了编号也不能生成', async () => {
+// 打开过旧版的浏览器由协作包补上可空的新列（`teamDatabaseOptions()` 带的迁移），所以这种字段可以加
+test('已经登记的实体加可空、非必填的字段：提高编号后可以生成，没提高时拒绝', async () => {
   await withWorkspace(async ({ run, read }) => {
     assert.equal((await run(declaration(1, [name]))).ok, true);
     const before = await read();
     const optional = `{ name: 'remark', type: PropertyType.string, nullable: true }`;
     for (const check of [false, true]) {
-      const result = await run(declaration(2, [name, optional]), check);
+      const result = await run(declaration(1, [name, optional]), check);
       assert.equal(result.ok, false);
-      assert.match(result.lines.join('\n'), /remark/);
+      assert.match(result.lines.join('\n'), /content changed but the schema version was not raised/);
     }
     assert.deepEqual(await read(), before);
+
+    const raised = await run(declaration(2, [name, optional]));
+    assert.deepEqual([raised.ok, raised.appended], [true, true], raised.lines.join('\n'));
+    assert.deepEqual(await run(declaration(2, [name, optional]), true), { ok: true, lines: [], wrote: [] });
+    const [previous, next] = [before[1], (await read())[1]].map(text => JSON.parse(text).versions);
+    assert.deepEqual(next.slice(0, 1), previous);
+    assert.equal(next.length, 2);
   });
 });
 

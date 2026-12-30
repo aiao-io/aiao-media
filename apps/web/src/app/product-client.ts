@@ -1,4 +1,5 @@
 import { validateTaskReport, type CreditSnapshot, type TaskReport } from '@aiao-media/api-contracts';
+import { accessDenied } from '../local-data/image-transfer-error';
 import { apiEndpoint } from '../platform/local-backend';
 import type { ProductAuthorization } from './supabase-auth';
 
@@ -12,7 +13,18 @@ export type ProductAuthorizer = () => Promise<ProductAuthorization>;
 
 /** 只携带经验证的当前会话，产品数据与管理调用使用各自固定入口。 */
 export class ProductClient {
-  constructor(private readonly authorize: ProductAuthorizer) {}
+  /** `denied` 在请求因为没有权限被拒时调用：可能只是这一项不能用，也可能账号已经不能用，由页面再核对。 */
+  constructor(
+    private readonly authorize: ProductAuthorizer,
+    private readonly denied?: () => void
+  ) {}
+
+  /** 带账号令牌的请求都从这里发，被拒时才会再核对账号。答复原样返回。 */
+  readonly send: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (await accessDenied(response)) this.denied?.();
+    return response;
+  };
 
   authorization(): Promise<ProductAuthorization> {
     return this.authorize();
@@ -121,7 +133,7 @@ export class ProductClient {
     const unavailable = (cause: unknown) => {
       throw options.signal?.aborted ? cause : new Error('产品服务暂不可用，原数据保留。', { cause });
     };
-    const result = await fetch(url, {
+    const result = await this.send(url, {
       ...options,
       cache: 'no-store',
       credentials: 'omit',

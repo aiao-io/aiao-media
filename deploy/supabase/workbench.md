@@ -22,7 +22,7 @@
 
 ## 第一次启用（自托管）
 
-先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 37。以下命令都在部署目录（`tmp/self-hosted`）里执行。
+先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 39。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
 1. **准备文件**。在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，域名和首次安装时相同，别名不用再写，会沿用。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
 
@@ -128,7 +128,7 @@ docker compose run --rm workbench-install import-templates
 
 初始化只做一次。以后每次发版把那一步换成**登记数据模式**：
 
-1. 备份数据库，`docker compose stop workbench`，再执行这一版的编号升级包。
+1. 备份数据库，[查一下工作台是用哪一版协作包装的](#先查是不是旧协作包装的)。然后 `docker compose stop workbench`，再执行这一版的编号升级包。
 2. 在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，换成新的安装包、命令服务和 API。出现 `compose.yaml.new` 或 `Caddyfile.new` 时，按第一次启用的第 1 步合并。
 3. 重新安装。编号升级会重放平台 SQL，把工作台改过的授权换回默认，所以每次升级之后都要跑。
 
@@ -152,7 +152,28 @@ docker compose run --rm workbench-install import-templates
 
 已有的内容和成员都保留，模板不会再导入一次。后台开着的旧页面会继续用旧版，关掉重新打开才是新版，见[断网打开与换版](../installation.md#断网打开与换版)。
 
-改实体时**不要给已经登记的实体加字段**，可以为空的也不行：打开过旧版的浏览器补不上新列，那台设备上这种记录会既改不了也拉不下来。能做的是新增实体，或者只改约束。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
+### 先查是不是旧协作包装的
+
+协作包从 `@rx-admin-template/collaboration` 换成 `@aiao/rx-collaboration` 时，27 份迁移的文件名没变，其中 13 份的内容变了。安装没有版本记录，每次都把全部迁移从头执行一遍，所以光看文件名分不出库是用哪一版装的。升级前用数据库所有者的连接查一次，只读，不改任何东西：
+
+```sql
+SELECT to_regnamespace('admin_private') IS NOT NULL AS installed,
+  to_regprocedure('admin_private.installed_in_host_mode()') IS NOT NULL AS current_package;
+```
+
+| `installed` | `current_package` | 说明                                       |
+| ----------- | ----------------- | ------------------------------------------ |
+| `f`         | `f`               | 没装过工作台，照常安装                     |
+| `t`         | `t`               | 用新包装过，照常升级                       |
+| `t`         | `f`               | 用旧包装的。**先停下**，不要直接升级正式库 |
+
+查到旧包装的库，先在备份恢复出来的副本里按上面的步骤升级一遍：`install` 的最后一行是「安装完成，核对全部通过」，成员、历史和公开的模板都还在，再升级正式库。
+
+这个查法是对比新旧两个包的 SQL 得出的：旧包没有 `admin_private.installed_in_host_mode()`，新包一定会建。在内存数据库里试过，旧包装的库再装新包，核对通过，原有数据不变；**还没有在真实的库上查过，也没有在真实的库上升级过**。
+
+改实体时能新增实体、给已经登记的实体加**可以为空、不必填**的字段，或者收紧约束。打开过旧版的浏览器会自己补上新列，已有记录的新字段是空的。加的字段不能带默认值，以后也不能改成不可为空；要求必填时写 `required: true`，并保留 `nullable: true`。删字段和改取值类型都不支持。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
+
+已有字段的约束不要放宽，例如给枚举加选项：打开过旧版的浏览器仍按原来的约束拒绝新值，要重新载入本机副本才恢复，生成清单时查不出来。第一次改实体之前，先请大家刷新或关掉升级到 `@aiao/*` 0.0.33 之前打开的后台页面。
 
 ## 回退
 

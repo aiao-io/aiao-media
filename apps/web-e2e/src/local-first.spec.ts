@@ -12,6 +12,7 @@ import {
   profile,
   prompt,
   sealRelayAnswer,
+  setParameters,
   verifyImageDownload
 } from './local-first.helpers';
 import { holdAccountCheck, platformAccount, setupPlatform, taskFixture } from './platform-fixture';
@@ -68,16 +69,17 @@ test('模板改写可转为普通提示词并保留正文和焦点', async ({ pa
   await page.getByRole('button', { name: '转为普通提示词', exact: true }).click();
   await expect(editor).toBeFocused();
   await expect(editor).toHaveText(description, { useInnerText: true });
-  await expect(page.getByRole('button', { name: '✧ 生成图片', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
   await expect(page.locator('.template-chip')).toHaveCount(0);
   await expect(page.getByText('输入已保存到本机', { exact: true })).toBeVisible();
   await page.reload();
   await expect(editor).toHaveText(description, { useInnerText: true });
-  await expect(page.getByRole('button', { name: '✧ 生成图片', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
 });
 
-test('首页只有图片瀑布流：多列错落排开，点开详情完整显示并可用 Esc 关闭', async ({ page }) => {
+test('首页是图片瀑布流和一行快捷输入：多列错落排开，点开详情完整显示并可用 Esc 关闭', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByRole('textbox', { name: '描述你想要的图片' })).toBeVisible();
   await expect(page.locator('.feed-card')).toHaveCount(12);
   await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toHaveCount(0);
@@ -626,9 +628,10 @@ test('移动端首页、供应商页和创作页不产生横向溢出', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('手机宽度的首页只有图片卡片，点开能看到整张图，Esc 关闭回到卡片', async ({ page }) => {
+test('手机宽度的首页是图片卡片和一行快捷输入，点开能看到整张图，Esc 关闭回到卡片', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await expect(page.getByRole('textbox', { name: '描述你想要的图片' })).toBeVisible();
   await expect(page.locator('.feed-card')).toHaveCount(12);
   await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '✧ 生成图片' })).toHaveCount(0);
@@ -866,7 +869,7 @@ test('三个画幅均能保存原图，每次用户操作只产生一个请求',
     };
   });
   for (const [index, label] of ['1:1', '3:2', '2:3'].entries()) {
-    await page.getByRole('button', { name: label, exact: true }).click();
+    await setParameters(page, panel => panel.getByRole('button', { name: label, exact: true }).click());
     await page.getByRole('button', { name: '✧ 生成图片' }).click();
     await expect.poll(() => sizes.length).toBe(index + 1);
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
@@ -1212,7 +1215,7 @@ test.describe('灵感只来自线上目录', () => {
     await expect(page.locator('.feed-toolbar')).toHaveCount(0);
     await platformAccount(page);
     await prompt(page, '没有灵感目录也能写的提示词');
-    await expect(page.getByRole('button', { name: '✧ 生成图片', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '✧ 生成图片' })).toBeEnabled();
     await page.goto('/library');
     await expect(page.getByRole('heading', { name: '我的图片', exact: true })).toBeVisible();
 
@@ -1256,7 +1259,7 @@ test.describe('灵感只来自线上目录', () => {
         .toEqual([templateCatalogStorageKey]);
       expect(await storage()).toMatchObject(before);
     }
-    await page.getByRole('button', { name: '✧ 生成图片', exact: true }).click();
+    await page.getByRole('button', { name: '✧ 生成图片' }).click();
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible();
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('主体是桂花拿铁，');

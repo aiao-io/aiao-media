@@ -9,7 +9,7 @@ export { CapabilityVoice, ImageModel, ImageModelOption, MediaCapability, PromptT
  * 工作台的数据模式编号，打进管理端产物，运行时与工作台登记的编号比较。
  *
  * @remarks 改了实体的结构就加一，再跑 `pnpm nx run domain:schema-manifest`。登记过的实体只能收紧约束，
- * 删字段、加字段、改取值类型都会被拒绝；能做的是新增实体。
+ * 或者加可空、非必填、不带默认值的字段；删字段、改取值类型会被拒绝。新增实体不受限制。
  *
  * - 1：提示词模板。
  * - 2：加上供应商连接、图片模型、画幅组合、音视频能力和音色。提示词模板一个字节都没变。

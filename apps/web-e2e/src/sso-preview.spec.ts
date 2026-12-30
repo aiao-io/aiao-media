@@ -163,6 +163,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
       const body = request.postDataJSON() as { permission: string };
       return route.fulfill({ headers: cors, json: state[body.permission.endsWith(':admin') ? 'admin' : 'use'] });
     }
+    if (path === '/rest/v1/rpc/media_sso_member_authorized') return route.fulfill({ headers: cors, json: state.use });
     if (path === '/rest/v1/rpc/media_console_account') return route.fulfill({ headers: cors, json: adminAccount });
     if (path === '/rest/v1/rpc/media_console_users') return route.fulfill({ headers: cors, json: usersPage });
     if (path === '/rest/v1/rpc/media_sync_capabilities')
@@ -255,6 +256,24 @@ test('在配音页去统一登录，回来还是配音页，写了一半的文�
   await expect(page.getByLabel('朗读文本')).toHaveValue('写了一半的配音稿');
   await page.reload();
   await expect(page.getByLabel('朗读文本')).toHaveValue('');
+});
+
+test('在首页写了一句去统一登录，回来还是首页，文字还在；退出登录和刷新以后是空的', async ({ context, page }) => {
+  const { media } = await environment(context, 'quick-input');
+  const quick = page.getByRole('textbox', { name: '描述你想要的图片' });
+  await page.goto(`${media}/`);
+  await quick.fill('雨后的山谷');
+  await page.getByRole('button', { name: '登录账号', exact: true }).click();
+  await page.getByRole('button', { name: '前往统一登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '已登录', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`${media}/`);
+  await expect(quick).toHaveValue('雨后的山谷');
+  await page.getByRole('button', { name: '退出账号', exact: true }).click();
+  await expect(quick).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await quick.fill('刷新前写的');
+  await page.reload();
+  await expect(quick).toHaveValue('');
 });
 
 test('在旧平台首次启用同步没做完，换平台以后那份草稿可以导出，也可以再接入，内容还在', async ({ context, page }) => {

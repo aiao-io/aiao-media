@@ -27,6 +27,12 @@ export function opsPagesFor(url: URL): readonly OpsPage[] {
       load: () => import('./tasks-page')
     },
     {
+      segment: 'generation-settings',
+      menu: { key: 'generation-settings', label: '生成设置', group: '运营' },
+      role: 'admin',
+      load: () => import('./generation-settings-page')
+    },
+    {
       segment: 'operations',
       menu: { key: 'operations', label: '操作记录', group: '运营' },
       role: 'admin',

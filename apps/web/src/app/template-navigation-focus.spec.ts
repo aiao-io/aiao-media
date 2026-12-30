@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Composer } from './create/composer';
 import { LocalImageMvp } from './local-image-mvp';
 import { PromptInput } from './prompts/prompt-input';
 
@@ -9,11 +10,23 @@ function rig() {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const focus = vi.spyOn(PromptInput.prototype, 'focus').mockImplementation(() => undefined);
   TestBed.overrideComponent(PromptInput, { set: { template: '' } });
-  TestBed.overrideComponent(LocalImageMvp, {
+  TestBed.overrideComponent(Composer, {
     set: {
       imports: [PromptInput],
+      template: `<app-prompt-input [state]="promptState()" [disabled]="promptDisabled()" />`
+    }
+  });
+  TestBed.overrideComponent(LocalImageMvp, {
+    set: {
+      imports: [Composer],
       template: `@if (view() === 'studio') {
-        <app-prompt-input [state]="promptState()" [disabled]="sending() || workspaceSwitching()" />
+        <app-composer
+          [draftStatus]="draftStatus()"
+          [generateLabel]="generateLabel()"
+          [options]="imageOptions"
+          [promptDisabled]="sending() || workspaceSwitching()"
+          [promptState]="promptState()"
+        />
       }`
     }
   });

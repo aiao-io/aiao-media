@@ -112,7 +112,7 @@ test('309 AC22：a20ae7f 旧构建里用打包的 coffee 建的草稿和图片�
     await route.fulfill({ path: resolve(baseline, `.${extname(pathname) ? pathname : '/index.html'}`) });
   });
   const product = page.getByRole('textbox', { name: '模板参数：产品' });
-  const generate = page.getByRole('button', { name: '✧ 生成图片', exact: true });
+  const generate = page.getByRole('button', { name: '✧ 生成图片' });
   const card = page.getByRole('button', { name: '查看把一杯咖啡，拍成一张好海报', exact: true });
   /** 本机存储里的全部名字，加上 localStorage 的内容。SQLite 的库都存在同一个 IndexedDB 里，库名要到它里面去看。 */
   const storage = () =>

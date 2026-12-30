@@ -28,21 +28,22 @@ tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate`
 
 上线用上面的命令。这一节的变量和任务只用来在本机或预发环境单独验证：服务器上的同名变量由部署程序生成。
 
-| 变量                             | 用途                                                                 |
-| -------------------------------- | -------------------------------------------------------------------- |
-| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                        |
-| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                     |
-| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                    |
-| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好             |
-| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                  |
-| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                            |
-| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好   |
-| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                          |
-| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                           |
-| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                   |
-| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给     |
-| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在 |
-| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                              |
+| 变量                             | 用途                                                                              |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                                     |
+| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                                  |
+| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                                 |
+| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好                          |
+| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                               |
+| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                                         |
+| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好                |
+| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                                       |
+| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                                        |
+| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                                |
+| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给                  |
+| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在              |
+| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                                           |
+| `MEDIA_MAX_CONCURRENT_TASKS`     | 可选。整台服务器同时接几个生成任务，默认 2，改法见[联合发布](cohosted-release.md) |
 
 四个公开来源均填规范 HTTPS origin，不带末尾 `/`。真实 SSH 目标、部署目录、域名和秘密由发布环境维护，不写入提交。构建时不注入 `AIAO_SUPABASE_URL` 或 `AIAO_SUPABASE_ANON_KEY`；旧模式的构建时账号配置会让本打包任务拒绝产物。
 
@@ -64,7 +65,7 @@ pnpm nx run aiao-media:prepare-self-sso-hosted
 - 数据库准备好以后，由只可访问该副本的 DBA 会话设置 `MEDIA_SSO_ADMIN_DATABASE_FILE` 并运行 `node api/dist-node/sso-role.mjs`。脚本生成独立后台登录角色与 `MEDIA_SSO_DATABASE_FILE` 0600 连接文件，重复运行前核对已有状态；泄露时先撤销该角色再重建。DBA 凭据只给一次性准备命令，不能挂载或注入业务容器；业务容器只读挂载专用登录连接文件。连接文件由 `MEDIA_API_UID` 对应的运行用户持有，保持 `0600`；该用户也必须能读 `sso.json` 并写入独立任务目录。
 - 提供 `MEDIA_SSO_GATEWAY_URL`（平台本机私有网关的规范 `http://127.0.0.1:<port>`）及 `MEDIA_SSO_DATABASE_FILE`（只含 Media 专用 PostgreSQL 登录连接地址，文件私有）及 `MEDIA_TASK_DIRECTORY`（独立持久任务目录），再启动 `docker compose -f compose.business.yaml up -d --wait`。服务启动验证绑定、OAuth 客户端和连接角色，不读取中央私钥或旧安装状态。
 - 以 `MEDIA_SSO_BUSINESS=1` 和 `IDENTITY_GATEWAY_PORT` 生成 `media-identity.caddy`，平台按 `MEDIA_IDENTITY_ROUTES` 导入该文件；只暴露明确的 Media 资源，ACL 不绕开 RLS。中央网关仍须支持 publishable key、用户 JWT、精确 CORS、私有 Storage/TUS 与 Realtime。
-- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；页面等登录核对完再续接，换了账号不会去动上一个账号的任务。平台拒绝登录时（没有权限、没选组织），用户端写出原因，可以重新验证或退出；普通管理员只管理部署组织里的 Media 成员。
+- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；页面等登录核对完再续接，换了账号不会去动上一个账号的任务。平台拒绝登录时（没有权限、没选组织），用户端写出原因，可以重新验证或退出；普通管理员只管理部署组织里的 Media 成员。撤权或停用以后，打开着的用户端页面在下一次请求被拒时断开实时连接，页面看得见但没有操作时最晚 1 分钟，后台工作台最晚 10 秒；恢复以后用户端重新核对就能连上，后台要刷新页面，见 [MEDIA-US-008](../../requirements/stories/platform/MEDIA-US-008-self-sso-hosted.md#撤权以后断开实时连接)。
 
 - 内容工作台（多人编辑、审核提示词模板、图片模型和音视频能力）随发布包一起提供，默认不启用：数据库部分由 `workbench-install/` 里的命令安装，命令服务是 `compose.business.yaml` 里的 `workbench`，要加 `--profile workbench` 才启动。前置代理只转发它的 `/collaboration-api/config`、`teams`、`workspaces` 三类路径。它不持有签名密钥和服务角色密钥，数据库连接串从只读文件读。安装之前要有平台侧的书面确认，步骤见[同机交付手册](cohosted-release.md#7-内容工作台)。
 

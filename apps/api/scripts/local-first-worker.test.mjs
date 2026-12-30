@@ -5,7 +5,7 @@ import worker from '../src/local-first-worker.ts';
 import { fixtureMediaEnvironment } from '../src/media-fixtures.ts';
 // 协作包只装在后台应用里
 const collaboration = createRequire(new URL('../../admin/package.json', import.meta.url)).resolve(
-  '@rx-admin-template/collaboration/auth'
+  '@aiao/rx-collaboration/auth'
 );
 const { deliveredSpaceRoutes, retiredSpaceRoutes } = await import(collaboration);
 const origin = 'https://app.example.test';
@@ -70,7 +70,8 @@ test('后台深链接和刷新仍加载后台入口，脚本、SQL 与 wasm 保�
   );
   assert.ok(workbench.includes('entities/media/MediaPromptTemplate') && workbench.includes('pull/42'));
   const routes = [
-    ...['users', 'tasks', 'operations', 'dev-ledger', 'platforms', 'account', 'login', 'auth/callback', 'preview'],
+    ...['users', 'tasks', 'generation-settings', 'operations', 'dev-ledger', 'platforms', 'account'],
+    ...['login', 'auth/callback', 'preview'],
     ...['templates', 'policies', 'directory', 'users/'],
     ...workbench
   ];

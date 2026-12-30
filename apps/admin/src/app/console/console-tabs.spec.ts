@@ -1,5 +1,5 @@
 import { createMemoryStorage } from '@aiao/rx-admin';
-import { closeSpaceTabs } from '@rx-admin-template/collaboration/auth';
+import { closeSpaceTabs } from '@aiao/rx-collaboration/auth';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildSpaceMenu } from '../shell/workbench-menu';
 import { createWorkbenchShell } from '../shell/workbench-shell';

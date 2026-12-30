@@ -112,6 +112,7 @@ test('运营页和账户页没有 WCAG 2.1 AA 问题', async ({ visit }) => {
   await scan(page);
   for (const [path, shown] of [
     ['tasks', '任务与用量'],
+    ['generation-settings', '现在是'],
     ['operations', '操作记录'],
     ['platforms', '新增能力'],
     ['add-member', '查找账号'],

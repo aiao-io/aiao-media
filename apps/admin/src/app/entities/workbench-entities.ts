@@ -1,5 +1,5 @@
 import { ENTITIES as REGISTERED, WORKBENCH_SCHEMA_VERSION } from '@aiao-media/domain/workbench/entities';
-import { validateWorkbenchDeclarations, validateWorkbenchPages } from '@rx-admin-template/collaboration/auth';
+import { validateWorkbenchDeclarations, validateWorkbenchPages } from '@aiao/rx-collaboration/auth';
 import { appConfig } from '../app-config';
 import { SPACE_PAGES } from '../space-pages';
 import { visibleEntityEntries } from './entity-registry';

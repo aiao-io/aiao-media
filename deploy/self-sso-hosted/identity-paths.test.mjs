@@ -32,11 +32,7 @@ const closed = {
 /** 在浏览器里运行的源文件，注释已经去掉：注释里提到的名字不算用到。 */
 async function browserSources() {
   const fromAdmin = createRequire(join(root, 'apps/admin/package.json'));
-  const packages = [
-    '@rx-admin-template/collaboration/package.json',
-    '@aiao/rx-plugin-team',
-    '@aiao/rx-adapter-supabase'
-  ];
+  const packages = ['@aiao/rx-collaboration/package.json', '@aiao/rx-plugin-team', '@aiao/rx-adapter-supabase'];
   const patterns = [
     'apps/admin/src/**/*.ts',
     'apps/web/src/**/*.ts',
