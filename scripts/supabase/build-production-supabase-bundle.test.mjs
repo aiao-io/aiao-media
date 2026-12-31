@@ -3123,6 +3123,8 @@ for (const [kind, open, upgradeSql] of upgradeKinds)
       await apply(db, rollback);
       if (kind === '联合部署') await apply(db, await formerMediaSso(39));
       assert.equal(await schemaComment(db), 'aiao-media schema 39');
+      // 接着要重跑旧版的工作台安装，它和旧版的 upgrade.sql 都先查名字。fixtures 里存的是升级之前最后一版的检查
+      await apply(db, await readFile(resolve(import.meta.dirname, 'fixtures/name-guard-schema-39.sql'), 'utf8'));
       assert.equal((await rpc(db, 'rx_server_protocol')).changeWriter, undefined);
       await revise(3, '退回以后改的');
       // 升级之后推过、没等到答复的，旧函数也认得出来
