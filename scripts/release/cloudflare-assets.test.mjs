@@ -8,6 +8,7 @@ import worker from '../../apps/api/src/local-first-worker.ts';
 import { mediaDeployment, mediaIngress } from '../../deploy/self-sso-hosted/config.mjs';
 import { productionUpgrades } from '../supabase/build-production-supabase-bundle.mjs';
 import {
+  adminNotice,
   jointProblems,
   prepareCloudflareDeployment,
   prepareJointDeployment,
@@ -112,6 +113,23 @@ test('发布后每个后台地址都是说明页，写明不能新装；升级 S
   for (const link of links) assert.equal(await open(link), `内容：${link.slice(1)}`);
   assert.equal(await open('/'), '内容：index.html');
   assert.equal(await open('/create'), '内容：index.html');
+});
+
+test('说明页写明 39 → 40 和别的升级不一样：读写会停、要用 psql、从 29 起要连着做完；链接指到手册的那一节', async () => {
+  const page = adminNotice();
+  for (const note of [/39 → 40 从执行到提交，网站的读写都停着/, /用 <code>psql<\/code>/, /29 → 30 起要连着做到 40/])
+    assert.match(page, note);
+  const link = /href="https:\/\/github\.com\/aiao-io\/aiao-media\/blob\/main\/([^"#]+)#([^"]+)"/;
+  const [, path, anchor] = link.exec(page);
+  const manual = await readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
+  // GitHub 给标题的锚点：去掉标点，空格换成连字符
+  const anchors = [...manual.matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+    title
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_ -]/gu, '')
+      .replaceAll(' ', '-')
+  );
+  assert.ok(anchors.includes(anchor), anchor);
 });
 
 test('管理端的离线脚本不上传，要它时得到的是网页：以前装过它的浏览器据此注销，不再打开旧管理端', async t => {
