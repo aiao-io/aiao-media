@@ -73,7 +73,7 @@ services:
       start_period: 10s
 
   rest:
-    image: postgrest/postgrest:v16.8
+    image: postgrest/postgrest:v18.0
     restart: unless-stopped
     depends_on:
       db:
@@ -94,7 +94,7 @@ services:
       retries: 10
 
   realtime:
-    image: supabase/realtime:v2.196.0
+    image: supabase/realtime:v2.196.3
     networks:
       default:
         aliases: ['realtime-dev.supabase-realtime']
@@ -136,7 +136,7 @@ services:
       start_period: 20s
 
   functions:
-    image: supabase/edge-runtime:v1.84.1
+    image: supabase/edge-runtime:v1.84.3
     restart: unless-stopped
     depends_on:
       auth:
@@ -235,7 +235,7 @@ services:
 
   studio:
     profiles: ['studio']
-    image: supabase/studio:2026.12.21-sha-0ceff90
+    image: supabase/studio:2026.12.28-sha-c1d2de3
     restart: unless-stopped
     depends_on:
       kong:

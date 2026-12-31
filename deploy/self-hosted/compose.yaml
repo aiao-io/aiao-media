@@ -67,7 +67,7 @@ services:
 
   rest:
     <<: *service
-    image: postgrest/postgrest:v16.8
+    image: postgrest/postgrest:v18.0
     depends_on:
       db: {condition: service_healthy}
     environment:
@@ -87,7 +87,7 @@ services:
 
   realtime:
     <<: *service
-    image: supabase/realtime:v2.196.0
+    image: supabase/realtime:v2.196.3
     depends_on:
       db: {condition: service_healthy}
     networks:
@@ -127,7 +127,7 @@ services:
 
   storage:
     <<: *service
-    image: supabase/storage-api:v1.112.46
+    image: supabase/storage-api:v1.112.50
     depends_on:
       db: {condition: service_healthy}
       rest: {condition: service_healthy}
