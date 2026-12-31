@@ -53,7 +53,7 @@ test('装过工作台的库不再重放 01，其余文件和先后都不变', as
   assert.deepEqual(opening, [system]);
 });
 
-test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，重跑不改数据也不重写日志', async () => {
+test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，重跑不改数据也不重写日志；装过工作台、不重放 01 的旧库也一样', async () => {
   const directory = resolve(import.meta.dirname, '../../infra/supabase/migrations');
   const frozen = resolve(import.meta.dirname, 'fixtures/platform-0.0.33');
   const project = async () => {
@@ -61,9 +61,9 @@ test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，
     await db.exec('CREATE PUBLICATION supabase_realtime');
     return db;
   };
-  const migrate = async db => {
+  const migrate = async (db, workbenchInstalled) => {
     const warnings = [];
-    await db.exec(await migrationSql(false), {
+    await db.exec(await migrationSql(workbenchInstalled), {
       onNotice: ({ severity, message }) => severity === 'WARNING' && warnings.push(message)
     });
     return warnings;
@@ -85,22 +85,20 @@ test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，
   const rows = async (db, table) =>
     (await db.query(`SELECT to_jsonb(t.*) AS row FROM public.${table} t ORDER BY id::text`)).rows;
 
-  const fresh = await project();
-  const old = await project();
-  try {
-    assert.deepEqual(await migrate(fresh), []);
-    // 换新之前的本地库：01、02、04、生产权限脚本，再是到 039 为止的全部迁移
+  /** 换新之前的本地库：01、02、04、生产权限脚本，再是到 039 为止的全部迁移；里面有一条记录和它的日志。 */
+  const formerProject = async () => {
+    const db = await project();
     for (const name of ['01-rx-system-tables', '02-rx-sync-functions', '04-rx-utils-functions', 'rx-change-grants'])
-      await old.exec(await readFile(resolve(frozen, `${name}.sql`), 'utf8'));
+      await db.exec(await readFile(resolve(frozen, `${name}.sql`), 'utf8'));
     for (const name of (await readdir(directory)).sort())
-      if (name < '040') await old.exec(await readFile(resolve(directory, name), 'utf8'));
+      if (name < '040') await db.exec(await readFile(resolve(directory, name), 'utf8'));
     const [user, workspace] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
-    await old.query('INSERT INTO auth.users (id) VALUES ($1)', [user]);
-    await old.query('INSERT INTO public.media_workspaces (id, owner_id, request_id) VALUES ($1, $2, $1)', [
+    await db.query('INSERT INTO auth.users (id) VALUES ($1)', [user]);
+    await db.query('INSERT INTO public.media_workspaces (id, owner_id, request_id) VALUES ($1, $2, $1)', [
       workspace,
       user
     ]);
-    await old.query(
+    await db.query(
       `INSERT INTO public.media_sync_records ("workspaceId", "sourceId", kind, payload, "createdBy", "updatedBy")
        VALUES ($1, 'before', 'provider', $2, $3, $3)`,
       [
@@ -115,23 +113,36 @@ test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，
         user
       ]
     );
-    const [records, log] = [await rows(old, 'media_sync_records'), await rows(old, 'rx_change')];
-    assert.equal(log.length, 1);
+    return db;
+  };
 
-    assert.deepEqual(await migrate(old), []);
-    assert.deepEqual(await rows(old, 'media_sync_records'), records);
-    assert.equal((await rows(old, 'rx_change_before_rebuild')).length, 1);
-    assert.equal((await rows(old, 'rx_change')).length, 1);
-    assert.deepEqual(await catalog(old), await catalog(fresh));
+  const fresh = await project();
+  try {
+    assert.deepEqual(await migrate(fresh, false), []);
+    const expected = await catalog(fresh);
+    for (const workbenchInstalled of [false, true]) {
+      const old = await formerProject();
+      try {
+        const [records, log] = [await rows(old, 'media_sync_records'), await rows(old, 'rx_change')];
+        assert.equal(log.length, 1);
 
-    const settled = await rows(old, 'rx_change');
-    assert.deepEqual(await migrate(old), []);
-    assert.deepEqual(await rows(old, 'rx_change'), settled);
-    assert.deepEqual(await rows(old, 'media_sync_records'), records);
-    assert.deepEqual(await catalog(old), await catalog(fresh));
+        assert.deepEqual(await migrate(old, workbenchInstalled), []);
+        assert.deepEqual(await rows(old, 'media_sync_records'), records);
+        assert.equal((await rows(old, 'rx_change_before_rebuild')).length, 1);
+        assert.equal((await rows(old, 'rx_change')).length, 1);
+        assert.deepEqual(await catalog(old), expected);
+
+        const settled = await rows(old, 'rx_change');
+        assert.deepEqual(await migrate(old, workbenchInstalled), []);
+        assert.deepEqual(await rows(old, 'rx_change'), settled);
+        assert.deepEqual(await rows(old, 'media_sync_records'), records);
+        assert.deepEqual(await catalog(old), expected);
+      } finally {
+        await old.close();
+      }
+    }
   } finally {
     await fresh.close();
-    await old.close();
   }
 });
 

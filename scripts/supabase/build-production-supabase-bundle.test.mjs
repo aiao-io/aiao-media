@@ -2984,6 +2984,16 @@ for (const [kind, open, upgradeSql] of upgradeKinds)
           );
       assert.equal((await freshDevice(db, peer.userId, 'MediaSyncRecord')).length, 1);
       assert.equal((await freshDevice(db, peer.userId, 'MediaPromptTemplate')).length, 0);
+      // 升级之前没来得及拉到删除的设备，手里还有那一条：重做以后的日志照样告诉它删掉
+      const removals = async userId => {
+        await actAs(db, userId);
+        const { rows } = await db.query(
+          `SELECT "entityId" FROM public.rx_pull_changes(0, 1000, 'public', 'MediaPromptTemplate', 'main') WHERE type = 'DELETE'`
+        );
+        return rows.map(({ entityId }) => entityId);
+      };
+      assert.deepEqual(await removals(owner.userId), [third]);
+      assert.deepEqual(await removals(peer.userId), []);
 
       // 再跑一遍：日志、留底、业务数据、函数和权限都和刚升完一样
       await db.exec('RESET ROLE');
@@ -3152,7 +3162,7 @@ for (const version of [38, 39])
     }
   });
 
-test('重做日志以后，历史读不出引用了哪张图的作品仍不能从云端删图；历史清楚的照样能删', async () => {
+test('重做日志以后，历史读不出引用了哪张图的作品仍不能从云端删图；历史清楚的、升级以后推上来的照样能删', async () => {
   const db = await historicalProject(39);
   const image = (jobId, sha256) =>
     JSON.stringify({
@@ -3212,6 +3222,27 @@ test('重做日志以后，历史读不出引用了哪张图的作品仍不能�
     assert.equal((await review(unclear)).allowed, false);
     assert.equal((await review(unclear)).retainedReferences, 1);
     assert.equal((await review(clear)).allowed, true);
+
+    // 升级以后的日志由服务端写，设备新建、又推过修改的作品，历史同样读得清楚
+    const later = await work('c');
+    await actAs(db, userId);
+    const { payload } = (await db.query('SELECT payload FROM public.media_sync_records WHERE id = $1', [later.record]))
+      .rows[0];
+    const { entity_results: results } = await rpc(
+      db,
+      'rx_mutations',
+      clientPush('device-a', userId, [
+        {
+          localId: 1,
+          type: 'UPDATE',
+          id: later.record,
+          patch: { payload: JSON.stringify({ ...JSON.parse(payload), prompt: '改过的' }), revision: 2, baseRevision: 1 }
+        }
+      ])
+    );
+    assert.equal(results[0].status, 'applied');
+    assert.equal((await review(later)).unknownHistory, 0);
+    assert.equal((await review(later)).allowed, true);
   } finally {
     await db.close();
   }
