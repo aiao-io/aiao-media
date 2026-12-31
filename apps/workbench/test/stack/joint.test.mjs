@@ -49,6 +49,7 @@ import {
   servicePassword,
   supabase,
   teamId,
+  useStack,
   value,
   withClaims,
   workbenchPath
@@ -56,7 +57,7 @@ import {
 import { syncWork } from './sync.mjs';
 import { template } from './template.mjs';
 
-program.database = () => historicalSql(39);
+useStack(() => historicalSql(39));
 
 const people = {};
 /** 组织里的一个账号，从媒体登录。`actions` 是平台给他的媒体权限。 */
@@ -91,6 +92,9 @@ async function restart() {
 let release;
 const upgrade = async () =>
   executeSso(await readFile(join(release, 'database/upgrade.sql'), 'utf8'), platform.app, platform.tenant);
+
+/** 库里记着的结构版本。 */
+const schemaMark = () => value(`SELECT obj_description('media_private'::regnamespace, 'pg_namespace')`);
 
 const summary = async caller => {
   const { role, workbench } = await rpc(caller, 'media_console_account');
@@ -176,11 +180,10 @@ check('009 AC19：发布包里的升级文件用 psql 一次升完；还没装�
   const work = await writeFormerWork(people.visitor);
   const [records, log] = [await work.records(), await work.log('rx_change')];
   assert.equal(log.length, 4);
+  // 新装的库照样升得完，只是没有旧日志要重做：先认准这里升的是旧库
+  assert.equal(await schemaMark(), 'aiao-media schema 39');
   await upgrade();
-  assert.equal(
-    await value(`SELECT obj_description('media_private'::regnamespace, 'pg_namespace')`),
-    'aiao-media schema 40'
-  );
+  assert.equal(await schemaMark(), 'aiao-media schema 40');
   // 0.1.0 照业务表把旧日志重做一次：作品没动，换下来的原样留底，新日志里每条记录只有现在的样子
   assert.deepEqual(await work.records(), records);
   assert.deepEqual(await work.log('rx_change_before_rebuild'), log);

@@ -6,4 +6,7 @@
  *
  * 要先启动 Docker。用法：pnpm nx run aiao-media-workbench:stack-test
  */
+import { useStack } from './stack.mjs';
+
+useStack();
 for (const part of ['install', 'members', 'templates', 'lifecycle']) await import(`./${part}.mjs`);

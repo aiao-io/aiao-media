@@ -40,9 +40,12 @@ import {
   serviceRole,
   supabase,
   teamId,
+  useStack,
   value
 } from './stack.mjs';
 import { template } from './template.mjs';
+
+useStack();
 
 /** 出现在哪里都认得出来的地址和密钥。每一个都要在 AC11 里搜。 */
 const marker = 'marker7f3a9c';

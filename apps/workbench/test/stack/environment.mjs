@@ -22,14 +22,10 @@ import api from '../../../api/src/local-first-worker.ts';
 import { openDesk } from './desk.ts';
 
 export const root = resolve(import.meta.dirname, '../../../..');
-/**
- * 用哪一份部署命令和命令服务，联合部署的验收换成发布包里的那一份；
- * 和一开始装进库里的结构，不给就是现在的生产初始化包，联合部署的验收从旧库开始。
- */
+/** 用哪一份部署命令和命令服务，联合部署的验收换成发布包里的那一份。 */
 export const program = {
   commands: join(root, 'apps/workbench/dist/workbench.mjs'),
-  server: join(root, 'apps/workbench/dist/server.mjs'),
-  database: undefined
+  server: join(root, 'apps/workbench/dist/server.mjs')
 };
 export const teamId = 'aiao-media';
 export const roles = {
@@ -59,10 +55,14 @@ export const anonymous = createClient(url, env.ANON_KEY, options);
 export const serviceRole = createClient(url, env.SERVICE_ROLE_KEY, options);
 
 const services = new Set();
-/** 启动容器并装好生产库结构；失败时先把容器的输出打出来，目录随后就删了。 */
-export async function startStack() {
+/**
+ * 启动容器并装好库结构；失败时先把容器的输出打出来，目录随后就删了。
+ *
+ * `database` 返回要执行的 SQL，不给就是现在的生产初始化包，联合部署的验收从旧库开始。
+ */
+export async function startStack(database) {
   try {
-    await environment.start(program.database);
+    await environment.start(database);
   } catch (error) {
     console.error(
       (await readFile(join(environment.directory, 'compose.log'), 'utf8')).split('\n').slice(-60).join('\n')
