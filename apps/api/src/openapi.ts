@@ -23,7 +23,8 @@ const InstallationStatusSchema = z
     initialized: z.boolean(),
     managed: z.boolean(),
     bootstrapRequired: z.boolean(),
-    auth: InstallationAuthSchema.nullable()
+    auth: InstallationAuthSchema.nullable(),
+    icpFiling: z.string().optional().openapi({ example: '京ICP备12345678号-1' })
   })
   .openapi('InstallationStatus');
 

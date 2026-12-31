@@ -1,4 +1,4 @@
-import { mediaSsoRedirect, readMediaPlatformSso } from '@aiao-media/api-contracts';
+import { mediaSsoRedirect, readIcpFiling, readMediaPlatformSso } from '@aiao-media/api-contracts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 
@@ -29,11 +29,19 @@ export async function startSsoPreview(environment: NodeJS.ProcessEnv = process.e
     throw new Error('SSO preview requires a config file and public HTTPS origin');
   if (!port || !/^(?:0|[1-9]\d{0,4})$/.test(port) || Number(port) > 65535)
     throw new Error('SSO preview port is invalid');
-  const config = readMediaPlatformSso(JSON.parse(await readFile(path, 'utf8')));
+  const published = JSON.parse(await readFile(path, 'utf8'));
+  const config = readMediaPlatformSso(published);
   if (!config || new URL(config.redirectUris[0]).origin !== origin.origin)
     throw new Error('SSO preview configuration does not match the public origin');
   mediaSsoRedirect(config, 'admin', origin);
-  const status = JSON.stringify({ initialized: true, managed: true, bootstrapRequired: false, auth: config });
+  const icpFiling = readIcpFiling(published.icpFiling);
+  const status = JSON.stringify({
+    initialized: true,
+    managed: true,
+    bootstrapRequired: false,
+    auth: config,
+    ...(icpFiling ? { icpFiling } : {})
+  });
   const server = createServer((request, response) => {
     if (request.url === '/api/installation') {
       if (request.method === 'GET') return response.writeHead(200, headers).end(status);

@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
@@ -63,7 +63,7 @@ async function environment(context: BrowserContext, name: string, { admin = true
   /** 启用同步时创建工作区的请求。 */
   const workspaceRequests: string[] = [];
   /** `account` 是平台上现在登录着的账号。 */
-  const state = { admin, use: true, online: true, account: member, migrated: true };
+  const state = { admin, use: true, online: true, account: member, migrated: true, icpFiling: '' };
   const cors = {
     'access-control-allow-origin': media,
     'access-control-allow-headers': '*',
@@ -90,7 +90,8 @@ async function environment(context: BrowserContext, name: string, { admin = true
             anonKey: 'sb_publishable_fixture',
             redirectUris: redirects,
             ...(state.migrated ? { previousDataOrigin: previous } : {})
-          }
+          },
+          ...(state.icpFiling ? { icpFiling: state.icpFiling } : {})
         }
       });
     // 配音页要能写字，平台得开放这项能力，回答 404 就是没有开放
@@ -243,6 +244,44 @@ for (const name of ['alpha', 'beta']) {
     expect(completed).toEqual(redirects);
   });
 }
+
+test('部署环境给了备案号，没登录也能在登录按钮下面看到，点开是工信部网站；没给就不显示', async ({ context, page }) => {
+  const { media, state } = await environment(context, 'filing');
+  const sidebar = page.getByRole('complementary', { name: '工作台导航' });
+  const link = sidebar.getByRole('link', { name: /ICP备/ });
+  const box = async (locator: Locator) => (await locator.boundingBox())!;
+  await page.goto(media);
+  await expect(sidebar.getByRole('button', { name: '登录账号' })).toBeVisible();
+  await expect(link).toHaveCount(0);
+  state.icpFiling = '京ICP备2026000001号-1';
+  // 电脑、矮屏幕、手机
+  for (const [width, height] of [
+    [1280, 800],
+    [1280, 560],
+    [375, 800],
+    [320, 640]
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const path of ['/', '/images', '/tts']) {
+      await page.goto(media + path);
+      await expect(link).toHaveText('京ICP备2026000001号-1');
+      await expect(link).toHaveAttribute('href', 'https://beian.miit.gov.cn/');
+      // 不滚动就看得到，也没有被别的内容盖住
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+      await link.click({ trial: true });
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+      const [filing, button, navigation, aside] = await Promise.all(
+        [link, sidebar.getByRole('button', { name: '登录账号' }), sidebar.getByRole('navigation'), sidebar].map(box)
+      );
+      expect(filing.y).toBeGreaterThanOrEqual(button.y + button.height);
+      expect(filing.x).toBeGreaterThanOrEqual(aside.x);
+      expect(filing.x + filing.width).toBeLessThanOrEqual(aside.x + aside.width);
+      const apart = filing.y >= navigation.y + navigation.height || filing.y + filing.height <= navigation.y;
+      expect(apart, `${width} 宽时不压着导航`).toBe(true);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
 
 test('在配音页去统一登录，回来还是配音页，写了一半的文字还在；刷新以后不会再冒出来', async ({ context, page }) => {
   const { media } = await environment(context, 'round-trip');

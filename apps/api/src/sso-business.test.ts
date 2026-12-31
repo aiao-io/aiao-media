@@ -64,6 +64,16 @@ test('SSO 安装契约只允许读取，历史密码入口不能调用上游', a
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('安装契约带上备案号：联合部署和本机开发都有，没配置就没有这一项', async () => {
+  const filing = '京ICP备12345678号-1';
+  for (const base of [env, {}]) {
+    const read = async (settings: WorkerEnv) =>
+      (await worker.fetch(request('/api/installation'), settings)).json<{ icpFiling?: string }>();
+    assert.equal((await read({ ...base, MEDIA_ICP_FILING: filing })).icpFiling, filing);
+    assert.ok(!('icpFiling' in (await read(base))));
+  }
+});
+
 test('SSO 领取结果除了设备令牌还要当前 Media 会话，可信用户标识只由服务端注入', async t => {
   t.mock.method(globalThis, 'fetch', async (input: string) =>
     Response.json(input.endsWith('/user') ? { id: owner } : true)

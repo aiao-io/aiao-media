@@ -112,6 +112,7 @@ import { FilmPage } from './film/film-page';
 import { QuickInput } from './home/quick-input';
 import { transitionImage } from './image-view-transition';
 import { authorInitial, columnCount, coverRatio, distribute } from './inspiration-feed';
+import { icpFiling } from './installation';
 import { ProviderFailure, publicProvider, type LocalProvider } from './local-provider';
 import { readMediaCapabilities } from './media-generation/media-capabilities';
 import { MediaGeneration, type MediaOperation } from './media-generation/media-generation';
@@ -862,6 +863,7 @@ export class LocalImageMvp implements OnInit, OnDestroy {
   readonly platformAvailable = signal(false);
   readonly authConfigured = signal(false);
   readonly usesPlatformSso = signal(false);
+  readonly icpFiling = icpFiling();
   readonly authStatus = signal<SupabaseAuthState['status']>('signed-out');
   readonly authConfigError = signal('');
   readonly authOpen = signal(false);

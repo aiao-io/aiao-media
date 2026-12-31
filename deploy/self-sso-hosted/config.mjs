@@ -1,3 +1,4 @@
+import { readIcpFiling } from '../../packages/api-contracts/src/icp-filing.ts';
 import { mediaSsoCallbacks, readMediaPlatformSso } from '../../packages/api-contracts/src/platform-sso.ts';
 import { mediaIdentityRoutes } from './identity-paths.mjs';
 
@@ -44,6 +45,7 @@ export function mediaDeployment(env) {
     ...browserSettings({ media, auth, api, url, appId, oauthClientId, anonKey }),
     ...(env.MEDIA_PREVIOUS_DATA_ORIGIN ? { previousDataOrigin: env.MEDIA_PREVIOUS_DATA_ORIGIN } : {})
   });
+  const icpFiling = readIcpFiling(env.MEDIA_ICP_FILING);
   const registration = {
     app_id: appId,
     auth_mode: 'shared',
@@ -51,7 +53,7 @@ export function mediaDeployment(env) {
     allowed_origins: [media],
     redirect_uris: browser.redirectUris
   };
-  return { browser, registration };
+  return { browser: { ...browser, ...(icpFiling ? { icpFiling } : {}) }, registration };
 }
 
 /** 只转发管理端用到的三类路径。健康检查和以后新增的路径外部都访问不到。没启用时马上回 502，不让页面等。 */

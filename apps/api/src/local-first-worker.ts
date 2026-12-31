@@ -1,3 +1,4 @@
+import { readIcpFiling } from '@aiao-media/api-contracts';
 import { swaggerUI } from '@hono/swagger-ui';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { handleAdmin } from './admin-api.ts';
@@ -127,6 +128,7 @@ app.options('/api/*', c => {
 });
 
 app.all('/api/installation', async c => {
+  const icpFiling = readIcpFiling(c.env.MEDIA_ICP_FILING);
   if (c.env.MEDIA_PLATFORM_SSO) {
     if (c.req.method !== 'GET') return jsonPayload({ error: '统一登录部署不能单独初始化。' }, 405);
     return jsonPayload({
@@ -134,7 +136,8 @@ app.all('/api/installation', async c => {
       managed: true,
       bootstrapRequired: false,
       business: true,
-      auth: c.env.MEDIA_PLATFORM_SSO
+      auth: c.env.MEDIA_PLATFORM_SSO,
+      ...(icpFiling ? { icpFiling } : {})
     });
   }
   const setup = installation(c.env);
@@ -146,7 +149,8 @@ app.all('/api/installation', async c => {
     auth:
       c.env.MEDIA_SUPABASE_URL && c.env.MEDIA_SUPABASE_ANON_KEY ?
         { url: c.env.MEDIA_SUPABASE_URL, anonKey: c.env.MEDIA_SUPABASE_ANON_KEY }
-      : null
+      : null,
+    ...(icpFiling ? { icpFiling } : {})
   });
 });
 

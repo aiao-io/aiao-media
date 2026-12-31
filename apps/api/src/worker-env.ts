@@ -12,6 +12,8 @@ export interface WorkerEnv {
   ALLOWED_PROVIDER_BASE_URLS?: string;
   MEDIA_ALLOW_DESKTOP_ORIGIN?: string;
   MEDIA_PLATFORM_SSO?: MediaPlatformSso;
+  /** 显示在用户端登录按钮下面的 ICP 备案号。联合部署取自 `sso.json`，本机开发取自环境变量。 */
+  MEDIA_ICP_FILING?: string;
   MEDIA_SSO_SERVICE?: {
     relay(
       name:

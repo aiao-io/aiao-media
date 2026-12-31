@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-001
 created: 2026-12-21
-updated: 2026-12-28
+updated: 2026-12-31
 dependsOn: [MEDIA-US-006, MEDIA-US-007]
 tags: [deployment, self-hosted, sso]
 ---
@@ -31,7 +31,8 @@ tags: [deployment, self-hosted, sso]
 - 平台撤销会话以后，用户端说明要重新登录；晚到的旧核对不影响刚换好的新会话。
 - 停用账号、撤销会话、停用应用或撤销角色以后，打开着的页面断开实时连接并停止重连。Web 在下一次请求、同步或续期因为没有权限被拒时断开，页面看得见但没有操作时每分钟核对一次；Admin 工作台等定时核对，最晚 10 秒，运营页的请求被拒不会立刻断开。恢复权限以后，Web 重新核对通过就连上，Admin 要刷新页面。断网和服务暂时不可用不断开，本机数据保留，离线编辑照旧。
 - 演练账号 UUID、工作区、积分、原图和任务恢复；发布、回滚不能产生双写。
-- 打 tag 发布到指定的自托管环境，由 GitHub 或本机部署；换版本时用户端和后台不中断，正在进行的生成任务做完才停旧版本。服务器端的程序由平台仓库负责。
+- 部署环境给了 ICP 备案号时，用户端每一页的左侧登录按钮下面都显示，点开是工信部备案网站，不登录也能看到；没给就不显示。本机开发从 `.env.local` 读，不用装联合部署就能看到。备案号和域名只放在部署环境和本机，不写进这个公开仓库。
+- 在 `main` 上打版本号 tag `v1.2.3` 就发布到正式环境，别的环境写 `self-hosted/<环境>/v1.2.3`；没有合进 `main`、检查没通过、版本号和别的提交重复的都拒绝。由 GitHub 或本机部署；换版本时用户端和后台不中断，正在进行的生成任务做完才停旧版本。服务器端的程序由平台仓库负责。
 
 ### Out of Scope
 
@@ -49,6 +50,7 @@ tags: [deployment, self-hosted, sso]
 | 4   | 可恢复的现网数据副本               | 演练切换、写入并回滚                     | UUID、工作区、原图、积分及任务保留，回滚不丢写入                                                                                                                                                                                   | ⬜   |
 | 5   | 已部署的自托管环境                 | 打 tag 发布新版本，期间持续访问          | 请求没有失败；新版本起不来时线上仍是原来的版本；能一条命令退回                                                                                                                                                                     | ⚠️   |
 | 6   | 打开着同步中的 Web 或 Admin 工作台 | 停用账号、撤销会话、停用应用、撤销角色   | Web 在下一次请求、同步或续期被拒时断开实时连接，页面看得见但没有操作时最晚 1 分钟，Admin 工作台最晚 10 秒，都不自己重连；断网、5xx、单个资源的 403 不断开；恢复后 Web 重新核对就能重连，没推完的改动照样推上去，Admin 刷新页面重连 | ⚠️   |
+| 7   | 部署环境配了 ICP 备案号            | 不登录，打开用户端的首页、图片页和配音页 | 登录按钮下面显示备案号并链接到工信部备案网站，不用滚动就看得到，不占右侧内容区；手机上在顶栏的登录按钮下面，不压着导航；没配的部署不显示；写错的号码在启动时被拒绝                                                                 | ⚠️   |
 
 ## 技术笔记
 
@@ -57,6 +59,8 @@ tags: [deployment, self-hosted, sso]
 登录往返、旧副本的接入与导出在 [sso-preview.spec.ts](../../../apps/web-e2e/src/sso-preview.spec.ts) 里用真浏览器走完：「在配音页去统一登录，回来还是配音页，写了一半的文字还在；刷新以后不会再冒出来」「在旧平台首次启用同步没做完，换平台以后那份草稿可以导出，也可以再接入，内容还在」。同步过的副本、后台询问和各种失败由 [local-image-mvp.sso.spec.ts](../../../apps/web/src/app/local-image-mvp.sso.spec.ts) 覆盖，账号服务和本机数据库是替身；导出的文件能读回由 [previous-copy.browser.test.ts](../../../apps/web/src/app/previous-copy.browser.test.ts) 用真实文件后端核对。真的平台账号和真的旧数据还没有试过。
 
 验收 5：换 API 之前先等在途任务做完，期间查询照常、新任务返回 429，见 [node-runtime.test.ts](../../../apps/api/test/node-runtime.test.ts)「退出前等在途任务做完」和 [node-server.test.ts](../../../apps/api/test/node-server.test.ts)「优雅退出等待长轮询后才关闭数据库」；tag 和版本号的规则见 [release.test.mjs](../../../deploy/self-sso-hosted/release/release.test.mjs)。整个过程在平台仓库的演练服务器上走过（`MEDIA_PACKAGE=<发布包> node deploy/self-hosted/rehearsal/rehearsal.mjs`）。2026-12-26 在真实服务器上装好并升级过一次，升级期间持续发请求，失败 0 个，升级后真实登录、换票、积分、原图、Realtime 和续期通过；那次 API 没有变化、没有重启，所以真实服务器上还差一次 API 换版本和一次回滚。
+
+验收 7：页面由 [sso-preview.spec.ts](../../../apps/web-e2e/src/sso-preview.spec.ts)「部署环境给了备案号，没登录也能在登录按钮下面看到，点开是工信部网站；没给就不显示」用真浏览器核对，格式见 [icp-filing.spec.ts](../../../packages/api-contracts/src/icp-filing.spec.ts)，读不到配置时照上次的显示见 [installation.spec.ts](../../../apps/web/src/app/installation.spec.ts)，本机配置见 [prepare-dev.test.mjs](../../../scripts/dev/prepare-dev.test.mjs)。2026-12-31 在本机开发环境里看过。目标环境还没有配置和核对。
 
 ## 撤权以后断开实时连接
 

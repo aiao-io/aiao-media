@@ -14,6 +14,8 @@ export interface InstallationStatus {
   managed: boolean;
   bootstrapRequired: boolean;
   auth: InstallationAuth | MediaPlatformSso | null;
+  /** 站点的 ICP 备案号，没配置就没有这一项。 */
+  icpFiling?: string;
 }
 
 /** 密码只用于本次账号创建或验证。 */

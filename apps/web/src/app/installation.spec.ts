@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as platform from '../platform/local-backend';
-import { prepareInstallation } from './installation';
+import { icpFiling, prepareInstallation } from './installation';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -26,6 +26,23 @@ describe('站点首次访问', () => {
     );
     expect(await prepareInstallation()).toBe(true);
     expect((globalThis as { __AIAO_SUPABASE_CONFIG__?: unknown }).__AIAO_SUPABASE_CONFIG__).toEqual(auth);
+  });
+  it('备案号跟着安装配置走：读不到时照上次的，配置里去掉以后就没有', async () => {
+    const reply = (value: object) => vi.stubGlobal('fetch', async () => Response.json({ initialized: true, ...value }));
+    reply({ auth: null, icpFiling: '京ICP备12345678号-1' });
+    await prepareInstallation();
+    expect(icpFiling()).toBe('京ICP备12345678号-1');
+    for (const failed of [async () => Promise.reject(new TypeError('offline')), async () => Response.error()]) {
+      vi.stubGlobal('fetch', failed);
+      expect(await prepareInstallation()).toBe(true);
+      expect(icpFiling()).toBe('京ICP备12345678号-1');
+    }
+    reply({ auth: null });
+    await prepareInstallation();
+    expect(icpFiling()).toBe('');
+    vi.stubGlobal('fetch', async () => Promise.reject(new TypeError('offline')));
+    await prepareInstallation();
+    expect(icpFiling()).toBe('');
   });
   it('断网仍能启动已有本机应用', async () => {
     vi.stubGlobal(

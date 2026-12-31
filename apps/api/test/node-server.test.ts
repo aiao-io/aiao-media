@@ -197,7 +197,7 @@ test('SSO 预发只公开动态身份配置，不初始化旧账号服务或处�
     oauthClientId: '00000000-0000-4000-8000-000000000001',
     redirectUris: [`${origin}/auth/callback`, `${origin}/admin/auth/callback`]
   };
-  await writeFile(configPath, JSON.stringify(sso));
+  await writeFile(configPath, JSON.stringify({ ...sso, icpFiling: '京ICP备12345678号-1' }));
   const env = { MEDIA_SSO_PREVIEW_CONFIG: configPath, MEDIA_PUBLIC_ORIGIN: origin, PORT: '0' };
   try {
     await assert.rejects(
@@ -218,7 +218,8 @@ test('SSO 预发只公开动态身份配置，不初始化旧账号服务或处�
         initialized: true,
         managed: true,
         bootstrapRequired: false,
-        auth: sso
+        auth: sso,
+        icpFiling: '京ICP备12345678号-1'
       });
       assert.equal((await fetch(`${local}/api/installation`, { method: 'POST' })).status, 405);
       assert.equal((await fetch(`${local}/api/admin/login`, { method: 'POST' })).status, 404);

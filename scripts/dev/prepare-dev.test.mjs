@@ -103,6 +103,13 @@ test('local development isolates Worker secrets and needs no frontend build', as
     await writeDevelopmentConfig(root, { ...local, env: { ...local.env, SERVICE_ROLE_KEY: 'rotated-local-key' } });
     assert.equal(parseEnv(await readFile(secrets, 'utf8')).MEDIA_SUPABASE_SERVICE_ROLE_KEY, 'rotated-local-key');
     assert.equal((await stat(secrets)).mode & 0o777, 0o600);
+
+    const filing = '京ICP备12345678号-1';
+    await writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: filing });
+    assert.equal(parseEnv(await readFile(secrets, 'utf8')).MEDIA_ICP_FILING, filing);
+    await assert.rejects(writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: '12345678' }), /备案号无效/);
+    await writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: '' });
+    assert.ok(!('MEDIA_ICP_FILING' in parseEnv(await readFile(secrets, 'utf8'))));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

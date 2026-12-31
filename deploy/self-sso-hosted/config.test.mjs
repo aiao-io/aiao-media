@@ -63,6 +63,13 @@ test('不接受默认登录、通配来源、嵌入凭据或服务端密钥', ()
   assert.throws(() => mediaDeployment({ ...env, AUTH_PUBLIC_ORIGIN: env.MEDIA_PUBLIC_ORIGIN }), /distinct/);
 });
 
+test('备案号由部署环境给出，没给就没有这一项', () => {
+  const filing = '京ICP备12345678号-1';
+  assert.equal(mediaDeployment({ ...env, MEDIA_ICP_FILING: filing }).browser.icpFiling, filing);
+  assert.ok(!('icpFiling' in mediaDeployment(env).browser));
+  assert.throws(() => mediaDeployment({ ...env, MEDIA_ICP_FILING: '12345678' }), /备案号无效/);
+});
+
 test('入口只代理动态回环端口，两个回调不缓存且来源不使用通配符', () => {
   const deployment = mediaDeployment(env);
   const fragment = mediaIngress(deployment, routing);

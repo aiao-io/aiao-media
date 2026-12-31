@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildSupabaseConfig } from '../../apps/web/scripts/build-supabase-config.mjs';
+import { readIcpFiling } from '../../packages/api-contracts/src/icp-filing.ts';
 import { localEnvironment, workspaceRoot } from '../supabase/supabase-local.mjs';
 import { developmentAccounts, seedDevelopmentAccounts } from './seed-accounts.mjs';
 
@@ -28,7 +29,8 @@ async function developmentDashboard({ env, url, mailUrl }) {
   );
 }
 
-export async function writeDevelopmentConfig(root, local) {
+export async function writeDevelopmentConfig(root, local, settings = {}) {
+  const icpFiling = readIcpFiling(settings.MEDIA_ICP_FILING);
   const { publicEnv, env, url } = local;
   const api = resolve(root, 'apps/api');
   const directory = resolve(api, '.wrangler/local-dev');
@@ -57,7 +59,8 @@ export async function writeDevelopmentConfig(root, local) {
     Object.entries({
       MEDIA_SUPABASE_URL: url,
       MEDIA_SUPABASE_ANON_KEY: env.ANON_KEY,
-      MEDIA_SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY
+      MEDIA_SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,
+      ...(icpFiling ? { MEDIA_ICP_FILING: icpFiling } : {})
     })
       .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
       .join('\n') + '\n',
@@ -70,7 +73,7 @@ export async function writeDevelopmentConfig(root, local) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const local = await localEnvironment();
   await seedDevelopmentAccounts(local);
-  await writeDevelopmentConfig(workspaceRoot, local);
+  await writeDevelopmentConfig(workspaceRoot, local, process.env);
   console.log(
     '本地开发配置已准备：Web http://localhost:4300 · Admin http://localhost:4302/admin/ · API http://127.0.0.1:8787 · 命令服务 http://127.0.0.1:8790'
   );

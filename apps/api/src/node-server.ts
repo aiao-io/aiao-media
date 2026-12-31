@@ -40,6 +40,7 @@ export async function startNodeServer(environment: NodeJS.ProcessEnv = process.e
       : environment['MEDIA_BILLING_MODE'] === 'test' ? 'test'
       : undefined,
     MEDIA_PLATFORM_SSO: sso?.config,
+    MEDIA_ICP_FILING: sso?.icpFiling,
     MEDIA_SSO_SERVICE: sso?.service
   };
   const database = sso ? undefined : legacyInstallation(directory, env);

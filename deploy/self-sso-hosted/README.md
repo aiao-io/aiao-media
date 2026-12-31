@@ -4,14 +4,22 @@
 
 ## 发布
 
+在 `main` 上打一个版本号 tag，GitHub 就把它部署到正式环境：
+
 ```bash
-pnpm release <环境> patch            # 打 tag 并推送，由 GitHub 打包、部署
-pnpm release <环境> patch --local    # 打 tag 并推送，由这台电脑打包、部署
-pnpm release <环境> status           # 线上版本、服务状态和最近的备份
-pnpm release <环境> rollback         # 退回上一个启用过的版本，数据库不退
+pnpm release production patch            # 算好下一个版本号，打 tag 并推送
+git tag v1.2.3 && git push origin v1.2.3 # 手工打，效果一样
 ```
 
-tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate` 检查通过的提交，而且要包含这个环境上次发布的提交：本地停在更早的代码上会直接拒绝，退回旧版本用 `rollback`。打 tag 之前会显示要发布哪个提交，以及 `main` 上还有几个没包含进来。版本号还可以写 `minor`、`major` 或 `v1.2.3`。
+其他命令：
+
+```bash
+pnpm release production patch --local    # 打 tag 并推送，由这台电脑打包、部署
+pnpm release production status           # 线上版本、服务状态和最近的备份
+pnpm release production rollback         # 退回上一个启用过的版本，数据库不退
+```
+
+正式环境叫 `production`，tag 就是 `v1.2.3`；别的环境写 `self-hosted/<环境>/v1.2.3`，命令里换成它的名字。合并以后要等 `main` 上的 `gate` 通过再打，手工打早了工作流会失败，等 `gate` 通过后重跑它就行。只能发布已经合进 `main`、`gate` 检查通过的提交，而且要包含这个环境上次发布的提交：本地停在更早的代码上会直接拒绝，退回旧版本用 `rollback`。打 tag 之前会显示要发布哪个提交，以及 `main` 上还有几个没包含进来。版本号还可以写 `minor`、`major` 或 `v1.2.3`。
 
 服务器由平台仓库 `aiao-enterprise` 安装和管理：数据库等公共服务、登录服务、公网入口和部署程序都在那边，环境配置也写在那边的 `deploy/self-hosted/environments/<环境>.yml`。本仓库只负责把 Media 发上去。**全新的环境要先发布一次 Media，再发布平台**，顺序反了会直接拒绝。
 
@@ -19,6 +27,10 @@ tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate`
 - **GitHub 发布**：需要仓库 Secret `DEPLOY_TARGET_<环境大写>` 和 `DEPLOY_KEY_<环境大写>`，在平台仓库执行 `pnpm release <环境> github` 会一起写好。这把密钥只能发布和退回 Media、查看状态。
 
 发布时先升级数据库（自动备份，一个事务，失败就全部撤销），再换 API，最后换页面。API 只能有一个实例写任务目录，所以先停旧的：等正在进行的生成任务做完才退出，这期间新任务返回 429，查询照常；之后一两秒内的请求由入口暂存，不会报错。API 没有变化时不重启。
+
+环境名会出现在工作流日志、Secret 名字和别的环境的 tag 里，这些都是公开的，所以不要写域名、公司名或服务器名。
+
+ICP 备案号写在平台仓库那份环境配置的 `icpFiling`，执行一次 `setup` 就显示在用户端左侧的登录按钮下面，链接到工信部备案网站，不用重新发布 Media；没写就不显示。备案号和域名都不写进本仓库。
 
 `release/` 目录和平台仓库 `deploy/self-hosted/release/` 完全相同，改了要同步过去。
 
@@ -28,22 +40,23 @@ tag 是 `self-hosted/<环境>/v1.2.3`，只能发布已经合进 `main`、`gate`
 
 上线用上面的命令。这一节的变量和任务只用来在本机或预发环境单独验证：服务器上的同名变量由部署程序生成。
 
-| 变量                             | 用途                                                                              |
-| -------------------------------- | --------------------------------------------------------------------------------- |
-| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                                     |
-| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                                  |
-| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                                 |
-| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好                          |
-| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                               |
-| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                                         |
-| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好                |
-| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                                       |
-| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                                        |
-| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                                |
-| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给                  |
-| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在              |
-| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                                           |
-| `MEDIA_MAX_CONCURRENT_TASKS`     | 可选。整台服务器同时接几个生成任务，默认 2，改法见[联合发布](cohosted-release.md) |
+| 变量                             | 用途                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| `MEDIA_PUBLIC_ORIGIN`            | Media Web 与 Admin 的公开来源                                                      |
+| `AUTH_PUBLIC_ORIGIN`             | 平台统一登录来源                                                                   |
+| `PLATFORM_API_PUBLIC_ORIGIN`     | 平台换票 API 来源                                                                  |
+| `IDENTITY_PUBLIC_ORIGIN`         | 中央 Supabase 的公开网关来源；业务模式的部署机上也要设好                           |
+| `MEDIA_PLATFORM_APP_ID`          | 平台登记的子应用 ID                                                                |
+| `MEDIA_OAUTH_CLIENT_ID`          | 已创建的 public OAuth 客户端 ID，不是密钥                                          |
+| `SUPABASE_PUBLISHABLE_KEY`       | 中央身份服务公开 Key，不接受服务端密钥；业务模式的部署机上也要设好                 |
+| `MEDIA_STATIC_ROOT`              | 发布目标上供反向代理读取的 Web 文件绝对路径                                        |
+| `MEDIA_API_PORT`                 | Media API 的宿主机回环端口                                                         |
+| `MEDIA_API_UID`、`MEDIA_API_GID` | 运行时非 root 账户                                                                 |
+| `MEDIA_WORKBENCH_PORT`           | 内容工作台命令服务的宿主机回环端口；业务模式必填，没启用时也要给                   |
+| `MEDIA_WORKBENCH_DATABASE_FILE`  | 命令服务专用的数据库连接文件；业务模式必填，没启用时文件可以还不存在               |
+| `COMPOSE_PROJECT_NAME`           | 独立的 Compose 项目标识                                                            |
+| `MEDIA_MAX_CONCURRENT_TASKS`     | 可选。整台服务器同时接几个生成任务，默认 2，改法见[联合发布](cohosted-release.md)  |
+| `MEDIA_ICP_FILING`               | 可选。站点的 ICP 备案号，写成 `京ICP备12345678号-1` 这样，用户端显示在登录按钮下面 |
 
 四个公开来源均填规范 HTTPS origin，不带末尾 `/`。真实 SSH 目标、部署目录、域名和秘密由发布环境维护，不写入提交。构建时不注入 `AIAO_SUPABASE_URL` 或 `AIAO_SUPABASE_ANON_KEY`；旧模式的构建时账号配置会让本打包任务拒绝产物。
 
