@@ -25,8 +25,8 @@ AiaoRx 同步协议的服务端 SQL，从 [aiao-io/aiao v0.1.0-unreleased](https
 02、04 和生产权限脚本里有几个函数和权限由产品迁移覆盖：003 收紧变更日志的授权和分支登记，031 按工作区所有者开放变更历史和变更通知，033 给变更通知补上事务编号。重放 02 或 04 会恢复平台默认，所以重放时按下面的次序，全部放在一个事务里：
 
 1. `rx-sync-access-upgrade.sql`、02、04；
-2. 003、031、033，再是核对和确认用的 040；
-3. `rx-change-log-rebuild.sql`；
+2. 003、031、033，再是核对用的 040；
+3. `rx-change-log-rebuild.sql`，由 `scripts/supabase/change-log-rebuild.mjs` 包着执行：它停下来时列的只有媒体那四张表限制了谁能读，才替人确认了再做；多出别的就报错，整个退回；
 4. 生产权限脚本，再放一遍 003：权限脚本会把日志表重新开放给登录用户。
 
 联合部署还要再执行 `deploy/self-sso-hosted/media-sso.sql`，装过工作台的库要重跑它的安装。以后的平台版本再改 02、04，新的升级包照同样的次序组成，并把以前那几份里重放平台 SQL 的部分去掉：换函数和重做日志不能分在两个事务里。
@@ -40,5 +40,7 @@ done
 ```
 
 `scripts/supabase/fixtures/platform-0.0.33/` 是 0.0.33 那一版的 01、02、04 与生产权限脚本，测试用它搭出已经部署的旧库（schema 39 及更早），不进任何升级包，升级 `@aiao/rx-*` 时不要跟着换。
+
+本地迁移停在 `rx: check these before the change log is rebuilt` 时，看过没问题，以 `supabase_admin` 执行 `ALTER DATABASE postgres SET rx.change_log_confirmed = 'on'` 再迁移，迁移完用 `ALTER DATABASE postgres RESET rx.change_log_confirmed` 收回。
 
 0.0.29 及更早的文件名是 `01-rxdb-system-tables.sql`、`production/rxdb-change-grants.sql` 等，取自 aiao-io/rxdb；新旧文件名对照见上游 aiao-io/aiao 的 `docker/README.md`。

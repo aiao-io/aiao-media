@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { changeLogRebuild, confirmReadScopes } from './change-log-rebuild.mjs';
 import { renameSchemaVersion, toLegacySystemNames } from './legacy-system-names.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '../..');
@@ -309,7 +310,7 @@ export const productionUpgrades = [
       'infra/supabase/migrations/031-change-owner-scope.sql',
       'infra/supabase/migrations/033-rx-record-count.sql',
       'infra/supabase/migrations/040-rx-change-log.sql',
-      'docker/sql/production/rx-change-log-rebuild.sql',
+      changeLogRebuild,
       'docker/sql/production/rx-change-grants.sql',
       'infra/supabase/migrations/003-rx-product-permissions.sql'
     ]
@@ -328,8 +329,8 @@ const upgradePaths = upgrade =>
 /** 事务开头。等锁最多 5 秒；语句不限时：重做变更日志是一整条语句，托管库的账号默认只给两分钟，写在那份脚本里面已经晚了。 */
 const upgradeOpening = ['BEGIN;', "SET LOCAL lock_timeout = '5s';", 'SET LOCAL statement_timeout = 0;'];
 const digestLines = sources => sources.map(source => `-- SOURCE ${source.relativePath} sha256=${source.digest}`);
-const sourceBlock = source =>
-  `-- BEGIN SOURCE ${source.relativePath}\n${source.sql}\n-- END SOURCE ${source.relativePath}`;
+const sourceBlock = ({ relativePath, sql }) =>
+  `-- BEGIN SOURCE ${relativePath}\n${relativePath === changeLogRebuild ? confirmReadScopes(sql) : sql}\n-- END SOURCE ${relativePath}`;
 
 /** 只收这几个版本的库，并确认要用的表都在。 */
 function upgradeGuard(versions, tables) {

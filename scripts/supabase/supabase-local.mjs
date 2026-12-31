@@ -5,6 +5,7 @@ import { chmod, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { changeLogRebuild, confirmReadScopes } from './change-log-rebuild.mjs';
 
 export const workspaceRoot = resolve(import.meta.dirname, '../..');
 const directory = resolve(workspaceRoot, 'infra/supabase');
@@ -170,18 +171,24 @@ export async function migrationFiles(workbenchInstalled) {
       .filter(name => name.endsWith('.sql'))
       .sort()
       .map(product),
-    // 照业务表核对日志，对不上才重做，所以排在全部产品迁移之后；确认由 040 给出。
+    // 照业务表核对日志，对不上才重做，所以排在全部产品迁移之后。
     // 权限脚本在它之后，再放一遍 003 收紧日志表。先后与升级包 39 → 40 相同
-    platform('production/rx-change-log-rebuild.sql'),
+    resolve(workspaceRoot, changeLogRebuild),
     platform('production/rx-change-grants.sql'),
     product('003-rx-product-permissions.sql')
   ];
 }
 
-/** 全部迁移合成一个事务。 */
+/** 全部迁移合成一个事务。重做日志那份和升级包一样，只替人确认媒体的四张表。 */
 export async function migrationSql(workbenchInstalled) {
-  const scripts = await Promise.all((await migrationFiles(workbenchInstalled)).map(file => readFile(file, 'utf8')));
-  return `BEGIN;\n${scripts.map(sql => sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '')).join('\n')}\nCOMMIT;`;
+  const rebuild = resolve(workspaceRoot, changeLogRebuild);
+  const scripts = await Promise.all(
+    (await migrationFiles(workbenchInstalled)).map(async file => {
+      const sql = (await readFile(file, 'utf8')).replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '');
+      return file === rebuild ? confirmReadScopes(sql) : sql;
+    })
+  );
+  return `BEGIN;\n${scripts.join('\n')}\nCOMMIT;`;
 }
 
 /** 工作台的安装程序，由 apps/workbench 构建出来。 */

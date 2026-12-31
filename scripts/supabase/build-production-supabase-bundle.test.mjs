@@ -2756,7 +2756,7 @@ const statementsOf = sql =>
     .filter(Boolean);
 
 /** 0.0.33 的客户端推一批修改时发的请求。patch 是设备写的列，新建时是整行。 */
-function clientPush(clientId, userId, changes) {
+function clientPush(clientId, userId, changes, { entity = 'MediaSyncRecord', table = 'media_sync_records' } = {}) {
   const now = '2026-12-31T08:00:00.000Z';
   const group = type => {
     const data = changes
@@ -2767,7 +2767,7 @@ function clientPush(clientId, userId, changes) {
         updatedBy: userId,
         ...(type === 'INSERT' ? { createdBy: userId } : {})
       }));
-    return data.length ? [{ table: 'media_sync_records', schema: 'public', data }] : [];
+    return data.length ? [{ table, schema: 'public', data }] : [];
   };
   return {
     p_upserts: group('INSERT'),
@@ -2775,7 +2775,7 @@ function clientPush(clientId, userId, changes) {
     p_deletes: [],
     p_changes: changes.map(({ localId, type, id, patch, inversePatch = null }) => ({
       namespace: 'public',
-      entity: 'MediaSyncRecord',
+      entity,
       entityId: id,
       type,
       branchId: 'main',
@@ -2785,7 +2785,7 @@ function clientPush(clientId, userId, changes) {
       localId,
       transactionId: null,
       schema: 'public',
-      table: 'media_sync_records',
+      table,
       createdAt: now,
       updatedAt: now
     })),
@@ -3248,6 +3248,72 @@ test('重做日志以后，历史读不出引用了哪张图的作品仍不能�
   }
 });
 
+for (const [kind, open, upgradeSql] of upgradeKinds)
+  test(`${kind}：设备写过的值只留在日志里，升级不替人丢掉：整个退回，写明是哪一列；点名留日志里的以后填上`, async () => {
+    const { db, admin } = await open(39);
+    const id = '00000000-0000-4000-8000-000000000001';
+    const templates = userId => freshDevice(db, userId, 'MediaPromptTemplate');
+    try {
+      const owner = await admin.seed(db);
+      // 应用先发布、列后来才加：推的时候表里还没有这一列，值只进了日志
+      await db.exec('RESET ROLE; ALTER TABLE public.media_prompt_templates DROP COLUMN author');
+      const patch = {
+        workspaceId: owner.workspaceId,
+        key: 'poster',
+        title: '海报',
+        prompt: '生成海报',
+        author: 'Alice',
+        tags: [],
+        enabled: true,
+        revision: 1,
+        createdAt: '2026-12-31T08:00:00.000Z',
+        updatedAt: '2026-12-31T08:00:00.000Z'
+      };
+      await actAs(db, owner.userId);
+      const pushed = await rpc(
+        db,
+        'rx_mutations',
+        clientPush('device-a', owner.userId, [{ localId: 1, type: 'INSERT', id, patch }], {
+          entity: 'MediaPromptTemplate',
+          table: 'media_prompt_templates'
+        })
+      );
+      assert.equal(pushed.entity_results[0].status, 'applied');
+      await db.exec('RESET ROLE; ALTER TABLE public.media_prompt_templates ADD COLUMN author text');
+      assert.deepEqual(
+        (await templates(owner.userId)).map(({ author }) => author),
+        ['Alice']
+      );
+
+      await db.exec('RESET ROLE');
+      const [sql, before] = [await upgradeSql(), await productState(db)];
+      const lost = 'public.media_prompt_templates.author';
+      await assert.rejects(apply(db, sql), error => {
+        const [title, ...lines] = error.message.split('\n');
+        assert.match(title, /^rx: check these before the change log is rebuilt, nothing was changed$/);
+        assert.deepEqual(
+          lines.filter(line => !line.includes(': its read policies ')).map(line => line.split(': ')[0].trim()),
+          [lost]
+        );
+        assert.ok(error.hint.includes(`SET rx.change_log_fill = '${lost}'`), error.hint);
+        // psql 会把出错的位置印在后面：不能是整份脚本，要看的几行会被冲掉
+        assert.equal(error.where.split('\n').length, 1);
+        return true;
+      });
+      assert.equal(await productState(db), before);
+      assert.equal(await schemaComment(db), 'aiao-media schema 39');
+      assert.equal((await templates(owner.userId))[0].author, 'Alice');
+
+      await db.exec(`RESET ROLE; SET rx.change_log_fill = '${lost}'`);
+      await apply(db, sql);
+      assert.equal(await schemaComment(db), 'aiao-media schema 40');
+      assert.equal((await serverRows(db, owner.userId, 'media_prompt_templates'))[0].author, 'Alice');
+      assert.equal((await templates(owner.userId))[0].author, 'Alice');
+    } finally {
+      await db.close();
+    }
+  });
+
 test('升级替人确认的只有媒体自己的四张表：多登记了一张表，或日志上少了限制，整个退回；多登记的可以由人确认', async () => {
   const db = await historicalProject(39);
   try {
@@ -3255,7 +3321,7 @@ test('升级替人确认的只有媒体自己的四张表：多登记了一张�
     const unchanged = async (change, undo, expected) => {
       await db.exec(change);
       const before = await productState(db);
-      await assert.rejects(apply(db, sql), error => error.code === '55000' && expected.test(error.message));
+      await assert.rejects(apply(db, sql), { message: expected });
       assert.equal(await productState(db), before);
       assert.equal(await schemaComment(db), 'aiao-media schema 39');
       await db.exec(undo);
@@ -3264,7 +3330,7 @@ test('升级替人确认的只有媒体自己的四张表：多登记了一张�
       `CREATE TABLE public.shop_orders (id uuid PRIMARY KEY); ALTER TABLE public.shop_orders ENABLE ROW LEVEL SECURITY;
        SELECT public.rx_enable_sync_for_table('shop_orders', 'public', 'Order')`,
       `SET rx.change_log_confirmed = 'on'`,
-      /public\.shop_orders/
+      /^rx: check these before the change log is rebuilt[\s\S]*\n {2}public\.shop_orders: its read policies /
     );
     // 媒体自己的限制没了，人确认过也不放行
     await unchanged(
@@ -3273,7 +3339,7 @@ test('升级替人确认的只有媒体自己的四张表：多登记了一张�
          namespace <> 'public' OR entity NOT IN ('MediaPromptTemplate', 'MediaProviderPolicy', 'MediaPlatformModel')
          OR ("branchId" = 'main' AND public.media_admin_authorized()
            AND media_private.owns_workspace(media_private.change_workspace("afterData", "beforeData"))))`,
-      /media_config_changes_scope/
+      /^变更日志上缺少限制读取范围的策略：media_config_changes_scope。/
     );
     await apply(db, sql);
     assert.equal(await schemaComment(db), 'aiao-media schema 40');

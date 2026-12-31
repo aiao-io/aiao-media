@@ -132,7 +132,7 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
    联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
 
-4. 看输出。`rx: confirmed before the change log is rebuilt` 下面应当正好四行：`media_platform_models`、`media_prompt_templates`、`media_provider_policies`、`media_sync_records`，每行都写着 `its read policies do not open every row to every signed-in user`。这几张表只有所有者读得到，变更日志上有同样的限制，升级脚本核对过才放行。另有一行 `this command had no script of entityTablesSql()`，也是正常的：同步的几张表不缺列，用不上那份脚本。多出别的行，说明这个库和预期的不一样：在副本上看到的，先按上面那篇文档逐行弄清再动正式库。
+4. 看输出。`rx: confirmed before the change log is rebuilt` 下面应当正好四行：`media_platform_models`、`media_prompt_templates`、`media_provider_policies`、`media_sync_records`，每行都写着 `its read policies do not open every row to every signed-in user`。这几张表只有所有者读得到，变更日志上有同样的限制，升级只替你确认这四行，多一行别的都会停下来。另有一行 `this command had no script of entityTablesSql()`，也是正常的：同步的几张表不缺列，用不上那份脚本。
 5. 核对：
 
    ```sql
@@ -151,12 +151,25 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
 停下来的几种情况，这时库里什么都没改：
 
-| 报错                                                          | 原因和做法                                                                                                                                                                                                           |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `这些表不是媒体的，也登记了同步`                              | 有人给别的表登记了同步。重做会把它们的每一行写进登录用户读得到的日志。限制了谁能读的，先在 `rx_change` 上加同样的 `AS RESTRICTIVE` 策略；看过没问题，在 `-f` 前面加 `-c "SET rx.change_log_confirmed = 'on'"` 再执行 |
-| `变更日志上缺少限制读取范围的策略`                            | `rx_change` 上媒体的策略被删了，或者不再是只限读取的 `AS RESTRICTIVE`。照迁移 023 里的写法只把这条策略补回来再升级，不要重放整份 023                                                                                 |
-| `rx: other sessions kept using the tables for a whole minute` | 一直有人占着表：没结束的事务、长查询、正在备份。结束那个会话再执行同一份                                                                                                                                             |
-| `rx: check these before the change log is rebuilt`            | 重做之前要先处理的，逐条列在下面，做法见 AiaoRX 文档同名一节                                                                                                                                                         |
+| 报错                                                          | 原因和做法                                                                                                                           |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `rx: check these before the change log is rebuilt`            | 要人先看过的都列在下面，上面说的四行不用管，看多出来的，做法见表后                                                                   |
+| `变更日志上缺少限制读取范围的策略`                            | `rx_change` 上媒体的策略被删了，或者不再是只限读取的 `AS RESTRICTIVE`。照迁移 023 里的写法只把这条策略补回来再升级，不要重放整份 023 |
+| `rx: other sessions kept using the tables for a whole minute` | 一直有人占着表：没结束的事务、长查询、正在备份。结束那个会话再执行同一份                                                             |
+
+`rx: check these before the change log is rebuilt` 下面多出来的行，常见的有三种，别的见 AiaoRX 文档同名一节：
+
+- `the table is empty or at the default in … rows where devices last wrote something else`：这一列是后来才加的，设备写过的值只留在日志里，表里是空的。照现在的表重做，这个值就从所有设备上消失，只剩 `rx_change_before_rebuild` 里那一份。要留设备写的，照提示里的 `SET rx.change_log_fill = '…'` 原样抄。
+- `the change log has values for it, the table has no such column`、`no table is registered for it`：日志里有，表里没有这一列，或者没有登记这个实体。先弄清是不是少跑了哪份迁移。
+- 不是媒体的表，写着 `its read policies do not open every row`：有人给别的表登记了同步。重做会把它的每一行写进登录用户读得到的日志，先在 `rx_change` 上给它加同样的 `AS RESTRICTIVE` 策略。
+
+逐行看过、确定照数据库现在的样子就行的，再确认：`SET rx.change_log_confirmed = 'on'`。**这一句会放行列出来的每一行**，值只留在日志里的也算。两句 `SET` 都写在 `-f` 前面，和升级在同一个会话里：
+
+```bash
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SET rx.change_log_fill = '…'" -f upgrade-rx-change-log.sql
+```
+
+联合部署的自动发布停在这里时，线上还是原来的版本。用同一份发布包手动执行一次 `database/upgrade.sql`，`SET` 同样写在前面，再重新发布。
 
 ### 退回 0.0.33 的平台 SQL
 

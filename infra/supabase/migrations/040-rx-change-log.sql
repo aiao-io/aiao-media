@@ -25,15 +25,12 @@ ORDER BY f."workspaceId", f."sourceId", f.sha256, r.id, f.deleted, f."createdAt"
 ON CONFLICT DO NOTHING;
 
 -- 2. 没有分区的表，日志默认所有登录用户都读得到，重做会把每一行写进去，所以平台的脚本见到限制了谁能读的表就停下来等人确认。
--- 媒体的四张表都是这样，日志上各有一条同样范围的限制（003 和 023 的两条 RESTRICTIVE 策略）。限制都在、也没有别的表登记同步，才替人确认；
--- 只在这个事务里有效。登记了别的表的，由执行的人看过以后自己确认：执行前先 SET rx.change_log_confirmed = 'on'。
-DO $confirm$
+-- 媒体的四张表都是这样，日志上各有一条同样范围的限制（003 和 023 的两条 RESTRICTIVE 策略）。执行重做脚本时替人确认这四张
+-- （scripts/supabase/change-log-rebuild.mjs，别的情况照样停下），前提是限制都在：少了一条，执行的人确认过也不放行。
+DO $restrictions$
 DECLARE
-  c_synced constant text[] := ARRAY['public.media_sync_records', 'public.media_prompt_templates', 'public.media_provider_policies',
-    'public.media_platform_models'];
   c_restrictions constant text[] := ARRAY['media_sync_record_scope', 'media_config_changes_scope'];
   v_missing text;
-  v_tables text;
 BEGIN
   SELECT pg_catalog.string_agg(r.name, '、' ORDER BY r.name) INTO v_missing
     FROM pg_catalog.unnest(c_restrictions) AS r(name)
@@ -43,20 +40,8 @@ BEGIN
     RAISE EXCEPTION '变更日志上缺少限制读取范围的策略：%。先补上再升级，否则别的账号会读到日志里的内容', v_missing
       USING ERRCODE = '55000';
   END IF;
-  IF COALESCE(pg_catalog.current_setting('rx.change_log_confirmed', true), '') = 'on' THEN
-    RETURN;
-  END IF;
-  SELECT pg_catalog.string_agg(pg_catalog.format('%I.%I', n.nspname, c.relname), '、' ORDER BY n.nspname, c.relname) INTO v_tables
-    FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-    WHERE t.tgfoid = 'public.rx_log_change_trigger()'::regprocedure AND t.tgparentid = 0
-      AND pg_catalog.format('%I.%I', n.nspname, c.relname) <> ALL (c_synced);
-  IF v_tables IS NOT NULL THEN
-    RAISE EXCEPTION '这些表不是媒体的，也登记了同步：%。重做日志会把它们的每一行写进登录用户读得到的日志，先确认谁能读再升级', v_tables
-      USING ERRCODE = '55000', HINT = '看过、日志上有同样限制的，执行前先 SET rx.change_log_confirmed = ''on''';
-  END IF;
-  PERFORM pg_catalog.set_config('rx.change_log_confirmed', 'on', true);
 END
-$confirm$;
+$restrictions$;
 
 NOTIFY pgrst, 'reload schema';
 
