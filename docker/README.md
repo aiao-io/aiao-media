@@ -28,4 +28,6 @@ for f in 01-rx-system-tables.sql 02-rx-sync-functions.sql 04-rx-utils-functions.
 done
 ```
 
+`scripts/supabase/fixtures/platform-0.0.33/` 是 0.0.33 那一版的 01、02、04 与生产权限脚本，测试用它搭出已经部署的旧库（schema 39 及更早），不进任何升级包，升级 `@aiao/rx-*` 时不要跟着换。
+
 0.0.29 及更早的文件名是 `01-rxdb-system-tables.sql`、`production/rxdb-change-grants.sql` 等，取自 aiao-io/rxdb；新旧文件名对照见上游 aiao-io/aiao 的 `docker/README.md`。
