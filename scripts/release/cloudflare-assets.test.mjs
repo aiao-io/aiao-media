@@ -3,9 +3,17 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
+import joint from '../../apps/api/src/joint-worker.ts';
 import worker from '../../apps/api/src/local-first-worker.ts';
+import { mediaDeployment, mediaIngress } from '../../deploy/self-sso-hosted/config.mjs';
 import { productionUpgrades } from '../supabase/build-production-supabase-bundle.mjs';
-import { prepareCloudflareDeployment, stageCloudflareAssets } from './cloudflare-assets.mjs';
+import {
+  jointProblems,
+  prepareCloudflareDeployment,
+  prepareJointDeployment,
+  stageCloudflareAssets,
+  stageJointAssets
+} from './cloudflare-assets.mjs';
 
 const upgrades = productionUpgrades.map(({ name }) => `admin/upgrade-${name}.sql`);
 const downloads = ['admin/new-project.sql', 'admin/seed-templates.sql', ...upgrades];
@@ -139,4 +147,135 @@ test('发布配置上传的是换过管理端的那一份，其余设置与 wran
   assert.match(main, /apps\/api\/src\/local-first-worker\.ts$/);
   assert.match(await readFile(join(assets, 'admin/index.html'), 'utf8'), /这里暂时没有管理端/);
   assert.equal(await readFile(join(webRoot, 'dist/browser/admin/index.html'), 'utf8'), '内容：admin/index.html');
+});
+
+const jointEnv = {
+  MEDIA_PUBLIC_ORIGIN: 'https://media.example.test',
+  AUTH_PUBLIC_ORIGIN: 'https://login.example.test',
+  PLATFORM_API_PUBLIC_ORIGIN: 'https://api.example.test',
+  IDENTITY_PUBLIC_ORIGIN: 'https://id.example.test',
+  MEDIA_PLATFORM_APP_ID: 'media-fixture',
+  MEDIA_OAUTH_CLIENT_ID: '00000000-0000-4000-8000-000000000010',
+  SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+  MEDIA_HYPERDRIVE_ID: 'a'.repeat(32)
+};
+const wranglerConfig = async () =>
+  JSON.parse(await readFile(new URL('../../apps/api/wrangler.json', import.meta.url), 'utf8'));
+
+test('联合部署上传真的管理端，不公开 SQL；原产物不动', async t => {
+  const { source, target } = await release(t);
+  const before = await contents(source);
+  await stageJointAssets({ source, target, browser: mediaDeployment(jointEnv).browser });
+  assert.deepEqual(await contents(source), before);
+  const staged = await contents(target);
+  const expected = Object.keys(before).filter(name => !name.endsWith('.sql'));
+  assert.deepEqual(Object.keys(staged), expected);
+  for (const name of expected.filter(name => name !== '_headers')) assert.equal(staged[name], before[name], name);
+});
+
+test('联合部署的安全响应头和自托管入口逐条相同', async t => {
+  const { source, target } = await release(t);
+  const deployment = mediaDeployment(jointEnv);
+  await stageJointAssets({ source, target, browser: deployment.browser });
+  const [site, ...cached] = (await readFile(join(target, '_headers'), 'utf8')).trim().split(/\n(?=\/)/);
+  const caddy = mediaIngress(deployment, {
+    MEDIA_API_PORT: '19124',
+    MEDIA_STATIC_ROOT: '/srv/media/web',
+    MEDIA_SSO_BUSINESS: '1',
+    MEDIA_WORKBENCH_PORT: '19125',
+    IDENTITY_GATEWAY_PORT: '18329'
+  });
+  const block = /\theader \{\n([\s\S]*?)\n\t\}/.exec(caddy)[1];
+  const rules = [...block.matchAll(/^\t\t([\w-]+) (?:"([^"]+)"|(\S+))$/gm)].map(match => [
+    match[1],
+    match[2] ?? match[3]
+  ]);
+  assert.equal(rules.length, 3);
+  assert.equal(site, ['/*', ...rules.map(([name, value]) => `  ${name}: ${value}`)].join('\n'));
+  assert.match(
+    site,
+    /connect-src 'self' https:\/\/id\.example\.test https:\/\/api\.example\.test wss:\/\/id\.example\.test;/
+  );
+  // 入口里不缓存、每次都要核对的那几个文件
+  const offline = /@offline path (.+)/.exec(caddy)[1].split(' ');
+  assert.deepEqual(
+    cached,
+    offline.map(path => `${path}\n  Cache-Control: no-cache`)
+  );
+});
+
+test('联合部署的发布配置只有它自己：现有站点的名字、域名和绑定都不在里面', async t => {
+  const { source } = await release(t);
+  const webRoot = join(dirname(source), 'web');
+  await mkdir(join(webRoot, 'dist'), { recursive: true });
+  await cp(source, join(webRoot, 'dist/browser'), { recursive: true });
+  const { file, assets } = await prepareJointDeployment({ env: jointEnv, webRoot });
+  const config = JSON.parse(await readFile(file, 'utf8'));
+  const origin = await wranglerConfig();
+  assert.equal(config.name, 'aiao-media-joint');
+  assert.notEqual(config.name, origin.name);
+  assert.equal('env' in config, false);
+  assert.deepEqual(config.routes, [{ pattern: 'media.example.test', custom_domain: true }]);
+  assert.deepEqual([config.workers_dev, config.preview_urls], [false, false]);
+  assert.deepEqual(config.hyperdrive, [{ binding: 'HYPERDRIVE', id: jointEnv.MEDIA_HYPERDRIVE_ID }]);
+  assert.deepEqual(config.vars, { MEDIA_SSO_SETTINGS: mediaDeployment(jointEnv).browser });
+  assert.equal(config.compatibility_date, origin.compatibility_date);
+  assert.equal(config.assets.directory, assets);
+  assert.match(config.main, /^\/.*apps\/api\/src\/joint-worker\.ts$/);
+  const { service } = config.containers[0].images;
+  assert.match(service.dockerfile, /^\/.*apps\/workbench\/Dockerfile$/);
+  assert.match(service.build_context, /^\/.*apps\/workbench\/dist$/);
+  assert.equal(await readFile(join(assets, 'admin/index.html'), 'utf8'), '内容：admin/index.html');
+  const buckets = value => value.r2_buckets.map(bucket => bucket.bucket_name);
+  for (const bucket of buckets(config)) assert.ok(!buckets(origin).includes(bucket), bucket);
+});
+
+test('没给变量时演练用仓库里的示例值；正式发布缺变量、Hyperdrive 是占位、占用现有域名都拒绝', async t => {
+  const { source } = await release(t);
+  const webRoot = join(dirname(source), 'web');
+  await mkdir(join(webRoot, 'dist'), { recursive: true });
+  await cp(source, join(webRoot, 'dist/browser'), { recursive: true });
+  const { file } = await prepareJointDeployment({ env: {}, webRoot, dryRun: true });
+  const example = (await wranglerConfig()).env.joint;
+  const config = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(config.vars, example.vars);
+  assert.deepEqual(config.hyperdrive, example.hyperdrive);
+  await assert.rejects(prepareJointDeployment({ env: {}, webRoot }), /MEDIA_PUBLIC_ORIGIN/);
+
+  const ready = { ...jointEnv, CLOUDFLARE_API_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'a' };
+  assert.deepEqual(await jointProblems({ env: ready }), []);
+  const live = `https://${(await wranglerConfig()).routes[0].pattern}`;
+  for (const [change, message] of [
+    [{ CLOUDFLARE_API_TOKEN: '' }, /CLOUDFLARE_API_TOKEN/],
+    [{ MEDIA_HYPERDRIVE_ID: undefined }, /MEDIA_HYPERDRIVE_ID/],
+    [{ MEDIA_HYPERDRIVE_ID: '0'.repeat(32) }, /MEDIA_HYPERDRIVE_ID/],
+    [{ MEDIA_PUBLIC_ORIGIN: live }, /--replace-live-domain/]
+  ]) {
+    const problems = await jointProblems({ env: { ...ready, ...change } });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], message);
+  }
+  assert.deepEqual(await jointProblems({ env: { ...ready, MEDIA_PUBLIC_ORIGIN: live }, replaceLiveDomain: true }), []);
+  assert.deepEqual(await jointProblems({ env: {}, dryRun: true }), []);
+});
+
+test('联合部署打开的是真的管理端，还没带设置的旧环境打不开', async t => {
+  const { source, target } = await release(t);
+  const { browser } = mediaDeployment(jointEnv);
+  await stageJointAssets({ source, target, browser });
+  const files = await contents(target);
+  const ASSETS = {
+    fetch: async request => {
+      const file = files[new URL(request.url).pathname.slice(1)];
+      return new Response(file ?? null, { status: file === undefined ? 404 : 200 });
+    }
+  };
+  const HYPERDRIVE = { connectionString: 'postgresql://fixture:fixture@127.0.0.1:1/postgres' };
+  const open = (path, env) => joint.fetch(new Request(`https://media.example.test${path}`), { ASSETS, ...env });
+  for (const path of ['/admin/', '/admin/users'])
+    assert.equal(
+      await (await open(path, { HYPERDRIVE, MEDIA_SSO_SETTINGS: browser })).text(),
+      '内容：admin/index.html'
+    );
+  assert.equal((await open('/admin/', { HYPERDRIVE })).status, 503);
 });

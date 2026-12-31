@@ -346,6 +346,24 @@
         "cwd": "apps/web"
       }
     },
+    "joint-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-workbench:build"],
+      "options": {
+        "command": "node ../../scripts/release/deploy-joint.mjs",
+        "cwd": "apps/web"
+      }
+    },
+    "joint-deploy-check": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["release-check", "aiao-media-workbench:build"],
+      "options": {
+        "command": "node ../../scripts/release/deploy-joint.mjs --dry-run",
+        "cwd": "apps/web"
+      }
+    },
     "release-check": {
       "executor": "nx:run-commands",
       "cache": false,

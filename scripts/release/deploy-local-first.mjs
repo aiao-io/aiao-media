@@ -1,8 +1,7 @@
-import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { prepareCloudflareDeployment } from './cloudflare-assets.mjs';
 import { deploymentProblems, readBuiltAccountConfig } from './release-account.mjs';
+import { deployWithWrangler } from './run-wrangler.mjs';
 
 const webRoot = resolve(import.meta.dirname, '../../apps/web');
 const args = process.argv.slice(2);
@@ -18,20 +17,4 @@ if (account === null)
 console.log(
   'Prepared real application deployment; /admin/ is replaced with a notice because the admin cannot run on Cloudflare yet.'
 );
-const child = spawn('pnpm', ['exec', 'wrangler', 'deploy', '--config', file, ...args], {
-  cwd: webRoot,
-  stdio: ['inherit', 'pipe', 'pipe']
-});
-for (const [stream, output] of [
-  [child.stdout, process.stdout],
-  [child.stderr, process.stderr]
-]) {
-  createInterface({ input: stream }).on('line', line => output.write(`${line}\n`));
-}
-child.on('error', () => {
-  console.error('Unable to start Wrangler');
-  process.exitCode = 1;
-});
-child.on('exit', code => {
-  process.exitCode = code ?? 1;
-});
+deployWithWrangler(file, args);

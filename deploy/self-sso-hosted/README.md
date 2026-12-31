@@ -1,6 +1,6 @@
 # Media `self-sso-hosted`
 
-此部署模式只作为平台子应用，不运行独立身份服务，不覆盖现有 `self-hosted` 或 Cloudflare 发布。Web/Admin 复用平台 SDK。有两个显式入口：`compose.yaml` 只提供登录预发，`compose.business.yaml` 则运行 Media 业务 API，必须先应用业务授权迁移。两者都没有中央 Auth 管理权限或数据库底表直读权限。
+此部署模式只作为平台子应用，不运行独立身份服务，不覆盖现有 `self-hosted` 或 Cloudflare 发布。Web/Admin 复用平台 SDK。有两个显式入口：`compose.yaml` 只提供登录预发，`compose.business.yaml` 则运行 Media 业务 API，必须先应用业务授权迁移。两者都没有中央 Auth 管理权限或数据库底表直读权限。同样的模式放到 Cloudflare 上，见[联合部署（Cloudflare）](../cloudflare/joint.md)。
 
 ## 发布
 

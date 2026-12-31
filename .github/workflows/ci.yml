@@ -218,7 +218,7 @@ jobs:
         run: pnpm nx run-many -t supabase-test sync-management-test credits-local-test image-lifecycle-test pgmq-supabase-test -p aiao-media --parallel=1 --output-style=static
       - name: Verify production artifacts
         run: |
-          pnpm nx run aiao-media:deploy-check --output-style=static
+          pnpm nx run-many -t deploy-check joint-deploy-check -p aiao-media --output-style=static
           pnpm nx run aiao-media-api:deploy-check --output-style=static
       # 只在跑 Playwright 的那一步失败时上传：那时 product / supabase 的 outputDir 一定有 error-context，
       # 找不到文件就说明路径与配置脱节，用 error 暴露出来；别的步骤失败时没有可传的浏览器现场。

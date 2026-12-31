@@ -56,7 +56,7 @@ self-hosted 使用同源 `/admin/` 完成首次设置。未初始化时用户端
 
 ## Cloudflare
 
-Cloudflare 部署暂时没有管理端，`/admin/` 是一页说明，新站点不能在页面上完成首次设置。已经初始化过的站点照常升级和使用。现状、影响和发布步骤见 [Cloudflare 部署](cloudflare/local-first-pages.md#管理端)。
+用自己账号服务的 Cloudflare 站点暂时没有管理端，`/admin/` 是一页说明，新站点不能在页面上完成首次设置。平台统一登录的版本带管理端，见[联合部署](cloudflare/joint.md)。已经初始化过的站点照常升级和使用。现状、影响和发布步骤见 [Cloudflare 部署](cloudflare/local-first-pages.md#管理端)。
 
 账号邮件、注册开放策略和站点 URL 由 Supabase 项目维护，不随部署改变。
 

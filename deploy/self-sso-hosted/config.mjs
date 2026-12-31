@@ -92,19 +92,33 @@ export function mediaIngress({ browser }, env) {
   });
 }
 
+/** 站点每个响应都带的安全响应头。自托管入口和 Cloudflare 上的联合部署用同一份。 */
+export const siteHeaders = ({ identity, exchange }) => ({
+  'Content-Security-Policy': `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https://${identity} ${exchange} wss://${identity}; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`,
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff'
+});
+/** 离线壳和配置脚本：可以留着，但每次都要向服务器核对。 */
+export const revalidatedFiles = [
+  '/offline-worker.js',
+  '/offline-shell.html',
+  '/offline-manifest.json',
+  '/app-config*.js'
+];
+
 /** 后台的缓存规则和 deploy/self-hosted/Caddyfile 一致。 */
 function mediaSite({ media, identity, exchange, root, port, commands }) {
-  const csp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https://${identity} ${exchange} wss://${identity}; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`;
+  const headers = Object.entries(siteHeaders({ identity, exchange })).map(
+    ([name, value]) => `\t\t${name} ${value.includes(' ') ? `"${value}"` : value}`
+  );
   return `${media} {
 \tencode zstd gzip
 \theader {
-\t\tContent-Security-Policy "${csp}"
-\t\tReferrer-Policy no-referrer
-\t\tX-Content-Type-Options nosniff
+${headers.join('\n')}
 \t}
 \t@private path /auth/callback
 \theader @private Cache-Control no-store
-\t@offline path /offline-worker.js /offline-shell.html /offline-manifest.json /app-config*.js
+\t@offline path ${revalidatedFiles.join(' ')}
 \theader @offline Cache-Control no-cache
 \tredir /admin /admin/ 308
 ${commands ? commandRoutes(commands) : ''}\thandle /api/* {

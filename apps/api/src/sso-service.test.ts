@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { ProductApiError } from './product-http.ts';
 import { BackendRelayCredits, concurrentImages } from './relay-credits.ts';
-import { assertLedgerReady, ssoService } from './sso-runtime.ts';
+import { assertLedgerReady, ssoService } from './sso-service.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 const owner = '00000000-0000-4000-8000-000000000002';
