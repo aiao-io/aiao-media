@@ -50,7 +50,9 @@
 | 5    | 5 能力目录和密钥、6 上联合部署，可对调 | MEDIA-US-009、209、210、310 |
 | 6    | 7 清理                                 | MEDIA-US-209、310           |
 
-以后再做：Cloudflare 部署的命令服务和管理端。换壳后那边的 `/admin/` 是一页说明，MEDIA-US-206、007 里 Cloudflare 的管理端部分由这条待办接收。原 MEDIA-US-306/307/308 已退出范围，见 [D-22](decisions.md#d-22管理端改用共享工作台)；它们在服务端留下的代码和表在阶段 7 清理。
+Cloudflare 上的联合部署带命令服务和管理端，代码已有，下一步是在真实环境部署和验收，见 [MEDIA-US-010](stories/platform/MEDIA-US-010-cloudflare-joint.md)。
+
+以后再做：现有 Cloudflare 站点的命令服务和管理端。换壳后那边的 `/admin/` 是一页说明，MEDIA-US-206、007 里 Cloudflare 的管理端部分由这条待办接收。原 MEDIA-US-306/307/308 已退出范围，见 [D-22](decisions.md#d-22管理端改用共享工作台)；它们在服务端留下的代码和表在阶段 7 清理。
 
 ## 用户端留待处理的问题
 

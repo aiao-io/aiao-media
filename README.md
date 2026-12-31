@@ -1,6 +1,6 @@
 # Aiao Media
 
-self-hosted 安装后首次访问进入 `/admin/`，配置账号服务和管理员邮箱、密码；步骤与恢复边界见[首次安装](deploy/installation.md)。Cloudflare 部署暂时没有管理端，也不能在页面上初始化新站点，见 [Cloudflare 部署](deploy/cloudflare/local-first-pages.md)。
+self-hosted 安装后首次访问进入 `/admin/`，配置账号服务和管理员邮箱、密码；步骤与恢复边界见[首次安装](deploy/installation.md)。现有 Cloudflare 站点暂时没有管理端，也不能在页面上初始化新站点，见 [Cloudflare 部署](deploy/cloudflare/local-first-pages.md)；用平台统一登录、带管理端的版本见 [Cloudflare 联合部署](deploy/cloudflare/joint.md)。
 
 在仓库根目录启动本地开发环境：
 
@@ -50,15 +50,15 @@ pnpm dev:down
 
 ## 组成
 
-| 部分       | 位置             | 作用                                                                                                     |
-| ---------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
-| 用户端     | `apps/web`       | 灵感、创作和作品。作品存在本机，登录后可以同步；桌面版 `apps/desktop` 装的是同一份                       |
-| 管理端     | `apps/admin`     | 随用户端一起发布在 `/admin/`。工作台页面经命令服务提交改动，运营页直接调用数据库函数                     |
-| API        | `apps/api`       | 接生成任务、扣积分、公开模板目录。同一份代码跑在 Cloudflare Worker 和 Node 上                            |
-| 命令服务   | `apps/workbench` | 执行工作台的推送、审核和合并，合并时更新公开模板。只有 Node 版，所以 Cloudflare 部署暂时没有管理端       |
-| 数据库     | `infra/supabase` | 账号、积分、同步和公开目录；`infra/supabase/workbench` 是工作台要的 SQL，由命令服务的安装命令执行        |
-| 私有共享包 | `packages`       | `api-contracts` 是接口契约和模板清单，`domain` 是实体和检查规则                                          |
-| 协作包     | `vendor`         | 工作台的界面、服务和迁移，来自 aiao 仓库，没有发布到 npm，以文件安装，更新办法见[说明](vendor/README.md) |
+| 部分       | 位置             | 作用                                                                                                                                                                    |
+| ---------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 用户端     | `apps/web`       | 灵感、创作和作品。作品存在本机，登录后可以同步；桌面版 `apps/desktop` 装的是同一份                                                                                      |
+| 管理端     | `apps/admin`     | 随用户端一起发布在 `/admin/`。工作台页面经命令服务提交改动，运营页直接调用数据库函数                                                                                    |
+| API        | `apps/api`       | 接生成任务、扣积分、公开模板目录。同一份代码跑在 Cloudflare Worker 和 Node 上                                                                                           |
+| 命令服务   | `apps/workbench` | 执行工作台的推送、审核和合并，合并时更新公开模板。跑在 Node 上，[Cloudflare 联合部署](deploy/cloudflare/joint.md)里跑在容器里；现有 Cloudflare 站点没有它，也没有管理端 |
+| 数据库     | `infra/supabase` | 账号、积分、同步和公开目录；`infra/supabase/workbench` 是工作台要的 SQL，由命令服务的安装命令执行                                                                       |
+| 私有共享包 | `packages`       | `api-contracts` 是接口契约和模板清单，`domain` 是实体和检查规则                                                                                                         |
+| 协作包     | `vendor`         | 工作台的界面、服务和迁移，来自 aiao 仓库，没有发布到 npm，以文件安装，更新办法见[说明](vendor/README.md)                                                                |
 
 为什么这样分、分几步上线，见[管理端实施计划](requirements/plans/admin-workbench-20261222.md)。
 
@@ -160,6 +160,7 @@ Not run in CI, because they need a GUI or real device, credentials, or the produ
 | `aiao-media-e2e:actual-release-update-live`, `aiao-media-e2e:actual-release-update-fixture` | Need two sealed production releases (with the production account config); `live` also switches the production static version. `actual-release-update-check` runs.    |
 | `aiao-media:verify-self-hosted`, `aiao-media:verify-self-hosted-browser`                    | Run against a deployed self-hosted instance using its secrets (`tmp/self-hosted/.env`).                                                                              |
 | `aiao-media-e2e:upgrade-e2e`                                                                | Needs the 0.0.26 build of the pre-incubation source repository as a baseline; that repository is private to another account, so CI would need a cross-account token. |
+| `aiao-media:joint-deploy`                                                                   | Cloudflare credentials; the joint deployment has not been released yet. `joint-deploy-check` runs.                                                                   |
 | `aiao-media:deploy`                                                                         | Cloudflare credentials; only the manual deploy in `aiao-media.yml` runs it, after all of `ci.yml`.                                                                   |
 
 Covered under another name: `aiao-media:relay-test` and `aiao-media-api:relay-test`, `aiao-media-api:node-test` and `platform-relay-test` (all inside `aiao-media-api:script-test`); `aiao-media:platform-test` (= `aiao-media-api:test`, which also covers `backend-rx-test`); `aiao-media:server-typecheck` (= `aiao-media-api:typecheck`); `aiao-media:production-bundle-test` and `self-hosted-config-test` (inside `aiao-media:script-test`); `aiao-media:test-browser` (inside `aiao-media:coverage`); `aiao-media-api:operational-test` (same command as `pgmq-drill`); `aiao-media-e2e:image-mvp-e2e` and `aiao-media:smoke-production` (aggregate `local-first-e2e` and `release-check`); `aiao-media-e2e:library-e2e` (`library.spec.ts` alone on its own port, a subset of `local-first-e2e`); `aiao-media:backend-rx-local-test` (its two vitest integration specs run once in `backend-rx-supabase-e2e` against the isolated stack, its pgmq part is `pgmq-supabase-test`).

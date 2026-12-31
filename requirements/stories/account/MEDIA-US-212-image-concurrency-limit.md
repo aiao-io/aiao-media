@@ -138,7 +138,7 @@ AC1、AC2、AC3、AC8 和 AC15 里的说明，验的是接口返回的原因。
 ## 实现文件
 
 - [038-generation-limit.sql](../../../infra/supabase/migrations/038-generation-limit.sql) — 设置、预占时的判断、生成结束的标记和管理函数
-- [relay-task.ts](../../../apps/api/src/relay-task.ts)、[relay-credits.ts](../../../apps/api/src/relay-credits.ts)、[product-http.ts](../../../apps/api/src/product-http.ts)、[sso-runtime.ts](../../../apps/api/src/sso-runtime.ts)、[credits-api.ts](../../../apps/api/src/credits-api.ts) — 接单、让出名额、拒绝原因和上限的读取
+- [relay-task.ts](../../../apps/api/src/relay-task.ts)、[relay-credits.ts](../../../apps/api/src/relay-credits.ts)、[product-http.ts](../../../apps/api/src/product-http.ts)、[sso-service.ts](../../../apps/api/src/sso-service.ts)、[credits-api.ts](../../../apps/api/src/credits-api.ts) — 接单、让出名额、拒绝原因和上限的读取
 - [node-runtime.ts](../../../apps/api/src/node-runtime.ts)、[node-server.ts](../../../apps/api/src/node-server.ts) — 自建服务器的总数
 - [generation-settings-page.ts](../../../apps/admin/src/app/ops/generation-settings-page.ts) — 后台的生成设置
 - [media-sso.sql](../../../deploy/self-sso-hosted/media-sso.sql) — 联合部署的授权

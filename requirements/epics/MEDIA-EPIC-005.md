@@ -36,7 +36,7 @@ owner: jimmy
 
 ## 范围之外
 
-- Cloudflare 部署的命令服务和管理端。
+- Cloudflare 部署的命令服务和管理端。联合部署的归 [MEDIA-US-010](../stories/platform/MEDIA-US-010-cloudflare-joint.md)，现有站点的仍不做。
 - 运营概览首页、带封面的模板画廊、带参数的模板。
 - 用户端路由、存储键、数据库和 OPFS 标识的改动。
 - 在本仓库另带一份协作包源码。

@@ -91,6 +91,83 @@
         "MEDIA_INSTALLATION_DISABLED": "true"
       },
       "routes": []
+    },
+    "joint": {
+      "name": "aiao-media-joint",
+      "main": "src/joint-worker.ts",
+      "compatibility_flags": ["nodejs_compat"],
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [],
+      "assets": {
+        "directory": "../web/dist/browser",
+        "binding": "ASSETS",
+        "html_handling": "none",
+        "not_found_handling": "none",
+        "run_worker_first": ["/api/*", "/collaboration-api/*", "/admin", "/admin/*"]
+      },
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE",
+          "id": "00000000000000000000000000000000"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "RELAY_TASKS",
+            "class_name": "RelayTask"
+          },
+          {
+            "name": "MEDIA_WORKBENCH",
+            "class_name": "WorkbenchContainer"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "media-joint-v1",
+          "new_sqlite_classes": ["RelayTask", "WorkbenchContainer"]
+        }
+      ],
+      "containers": [
+        {
+          "name": "aiao-media-joint-workbench",
+          "class_name": "WorkbenchContainer",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "service": {
+              "dockerfile": "../workbench/Dockerfile",
+              "build_context": "../workbench/dist"
+            }
+          }
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "RELAY_RESULTS",
+          "bucket_name": "aiao-media-joint-relay-results"
+        },
+        {
+          "binding": "MEDIA_INPUTS",
+          "bucket_name": "aiao-media-joint-relay-inputs"
+        }
+      ],
+      "vars": {
+        "MEDIA_SSO_SETTINGS": {
+          "mode": "platform-sso",
+          "appId": "media",
+          "loginUrl": "https://login.example.test/",
+          "exchangeUrl": "https://api.example.test/v1/apps/media/exchange",
+          "oauthClientId": "00000000-0000-4000-8000-000000000000",
+          "url": "https://id.example.test",
+          "anonKey": "sb_publishable_example",
+          "redirectUris": ["https://media.example.test/auth/callback", "https://media.example.test/admin/auth/callback"]
+        }
+      },
+      "version_metadata": {
+        "binding": "CF_VERSION_METADATA"
+      }
     }
   },
   "main": "src/local-first-worker.ts",

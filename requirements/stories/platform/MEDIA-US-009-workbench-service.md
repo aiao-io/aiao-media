@@ -42,7 +42,7 @@ capabilities:
 
 - 成员、角色和登录（[MEDIA-US-210](../account/MEDIA-US-210-admin-members-sign-in.md)）；管理端页面（[MEDIA-US-209](../account/MEDIA-US-209-admin-shell-operations.md)）。
 - 提示词模板和能力目录的发布、停写与导入规则（[MEDIA-US-309](../local-first/MEDIA-US-309-template-workbench.md)、[MEDIA-US-310](../local-first/MEDIA-US-310-capability-workbench.md)）。
-- Cloudflare 部署的命令服务和管理端。候选后续阶段，需要先接上 Edge Function 入口的令牌校验和检查规则、升级那边的数据库，并解除以前在账号服务里设过的登录限制；不参与本故事关闭。
+- Cloudflare 部署的命令服务和管理端。联合部署的归 [MEDIA-US-010](MEDIA-US-010-cloudflare-joint.md)。用自己账号服务的现有站点是候选后续阶段，需要先接上 Edge Function 入口的令牌校验和检查规则、升级那边的数据库，并解除以前在账号服务里设过的登录限制；不参与本故事关闭。
 
 ## 验收标准
 
