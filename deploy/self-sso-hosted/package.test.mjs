@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
@@ -85,6 +85,21 @@ test('升级文件先查名字，最后才是 media-sso.sql，中间是全部迁
   assert.ok(sources.length > 10);
   assert.equal(sources[0], 'infra/supabase/workbench/name-guard.sql');
   assert.equal(sources.at(-1), 'deploy/self-sso-hosted/media-sso.sql');
+});
+
+test('Cloudflare 联合部署的手册让人执行的文件都在发布包里，建库、授权和升级都写到了', async t => {
+  const output = await packageSelfSsoHosted(await build(t));
+  const manual = await readFile(new URL('../cloudflare/joint.md', import.meta.url), 'utf8');
+  const named = new Set(
+    manual.match(/(?<![\w/])(?:media-sso\.sql|database\/[\w-]+\.sql|api\/dist-node\/[\w-]+\.mjs)/g)
+  );
+  assert.deepEqual([...named].sort(), [
+    'api/dist-node/sso-role.mjs',
+    'database/bootstrap-empty.sql',
+    'database/upgrade.sql',
+    'media-sso.sql'
+  ]);
+  for (const name of named) await access(join(output, name));
 });
 
 test('重复打包整份替换；失败时保留上一份', async t => {

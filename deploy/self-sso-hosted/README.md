@@ -26,6 +26,8 @@ pnpm release production rollback         # 退回上一个启用过的版本，�
 - **本机发布**：把 [`environments/example.yml`](environments/example.yml) 复制成 `<环境>.yml` 并填好，内容和平台那份的 `server` 一段相同。本仓库是公开的，这个文件不进 Git。
 - **GitHub 发布**：需要仓库 Secret `DEPLOY_TARGET_<环境大写>` 和 `DEPLOY_KEY_<环境大写>`，在平台仓库执行 `pnpm release <环境> github` 会一起写好。这把密钥只能发布和退回 Media、查看状态。
 
+**第一次发布带 schema 40 的版本，要先约好时间再打 tag**：打了 tag 就会自动升级，重做变更日志期间，中央库 `public` 里所有应用的表都不能读写，见[手册第 6 节](cohosted-release.md#6-业务准备验收与切流)。
+
 发布时先升级数据库（自动备份，一个事务，失败就全部撤销），再换 API，最后换页面。API 只能有一个实例写任务目录，所以先停旧的：等正在进行的生成任务做完才退出，这期间新任务返回 429，查询照常；之后一两秒内的请求由入口暂存，不会报错。API 没有变化时不重启。
 
 环境名会出现在工作流日志、Secret 名字和别的环境的 tag 里，这些都是公开的，所以不要写域名、公司名或服务器名。
