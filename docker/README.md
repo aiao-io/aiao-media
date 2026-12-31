@@ -39,7 +39,7 @@ for f in 01-rx-system-tables.sql 02-rx-sync-functions.sql 04-rx-utils-functions.
 done
 ```
 
-`scripts/supabase/fixtures/platform-0.0.33/` 是 0.0.33 那一版的 01、02、04 与生产权限脚本，测试用它搭出已经部署的旧库（schema 39 及更早）；`fixtures/name-guard-schema-39.sql` 是升级之前最后一版的名字检查，用来验证退得回去。两份都不进任何升级包，升级 `@aiao/rx-*` 时不要跟着换。
+`scripts/supabase/fixtures/platform-0.0.33/` 是 0.0.33 那一版的 01、02、04 与生产权限脚本，测试用它搭出已经部署的旧库（schema 39 及更早；更早的平台 SQL 没有另存，也用这一份）；`fixtures/name-guard-schema-39.sql` 和 `fixtures/media-sso-schema-39.sql` 是升级之前最后一版的名字检查和联合部署授权，用来搭联合部署的旧库、验证退得回去，`fixtures/media-sso-schema-37.sql` 是 v0.0.2 发布的那一版授权。都不进任何升级包，升级 `@aiao/rx-*` 时不要跟着换。
 
 本地迁移停在 `rx: check these before the change log is rebuilt` 时，看过没问题，以 `supabase_admin` 执行 `ALTER DATABASE postgres SET rx.change_log_confirmed = 'on'` 再迁移，迁移完用 `ALTER DATABASE postgres RESET rx.change_log_confirmed` 收回。
 

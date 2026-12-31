@@ -17,7 +17,7 @@ import {
   schemaMarker,
   schemaVersion
 } from './build-production-supabase-bundle.mjs';
-import { historicalSql } from './historical-database.mjs';
+import { historicalMediaSso, historicalSql } from './historical-database.mjs';
 import { renameSchemaVersion, toLegacySystemNames } from './legacy-system-names.mjs';
 import {
   bindVariables,
@@ -2698,24 +2698,13 @@ test('联合部署升级迁移之后漏跑 media-sso.sql：列表是空的，进
   }
 });
 
-/**
- * 停在某个 schema 的联合部署库。那时的 media-sso.sql 存在 fixtures 里，是 schema 30 的原文；
- * 从 32 起它不再管变更历史和变更通知（改由迁移 031 限定），别的只差版本号。
- */
+/** 停在某个 schema 的联合部署库。 */
 async function historicalJointProject(version) {
   const db = await historicalProject(version);
   await db.exec(platformSchema);
-  await apply(db, version === schemaVersion ? await mediaSso() : await formerMediaSso(version));
+  await apply(db, version === schemaVersion ? await mediaSso() : await historicalMediaSso(version));
   await useClaims(db);
   return db;
-}
-async function formerMediaSso(version) {
-  const original = await readFile(resolve(import.meta.dirname, 'fixtures/media-sso-schema-30.sql'), 'utf8');
-  const later = original
-    .replace(/^-- 历史 RPC [\s\S]*?(?=^DROP POLICY IF EXISTS media_sso_realtime)/m, '')
-    .replaceAll('schema 30', `schema ${version}`);
-  assert.doesNotMatch(later, /rx_change_broadcast/);
-  return bindVariables(version === 30 ? original : later);
 }
 /** 产品的函数、权限和版本标记，用来确认失败的升级什么都没留下。 */
 const productState = async db =>
@@ -3102,7 +3091,7 @@ for (const [kind, open, upgradeSql] of upgradeKinds)
 
       await db.exec('RESET ROLE');
       await apply(db, rollback);
-      if (kind === '联合部署') await apply(db, await formerMediaSso(39));
+      if (kind === '联合部署') await apply(db, await historicalMediaSso(39));
       assert.equal(await schemaComment(db), 'aiao-media schema 39');
       // 接着要重跑旧版的工作台安装，它和旧版的 upgrade.sql 都先查名字。fixtures 里存的是升级之前最后一版的检查
       await apply(db, await readFile(resolve(import.meta.dirname, 'fixtures/name-guard-schema-39.sql'), 'utf8'));
