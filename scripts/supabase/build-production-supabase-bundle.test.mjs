@@ -3091,7 +3091,11 @@ for (const [kind, open, upgradeSql] of upgradeKinds)
 
       await db.exec('RESET ROLE');
       await apply(db, rollback);
-      if (kind === '联合部署') await apply(db, await historicalMediaSso(39));
+      if (kind === '联合部署') {
+        // 退回的库是 39，v0.0.2 接不上：手册要求先发布一版 schema 39，不能直接升到 40
+        await assert.rejects(apply(db, await historicalMediaSso(37)), /Media SSO requires schema 37/);
+        await apply(db, await historicalMediaSso(39));
+      }
       assert.equal(await schemaComment(db), 'aiao-media schema 39');
       // 接着要重跑旧版的工作台安装，它和旧版的 upgrade.sql 都先查名字。fixtures 里存的是升级之前最后一版的检查
       await apply(db, await readFile(resolve(import.meta.dirname, 'fixtures/name-guard-schema-39.sql'), 'utf8'));

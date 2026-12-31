@@ -26,7 +26,11 @@ pnpm release production rollback         # 退回上一个启用过的版本，�
 - **本机发布**：把 [`environments/example.yml`](environments/example.yml) 复制成 `<环境>.yml` 并填好，内容和平台那份的 `server` 一段相同。本仓库是公开的，这个文件不进 Git。
 - **GitHub 发布**：需要仓库 Secret `DEPLOY_TARGET_<环境大写>` 和 `DEPLOY_KEY_<环境大写>`，在平台仓库执行 `pnpm release <环境> github` 会一起写好。这把密钥只能发布和退回 Media、查看状态。
 
-**第一次发布带 schema 40 的版本，要先约好时间再打 tag**：打了 tag 就会自动升级，重做变更日志期间，中央库 `public` 里所有应用的表都不能读写，见[手册第 6 节](cohosted-release.md#6-业务准备验收与切流)。
+**已经在用的环境升到 schema 40，要分两次发布**，装没装内容工作台都一样。从更早的版本一次升到 40 也能成功，但之后数据库退不回来，原因见[退回 0.0.33 的平台 SQL](../supabase/platform-services.md#退回-0033-的平台-sql)。全新的环境装好就是 40，不用分。
+
+1. 先发布 schema 39 的最后一版。`main` 上已经有 `infra/supabase/migrations/040-rx-change-log.sql` 的，检出加进它之前的那个提交再打 tag。
+2. 用 `status` 确认线上换成了这一版，再照[平台同步 SQL 0.1.0](../supabase/platform-services.md#平台同步-sql-010schema-40) 的第 1 步核对数据库，在副本上跑一遍升级。
+3. 约好时间，再给带 schema 40 的提交打 tag：打了就会自动升级，重做变更日志期间，中央库 `public` 里所有应用的表都不能读写，见[手册第 6 节](cohosted-release.md#6-业务准备验收与切流)。
 
 发布时先升级数据库（自动备份，一个事务，失败就全部撤销），再换 API，最后换页面。API 只能有一个实例写任务目录，所以先停旧的：等正在进行的生成任务做完才退出，这期间新任务返回 429，查询照常；之后一两秒内的请求由入口暂存，不会报错。API 没有变化时不重启。
 

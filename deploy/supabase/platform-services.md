@@ -45,7 +45,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38) 和 [39](#平台同步-sql-0033schema-39)，最后 [40](#平台同步-sql-010schema-40)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38) 和 [39](#平台同步-sql-0033schema-39)，最后 [40](#平台同步-sql-010schema-40)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql`，它从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)；已经在用的要先用 schema 39 的发布包升到 39、发布，再升到 40，见[联合部署的发布说明](../self-sso-hosted/README.md#发布)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
@@ -122,9 +122,12 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
 **先升级数据库，再发布新版应用。** 0.0.31 到 0.0.33 的客户端在新库上照常推送和拉取，离线时没推的修改升级之后照样收；升级前推过、没等到答复的，再推一次也认得出来，不会盖掉别人后来的修改。
 
-1. 备份正式项目，恢复一份副本，在副本上先跑一遍，记下用了多久。确认数据库在 schema 39。联合部署装过工作台的，再确认线上这一版认得退回时留下的策略，不认得就先发布一版 `@aiao/*` 还是 0.0.33 的最新代码，否则[退不完](#退回-0033-的平台-sql)：
+1. 备份正式项目，恢复一份副本，在副本上先跑一遍，记下用了多久。确认数据库在 schema 39。
+
+   已经在用的联合部署，不管装没装工作台，还要确认**线上正在用的就是 schema 39 的最后一版**：它认得退回时留下的策略。数据库不是 39，或者第二条输出 0，就先照[联合部署的发布说明](../self-sso-hosted/README.md#发布)发布那一版，再回到这里；跳过去也升得上来，但数据库[退不回去](#退回-0033-的平台-sql)。
 
    ```bash
+   psql "$DATABASE_URL" -X -At -c "SELECT obj_description('media_private'::regnamespace, 'pg_namespace')"
    grep -c rx_change_read_own_void "$MEDIA_RELEASE_DIR/workbench-install/sql/workbench/name-guard.sql"
    ```
 
@@ -198,7 +201,14 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SET rx.change_log_fill = '…'" -
 
 日志一条不删，设备接着原来的进度拉。联合部署接着执行旧版的 `media-sso.sql`；装过工作台的库重跑旧版的安装。以后照常再执行一次升级，日志会重新做一遍。
 
-退回会在 `rx_change` 上留一条策略 `rx_change_read_own_void`，旧版靠它认出重复的推送，不要删。联合部署里，更早的版本不认得它，安装和 `database/upgrade.sql` 会报「数据库里已经有别的应用在用媒体的同步表或变更频道」。所以 `OLD` 要用升级之前在线上、并且第 1 步确认过的那一版。
+退回会在 `rx_change` 上留一条策略 `rx_change_read_own_void`，旧版靠它认出重复的推送，不要删。
+
+联合部署的 `OLD` 只能是升级之前在线上、第 1 步确认过的那一版，装没装工作台都一样。退回以后数据库是 schema 39，再早的版本接不上：
+
+- 不是 schema 39 的版本，`media-sso.sql` 报 `Media SSO requires schema …`，`database/upgrade.sql` 报 `schema version does not match`。
+- 不认得这条策略的版本，`database/upgrade.sql` 和工作台的安装都报「数据库里已经有别的应用在用媒体的同步表或变更频道」。
+
+没有先发布过那一版就升到 40 的，数据库留在 40，只退应用。
 
 ## 首批提示词模板
 

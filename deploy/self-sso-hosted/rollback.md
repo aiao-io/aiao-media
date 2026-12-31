@@ -6,7 +6,7 @@
 
 - 由发布环境确定唯一的账号主档、业务数据库和租户。默认不合并两个项目的邮箱，不自动提升旧管理员，不拷贝旧刷新令牌。
 - 在待切换数据库之外恢复一份同版本 PostgreSQL、私有原图目录和持久任务目录。比较 schema marker、用户与工作区 UUID、积分总额及账本、原图数量和抽样字节、待处理任务/保留余额。备份任务目录前先停止消费者；恢复后的运行实例使用独立可写目录。再验证新会话和原设备令牌同时存在时能领取原任务，只有任一凭据或非所有者都不能领取。
-- 已有 Media 数据的，先升到 Media schema 30 或更高，再应用平台迁移，然后执行 `database/upgrade.sql`。以后每次升级数据库也只执行这一份：它把剩下的版本和 `media-sso.sql` 放在同一个事务里，`media-sso.sql` 在最后。次序是数据库、API、Admin：旧版 API 与旧版 Admin 在新库上照常工作；新版 API 在没升级的库上启动不了，并说明要先升级数据库。启用了内容工作台的，升级之后还要执行它的 `install`，见[同机交付手册](cohosted-release.md#74-以后每次发版)。新项目安装包不能用于非空库。增量脚本必须使用非交互 `psql -X -v ON_ERROR_STOP=1`、专用迁移连接及审核过的 `app_id`/`tenant_id` 参数。
+- 已有 Media 数据的，先升到 Media schema 30 或更高，再应用平台迁移，然后执行 `database/upgrade.sql`。以后每次升级数据库也只执行这一份：它把剩下的版本和 `media-sso.sql` 放在同一个事务里，`media-sso.sql` 在最后。次序是数据库、API、Admin：旧版 API 与旧版 Admin 在新库上照常工作；新版 API 启动时查记账函数的授权，库在 schema 38 之前就不启动，并说明要先升级数据库；库停在 38 或 39 它查不出来，照常启动，`/api/health` 也正常，所以升到 40 之后要[自己核对](../supabase/platform-services.md#平台同步-sql-010schema-40)。启用了内容工作台的，升级之后还要执行它的 `install`，见[同机交付手册](cohosted-release.md#74-以后每次发版)。新项目安装包不能用于非空库。增量脚本必须使用非交互 `psql -X -v ON_ERROR_STOP=1`、专用迁移连接及审核过的 `app_id`/`tenant_id` 参数。
 - `media_sso_runtime` 是 NOLOGIN 权限组。创建独立 `LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION` 后台账号，只授予 `media_sso_runtime`。密码从运维秘密文件输入，不传命令行或发布产物。数据库端口不得对外公开。
 - 测试真实前置网关的 CORS、存储 TUS、WebSocket、浏览器表单来源与转发头。验证平台账号撤权不会继续读写真数据。验证旧 JWT 不能继续读 Media，且 Media 管理操作不修改中央 Auth。
 

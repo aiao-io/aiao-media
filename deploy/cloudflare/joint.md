@@ -129,12 +129,18 @@ pnpm --dir apps/web exec wrangler secret put MEDIA_WORKBENCH_DATABASE_URL --name
    psql "$OWNER_URL" -X -v ON_ERROR_STOP=1 -v app_id="$MEDIA_PLATFORM_APP_ID" -v tenant_id="$MEDIA_TENANT_ID" -f database/upgrade.sql
    ```
 
-3. 执行 `joint-deploy`。命令服务的新镜像随 Worker 一起生效。
-4. 装过工作台的，马上照[同机交付手册 7.4](../self-sso-hosted/cohosted-release.md#74-以后每次发版)重跑 `install`、登记数据模式，停启容器的命令不用执行。做完之前，管理员以外的成员进不了后台，新的命令服务也起不来，命令回 502。
+3. 核对升上去了：版本是这一版的（现在是 `aiao-media schema 40`），`changeWriter` 和 `pushLog` 都是 1。库停在 38 或 39 时，后面没有一步会发现：`joint-deploy` 不查数据库，Worker 的就绪检查只看记账函数的授权，`/api/health` 照样回 `{"ok":true}`。
 
-升到 schema 40 的那一次会重做变更日志，动手之前先看[平台同步 SQL 0.1.0](../supabase/platform-services.md#平台同步-sql-010schema-40)：在副本上跑一遍，和平台侧约好时间，要看哪几行输出，停下来或者要退回怎么办。和那里写的有两处不同：
+   ```bash
+   psql "$OWNER_URL" -X -At -c "SELECT obj_description('media_private'::regnamespace, 'pg_namespace'), public.rx_server_protocol()"
+   ```
 
-- 这里没有 `$MEDIA_RELEASE_DIR`。确认线上这一版认得退回时留下的策略，要在上次发布用的那个提交的检出里查：`grep -c rx_change_read_own_void infra/supabase/workbench/name-guard.sql`。
+4. 执行 `joint-deploy`。命令服务的新镜像随 Worker 一起生效。
+5. 装过工作台的，马上照[同机交付手册 7.4](../self-sso-hosted/cohosted-release.md#74-以后每次发版)重跑 `install`、登记数据模式，停启容器的命令不用执行。做完之前，管理员以外的成员进不了后台，新的命令服务也起不来，命令回 502。
+
+升到 schema 40 的那一次会重做变更日志，动手之前先看[平台同步 SQL 0.1.0](../supabase/platform-services.md#平台同步-sql-010schema-40)：在副本上跑一遍，和平台侧约好时间，要看哪几行输出，停下来或者要退回怎么办。已经在用的同样不能从更早的版本直接跳到 40：先用 schema 39 的最后一版更新一次（那一次第 3 步只核对版本是 39），再升。和那里写的有两处不同：
+
+- 这里没有 `$MEDIA_RELEASE_DIR`。那里第 1 步的第二条命令，要在上次发布用的那个提交的检出里查：`grep -c rx_change_read_own_void infra/supabase/workbench/name-guard.sql`。
 - 不用停 Worker。提交之前业务请求会等到超时、回 503，生成任务要退的积分和要让出的名额每 30 秒重试一次；提交以后，还没换掉的旧版 Worker 照常处理。
 
 ## 还没有验证的
