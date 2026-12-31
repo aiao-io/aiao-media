@@ -1,6 +1,7 @@
-name: Deploy self-hosted
+name: Deploy production
 
-# 推送 self-hosted/<环境>/v1.2.3 就把 Media 部署到那套自托管环境。tag 由 `pnpm release <环境> patch` 打，不用手写。
+# 在 main 的提交上推送版本号 tag 就部署：v1.2.3 部署正式环境，self-hosted/<环境>/v1.2.3 部署别的自托管环境。
+# 可以用 `pnpm release production patch` 打，也可以手工打；要等这个提交在 main 上的 gate 通过。
 # 说明见 deploy/self-sso-hosted/README.md。
 #
 # 服务器地址和密钥都在仓库的 Secret 里：DEPLOY_TARGET_<环境大写>、DEPLOY_KEY_<环境大写>。
@@ -12,6 +13,7 @@ name: Deploy self-hosted
 on:
   push:
     tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'self-hosted/*/v*'
 
 permissions:

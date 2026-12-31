@@ -12,7 +12,8 @@ import {
   readTags,
   releasableCommit,
   requireForward,
-  requireMerged
+  requireMerged,
+  requireUnused
 } from './tag.mjs';
 
 /**
@@ -27,7 +28,7 @@ async function requireGate(cwd, commit) {
   const result = await gateResult(cwd, commit);
   if (result !== 'success')
     throw new Error(
-      `提交 ${commit.slice(0, 7)} 的门禁${result ? `结论是 ${result}` : '还没有结果'}，通过后才能由 GitHub 部署`
+      `提交 ${commit.slice(0, 7)} 的门禁${result ? `结论是 ${result}` : '还没有结果'}，通过后才能由 GitHub 部署。tag 已经推送的，等门禁通过后重跑这次工作流`
     );
 }
 
@@ -91,8 +92,10 @@ const automation = {
     const { environment, version, commit, local } = await readTag(root, tag);
     const name = environment.toUpperCase().replaceAll('-', '_');
     if (!local) {
+      const tags = await readTags(root);
       await requireMerged(root, commit);
-      await requireForward(root, { tags: await readTags(root), environment, version, commit });
+      requireUnused(tags, commit, version);
+      await requireForward(root, { tags, environment, version, commit });
       await requireGate(root, commit);
     } else console.log('这个 tag 由本机部署，GitHub 不再部署一遍');
     const outputs = { environment, name, deploy: String(!local) };

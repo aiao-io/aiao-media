@@ -26,16 +26,21 @@ const tag = (environment, version, commit) => ({ environment, version, commit })
 
 test('tag 写明部署到哪套环境和哪个版本，格式不对的不认', () => {
   assert.deepEqual(parseTag(tagName('demo', 'v1.2.3')), { environment: 'demo', version: 'v1.2.3' });
+  assert.equal(tagName('production', 'v1.2.3'), 'v1.2.3', '正式环境只写版本号');
+  assert.deepEqual(parseTag('v1.2.3'), { environment: 'production', version: 'v1.2.3' });
   for (const wrong of [
     'self-hosted:demo:v0.0.1',
     'self-hosted/demo/1.2.3',
     'self-hosted/demo/v1.2',
     'self-hosted/H3/v1.2.3',
-    'v1.2.3',
+    'self-hosted/production/v1.2.3',
+    'v1.2',
+    'v1.2.3-rc.1',
+    'platform-auth/v1.2.3',
     undefined
   ])
     assert.throws(() => parseTag(wrong), /self-hosted\/<环境>\/v1\.2\.3/, wrong);
-  assert.throws(() => parseTag('self-hosted/demo/v01.2.3'), /v1\.2\.3/);
+  for (const wrong of ['self-hosted/demo/v01.2.3', 'v01.2.3']) assert.throws(() => parseTag(wrong), /v1\.2\.3/);
 });
 
 test('版本号按语义化版本递增，第一次从 v0.0.0 算起', () => {
@@ -142,6 +147,38 @@ test('比上次发布更早的提交不能当成新版本，手工推的 tag 也
   assert.equal(git('tag', '--list', 'self-hosted/demo/*'), 'self-hosted/demo/v0.0.2', '拒绝时不打 tag');
   git('tag', '-a', 'self-hosted/demo/v0.0.3', oldest, '-m', 'by hand');
   await assert.rejects(runRelease(project, ['plan', 'self-hosted/demo/v0.0.3']), /不包含 demo 上次发布的/);
+});
+
+test('在 main 上打 v1.2.3 就是发布正式环境，手工打的 tag 一样要核对', async t => {
+  const { work, git, commit } = await repository(t);
+  const [released, latest] = [await commit('one'), await commit('two')];
+  git('push', '-q', 'origin', 'main');
+  git('tag', '-a', 'self-hosted/demo/v0.0.2', released, '-m', 'demo');
+  git('tag', 'platform-auth/v9.0.0', released);
+  git('tag', 'v9.0', released);
+  git('push', '-q', 'origin', '--tags');
+  const project = { app: 'platform', root: work, server: async () => ({}), commands: {} };
+  const { version } = planVersion({
+    tags: await readTags(work),
+    environment: 'production',
+    commit: latest,
+    request: 'patch'
+  });
+  assert.equal(version, 'v0.0.3', '接着别的环境的版本号，不认识的 tag 不算');
+  await pushTag(work, { app: 'platform', environment: 'production', version, local: false });
+  assert.match(git('ls-remote', '--tags', 'origin'), /refs\/tags\/v0\.0\.3/);
+  assert.deepEqual(await readTag(work, 'v0.0.3'), { environment: 'production', version, commit: latest, local: false });
+
+  // 别人推的正式版本也要取回来，不然会打出重复的版本号
+  git('tag', '--delete', 'v0.0.3');
+  await releasableCommit(work);
+  assert.ok((await readTags(work)).some(tag => tag.environment === 'production' && tag.version === 'v0.0.3'));
+
+  git('tag', 'v0.0.2', latest);
+  await assert.rejects(runRelease(project, ['plan', 'v0.0.2']), /v0\.0\.2 已经是另一个提交/);
+  git('checkout', '-q', '-b', 'topic');
+  git('tag', 'v0.0.4', await commit('three'));
+  await assert.rejects(runRelease(project, ['plan', 'v0.0.4']), /不在 origin\/main/);
 });
 
 test('推送失败时本地也不留 tag', async t => {

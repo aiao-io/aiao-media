@@ -2,20 +2,29 @@ import { run } from './run.mjs';
 import { compareVersions, nextVersion, parseVersion } from './version.mjs';
 
 /**
- * 发布 tag：`self-hosted/<环境>/v1.2.3`。
+ * 发布 tag：正式环境直接写版本号 `v1.2.3`，别的环境写 `self-hosted/<环境>/v1.2.3`。
  *
  * 用斜杠不用冒号：Git 不允许 tag 名里有冒号。同一个版本号在所有环境都是同一个提交，看版本号就知道是哪份代码。
  */
 
-const pattern = /^self-hosted\/([a-z](?:[a-z0-9-]{0,30}[a-z0-9])?)\/(v\d+\.\d+\.\d+)$/;
+const production = 'production';
+const pattern = /^(?:self-hosted\/([a-z](?:[a-z0-9-]{0,30}[a-z0-9])?)\/)?(v\d+\.\d+\.\d+)$/;
 
-export const tagName = (environment, version) => `self-hosted/${environment}/${version}`;
+export const tagName = (environment, version) =>
+  environment === production ? version : `self-hosted/${environment}/${version}`;
+
+/** 不是发布 tag 时是 undefined。正式环境只认短的写法，不然同一个版本会有两个 tag。 */
+function matchTag(tag) {
+  const [, environment = production, version] = pattern.exec(tag ?? '') ?? [];
+  return version && tagName(environment, version) === tag ? { environment, version } : undefined;
+}
 
 export function parseTag(tag) {
-  const match = pattern.exec(tag ?? '');
-  if (!match) throw new Error(`发布 tag 要写成 self-hosted/<环境>/v1.2.3，收到的是 ${tag}`);
-  parseVersion(match[2]);
-  return { environment: match[1], version: match[2] };
+  const release = matchTag(tag);
+  if (!release)
+    throw new Error(`发布 tag 要写成 v1.2.3（正式环境）或 self-hosted/<环境>/v1.2.3（其他环境），收到的是 ${tag}`);
+  parseVersion(release.version);
+  return release;
 }
 
 const git = (cwd, ...args) => run('git', args, { cwd }).then(text => text.trim());
@@ -28,18 +37,24 @@ const newest = tags =>
 /** 仓库里已有的发布 tag，附带各自的提交。 */
 export async function readTags(cwd) {
   const commit = '%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)';
-  const lines = await git(cwd, 'for-each-ref', `--format=%(refname:strip=2) ${commit}`, 'refs/tags/self-hosted');
+  const format = `--format=%(refname:strip=2) ${commit}`;
+  const lines = await git(cwd, 'for-each-ref', format, 'refs/tags/self-hosted', 'refs/tags/v*');
   return lines
     .split('\n')
     .map(line => line.split(' '))
-    .filter(([tag]) => pattern.test(tag))
+    .filter(([tag]) => matchTag(tag))
     .map(([tag, id]) => ({ ...parseTag(tag), commit: id }));
 }
 
-function explicitVersion(tags, own, commit, version) {
+/** 一个版本号只对应一个提交，手工打的 tag 也要核对。 */
+export function requireUnused(tags, commit, version) {
   const taken = tags.find(tag => tag.version === version && tag.commit !== commit);
   if (taken)
     throw new Error(`${version} 已经是另一个提交（${taken.environment}，${taken.commit.slice(0, 7)}），换一个版本号`);
+}
+
+function explicitVersion(tags, own, commit, version) {
+  requireUnused(tags, commit, version);
   const latest = newest(own);
   if (latest && compareVersions(version, latest) <= 0) throw new Error(`这个环境已经发过 ${latest}，新版本号要比它大`);
   return version;
@@ -68,7 +83,8 @@ export function planVersion({ tags, environment, commit, request }) {
 /** 只发布已经合进 main、没有本地改动的代码。返回当前提交。 */
 export async function releasableCommit(cwd) {
   if (await git(cwd, 'status', '--porcelain')) throw new Error('有没提交的改动，先提交并合进 main 再发布');
-  await git(cwd, 'fetch', '--quiet', 'origin', 'main', 'refs/tags/self-hosted/*:refs/tags/self-hosted/*');
+  const tags = ['self-hosted/*', 'v*'].map(name => `refs/tags/${name}:refs/tags/${name}`);
+  await git(cwd, 'fetch', '--quiet', 'origin', 'main', ...tags);
   const commit = await git(cwd, 'rev-parse', 'HEAD');
   await requireMerged(cwd, commit);
   return commit;
