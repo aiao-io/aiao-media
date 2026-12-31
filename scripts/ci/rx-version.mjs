@@ -9,6 +9,9 @@
  * 管理端与命令服务用的 `@aiao/rx-collaboration` 不发布到 npm，以文件装在 vendor/ 里，按同一个平台版本打包，
  * 版本形如 `0.0.33-file.h<内容摘要>`。它的平台版本要与上面四处相同，各清单引用同一个文件。
  *
+ * 平台发版之前先出候选版 `x.y.z-rc.N`，在升级分支上跑完整的 CI（aiao-io/aiao 的 US-606）。候选版与正式版按同一套规则校验，
+ * 四处和协作包都要是同一个候选版。别的预发布写法一律不收，包括协作包用了平台还没发布的能力时打出来的 `-unreleased`。
+ *
  * Dependabot 只会改第 1 处。分两步校验：
  *
  *   - 离线（rxVersionProblems，scripts/ci/rx-version.spec.mjs 在 CI 的根项目 test 里跑）：
@@ -30,6 +33,12 @@ const sqlReadme = 'docker/README.md';
 const storyIndex = 'requirements/external/rx-platform-stories.json';
 export const rxRepository = 'https://github.com/aiao-io/aiao';
 const collaborationPackage = '@aiao/rx-collaboration';
+/** 收得下的平台版本：正式版 `x.y.z`，或候选版 `x.y.z-rc.N`。 */
+const releaseVersion = String.raw`\d+\.\d+\.\d+(?:-rc\.(?:0|[1-9]\d*))?`;
+const releasePattern = new RegExp(`^${releaseVersion}$`);
+const collaborationPattern = new RegExp(
+  String.raw`^file:(?:\.\./)*vendor/aiao-rx-collaboration-(${releaseVersion})-file\.h[0-9a-f]+\.tgz$`
+);
 /** 名字也在 `@aiao/` 下、但不随 npm 发版的包：都以文件装在 vendor/ 里。协作包的平台版本另由 collaborationFiles 核对。 */
 const fileInstalled = new Set(['@aiao/platform-auth', collaborationPackage]);
 
@@ -74,10 +83,7 @@ async function collaborationFiles(root) {
     const pkg = JSON.parse(await readFile(join(root, file), 'utf8'));
     const source = pkg.dependencies?.[collaborationPackage] ?? pkg.devDependencies?.[collaborationPackage];
     if (source === undefined) continue;
-    const version = /^file:(?:\.\.\/)*vendor\/aiao-rx-collaboration-(\d+\.\d+\.\d+)-file\.h[0-9a-f]+\.tgz$/.exec(
-      source
-    )?.[1];
-    found.push({ file, source, version });
+    found.push({ file, source, version: collaborationPattern.exec(source)?.[1] });
   }
   return found;
 }
@@ -119,8 +125,8 @@ export async function rxVersionProblems(root) {
       `@aiao/* 必须是同一个精确版本：${dependencies.map(({ file, section, name, version }) => `${name}@${version}（${file} ${section}）`).join('，')}`
     );
   const version = [...distinct][0];
-  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) {
-    problems.push(`@aiao/* 的版本必须是精确版本号：${version}`);
+  if (!releasePattern.test(version ?? '')) {
+    problems.push(`@aiao/* 的版本必须是精确版本号：${version}，只收 x.y.z 和候选版 x.y.z-rc.N`);
     return problems;
   }
   const tag = `v${version}`;
@@ -144,7 +150,8 @@ export async function rxVersionProblems(root) {
   const commit = lock?.commit;
 
   const readme = await read(sqlReadme);
-  const sqlVersion = /aiao-io\/aiao (v\d+\.\d+\.\d+)/.exec(readme)?.[1];
+  // 连后缀一起取：只取前三段的话，来自候选版的 SQL 会被当成正式版
+  const sqlVersion = /aiao-io\/aiao (v\d[\w.-]*)/.exec(readme)?.[1];
   const sqlCommit = /提交 `([0-9a-f]{40})`/.exec(readme)?.[1];
   if (sqlVersion !== tag) problems.push(`${sqlReadme}：docker/sql 来自 ${sqlVersion}，应为 ${tag}`);
   if (sqlCommit !== commit)

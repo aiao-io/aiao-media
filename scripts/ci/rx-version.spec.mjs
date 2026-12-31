@@ -131,10 +131,10 @@ test('Dependabot 只升了 npm 的 @aiao/* 时报出其余各处没跟上', t =>
 test('@aiao/* 之间版本不一致时报错', t => scenarios.mixedAiao(t, root));
 test('docker/sql 来源提交、Cargo.lock 锁定的提交与平台故事镜像的提交必须相同', t => scenarios.staleMirror(t, root));
 
-/** 模拟一次四处都正确同步的升级：版本加一个补丁位，三处提交一起换成新发版的提交。 */
-async function upgraded(t, source) {
+/** 模拟一次四处都正确同步的升级：版本加一个补丁位（或升到指定的版本），三处提交一起换成新发版的提交。 */
+async function upgraded(t, source, target) {
   const { version, commit, manifests } = await currentRxRelease(source);
-  const next = { version: nextVersion(version), commit: otherCommit(commit) };
+  const next = { version: target ?? nextVersion(version), commit: otherCommit(commit) };
   const f = await fixture(t, source);
   for (const file of manifests) await f.change(file, `"${version}"`, `"${next.version}"`);
   await repackCollaboration(f, version, next.version);
@@ -147,13 +147,67 @@ async function upgraded(t, source) {
   await f.change('docker/README.md', `aiao-io/aiao v${version}`, `aiao-io/aiao v${next.version}`);
   await f.change('docker/README.md', commit, next.commit);
   await f.change('requirements/external/rx-platform-stories.json', commit, next.commit);
-  return { directory: f.directory, ...next };
+  return { ...f, ...next };
 }
 
 test('四处都正确同步的升级：检查通过，漂移场景在升级后的仓库上照样成立', async t => {
   const upgrade = await upgraded(t, root);
   assert.deepEqual(await rxVersionProblems(upgrade.directory), []);
   for (const scenario of Object.values(scenarios)) await scenario(t, upgrade.directory);
+});
+
+test('候选版 x.y.z-rc.N 与正式版一样校验：四处都是同一个候选版才通过', async t => {
+  const candidate = '99.1.0-rc.2';
+  const upgrade = await upgraded(t, root, candidate);
+  assert.deepEqual(await rxVersionProblems(upgrade.directory), []);
+  for (const scenario of Object.values(scenarios)) await scenario(t, upgrade.directory);
+
+  // 正式版、另一个候选版都不是这个候选版
+  for (const other of ['99.1.0', '99.1.0-rc.1', '99.1.0-rc.20']) {
+    const readme = await fixture(t, upgrade.directory);
+    await readme.change('docker/README.md', `aiao-io/aiao v${candidate}`, `aiao-io/aiao v${other}`);
+    has(await rxVersionProblems(readme.directory), `docker/sql 来自 v${other}，应为 v${candidate}`);
+    const collaboration = await fixture(t, upgrade.directory);
+    await repackCollaboration(collaboration, candidate, other);
+    has(await rxVersionProblems(collaboration.directory), `不是按平台版本 ${candidate} 打的`);
+  }
+});
+
+test('升到正式版时，留在候选版的 docker/sql、协作包和 @aiao/* 都报出来', async t => {
+  const upgrade = await upgraded(t, root, '99.1.0');
+  const readme = await fixture(t, upgrade.directory);
+  await readme.change('docker/README.md', 'aiao-io/aiao v99.1.0', 'aiao-io/aiao v99.1.0-rc.2');
+  has(await rxVersionProblems(readme.directory), 'docker/sql 来自 v99.1.0-rc.2，应为 v99.1.0');
+  const collaboration = await fixture(t, upgrade.directory);
+  await repackCollaboration(collaboration, '99.1.0', '99.1.0-rc.2');
+  has(await rxVersionProblems(collaboration.directory), '不是按平台版本 99.1.0 打的');
+  const mixed = await fixture(t, upgrade.directory);
+  await mixed.change('packages/domain/package.json', '"99.1.0"', '"99.1.0-rc.2"');
+  has(await rxVersionProblems(mixed.directory), '@aiao/* 必须是同一个精确版本');
+});
+
+test('只认正式版和候选版：没发布的打包件、别的预发布写法和版本范围都不收', async t => {
+  for (const version of [
+    '99.1.0-unreleased',
+    '99.1.0-unreleased.h0123456789',
+    '99.1.0-beta.1',
+    '99.1.0-rc',
+    '99.1.0-rc.',
+    '99.1.0-rc.01',
+    '99.1.0-rc.1.2',
+    '99.1.0-rc.1+build',
+    '^99.1.0-rc.1',
+    '99.1-rc.1'
+  ]) {
+    const upgrade = await upgraded(t, root, version);
+    has(await rxVersionProblems(upgrade.directory), `@aiao/* 的版本必须是精确版本号：${version}`);
+  }
+  for (const version of ['99.1.0', '99.1.0-rc.2']) {
+    const upgrade = await upgraded(t, root, version);
+    for (const file of ['apps/admin/package.json', 'apps/workbench/package.json'])
+      await upgrade.change(file, `collaboration-${version}-file.h`, `collaboration-${version}-unreleased.h`);
+    has(await rxVersionProblems(upgrade.directory), `不是按平台版本 ${version} 打的`);
+  }
 });
 
 test('多个清单声明同一个 @aiao/* 包的同一版本时，每个清单都算进升级范围', async t => {
