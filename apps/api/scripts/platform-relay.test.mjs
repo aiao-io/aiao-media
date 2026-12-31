@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import worker from '../src/local-first-worker.ts';
 import { RelayTask } from '../src/relay-task.ts';
 import { durableObjectNamespace, r2Bucket } from './cloudflare-stand-ins.mjs';
-import { fixtureProvider, platformFixture } from './fixtures/platform-fixture.ts';
+import { fixtureImage, fixtureProvider, platformFixture } from './fixtures/platform-fixture.ts';
 
 const origin = 'https://app.example.test';
+const pixels = fixtureImage();
 const body = { model: 'standard', prompt: 'private forest prompt', size: '1024x1024', n: 1 };
-function rig(context, upstream = async () => Response.json({ data: [{ b64_json: 'private-original-image' }] })) {
+function rig(context, upstream = async () => Response.json({ data: [{ b64_json: pixels }] })) {
   const fixture = platformFixture(),
     calls = [];
   context.mock.method(globalThis, 'fetch', fixture.backendFetch);
@@ -120,7 +121,7 @@ test('余额不足不发出上游请求，用户会话不会作为模型凭据�
   assert.equal(other.calls[0].url, `${fixtureProvider}/images/generations`);
   assert.equal(JSON.parse(other.calls[0].init.body).model, 'private-image-model');
 });
-test('接单只预占，图片取回后确认才扣一次；重复接单与确认不重复生成或消费', async context => {
+test('接单只预占，结果一取走就扣一次；重复接单、取回与确认不重复生成或消费', async context => {
   const t = rig(context);
   const receipts = await Promise.all(Array.from({ length: 8 }, () => t.create()));
   assert.ok(receipts.every(receipt => receipt.ok));
@@ -133,10 +134,12 @@ test('接单只预占，图片取回后确认才扣一次；重复接单与确�
     await relayResultKey(t.token, t.id, 'decrypt'),
     new Uint8Array(await result.arrayBuffer())
   );
-  assert.ok(new TextDecoder().decode(plain).includes('private-original-image'));
-  assert.equal(t.ledger.charges, 0);
-  const confirmations = await Promise.all(Array.from({ length: 8 }, () => t.send('POST', '/confirm')));
-  assert.ok(confirmations.every(receipt => receipt.ok));
+  assert.ok(new TextDecoder().decode(plain).includes(pixels));
+  assert.equal(t.ledger.charges, 1);
+  const again = await Promise.all(
+    Array.from({ length: 8 }, (_, index) => (index % 2 ? t.send('POST', '/confirm') : t.send('GET', '/result')))
+  );
+  assert.ok(again.every(receipt => receipt.ok));
   assert.equal(t.ledger.charges, 1);
   assert.equal(t.ledger.balance, 7);
   assert.equal(t.ledger.reserved, 0);
@@ -145,7 +148,7 @@ test('接单只预占，图片取回后确认才扣一次；重复接单与确�
   assert.equal((await t.create()).status, 409);
   assert.equal(t.env.RELAY_RESULTS.objects.size, 0);
   const stored = JSON.stringify(t.env.RELAY_TASKS.rows(t.name, 'SELECT * FROM relay_task'));
-  for (const secret of [body.prompt, t.token, 'fixture-model-private', 'fixture-session', 'private-original-image'])
+  for (const secret of [body.prompt, t.token, 'fixture-model-private', 'fixture-session', pixels])
     assert.ok(!stored.includes(secret));
 });
 test('任务标识只收规范的小写写法，其他写法回 404', async context => {
@@ -170,7 +173,7 @@ test('任务标识只收规范的小写写法，其他写法回 404', async cont
   await t.env.RELAY_TASKS.settled(`relay-task:${t.id.toUpperCase()}`);
   assert.equal(t.calls.length, 1);
 });
-test('明确拒绝、5xx 和本机图片校验失败都释放预占，不消费积分', async context => {
+test('明确拒绝、5xx 和没取走就放弃的都释放预占，不消费积分', async context => {
   for (const status of [401, 503]) {
     const t = rig(context, async () => new Response('private-model-error', { status }));
     await t.create();
@@ -267,7 +270,7 @@ test('释放账本暂不可用时保留预占并由 alarm 重试，不丢失结�
   assert.equal(t.ledger.reserved, 0);
   assert.equal(t.ledger.balance, 10);
 });
-test('实例重置后从密文恢复结果，确认前后都不会重发生成', async context => {
+test('实例重置后从密文恢复结果，取回前后都不会重发生成', async context => {
   let respond;
   const t = rig(
     context,
@@ -278,7 +281,7 @@ test('实例重置后从密文恢复结果，确认前后都不会重发生成',
   );
   await t.create();
   t.env.RELAY_TASKS.reset(t.name);
-  respond(Response.json({ data: [{ b64_json: 'restored-image' }] }));
+  respond(Response.json({ data: [{ b64_json: pixels }] }));
   await t.settled();
   assert.equal(t.env.RELAY_RESULTS.objects.size, 1);
   await t.env.RELAY_TASKS.alarm(t.name);
@@ -516,7 +519,7 @@ test('图片到账号上限时在调用模型前拒绝，不留预占和记录�
   assert.equal(t.calls.length, 1);
   assert.equal(t.ledger.charges, 1);
 });
-test('图片生成好就让出名额，不等设备取回，积分照旧等确认才扣', async context => {
+test('图片生成好就让出名额，不等设备取回，积分等取走才扣', async context => {
   const t = rig(context);
   const sent = reports(context, t);
   await t.create();
@@ -532,7 +535,7 @@ test('图片生成好就让出名额，不等设备取回，积分照旧等确�
   assert.equal((await t.send('GET', '/result')).status, 200);
   assert.equal((await t.send('POST', '/confirm')).status, 204);
 });
-test('数据库连不上时每 30 秒再让一次名额，直到写成；取结果不用等它', async context => {
+test('数据库连不上时每 30 秒再让一次名额，直到写成', async context => {
   const t = rig(context);
   let respond;
   const sent = reports(
@@ -545,8 +548,8 @@ test('数据库连不上时每 30 秒再让一次名额，直到写成；取结�
   );
   await t.create();
   while (!sent.length) await new Promise(resolve => setTimeout(resolve, 1));
-  // 数据库还没有回答，结果已经能取
-  assert.equal((await t.send('GET', '/result')).status, 200);
+  // 数据库还没有回答，页面已经能看到图片生成好
+  assert.equal((await (await t.send()).json()).status, 'received');
   respond();
   await t.settled();
   assert.ok(t.images.generating.has(t.id));
@@ -556,6 +559,27 @@ test('数据库连不上时每 30 秒再让一次名额，直到写成；取结�
   assert.equal(recovered.length, 1);
   assert.equal(t.images.generating.size, 0);
   assert.ok(t.env.RELAY_TASKS.alarmAt(t.name) > Date.now() + 23 * 60 * 60 * 1000);
+});
+test('让名额的请求还没有回答也能取走结果：扣费时一起让出，之后不再重试', async context => {
+  const t = rig(context);
+  let respond;
+  const sent = reports(
+    context,
+    t,
+    () =>
+      new Promise((_, reject) => {
+        respond = () => reject(new Error('database unavailable'));
+      })
+  );
+  await t.create();
+  while (!sent.length) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal((await t.send('GET', '/result')).status, 200);
+  assert.equal(t.images.generating.size, 0);
+  respond();
+  await t.settled();
+  await t.env.RELAY_TASKS.alarm(t.name);
+  assert.equal(sent.length, 1);
+  assert.equal(t.ledger.charges, 1);
 });
 test('还没让出名额就已经确认扣费的，不再重试', async context => {
   const t = rig(context);
@@ -580,7 +604,7 @@ test('看门狗把任务恢复成可取回时也让出名额；数据库里已�
   const sent = reports(context, t);
   await t.create();
   t.env.RELAY_TASKS.reset(t.name);
-  respond(Response.json({ data: [{ b64_json: 'restored-image' }] }));
+  respond(Response.json({ data: [{ b64_json: pixels }] }));
   await t.settled();
   assert.equal(sent.length, 0);
   t.holds.delete(t.id);
@@ -601,9 +625,114 @@ test('升级前接的图片不占名额，生成结束也不去让名额', async
   const sent = reports(context, t);
   await t.create();
   t.env.RELAY_TASKS.exec(t.name, 'ALTER TABLE relay_task DROP COLUMN generation_report');
-  respond(Response.json({ data: [{ b64_json: 'older-image' }] }));
+  respond(Response.json({ data: [{ b64_json: pixels }] }));
   await t.settled();
   assert.equal((await (await t.send()).json()).status, 'received');
   await t.env.RELAY_TASKS.alarm(t.name);
   assert.deepEqual(sent, []);
 });
+/** 取走结果以后，用户能走的每一条不付钱的路。 */
+const refunds = {
+  放弃: async t => assert.equal((await t.send('POST', '/discard')).status, 409),
+  删除: async t => assert.equal((await t.send('DELETE')).status, 204),
+  放着等过期: async (t, context) => {
+    const created = Date.now();
+    context.mock.method(Date, 'now', () => created + 24 * 60 * 60 * 1000 + 1);
+    await t.env.RELAY_TASKS.alarm(t.name);
+    assert.equal((await t.send()).status, 404);
+  }
+};
+for (const [way, refund] of Object.entries(refunds))
+  test(`结果取走以后再${way}，积分不退`, async context => {
+    const t = rig(context);
+    await t.create();
+    await t.settled();
+    assert.equal((await t.send('GET', '/result')).status, 200);
+    await refund(t, context);
+    assert.deepEqual([t.ledger.balance, t.ledger.reserved, t.ledger.charges], [7, 0, 1]);
+  });
+test('没有取走的结果，删除后积分全退', async context => {
+  const t = rig(context);
+  await t.create();
+  await t.settled();
+  assert.equal((await t.send('DELETE')).status, 204);
+  assert.deepEqual([t.ledger.balance, t.ledger.reserved, t.ledger.charges], [10, 0, 0]);
+});
+test('扣不成就不交出结果；账本恢复后再取一次，只扣一次', async context => {
+  const t = rig(context);
+  await t.create();
+  await t.settled();
+  let unavailable = true;
+  context.mock.method(globalThis, 'fetch', (input, init) => {
+    if (String(input).endsWith('/media_settle_credits') && unavailable) throw new Error('ledger unavailable');
+    return t.backendFetch(input, init);
+  });
+  const refused = await t.send('GET', '/result');
+  assert.equal(refused.status, 502);
+  assert.ok(refused.headers.get('content-type').includes('application/json'));
+  assert.equal(t.ledger.charges, 0);
+  unavailable = false;
+  assert.equal((await t.send('GET', '/result')).status, 200);
+  assert.equal((await t.send('GET', '/result')).status, 200);
+  assert.equal(t.ledger.charges, 1);
+});
+test('账本已经退回的，不再交出结果', async context => {
+  const t = rig(context);
+  await t.create();
+  await t.settled();
+  t.holds.get(t.id).state = 'released';
+  assert.equal((await t.send('GET', '/result')).status, 409);
+  assert.equal(t.ledger.charges, 0);
+});
+const broken = Buffer.from(pixels, 'base64');
+for (const [label, answer, status] of [
+  ['没有图片', { data: [] }, 'needs_review'],
+  ['不是图片', { data: [{ b64_json: 'bm90IGFuIGltYWdl' }] }, 'needs_review'],
+  ['图片只传来一半', { data: [{ b64_json: broken.subarray(0, 50).toString('base64') }] }, 'needs_review'],
+  ['画幅和选的不一样', { data: [{ b64_json: fixtureImage(1536, 1024) }] }, 'needs_review'],
+  ['供应商在 200 里说出错了', { error: { code: 500 } }, 'needs_review'],
+  ['给的链接不是 https', { data: [{ url: 'http://cdn.example.test/a.png' }] }, 'needs_review']
+])
+  test(`生成的图不能交付（${label}）：不存、不扣费，积分马上退回`, async context => {
+    const t = rig(context, async () => Response.json(answer));
+    await t.create();
+    await t.settled();
+    assert.equal((await (await t.send()).json()).status, status);
+    assert.equal((await t.send('GET', '/result')).status, 409);
+    assert.equal(t.env.RELAY_RESULTS.objects.size, 0);
+    assert.deepEqual([t.ledger.balance, t.ledger.reserved, t.ledger.charges], [10, 0, 0]);
+    assert.equal(t.calls.length, 1);
+  });
+const link = 'https://cdn.example.test/original.png';
+const linked = download => async url => (url === link ? download() : Response.json({ data: [{ url: link }] }));
+test('供应商只给链接时由服务端下载，不带凭据，交给用户的是图片本身', async context => {
+  const t = rig(
+    context,
+    linked(() => new Response(broken))
+  );
+  await t.create();
+  await t.settled();
+  assert.equal(t.calls.length, 2);
+  assert.equal(t.calls[1].init.headers, undefined);
+  assert.equal(t.calls[1].init.redirect, 'manual');
+  const plain = await openRelayResult(
+    await relayResultKey(t.token, t.id, 'decrypt'),
+    new Uint8Array(await (await t.send('GET', '/result')).arrayBuffer())
+  );
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)), { data: [{ b64_json: pixels }] });
+  assert.equal(t.ledger.charges, 1);
+});
+for (const [label, download] of [
+  ['已经失效', () => new Response('expired', { status: 403 })],
+  ['跳转到别处', () => new Response(null, { status: 302, headers: { location: 'https://internal.example.test/' } })],
+  ['连不上', () => Promise.reject(new TypeError('network'))],
+  ['下载下来是坏图', () => new Response(broken.subarray(0, 50))]
+])
+  test(`供应商给的链接${label}时不扣费，积分马上退回`, async context => {
+    const t = rig(context, linked(download));
+    await t.create();
+    await t.settled();
+    assert.equal((await (await t.send()).json()).status, 'needs_review');
+    assert.deepEqual([t.ledger.balance, t.ledger.reserved, t.ledger.charges], [10, 0, 0]);
+    assert.equal(t.calls.length, 2);
+  });

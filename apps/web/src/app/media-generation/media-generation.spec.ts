@@ -1316,7 +1316,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
     expect(taken(r)).toEqual([taskId]);
   });
 
-  it('平台确认扣费以后才记成已保存，不然别处会先把平台上的任务删掉', async () => {
+  it('平台确认以后才记成已保存，不然别处会先把平台上的任务删掉', async () => {
     const r = await openPage({ owner: accountA });
     const saved = async () => ((await r.read('tasks-v1')) as { saved?: boolean }[])[0].saved;
     vi.mocked(r.outcome.confirm).mockRejectedValueOnce(new relayApi.RelayContinuationFailure('暂不可确认。'));

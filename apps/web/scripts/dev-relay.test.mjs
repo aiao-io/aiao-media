@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { test } from 'node:test';
 import { startDevRelay } from '../../api/scripts/dev-relay.mjs';
-import { fixtureProvider, platformFixture } from '../../api/scripts/fixtures/platform-fixture.ts';
+import { fixtureImage, fixtureProvider, platformFixture } from '../../api/scripts/fixtures/platform-fixture.ts';
 import { fixtureWav } from '../../api/src/media-fixtures.ts';
 
+const pixels = fixtureImage();
 const imageRequest = { model: 'standard', prompt: 'test forest', n: 1, size: '1024x1024' };
 async function withRelay(context, run) {
   const fixture = platformFixture(),
@@ -13,7 +14,7 @@ async function withRelay(context, run) {
   context.mock.method(globalThis, 'fetch', async (url, init) => {
     if (!String(url).startsWith(fixtureProvider)) return fixture.backendFetch(url, init);
     calls.push({ url, init });
-    return Response.json({ data: [{ b64_json: 'fixture' }] });
+    return Response.json({ data: [{ b64_json: pixels }] });
   });
   const relay = await startDevRelay({ allowedProviders: [fixtureProvider], environment: fixture.env });
   try {
@@ -62,7 +63,7 @@ test('开发入口移除旧 Key 代理，拒绝跨源和用户供应商 Key', as
     assert.equal(calls.length, 0);
   });
 });
-test('开发任务可刷新续接、取回密文和确认扣费，上游只收到平台凭据', async context => {
+test('开发任务可刷新续接、取回密文时扣一次费，上游只收到平台凭据', async context => {
   await withRelay(context, async (relay, calls, ledger) => {
     const id = crypto.randomUUID(),
       token = createRelayTaskToken(),
@@ -74,8 +75,8 @@ test('开发任务可刷新续接、取回密文和确认扣费，上游只收�
     assert.equal(JSON.parse(view.text).status, 'received');
     const sealed = await send(relay, 'GET', `${path}/result`, headers);
     const plain = await openRelayResult(await relayResultKey(token, id, 'decrypt'), new Uint8Array(sealed.bytes));
-    assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)), { data: [{ b64_json: 'fixture' }] });
-    assert.equal(ledger.charges, 0);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)), { data: [{ b64_json: pixels }] });
+    assert.equal(ledger.charges, 1);
     assert.equal((await send(relay, 'POST', `${path}/confirm`, headers)).status, 204);
     assert.equal(ledger.charges, 1);
     assert.equal(calls.length, 1);

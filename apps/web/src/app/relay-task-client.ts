@@ -276,27 +276,47 @@ async function outcome(run: RelayRun): Promise<RelayTaskView> {
     if (view.status !== 'dispatched') return view;
   }
 }
-async function result(run: RelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(() => send(run, '/result', {}, run.authorize), run.signal);
-  if (!response.ok) {
-    await response.body?.cancel();
-    if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
-    if (response.status === 503) throw new RelayContinuationFailure('图片暂不可读取，请刷新继续原任务。');
-    throw uncertain(`暂存结果已过期或不可读（HTTP ${response.status}）。`);
+/** 取回结果的全部字节并解密。取走就已经扣费，传到一半断了要接着重取，不能当成坏文件放弃。 */
+async function openedResult(
+  run: Pick<RelayRun, 'id' | 'ticket' | 'signal' | 'send' | 'authorize'>,
+  limit: number,
+  refused: (status: number) => Error
+): Promise<Uint8Array<ArrayBuffer>> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await settled(() => send(run, '/result', {}, run.authorize), run.signal);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw accessRevoked(response.status, run.authorize) ? reauthenticate() : refused(response.status);
+    }
+    let sealed: Uint8Array<ArrayBuffer>;
+    try {
+      sealed = await bounded(response, limit);
+    } catch (error) {
+      if (run.signal.aborted || error instanceof ProviderFailure) throw error;
+      await pause(retryDelay(attempt), run.signal);
+      continue;
+    }
+    return openRelayResult(await relayResultKey(run.ticket.token, run.id, 'decrypt'), sealed);
   }
-  const sealed = await bounded(response, sealedLimit);
-  return openRelayResult(await relayResultKey(run.ticket.token, run.id, 'decrypt'), sealed);
 }
-async function settlement(run: RelayRun, action: 'confirm' | 'discard') {
+const result = (run: RelayRun) =>
+  openedResult(run, sealedLimit, status =>
+    status === 503 ?
+      new RelayContinuationFailure('图片暂不可读取，请刷新继续原任务。')
+    : uncertain(`暂存结果已过期或不可读（HTTP ${status}）。`)
+  );
+/** 向平台确认或放弃。返回放弃有没有退回预占：结果一取走就扣费，放弃会被拒绝，只有旧版服务端还会退。 */
+async function settlement(run: RelayRun, action: 'confirm' | 'discard'): Promise<boolean> {
   const response = await settled(() => send(run, `/${action}`, { method: 'POST' }, run.authorize), run.signal);
   await response.body?.cancel();
-  if (response.ok || (action === 'discard' && response.status === 404)) return;
+  if (response.ok || (action === 'discard' && response.status === 404)) return true;
+  if (action === 'discard' && response.status === 409) return false;
   if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
   if (response.status === 503)
     throw new RelayContinuationFailure('平台结算暂不可确认，原图与任务保留；请刷新续接，系统不会重复扣费。');
   throw uncertain(`平台结算尚未确认（HTTP ${response.status}）。`);
 }
-/** 只恢复原任务；图片在本机通过验证并确认扣费后，才进入本机保存流程。 */
+/** 只恢复原任务；取回图片时平台就扣费，在本机通过验证并确认以后，才进入本机保存流程。 */
 export async function runRelayTask(run: RelayRun): Promise<Blob> {
   if (!run.ticket.accepted) {
     const receipt = run.dispatch ? await accept(run, run.dispatch) : await abandon(run);
@@ -316,8 +336,11 @@ export async function runRelayTask(run: RelayRun): Promise<Blob> {
     blob = await responseImage(protocol, await result(run), run.ratio, run.signal);
   } catch (error) {
     if (run.signal.aborted || error instanceof RelayContinuationFailure) throw error;
-    await settlement(run, 'discard');
-    throw uncertain('返回图片无法通过本机验证，已释放预占积分。');
+    throw uncertain(
+      (await settlement(run, 'discard')) ? '返回图片无法通过本机验证，已释放预占积分。' : (
+        '图片已取回并扣了积分，但在本机打不开；积分问题请联系平台管理员。'
+      )
+    );
   }
   await settlement(run, 'confirm');
   return blob;
@@ -437,29 +460,23 @@ async function mediaOutcome(run: MediaRelayRun): Promise<RelayTaskView> {
     if (view.status !== 'dispatched') return view;
   }
 }
-async function mediaResult(run: MediaRelayRun): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await settled(() => send(run, '/result', {}, run.authorize), run.signal);
-  if (!response.ok) {
-    await response.body?.cancel();
-    if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
-    if (response.status === 503) throw new RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。');
-    throw uncertain(`暂存媒体结果已过期或不可读（HTTP ${response.status}）。`);
-  }
-  return openRelayResult(
-    await relayResultKey(run.ticket.token, run.id, 'decrypt'),
-    await bounded(response, mediaSealedLimit)
+const mediaResult = (run: MediaRelayRun) =>
+  openedResult(run, mediaSealedLimit, status =>
+    status === 503 ?
+      new RelayContinuationFailure('媒体结果暂不可读取，请刷新继续原任务。')
+    : uncertain(`暂存媒体结果已过期或不可读（HTTP ${status}）。`)
   );
-}
-async function mediaSettlement(run: MediaRelayRun, action: 'confirm' | 'discard') {
+async function mediaSettlement(run: MediaRelayRun, action: 'confirm' | 'discard'): Promise<boolean> {
   const response = await settled(() => send(run, `/${action}`, { method: 'POST' }, run.authorize), run.signal);
   await response.body?.cancel();
-  if (response.ok || (action === 'discard' && response.status === 404)) return;
+  if (response.ok || (action === 'discard' && response.status === 404)) return true;
+  if (action === 'discard' && response.status === 409) return false;
   if (accessRevoked(response.status, run.authorize)) throw reauthenticate();
   if (response.status === 503)
     throw new RelayContinuationFailure('平台媒体结算暂不可确认，结果与任务保留；请刷新续接，系统不会重复扣费。');
   throw uncertain(`平台媒体结算尚未确认（HTTP ${response.status}）。`, response.status);
 }
-/** 恢复或提交一项媒体任务，验证本机结果后才确认积分。 */
+/** 恢复或提交一项媒体任务。取回结果时平台就扣费，在本机存好以后再确认。 */
 export async function runMediaRelayTask(run: MediaRelayRun): Promise<MediaRelayResult> {
   if (!run.ticket.accepted) {
     const receipt = run.request ? await acceptMedia(run) : await abandonMedia(run);
@@ -502,7 +519,10 @@ export async function runMediaRelayTask(run: MediaRelayRun): Promise<MediaRelayR
     };
   } catch (error) {
     if (run.signal.aborted || error instanceof RelayContinuationFailure) throw error;
-    await mediaSettlement(run, 'discard');
-    throw uncertain('返回媒体无法通过本机验证，已释放预占积分。');
+    throw uncertain(
+      (await mediaSettlement(run, 'discard')) ? '返回媒体无法通过本机验证，已释放预占积分。' : (
+        '媒体已取回并扣了积分，但在本机打不开；积分问题请联系平台管理员。'
+      )
+    );
   }
 }

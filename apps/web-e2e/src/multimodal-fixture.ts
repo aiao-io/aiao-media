@@ -179,7 +179,8 @@ function view(task: MediaFixtureTask) {
     operation: task.operation,
     resultMimeType: task.resultMimeType,
     ...(task.providerRequestId ? { providerRequestId: task.providerRequestId } : {}),
-    ...(task.manifest ? { result: task.manifest } : {})
+    // 转写的全文只在取结果时给
+    ...(task.manifest ? { result: { ...task.manifest, text: undefined } } : {})
   };
 }
 
@@ -249,6 +250,24 @@ export async function installMediaFixture(
   let confirmCalls = 0;
   let discardCalls = 0;
   const routeTarget = target;
+  const charge = (task: MediaFixtureTask) => {
+    if (task.credit !== 'reserved') return;
+    const cost = costs[task.operation];
+    account.reserved -= cost;
+    account.balance -= cost;
+    task.credit = 'charged';
+    account.entries.unshift({
+      id: account.entries.length + 1,
+      user_id: '10000000-0000-4000-8000-000000000099',
+      actor_id: '10000000-0000-4000-8000-000000000099',
+      request_id: task.id,
+      source: 'generation',
+      delta: -cost,
+      balance_after: account.balance,
+      reason: '平台媒体生成',
+      created_at: new Date().toISOString()
+    } satisfies CreditEntry);
+  };
 
   await routeTarget.route('**/api/media/capabilities', route =>
     route.fulfill({ json: multimodalCatalog, headers: { 'cache-control': 'no-store' } })
@@ -338,32 +357,20 @@ export async function installMediaFixture(
     if (!task || task.token !== token) return route.fulfill({ status: 404 });
     if (action === '/result') {
       if (task.status !== 'received' || !task.bytes) return route.fulfill({ status: 409 });
+      // 和服务端一样：结果一取走就扣费
+      charge(task);
       const key = await relayResultKey(task.token, task.id, 'encrypt');
       const sealed = await sealRelayResult(key, task.bytes);
       return route.fulfill({ body: Buffer.from(sealed), contentType: 'application/octet-stream' });
     }
     if (action === '/confirm') {
       confirmCalls++;
-      if (task.credit === 'reserved') {
-        account.reserved -= costs[task.operation];
-        account.balance -= costs[task.operation];
-        task.credit = 'charged';
-        account.entries.unshift({
-          id: account.entries.length + 1,
-          user_id: '10000000-0000-4000-8000-000000000099',
-          actor_id: '10000000-0000-4000-8000-000000000099',
-          request_id: task.id,
-          source: 'generation',
-          delta: -costs[task.operation],
-          balance_after: account.balance,
-          reason: '平台媒体生成',
-          created_at: new Date().toISOString()
-        } satisfies CreditEntry);
-      }
+      charge(task);
       return route.fulfill({ status: 204 });
     }
     if (action === '/discard') {
       discardCalls++;
+      if (task.credit === 'charged') return route.fulfill({ status: 409 });
       if (task.credit === 'reserved') {
         account.reserved -= costs[task.operation];
         task.credit = 'released';

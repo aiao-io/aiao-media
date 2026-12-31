@@ -49,6 +49,18 @@ export function imageMetadata(bytes: Uint8Array): ImageMetadata {
     throw new ImageFormatError('图片不是有效的 PNG/JPEG，结果未保存。');
   return boundedDimensions({ mimeType: 'image/png', width: view.getUint32(16), height: view.getUint32(20) });
 }
+/** 字节有没有缺：PNG 要能沿着分段走到结尾，JPEG 的结尾 {@link imageMetadata} 已经查过。 */
+export function imageComplete(bytes: Uint8Array, mimeType: ImageMimeType): boolean {
+  if (mimeType === 'image/jpeg') return true;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pixels = false;
+  for (let offset = 8; offset + 12 <= bytes.length; offset += 12 + view.getUint32(offset)) {
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    if (type === 'IEND') return pixels;
+    if (type === 'IDAT') pixels = true;
+  }
+  return false;
+}
 function boundedDimensions(metadata: ImageMetadata): ImageMetadata {
   const { width, height } = metadata;
   if (!width || !height || width > 4096 || height > 4096 || width * height > 16_777_216)

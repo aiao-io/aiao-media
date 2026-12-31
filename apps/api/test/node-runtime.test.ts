@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
-import { platformFixture } from '../scripts/fixtures/platform-fixture.ts';
+import { fixtureImage, platformFixture } from '../scripts/fixtures/platform-fixture.ts';
 import worker from '../src/local-first-worker.ts';
 import { fixtureMediaEnvironment, fixtureWav } from '../src/media-fixtures.ts';
 import { nodeMediaInputs } from '../src/node-media-inputs.ts';
@@ -18,9 +18,10 @@ const provider = 'https://provider.example.test/v1';
 const body = { model: 'standard', prompt: 'private prompt', n: 1, size: '1024x1024' };
 const busy = { error: '服务器正忙，请稍后再提交；本次未扣积分。', reason: 'server_busy' };
 
+const pixels = fixtureImage();
 async function fixture(
   context: TestContext,
-  request: WorkerRequest = async () => Response.json({ data: [{ b64_json: 'image-secret' }] }),
+  request: WorkerRequest = async () => Response.json({ data: [{ b64_json: pixels }] }),
   limits: { maxConcurrent?: number; maxResultBytes?: number } = {}
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'aiao-node-runtime-'));
@@ -65,7 +66,7 @@ test('国内任务持久化密文与状态，重启后可取回，同标识重�
   let calls = 0;
   const t = await fixture(context, async () => {
     calls++;
-    return Response.json({ data: [{ b64_json: 'image-secret' }] });
+    return Response.json({ data: [{ b64_json: pixels }] });
   });
   try {
     assert.equal((await t.send('PUT')).status, 202);
@@ -97,14 +98,14 @@ test('国内任务持久化密文与状态，重启后可取回，同标识重�
       assert.equal(response.status, 200);
       const bytes = new Uint8Array(await response.arrayBuffer());
       const plain = await openRelayResult(await relayResultKey(t.token, t.id, 'decrypt'), bytes);
-      assert.equal(JSON.parse(new TextDecoder().decode(plain)).data[0].b64_json, 'image-secret');
+      assert.equal(JSON.parse(new TextDecoder().decode(plain)).data[0].b64_json, pixels);
       const stored = Buffer.concat(
         await Promise.all([
           readFile(join(t.directory, 'tasks', `${t.id}.sqlite`)),
           readFile(join(t.directory, 'results', `${t.id}.bin`))
         ])
       ).toString('latin1');
-      for (const secret of ['fixture-model-private', 'fixture-session', 'private prompt', 'image-secret', t.token])
+      for (const secret of ['fixture-model-private', 'fixture-session', 'private prompt', pixels, t.token])
         assert.ok(!stored.includes(secret));
     } finally {
       await restarted.close();
@@ -131,7 +132,7 @@ test('退出前等在途任务做完：期间查询照常，新任务不再接�
     assert.equal(refused.status, 429);
     assert.deepEqual(await refused.json(), busy);
     assert.equal(drained, false);
-    respond(Response.json({ data: [{ b64_json: 'image' }] }));
+    respond(Response.json({ data: [{ b64_json: pixels }] }));
     await draining;
     assert.equal(((await (await t.send('GET')).json()) as { status: string }).status, 'received');
   } finally {
@@ -366,7 +367,7 @@ test('重启后补上没写成的让出名额；这时数据库没有回应，�
     const restarted = new NodeRelayRuntime({
       directory: t.directory,
       env: t.platform.env,
-      request: async () => Response.json({ data: [] }),
+      request: async () => Response.json({ data: [{ b64_json: pixels }] }),
       maxConcurrent: 1
     });
     await restarted.start();

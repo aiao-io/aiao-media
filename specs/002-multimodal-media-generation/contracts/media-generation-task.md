@@ -62,9 +62,10 @@
 
 ## Result and settlement
 
-- `GET /api/relay/tasks/{taskId}/result` 返回 Transcript JSON 或真实音频、视频二进制。
-- `POST /api/relay/tasks/{taskId}/confirm` 只在客户端完成结果完整性校验后调用，重复调用必须幂等。
-- `POST /api/relay/tasks/{taskId}/discard` 用于结果无法验证或本机明确放弃，释放预占。已进入 `needs_review` 的任务不能自动调用此接口覆盖未知结果。
+- `GET /api/relay/tasks/{taskId}/result` 返回 Transcript JSON 或真实音频、视频二进制。第一次取走时结算，结算不成不交出内容；有效期内再取不重复扣。
+- 任务状态不含转写全文：查状态不扣费，全文只在取结果时给出。
+- `POST /api/relay/tasks/{taskId}/confirm` 在客户端保存好结果后调用，重复调用必须幂等。取结果时已经结算过，它只回答结果；旧版服务端靠它结算。
+- `POST /api/relay/tasks/{taskId}/discard` 用于放弃还没有取走的结果，释放预占；已经取走的返回 409，不退。已进入 `needs_review` 的任务不能自动调用此接口覆盖未知结果。
 - `POST /api/relay/tasks/{taskId}/abandon` 只用于接单应答未知时登记原任务，不创建新任务。
 - `DELETE /api/relay/tasks/{taskId}` 在任务不再需要且已完成结算后删除服务端任务、结果对象和输入对象。
 

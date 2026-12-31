@@ -43,10 +43,8 @@ function manifestFor(record, operation) {
   const value = record.manifest;
   requireCheck(value && typeof value === 'object', 'ACCEPTANCE_MANIFEST_MISSING');
   if (operation.id === 'asr') {
-    requireCheck(
-      value.kind === 'transcript' && typeof value.text === 'string' && value.text.trim(),
-      'TRANSCRIPT_RESULT_INVALID'
-    );
+    // 任务状态不给全文，查状态不扣费；全文在 downloadEvidence 里从下载的文件取
+    requireCheck(value.kind === 'transcript' && value.text === undefined, 'TRANSCRIPT_RESULT_INVALID');
     requireCheck(
       typeof value.language === 'string' && /^[a-zA-Z0-9-]{2,20}$/.test(value.language),
       'TRANSCRIPT_LANGUAGE_INVALID'
@@ -199,7 +197,13 @@ async function downloadEvidence(page, panel, operation, manifest) {
   requireCheck(file, 'DOWNLOAD_FAILED');
   const bytes = await readFile(file);
   if (operation.id === 'asr') {
-    requireCheck(bytes.equals(Buffer.from(manifest.text + '\n')), 'TRANSCRIPT_DOWNLOAD_MISMATCH');
+    const text = bytes.toString().replace(/\n$/, '');
+    requireCheck(
+      text.trim() && bytes.equals(Buffer.from(text + '\n')) && sha256(text) === manifest.sha256,
+      'TRANSCRIPT_DOWNLOAD_MISMATCH'
+    );
+    requireCheck([...text].length === manifest.characters, 'TRANSCRIPT_DOWNLOAD_MISMATCH');
+    manifest.text = text;
   } else {
     requireCheck(bytes.length === manifest.bytes, 'MEDIA_DOWNLOAD_SIZE_MISMATCH');
     requireCheck(sha256(bytes) === manifest.sha256, 'MEDIA_DOWNLOAD_DIGEST_MISMATCH');
@@ -290,7 +294,7 @@ async function runAttempt(browser, settings, directory, operation, previous, set
           const providerId = safeProviderRequestId(value.providerRequestId);
           if (providerId) record.providerRequestId = providerId;
           record.taskStatus = typeof value.status === 'string' ? value.status : record.taskStatus;
-          if (value.status === 'received' && value.result) record.manifest = value.result;
+          if (value.status === 'received' && value.result) record.manifest ??= value.result;
         })
         .catch(() => undefined);
     });

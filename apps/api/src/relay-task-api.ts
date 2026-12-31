@@ -104,7 +104,8 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           url: input.url,
           body: input.body,
           protocol: input.protocol,
-          usage: input.usage
+          usage: input.usage,
+          imageRatio: input.imageRatio
         })
       });
     }

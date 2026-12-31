@@ -67,6 +67,8 @@
 
 积分由后台管理发放，支持增加与减少用户积分并记录流水（[MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)）；充值、退款与价格体系不在本次范围（[MEDIA-US-205](stories/account/MEDIA-US-205-platform-billing.md) 现按 D-21 在本机隔离验收）。
 
+2026-12-31 用户确定：结果一取走就扣积分。原来由用户端验完图再确认扣费，取走结果后放弃、删除或等到过期都能退回，可以反复白用。验图改在服务端存结果之前做，不能交付的不扣；24 小时内可以重新取，不重复扣；没有取走的照旧全额退回。
+
 移除用户端供应商配置、直连生成与按请求 Key 的入口与代码：MEDIA-US-105 出范围；MEDIA-US-102 收缩为本机交付；D-02 的本机 Key 验证口径由本决策取代。服务端生成任务与刷新续接复用 [MEDIA-US-109](stories/generation/MEDIA-US-109-relay-durable-task.md) 已实现机制，上游 Key 改由平台凭据，无状态 `/api/relay` 随本次改版移除。
 
 国内自建与海外托管共用同一套平台生图契约（D-18），积分账本与发放入口两侧一致。需求设计见 [MEDIA-US-108](stories/generation/MEDIA-US-108-platform-generation.md) 与 [MEDIA-US-206](stories/account/MEDIA-US-206-credit-admin.md)。2026-11-13 已实现账本、后台调整与用户余额/流水，MEDIA-US-206 AC1–4 已通过本地验证，见[积分交付证据](plans/credits-delivery-20261113.md)；生成前后端接线与本地浏览器验收已完成，见[平台接线记录](plans/platform-relay-credits-20261113.md)；双部署正式验收继续推进。

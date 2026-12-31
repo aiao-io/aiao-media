@@ -1,5 +1,12 @@
-import type { GenerationJobRequest, RelayTaskStatus } from '@aiao-media/api-contracts';
-import { relayResultKey, relayTaskTokenHash, relayTaskTokenHeader, sealRelayResult } from '@aiao-media/api-contracts';
+import type { GenerationJobRequest, ImageAspectRatio, RelayTaskStatus } from '@aiao-media/api-contracts';
+import {
+  ImageResponseError,
+  relayResultKey,
+  relayTaskTokenHash,
+  relayTaskTokenHeader,
+  sealRelayResult
+} from '@aiao-media/api-contracts';
+import { checkedImage } from './image-result.ts';
 import { removeStoredMediaInput } from './media-input-api.ts';
 import { normalizeMediaResponse, type MediaDispatch, type MediaResultKind } from './media-provider.ts';
 import { MiniMaxSpeechRejected } from './minimax-speech.ts';
@@ -50,6 +57,8 @@ type Dispatch = {
   body: unknown;
   protocol: 'openai' | 'minimax' | 'gemini';
   usage: RelayTaskUsage;
+  /** 图片任务选的画幅，存结果前照它验图。 */
+  imageRatio?: ImageAspectRatio;
   operation?: string;
   resultKind?: MediaResultKind | 'image';
   maxResultBytes?: number;
@@ -232,7 +241,12 @@ export class RelayTask {
       view.creditState = row.credit_state;
       if (row.provider_request_id && /^[a-zA-Z0-9_-]{1,128}$/.test(row.provider_request_id))
         view.providerRequestId = row.provider_request_id;
-      if (row.result_manifest) view.result = JSON.parse(row.result_manifest);
+      if (row.result_manifest) {
+        const manifest = JSON.parse(row.result_manifest);
+        // 转写的全文就是结果本身，查状态不扣费，不能在这里给出去
+        if (manifest.kind === 'transcript') delete manifest.text;
+        view.result = manifest;
+      }
     }
     return view;
   }
@@ -514,10 +528,14 @@ export class RelayTask {
       await response.body?.cancel();
       return ['needs_review', response.status];
     }
-    const sealed = await sealRelayResult(
-      key,
-      await bounded(response, input.maxResultBytes ?? relayTaskLimits.resultBytes)
-    );
+    const envelope = await bounded(response, input.maxResultBytes ?? relayTaskLimits.resultBytes);
+    let image: Uint8Array<ArrayBuffer>;
+    try {
+      image = await checkedImage(envelope, input.protocol, input.imageRatio!, (url, init) => this.request(url, init));
+    } catch (error) {
+      return [error instanceof ImageResponseError && error.rejected ? 'rejected' : 'needs_review', response.status];
+    }
+    const sealed = await sealRelayResult(key, image);
     await this.env.RELAY_RESULTS.put(taskId, sealed, { httpMetadata: { contentType: 'application/octet-stream' } });
     this.ctx.storage.sql.exec(
       'UPDATE relay_task SET result_mime=?, updated_at=?',
@@ -572,6 +590,13 @@ export class RelayTask {
     if (row.status !== 'received') return reply({ error: 'Result is not ready' }, 409);
     const object = await this.env.RELAY_RESULTS.get(row.task_id);
     if (!object) return reply({ error: 'Result expired' }, 410);
+    let charged = false;
+    try {
+      charged = await this.charge(row);
+    } finally {
+      if (!charged) await object.body.cancel();
+    }
+    if (!charged) return reply({ error: 'Task is closed' }, 409);
     return new Response(object.body, {
       headers: {
         'content-type': row.result_mime ?? 'application/octet-stream',
@@ -581,16 +606,22 @@ export class RelayTask {
       }
     });
   }
-  private async confirm(row: RelayTaskRow) {
-    if (row.status !== 'received') return reply({ error: 'Result is not ready' }, 409);
-    if (row.credit_state === 'released') return reply({ error: 'Task is closed' }, 409);
-    if (row.credit_state === 'charged' || !row.owner_id) return empty();
-    if (!(await this.env.RELAY_RESULTS.head(row.task_id))) return reply({ error: 'Result expired' }, 410);
+  /** 结果一取走就扣费：扣成了才交出内容，再取不重复扣。返回能不能交出；没有记账号的旧任务不扣。 */
+  private async charge(row: RelayTaskRow): Promise<boolean> {
+    if (row.credit_state === 'released') return false;
+    if (row.credit_state === 'charged' || !row.owner_id) return true;
     const state = await this.credits.complete(row.task_id);
     this.recordCredit(state);
-    if (state !== 'charged') return reply({ error: 'Task is closed' }, 409);
-    return empty();
+    return state === 'charged';
   }
+  /** 取结果时已经扣过，这里只回答扣没扣成。用户端保存好以后仍会来问，旧版本靠它扣费。 */
+  private async confirm(row: RelayTaskRow) {
+    if (row.status !== 'received') return reply({ error: 'Result is not ready' }, 409);
+    if (row.credit_state === 'reserved' && !(await this.env.RELAY_RESULTS.head(row.task_id)))
+      return reply({ error: 'Result expired' }, 410);
+    return (await this.charge(row)) ? empty() : reply({ error: 'Task is closed' }, 409);
+  }
+  /** 还没取走的结果可以放弃，退回预占；取走就已经扣费，不能再退。 */
   private async discard(row: RelayTaskRow) {
     if (running(row) || row.credit_state === 'charged') return reply({ error: 'Task cannot be discarded' }, 409);
     await this.releaseAndSchedule(this.update('needs_review', row.upstream_status));

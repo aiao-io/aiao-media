@@ -8,7 +8,7 @@ import worker from '../src/local-first-worker.ts';
 import { fixtureMediaEnvironment, fixtureWav } from '../src/media-fixtures.ts';
 import { RelayTask } from '../src/relay-task.ts';
 import { durableObjectNamespace, r2Bucket } from './cloudflare-stand-ins.mjs';
-import { fixtureModel, platformFixture } from './fixtures/platform-fixture.ts';
+import { fixtureImage, fixtureModel, platformFixture } from './fixtures/platform-fixture.ts';
 
 const origin = 'https://app.example.test';
 const evil = 'https://evil.example.test';
@@ -25,7 +25,8 @@ const imageEditModel = {
   supportsImageEditing: true
 };
 const image = { model: 'standard', prompt: 'test forest', n: 1, size: '1024x1024' };
-const result = { data: [{ b64_json: 'private-fixture-image' }] };
+const pixels = fixtureImage();
+const result = { data: [{ b64_json: pixels }] };
 const day = 24 * 60 * 60 * 1000;
 
 function deferred() {
@@ -311,7 +312,9 @@ for (const [language, expectedHeader] of [
     const view = await t.view();
     assert.equal(view.status, 'received');
     assert.equal(view.providerRequestId, 'asr_01');
-    assert.equal(view.result.text, '转写文本');
+    // 查状态不扣费，全文只在取结果时给
+    assert.equal(view.result.text, undefined);
+    assert.equal(view.result.characters, 4);
     assert.equal(view.result.language, language ?? 'und');
     assert.equal(view.result.detectedLanguage, false);
   });
@@ -428,13 +431,7 @@ test('接单立即返回回执，上游在页面断开后继续，结果只以�
   const stored =
     [...t.env.RELAY_RESULTS.objects.values()].map(object => Buffer.from(object.bytes).toString('latin1')).join() +
     JSON.stringify(t.env.RELAY_TASKS.rows(t.name, 'SELECT * FROM relay_task'));
-  for (const secret of [
-    'fixture-model-private',
-    'fixture-session',
-    'test forest',
-    t.task.token,
-    'private-fixture-image'
-  ])
+  for (const secret of ['fixture-model-private', 'fixture-session', 'test forest', t.task.token, pixels])
     assert.ok(!stored.includes(secret), secret);
 });
 
@@ -621,11 +618,32 @@ test('任务绑定缺失时在调用上游前拒绝', async context => {
 });
 
 test('MiniMax 任务改为 base64 返回，避免暂存会过期的临时 URL', async context => {
-  const t = setup(context, () => Response.json({ base_resp: { status_code: 0 }, data: { image_base64: ['fixture'] } }));
+  const t = setup(context, () => Response.json({ base_resp: { status_code: 0 }, data: { image_base64: [pixels] } }));
   assert.equal((await t.create({ ...image, model: 'minimax' })).status, 202);
   await t.settled();
   assert.equal(t.calls[0].url, `${minimax}/image_generation`);
   assert.equal(JSON.parse(t.calls[0].init.body).response_format, 'base64');
+});
+
+test('MiniMax 在 200 里明确拒绝时记为已拒绝并退回积分，不留待核对', async context => {
+  const t = setup(context, () => Response.json({ base_resp: { status_code: 1026 } }));
+  assert.equal((await t.create({ ...image, model: 'minimax' })).status, 202);
+  await t.settled();
+  const view = await t.view();
+  assert.deepEqual([view.status, view.upstreamStatus], ['rejected', 200]);
+  assert.equal(t.holds.get(t.task.id).state, 'released');
+});
+
+test('查转写任务的状态看不到全文，也不扣费；取结果才扣费并给全文', async context => {
+  const { t } = await submitMiniMaxAsr(context, fixtureWav(200), 'zh');
+  await t.settled();
+  assert.ok(!(await (await t.status()).text()).includes('转写文本'));
+  assert.equal(t.holds.get(t.task.id).state, 'reserved');
+  const sealed = new Uint8Array(await (await t.result()).arrayBuffer());
+  const opened = await openRelayResult(await relayResultKey(t.task.token, t.task.id, 'decrypt'), sealed);
+  assert.equal(JSON.parse(new TextDecoder().decode(opened)).text, '转写文本');
+  assert.equal((await t.view()).creditState, 'charged');
+  assert.ok(!(await (await t.status()).text()).includes('转写文本'));
 });
 
 test('GPT 图生图使用服务端构造的 multipart 请求', async context => {
