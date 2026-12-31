@@ -298,3 +298,19 @@ test('联合部署里别的应用在用媒体的同步表或变更频道时不�
     await guard(db);
   });
 });
+
+test('平台 SQL 从 0.1.0 退回 0.0.33 以后，变更日志上多一条平台自己的策略，这一版照样装得上', () =>
+  withDatabase(jointProject, async db => {
+    // 与平台 0.1.0 的 docker/sql/production/rx-change-log-downgrade.sql 同名：退回的最后一步要重跑这一版的安装
+    await db.exec(`CREATE POLICY rx_change_read_own_void ON public.rx_change FOR SELECT TO authenticated
+      USING (namespace = 'rx:void' AND bucket = 'rx:void:' || (SELECT auth.uid())::text)`);
+    await guard(db);
+    // 只认同步表上的：别的应用的表用着变更日志，策略叫这个名字也照样拦
+    await db.exec(`
+      CREATE TABLE public.orders (id text);
+      ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY rx_change_read_own_void ON public.orders FOR SELECT
+        USING (EXISTS (SELECT 1 FROM public.rx_change c WHERE c."entityId" = orders.id));
+    `);
+    await assert.rejects(guard(db), /不安装：\n {2}- 策略 rx_change_read_own_void on public\.orders$/);
+  }));

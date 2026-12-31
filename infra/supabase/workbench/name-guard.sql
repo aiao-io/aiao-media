@@ -94,9 +94,10 @@ DECLARE
     'rx_rotate_backend_id', 'rx_selectable_columns', 'rx_selectable_row_expression', 'rx_server_protocol', 'rx_server_version',
     'rx_strip_bucket_change_payload', 'rx_sync_exchange', 'rx_update_timestamp_trigger'];
   -- 同步 SQL、媒体和工作台自己在同步表、实时消息上的策略
+  -- rx_change_read_own_void 是平台 0.1.0 的退回脚本建的：退回以后要装得上旧版，再升级也先查这里
   c_policies constant text[] := ARRAY['media_config_changes', 'media_config_changes_scope', 'media_main_branch', 'media_owned_changes',
     'media_sso_realtime', 'media_sso_session', 'media_sync_record_scope', 'rx_backend_read', 'rx_branch_read', 'rx_change_read_by_bucket',
-    'rx_changes_receive', 'rx_team_presence', 'rx_team_receive'];
+    'rx_change_read_own_void', 'rx_changes_receive', 'rx_team_presence', 'rx_team_receive'];
   -- rx_caller_grants 归上面那段查。频道只算 rx:changes 和它下面的，名字只是开头相同的是别人的
   c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables || pg_catalog.array_remove(c_functions, 'rx_caller_grants'), '|')
     || ')\M|(?<![[:alnum:]_:-])rx:changes(?![[:alnum:]_-])';
