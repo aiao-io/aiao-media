@@ -45,8 +45,8 @@ function child(command, args, env = environment, cwd = suite) {
 
 async function prepare() {
   await mkdir(infra, { recursive: true });
-  await mkdir(resolve(script, '..'), { recursive: true });
-  await cp(join(media, 'scripts/supabase/supabase-local.mjs'), script);
+  // 整个目录一起拷：迁移脚本引用同目录的别的模块。
+  await cp(join(media, 'scripts/supabase'), resolve(script, '..'), { recursive: true });
   for (const name of ['init', 'functions', 'migrations', 'docker-compose.yml'])
     await symlink(join(source, name), join(infra, name));
   const kong = await readFile(join(source, 'kong.template.yml'), 'utf8');
