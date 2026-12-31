@@ -7,6 +7,23 @@ import { parseEnv } from 'node:util';
 import { writeDevelopmentConfig } from './prepare-dev.mjs';
 import { developmentAccounts } from './seed-accounts.mjs';
 
+const local = {
+  url: 'http://127.0.0.1:55421',
+  mailUrl: 'http://127.0.0.1:55424',
+  env: {
+    ANON_KEY: 'public-local-key',
+    SERVICE_ROLE_KEY: 'private-local-key',
+    JWT_SECRET: 'private-jwt-secret',
+    POSTGRES_PASSWORD: 'local-database-password',
+    DB_PORT: '55422',
+    STUDIO_PORT: '55423'
+  },
+  publicEnv: {
+    AIAO_SUPABASE_URL: 'http://127.0.0.1:55421',
+    AIAO_SUPABASE_ANON_KEY: `header.${Buffer.from('{"role":"anon"}').toString('base64url')}.signature`
+  }
+};
+
 test('local development isolates Worker secrets and needs no frontend build', async () => {
   const root = await mkdtemp(resolve(tmpdir(), 'aiao-media-dev-'));
   const api = resolve(root, 'apps/api');
@@ -23,22 +40,6 @@ test('local development isolates Worker secrets and needs no frontend build', as
     vars: {},
     durable_objects: { bindings: [{ name: 'RELAY_TASKS', class_name: 'RelayTask' }] },
     r2_buckets: [{ binding: 'RELAY_RESULTS', bucket_name: 'test-results' }]
-  };
-  const local = {
-    url: 'http://127.0.0.1:55421',
-    mailUrl: 'http://127.0.0.1:55424',
-    env: {
-      ANON_KEY: 'public-local-key',
-      SERVICE_ROLE_KEY: 'private-local-key',
-      JWT_SECRET: 'private-jwt-secret',
-      POSTGRES_PASSWORD: 'local-database-password',
-      DB_PORT: '55422',
-      STUDIO_PORT: '55423'
-    },
-    publicEnv: {
-      AIAO_SUPABASE_URL: 'http://127.0.0.1:55421',
-      AIAO_SUPABASE_ANON_KEY: `header.${Buffer.from('{"role":"anon"}').toString('base64url')}.signature`
-    }
   };
   try {
     await mkdir(api, { recursive: true });
@@ -103,13 +104,27 @@ test('local development isolates Worker secrets and needs no frontend build', as
     await writeDevelopmentConfig(root, { ...local, env: { ...local.env, SERVICE_ROLE_KEY: 'rotated-local-key' } });
     assert.equal(parseEnv(await readFile(secrets, 'utf8')).MEDIA_SUPABASE_SERVICE_ROLE_KEY, 'rotated-local-key');
     assert.equal((await stat(secrets)).mode & 0o777, 0o600);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
-    const filing = '京ICP备12345678号-1';
+test('本机配了备案号就交给本地 API，写错了不启动，去掉以后就没有', async () => {
+  const root = await mkdtemp(resolve(tmpdir(), 'aiao-media-dev-filing-'));
+  const api = resolve(root, 'apps/api');
+  const prepared = async filing => {
     await writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: filing });
-    assert.equal(parseEnv(await readFile(secrets, 'utf8')).MEDIA_ICP_FILING, filing);
-    await assert.rejects(writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: '12345678' }), /备案号无效/);
-    await writeDevelopmentConfig(root, local, { MEDIA_ICP_FILING: '' });
-    assert.ok(!('MEDIA_ICP_FILING' in parseEnv(await readFile(secrets, 'utf8'))));
+    return parseEnv(await readFile(resolve(api, '.wrangler/local-dev/.dev.vars'), 'utf8')).MEDIA_ICP_FILING;
+  };
+  try {
+    await mkdir(api, { recursive: true });
+    await writeFile(
+      resolve(api, 'wrangler.json'),
+      JSON.stringify({ main: 'src/local-first-worker.ts', durable_objects: { bindings: [] } })
+    );
+    assert.equal(await prepared('京ICP备12345678号-1'), '京ICP备12345678号-1');
+    await assert.rejects(prepared('12345678'), /备案号无效/);
+    assert.equal(await prepared(''), undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
