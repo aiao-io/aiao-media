@@ -17,7 +17,7 @@ await docker('docker', [
   '127.0.0.1::9000',
   '-v',
   fixture + ':/trial:ro',
-  'supabase/edge-runtime:v1.74.0',
+  'supabase/edge-runtime:v1.84.1',
   'start',
   '--main-service',
   '/trial/main'
@@ -39,7 +39,7 @@ try {
   assert.ok(!response.ok && wall >= 50000 && wall < 180000, '期望观察到 60 秒用户 Worker 看门狗');
   console.log(
     JSON.stringify({
-      edgeRuntime: 'v1.74.0',
+      edgeRuntime: 'v1.84.1',
       requestedMs: 180000,
       workerTimeoutMs: 60000,
       wallMs: wall,

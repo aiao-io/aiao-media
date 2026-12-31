@@ -26,7 +26,7 @@
 
 1. **准备文件**。在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，域名和首次安装时相同，别名不用再写，会沿用。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
 
-   目录里已有的 `compose.yaml` 和 `Caddyfile` 与新版不同时不会被覆盖，新版写成旁边的 `compose.yaml.new` 和 `Caddyfile.new`，命令的输出里会说明。没有在服务器上改过这两个文件的，直接用 `.new` 换掉；改过的，把 `.new` 里的 `workbench`、`workbench-install` 两个服务、`workbench` 网络、Caddy 的 `MEDIA_WORKBENCH_ADDRESS`，以及 Caddyfile 里 `/admin/*` 和 `/collaboration-api/*` 两段合进去。合并完再往下走，下次准备文件时 `.new` 会更新或清掉。
+   目录里已有的 `compose.yaml` 和 `Caddyfile` 与新版不同时不会被覆盖，新版写成旁边的 `compose.yaml.new` 和 `Caddyfile.new`，命令的输出里会说明。没有在服务器上改过这两个文件的，直接用 `.new` 换掉；换掉前先看镜像版本有没有变，变了按下面[升级](#升级)第 2 步的提醒先试一遍。改过的，把 `.new` 里的 `workbench`、`workbench-install` 两个服务、`workbench` 网络、Caddy 的 `MEDIA_WORKBENCH_ADDRESS`，以及 Caddyfile 里 `/admin/*` 和 `/collaboration-api/*` 两段合进去。合并完再往下走，下次准备文件时 `.new` 会更新或清掉。
 
 2. **安装工作台**。最后一行必须是「安装完成，核对全部通过」；不是就停下，按列出的问题处理，不要往下走。
 
@@ -131,6 +131,9 @@ docker compose run --rm workbench-install import-templates
 
 1. 备份数据库，[查一下工作台是用哪一版协作包装的](#先查是不是旧协作包装的)。再[核对存着的供应商地址](platform-services.md#平台模型与任务配置)，三处都要查，不合格的先换掉。然后 `docker compose stop workbench`，执行这一版的编号升级包。
 2. 在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，换成新的安装包、命令服务和 API。出现 `compose.yaml.new` 或 `Caddyfile.new` 时，按第一次启用的第 1 步合并。
+
+   `compose.yaml.new` 里的镜像版本和现在不同时，下一步会连数据库、登录、文件存储和实时服务一起换成新版，并在现有数据上执行它们自己的升级。CI 只测过全新安装，换之前先用这份备份在另一台机器上试一遍，能登录、能同步、能取回文件再动正式环境。
+
 3. 重新安装。编号升级会重放平台 SQL，把工作台改过的授权换回默认，所以每次升级之后都要跑。核对列出供应商地址不合格的连接时，在「供应商密钥」页换掉，再执行一次。
 
    ```bash
