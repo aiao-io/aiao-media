@@ -52,7 +52,14 @@ async function oauthClient(callback) {
   return data.client_id;
 }
 
-async function authorize(auth, clientId, callback, token) {
+/**
+ * 用中央会话登录一个应用，返回这个应用的令牌。
+ *
+ * 平台接口换票时先向账号服务拿令牌，再用 `platform_finalize_shared_login` 登记这次登录，这里照着做一遍：
+ * 登记过的会话平台才认。
+ */
+async function authorize(appId, clientId, callback, token) {
+  const auth = `${env.url}/auth/v1`;
   const { createHash, randomBytes } = await import('node:crypto');
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -91,7 +98,20 @@ async function authorize(auth, clientId, callback, token) {
     })
   });
   assert.equal(exchanged.status, 200);
-  return (await exchanged.json()).access_token;
+  const session = (await exchanged.json()).access_token;
+  const claims = JSON.parse(Buffer.from(session.split('.')[1], 'base64url').toString());
+  const finalized = await rpc('platform_finalize_shared_login', secret, {
+    app_id: appId,
+    redirect_rule: callback,
+    origin_rule: new URL(callback).origin,
+    oauth_client_id: clientId,
+    user_id: claims.sub,
+    version: claims.platform_auth_version,
+    session_id: claims.session_id,
+    trace_id: randomUUID()
+  });
+  assert.equal(await finalized.json(), 'exchanged');
+  return session;
 }
 
 try {
@@ -155,12 +175,12 @@ try {
   const signed = await client.auth.signInWithPassword({ email, password });
   assert.ifError(signed.error);
   const central = signed.data.session.access_token;
-  const media = await authorize(`${env.url}/auth/v1`, one, redirect, central);
-  const other = await authorize(`${env.url}/auth/v1`, two, alternateRedirect, central);
+  const media = await authorize(app, one, redirect, central);
+  const other = await authorize('other-fixture', two, alternateRedirect, central);
   const secondDevice = createClient(env.url, anon, common);
   const deviceLogin = await secondDevice.auth.signInWithPassword({ email, password });
   assert.ifError(deviceLogin.error);
-  const resumed = await authorize(`${env.url}/auth/v1`, one, redirect, deviceLogin.data.session.access_token);
+  const resumed = await authorize(app, one, redirect, deviceLogin.data.session.access_token);
   assert.ok(resumed !== media, 'The fixture requires two independent OAuth sessions');
   await env.executeSso(await readFile(resolve(root, 'deploy/self-sso-hosted/media-sso.sql'), 'utf8'), app, tenant);
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -209,7 +229,7 @@ try {
   ]);
   const guestLogin = await client.auth.signInWithPassword({ email: guestEmail, password });
   assert.ifError(guestLogin.error);
-  const outsider = await authorize(`${env.url}/auth/v1`, one, redirect, guestLogin.data.session.access_token);
+  const outsider = await authorize(app, one, redirect, guestLogin.data.session.access_token);
   const knownHistory = randomUUID();
   await db.query(
     `INSERT INTO public.rx_change_history(namespace,entity,"entityId",type,"afterData",source)
@@ -404,7 +424,7 @@ try {
   await move(tenant, elsewhere);
   const moved = await client.auth.signInWithPassword({ email, password });
   assert.ifError(moved.error);
-  const switched = await authorize(`${env.url}/auth/v1`, one, redirect, moved.data.session.access_token);
+  const switched = await authorize(app, one, redirect, moved.data.session.access_token);
   await move(elsewhere, tenant);
   const setAdmin = active =>
     db.query('UPDATE platform_registry.permissions SET active=$2 WHERE code=$1', [`${app}:workspace:admin`, active]);
