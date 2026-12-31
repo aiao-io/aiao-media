@@ -6,7 +6,8 @@ status: Open
 severity: 'P1'
 anchors: ['apps/api/src/openapi.ts#InstallationStatusSchema']
 affected_projects: [aiao-media-api, aiao-media]
-related_findings: [RV-01a2c4f4d006d20adb10c88f4ea42da0, RV-01a2c4f4d007a4630eb45bf9f039c0af, RV-01a2c4f4d0085329d994411a8f198e5e]
+related_findings:
+  [RV-01a2c4f4d006d20adb10c88f4ea42da0, RV-01a2c4f4d007a4630eb45bf9f039c0af, RV-01a2c4f4d0085329d994411a8f198e5e]
 found_on_branch: 'refs/heads/main'
 found_view: commit
 found_snapshot: '6ec7fea2e8835a225ed9760f4df754a1c5b3574b'
