@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
 import { validatePublishedTemplate } from '../../packages/api-contracts/src/contracts/product-data.mjs';
 import { generationOperations } from '../../packages/api-contracts/src/contracts/relay-task.ts';
+import { currentRxRelease } from '../ci/rx-version.mjs';
 import {
   buildJointUpgrade,
   buildProductionBundle,
@@ -41,13 +42,16 @@ const managedDdl = [
 ].map(pattern => new RegExp(pattern, 'gi'));
 const withoutComments = sql => sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--.*$/gm, '');
 
-/** 只带初始化包所依赖的 Auth、Realtime 和 Storage 托管对象的空 Supabase 项目。 */
+/** 只带初始化包所依赖的 Auth、Realtime 和 Storage 托管对象的空 Supabase 项目，`public` 的默认授权与 Supabase 相同。 */
 async function supabaseProject() {
   const db = await PGlite.create();
   await db.exec(`
     CREATE ROLE anon;
     CREATE ROLE authenticated;
     CREATE ROLE service_role BYPASSRLS;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
     CREATE SCHEMA auth;
     CREATE TABLE auth.users (
       id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT now(), last_sign_in_at timestamptz, banned_until timestamptz,
@@ -92,7 +96,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 42);
+    assert.equal(first.sources.length, 43);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -331,14 +335,17 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['task-ledger', 35, 36],
     ['provider-credentials', 36, 37],
     ['generation-limit', 37, 38],
-    ['rx-unique-handoff', 38, 39]
+    ['rx-unique-handoff', 38, 39],
+    ['rx-change-log', 39, 40]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
     assert.equal(bundle.toVersion, toVersion);
     assert.equal((bundle.sql.match(/^BEGIN;$/gm) ?? []).length, 1);
     assert.equal((bundle.sql.match(/^COMMIT;$/gm) ?? []).length, 1);
-    assert.ok(bundle.sql.indexOf('aiao_media_upgrade_guard') < bundle.sql.indexOf('CREATE'));
+    assert.ok(bundle.sql.indexOf('aiao_media_upgrade_guard') < bundle.sql.indexOf('-- BEGIN SOURCE'));
+    // 重做变更日志是一整条语句，托管库的账号默认只给两分钟。写在它自己的脚本里已经晚了，要在事务开头关掉
+    assert.match(bundle.sql, /^BEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = 0;$/m);
     for (const source of bundle.sources) assert.ok(bundle.sql.includes(`sha256=${source.digest}`));
   }
   await assert.rejects(productionUpgrade('unknown'), /Unknown production upgrade/);
@@ -1491,29 +1498,21 @@ test('升级库的变更历史与变更通知同样限定到工作区，升级�
   }
 });
 
-test('schema 33 重放平台 SQL：变更通知带事务编号，产品对日志的收紧仍在', async () => {
-  const db = await supabaseProject();
-  const directory = await mkdtemp(join(tmpdir(), 'aiao-media-record-count-'));
-  const protocol = async () => (await db.query('SELECT public.rx_server_protocol() AS value')).rows[0].value;
+test('schema 32 的库升到最新：平台函数换成现在的版本，变更通知带事务编号，产品对日志的收紧仍在', async () => {
+  const db = await historicalProject(32);
   try {
     await recordBroadcasts(db);
-    await apply(db, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
-    // historicalProject 装的是仓库里现在的平台 SQL，证明不了升级会换掉旧函数：把两个函数退回 0.0.30 的样子
+    // 停在 32 的库装的是 0.0.30，冻结的那份是 0.0.33：把协议函数退回当时的样子
     await db.exec(`
       CREATE OR REPLACE FUNCTION public.rx_server_protocol() RETURNS jsonb LANGUAGE sql AS $$
         SELECT '{"release":"0.0.30"}'::jsonb
       $$;
     `);
-    await apply(
-      db,
-      await readFile(resolve(application, 'infra/supabase/migrations/031-change-owner-scope.sql'), 'utf8')
-    );
-    await db.exec(`COMMENT ON SCHEMA media_private IS 'aiao-media schema 32';`);
-    assert.equal((await protocol()).pullRecordCount, undefined);
-
     await upgradeToLatest(db, 32);
-    const upgraded = await protocol();
-    assert.equal(upgraded.release, '0.0.33');
+    const upgraded = await rpc(db, 'rx_server_protocol');
+    // docker/sql 要和装着的 @aiao/* 是同一版。候选版的 SQL 里写的是正式版本号
+    const { version } = await currentRxRelease(application);
+    assert.equal(upgraded.release, version.replace(/-rc\.\d+$/, ''));
     assert.equal(upgraded.pullRecordCount, 1);
     await assertAccountIsolation(db);
     const notices = (await db.query('SELECT payload FROM realtime.sent')).rows.flatMap(row => row.payload.changes);
@@ -1525,7 +1524,6 @@ test('schema 33 重放平台 SQL：变更通知带事务编号，产品对日志
     await assert.rejects(db.query(`SELECT public.rx_enable_sync_for_branch('[{"id":"other"}]')`), { code: '42501' });
   } finally {
     await db.close();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -2726,14 +2724,17 @@ test('联合部署升级迁移之后漏跑 media-sso.sql：列表是空的，进
 async function historicalJointProject(version) {
   const db = await historicalProject(version);
   await db.exec(platformSchema);
+  await apply(db, version === schemaVersion ? await mediaSso() : await formerMediaSso(version));
+  await useClaims(db);
+  return db;
+}
+async function formerMediaSso(version) {
   const original = await readFile(resolve(import.meta.dirname, 'fixtures/media-sso-schema-30.sql'), 'utf8');
   const later = original
     .replace(/^-- 历史 RPC [\s\S]*?(?=^DROP POLICY IF EXISTS media_sso_realtime)/m, '')
     .replaceAll('schema 30', `schema ${version}`);
   assert.doesNotMatch(later, /rx_change_broadcast/);
-  await apply(db, version === schemaVersion ? await mediaSso() : bindVariables(version === 30 ? original : later));
-  await useClaims(db);
-  return db;
+  return bindVariables(version === 30 ? original : later);
 }
 /** 产品的函数、权限和版本标记，用来确认失败的升级什么都没留下。 */
 const productState = async db =>
@@ -2754,35 +2755,499 @@ const statementsOf = sql =>
     .map(statement => statement.trim())
     .filter(Boolean);
 
-test('平台 SQL 升到 0.0.33：旧库升级后的函数、权限和策略与新装库逐项相同', async () => {
-  const policies = async db =>
-    (await db.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows;
-  // 收回再授权会改变权限列表里的先后，内容相同就算相同
-  const objects = async db =>
-    JSON.parse(await productState(db)).map(row => ({ ...row, acl: row.acl?.slice(1, -1).split(',').sort() }));
-  const fresh = await historicalProject(39);
-  const db = await historicalProject(38);
-  try {
-    // historicalProject 装的是仓库里现在的平台 SQL：把升级要换掉的东西退回 0.0.31 的样子，才证明得了升级真的换了
-    await db.exec(`
-      CREATE OR REPLACE FUNCTION public.rx_server_protocol() RETURNS jsonb LANGUAGE sql AS $$
-        SELECT '{"release":"0.0.31"}'::jsonb
-      $$;
-      ALTER POLICY rx_change_read_by_bucket ON public.rx_change USING (
-        (auth.role() = 'authenticated' AND bucket IS NULL)
-        OR (bucket IS NOT NULL AND bucket = ANY(public.rx_caller_buckets()))
-      );
-    `);
-    assert.notDeepEqual(await objects(db), await objects(fresh));
-    assert.notDeepEqual(await policies(db), await policies(fresh));
+/** 0.0.33 的客户端推一批修改时发的请求。patch 是设备写的列，新建时是整行。 */
+function clientPush(clientId, userId, changes) {
+  const now = '2026-12-31T08:00:00.000Z';
+  const group = type => {
+    const data = changes
+      .filter(change => change.type === type)
+      .map(({ id, patch }) => ({
+        id,
+        ...patch,
+        updatedBy: userId,
+        ...(type === 'INSERT' ? { createdBy: userId } : {})
+      }));
+    return data.length ? [{ table: 'media_sync_records', schema: 'public', data }] : [];
+  };
+  return {
+    p_upserts: group('INSERT'),
+    p_updates: group('UPDATE'),
+    p_deletes: [],
+    p_changes: changes.map(({ localId, type, id, patch, inversePatch = null }) => ({
+      namespace: 'public',
+      entity: 'MediaSyncRecord',
+      entityId: id,
+      type,
+      branchId: 'main',
+      patch,
+      inversePatch,
+      clientId,
+      localId,
+      transactionId: null,
+      schema: 'public',
+      table: 'media_sync_records',
+      createdAt: now,
+      updatedAt: now
+    })),
+    p_skip_sync: true,
+    p_receipts: true
+  };
+}
 
-    await upgradeToLatest(db, 38);
-    assert.deepEqual(await objects(db), await objects(fresh));
-    assert.deepEqual(await policies(db), await policies(fresh));
-    assert.equal((await db.query('SELECT public.rx_server_protocol() AS value')).rows[0].value.release, '0.0.33');
+/** 以某个账号从头拉一遍变更日志，按次序落到空的设备上，返回设备得到的记录。 */
+async function freshDevice(db, userId, entity) {
+  await actAs(db, userId);
+  const { rows } = await db.query(
+    `SELECT type, "entityId", patch FROM public.rx_pull_changes(0, 1000, 'public', $1, 'main')`,
+    [entity]
+  );
+  const device = new Map();
+  for (const { type, entityId, patch } of rows)
+    if (type === 'DELETE') device.delete(entityId);
+    else device.set(entityId, { ...device.get(entityId), ...patch });
+  return [...device.values()].sort((left, right) => left.id.localeCompare(right.id));
+}
+/** 这个账号在业务表里读得到的记录。 */
+async function serverRows(db, userId, table) {
+  await actAs(db, userId);
+  return (await db.query(`SELECT to_jsonb(t.*) AS row FROM public.${table} t ORDER BY id::text`)).rows.map(
+    ({ row }) => row
+  );
+}
+/** 时间的写法不同（日志写成 UTC 毫秒带 Z），按时刻比。 */
+const sameInstant = row =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      /^(createdAt|updatedAt|deletedAt)$/.test(key) && value ? Date.parse(value) : value
+    ])
+  );
+
+const upgradeKinds = [
+  [
+    '独立部署',
+    async version => ({ db: await historicalProject(version), admin: membershipAdmin }),
+    async () => (await productionUpgrade('rx-change-log')).sql
+  ],
+  [
+    '联合部署',
+    async version => ({ db: await historicalJointProject(version), admin: platformAdmin }),
+    async () => bindVariables((await buildJointUpgrade()).sql)
+  ]
+];
+for (const [kind, open, upgradeSql] of upgradeKinds)
+  test(`${kind}的生产库（schema 39）带着数据升到平台 SQL 0.1.0：数据不变，旧客户端没推的照样收，重跑一遍什么都不变`, async () => {
+    const { db, admin } = await open(39);
+    const [first, second, third] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+    const push = async (userId, payload) => {
+      await actAs(db, userId);
+      return rpc(db, 'rx_mutations', payload);
+    };
+    const revised = (id, localId, revision, text) => ({
+      localId,
+      type: 'UPDATE',
+      id,
+      patch: { payload: draftPayload(text), revision, baseRevision: revision - 1 },
+      inversePatch: { revision: revision - 1, baseRevision: Math.max(0, revision - 2) }
+    });
+    try {
+      await recordBroadcasts(db);
+      const owner = await admin.seed(db);
+      const peer = await admin.seed(db);
+      const created = (id, localId, sourceId, { workspaceId }) => ({
+        localId,
+        type: 'INSERT',
+        id,
+        patch: {
+          workspaceId,
+          sourceId,
+          kind: 'draft',
+          payload: draftPayload('第一稿'),
+          revision: 1,
+          baseRevision: 0,
+          deleted: false
+        }
+      });
+      // 直接写的、设备推的、改过几次的，都有
+      await actAs(db, owner.userId);
+      await db.query(
+        `INSERT INTO public.media_sync_records (id, "workspaceId", "sourceId", kind, payload) VALUES ($1, $2, 'direct', 'draft', $3)`,
+        [first, owner.workspaceId, draftPayload('直接写的')]
+      );
+      await push(owner.userId, clientPush('device-a', owner.userId, [created(second, 1, 'pushed', owner)]));
+      await push(owner.userId, clientPush('device-a', owner.userId, [revised(second, 2, 2, '第二稿')]));
+      await push(peer.userId, clientPush('device-b', peer.userId, [created(crypto.randomUUID(), 1, 'peer', peer)]));
+      const template = (await db.query('SELECT gen_random_uuid()::text AS id')).rows[0].id;
+      await actAs(db, owner.userId);
+      for (const [id, key] of [
+        [template, 'kept'],
+        [third, 'removed']
+      ])
+        await db.query(
+          `INSERT INTO public.media_prompt_templates (id, "workspaceId", key, title, prompt, image, "createdBy", "updatedBy")
+           VALUES ($1, $2, $3, '首页', '生成海报', '/prompt-art/a.svg', $4::text, $4::text)`,
+          [id, owner.workspaceId, key, owner.userId]
+        );
+      await db.query(`UPDATE public.media_prompt_templates SET title = '新首页' WHERE id = $1`, [template]);
+      await db.query('DELETE FROM public.media_prompt_templates WHERE id = $1', [third]);
+      // 升级之前服务端已经收下、设备没等到答复的一次推送；和一直没推上去的一批
+      const unanswered = clientPush('device-a', owner.userId, [revised(second, 3, 3, '第三稿')]);
+      assert.equal((await push(owner.userId, unanswered)).entity_results[0].status, 'applied');
+      const added = '00000000-0000-4000-8000-000000000009';
+      const pending = clientPush('device-a', owner.userId, [
+        revised(first, 4, 2, '离线改的'),
+        created(added, 5, 'offline', owner)
+      ]);
+
+      const tables = [
+        'media_sync_records',
+        'media_prompt_templates',
+        'media_provider_policies',
+        'media_platform_models'
+      ];
+      const everything = async () => {
+        await db.exec('RESET ROLE');
+        const rows = async table =>
+          (await db.query(`SELECT to_jsonb(t.*) AS row FROM public.${table} t ORDER BY id::text`)).rows;
+        return JSON.stringify(
+          await Promise.all(
+            [...tables, 'rx_change_history', 'rx_backend'].map(name =>
+              name === 'rx_backend' ? rpc(db, 'rx_backend_id') : rows(name)
+            )
+          )
+        );
+      };
+      const log = async table =>
+        (await db.query(`SELECT to_jsonb(t.*) - 'columnTimes' AS row FROM public.${table} t ORDER BY id`)).rows;
+      const before = await everything();
+      const oldLog = await log('rx_change');
+      const sent = (await db.query('SELECT count(*)::int AS count FROM realtime.sent')).rows[0].count;
+
+      const sql = await upgradeSql();
+      const run = async () => {
+        const notices = [];
+        await db.exec('RESET ROLE');
+        try {
+          await db.exec(sql, { onNotice: notice => notices.push(notice) });
+        } catch (error) {
+          await db.exec('ROLLBACK');
+          throw error;
+        }
+        return notices.map(({ severity, message }) => `${severity}: ${message}`);
+      };
+      const lines = await run();
+      assert.equal(await schemaComment(db), `aiao-media schema ${schemaVersion}`);
+      // 要人看过才能继续的只有这四张表：只有所有者读得到，日志上有同样的限制。多出别的就要停下来看
+      const confirmed = lines.filter(line => line.startsWith('NOTICE: rx: confirmed before the change log is rebuilt'));
+      assert.equal(confirmed.length, 1);
+      assert.deepEqual(
+        confirmed[0]
+          .split('\n')
+          .slice(1)
+          .map(line => /^ {2}public\.(\w+): its read policies /.exec(line)?.[1]),
+        tables.toSorted()
+      );
+      assert.deepEqual(
+        lines.filter(line => !line.startsWith('NOTICE')),
+        []
+      );
+
+      // 业务数据、变更历史和远端身份都没动，旧日志原样留底，客户端读不到；重做不发通知
+      assert.equal(await everything(), before);
+      assert.deepEqual(await log('rx_change_before_rebuild'), oldLog);
+      assert.equal((await db.query('SELECT count(*)::int AS count FROM realtime.sent')).rows[0].count, sent);
+      for (const role of ['anon', 'authenticated'])
+        for (const table of ['rx_change_before_rebuild', 'rx_change_pending', 'rx_push_receipt', 'rx_push_client'])
+          assert.equal(
+            (
+              await db.query(
+                `SELECT has_any_column_privilege($1, 'public.${table}', 'SELECT, INSERT, UPDATE') AS open`,
+                [role]
+              )
+            ).rows[0].open,
+            false,
+            `${role} ${table}`
+          );
+      const protocol = await rpc(db, 'rx_server_protocol');
+      assert.deepEqual([protocol.changeWriter, protocol.pushLog], [1, 1]);
+
+      // 新设备从头拉，得到的就是自己在库里的样子；别人的一条都没有
+      for (const { userId } of [owner, peer])
+        for (const [entity, table] of [
+          ['MediaSyncRecord', 'media_sync_records'],
+          ['MediaPromptTemplate', 'media_prompt_templates']
+        ])
+          assert.deepEqual(
+            (await freshDevice(db, userId, entity)).map(sameInstant),
+            (await serverRows(db, userId, table)).map(sameInstant),
+            entity
+          );
+      assert.equal((await freshDevice(db, peer.userId, 'MediaSyncRecord')).length, 1);
+      assert.equal((await freshDevice(db, peer.userId, 'MediaPromptTemplate')).length, 0);
+
+      // 再跑一遍：日志、留底、业务数据、函数和权限都和刚升完一样
+      await db.exec('RESET ROLE');
+      const upgraded = async () =>
+        JSON.stringify([
+          await everything(),
+          await log('rx_change'),
+          await log('rx_change_before_rebuild'),
+          await platformCatalog(db)
+        ]);
+      const settled = await upgraded();
+      const again = await run();
+      assert.ok(again.includes('NOTICE: rx: the change log has been rebuilt before, nothing to do'), again.join('\n'));
+      assert.equal(await upgraded(), settled);
+
+      // 没等到答复的那次再推一遍：认得出收过，不盖掉后来的修改
+      await actAs(db, owner.userId);
+      await db.query(
+        `UPDATE public.media_sync_records SET payload = $2, "baseRevision" = 3, revision = 4 WHERE id = $1`,
+        [second, draftPayload('升级后在另一台设备上改的')]
+      );
+      const repeated = await push(owner.userId, unanswered);
+      assert.equal(repeated.entity_results[0].status, 'applied');
+      assert.deepEqual(
+        repeated.change_id_mapping.map(({ localId }) => localId),
+        [3]
+      );
+      // 一直没推上去的那批照样收下
+      const accepted = await push(owner.userId, pending);
+      assert.deepEqual(
+        accepted.entity_results.map(({ status }) => status),
+        ['applied', 'applied']
+      );
+      const records = await serverRows(db, owner.userId, 'media_sync_records');
+      assert.deepEqual(
+        records.map(row => [row.id, row.revision, JSON.parse(row.payload).state.document.content[0].content[0].text]),
+        [
+          [first, 2, '离线改的'],
+          [second, 4, '升级后在另一台设备上改的'],
+          [added, 1, '第一稿']
+        ]
+      );
+      assert.deepEqual(
+        (await freshDevice(db, owner.userId, 'MediaSyncRecord')).map(sameInstant),
+        records.map(sameInstant)
+      );
+      await db.exec('RESET ROLE');
+      await assertAccountIsolation(db, admin);
+    } finally {
+      await db.close();
+    }
+  });
+
+for (const [kind, open, upgradeSql] of upgradeKinds)
+  test(`${kind}照手册退回 0.0.33 的平台 SQL：日志和数据都在，旧函数照常收推送，再升级一次又和业务表一致`, async () => {
+    const { db, admin } = await open(39);
+    const id = '00000000-0000-4000-8000-000000000001';
+    // 手册里列的文件：$OLD 是升级之前的版本，平台 SQL 取冻结的那份；产品的那几份迁移没有变过
+    const manual = await readFile(resolve(application, 'deploy/supabase/platform-services.md'), 'utf8');
+    const script = /```bash\n(\{\n {2}echo 'BEGIN;[\s\S]*?> rollback-rx-change-log\.sql)\n```/.exec(manual)[1];
+    const files = await Promise.all(
+      [...script.matchAll(/"\$(OLD|NEW)\/([^"]+)"/g)].map(([, checkout, path]) =>
+        readFile(
+          checkout === 'OLD' && path.startsWith('docker/sql/') ?
+            resolve(import.meta.dirname, 'fixtures/platform-0.0.33', basename(path))
+          : resolve(application, path),
+          'utf8'
+        )
+      )
+    );
+    assert.equal(files.length, 8);
+    const [opening, closing] = [...script.matchAll(/echo (['"])(.*)\1$/gm)].map(match => match[2]);
+    const rollback = [opening, ...files.map(sql => sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '')), closing].join('\n');
+    try {
+      const owner = await admin.seed(db);
+      const revise = async (revision, text) => {
+        await actAs(db, owner.userId);
+        await db.query(
+          `UPDATE public.media_sync_records SET payload = $2, "baseRevision" = $3 - 1, revision = $3 WHERE id = $1`,
+          [id, draftPayload(text), revision]
+        );
+      };
+      const consistent = async (ignored = []) => {
+        const comparable = row =>
+          Object.fromEntries(Object.entries(sameInstant(row)).filter(([key]) => !ignored.includes(key)));
+        assert.deepEqual(
+          (await freshDevice(db, owner.userId, 'MediaSyncRecord')).map(comparable),
+          (await serverRows(db, owner.userId, 'media_sync_records')).map(comparable)
+        );
+      };
+      await actAs(db, owner.userId);
+      const pushed = (localId, revision, text) =>
+        clientPush('device-a', owner.userId, [
+          revision === 1 ?
+            {
+              localId,
+              type: 'INSERT',
+              id,
+              patch: {
+                workspaceId: owner.workspaceId,
+                sourceId: 'rollback',
+                kind: 'draft',
+                payload: draftPayload(text),
+                revision,
+                baseRevision: 0,
+                deleted: false
+              }
+            }
+          : {
+              localId,
+              type: 'UPDATE',
+              id,
+              patch: { payload: draftPayload(text), revision, baseRevision: revision - 1 }
+            }
+        ]);
+      const push = async payload => {
+        await actAs(db, owner.userId);
+        return (await rpc(db, 'rx_mutations', payload)).entity_results[0].status;
+      };
+      assert.equal(await push(pushed(1, 1, '升级前')), 'applied');
+      await db.exec('RESET ROLE');
+      await apply(db, await upgradeSql());
+      const unanswered = pushed(2, 2, '升级后推的');
+      assert.equal(await push(unanswered), 'applied');
+
+      await db.exec('RESET ROLE');
+      await apply(db, rollback);
+      if (kind === '联合部署') await apply(db, await formerMediaSso(39));
+      assert.equal(await schemaComment(db), 'aiao-media schema 39');
+      assert.equal((await rpc(db, 'rx_server_protocol')).changeWriter, undefined);
+      await revise(3, '退回以后改的');
+      // 升级之后推过、没等到答复的，旧函数也认得出来
+      assert.equal(await push(unanswered), 'applied');
+      assert.equal(await push(pushed(3, 4, '退回以后推的')), 'applied');
+      // 旧版的日志照设备发来的写，触发器改过的更新时间不在里面
+      await consistent(['updatedAt']);
+
+      await db.exec('RESET ROLE');
+      await apply(db, await upgradeSql());
+      assert.equal((await rpc(db, 'rx_server_protocol')).changeWriter, 1);
+      await consistent();
+      await revise(5, '再升级以后改的');
+      await consistent();
+      await db.exec('RESET ROLE');
+      await recordBroadcasts(db);
+      await assertAccountIsolation(db, admin);
+    } finally {
+      await db.close();
+    }
+  });
+
+for (const version of [38, 39])
+  test(`schema ${version} 的库升到平台 SQL 0.1.0，表、索引、函数、权限和策略与新装库逐项相同`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'aiao-media-change-log-'));
+    const fresh = await supabaseProject();
+    const db = await historicalProject(version);
+    try {
+      await apply(fresh, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+      assert.notDeepEqual(await platformCatalog(db), await platformCatalog(fresh));
+      await upgradeToLatest(db, version);
+      assert.deepEqual(await platformCatalog(db), await platformCatalog(fresh));
+    } finally {
+      await fresh.close();
+      await db.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+test('重做日志以后，历史读不出引用了哪张图的作品仍不能从云端删图；历史清楚的照样能删', async () => {
+  const db = await historicalProject(39);
+  const image = (jobId, sha256) =>
+    JSON.stringify({
+      version: 1,
+      jobId,
+      prompt: '云端删图',
+      modelId: 'fixture',
+      providerInstanceId: crypto.randomUUID(),
+      mimeType: 'image/png',
+      width: 1,
+      height: 1,
+      bytes: 10,
+      sha256,
+      createdAt: '2026-11-14T00:00:00.000Z'
+    });
+  try {
+    const { userId, workspaceId } = await seedAdmin(db, { admin: false });
+    const work = async digit => {
+      const [sourceId, sha256] = [crypto.randomUUID(), digit.repeat(64)];
+      await actAs(db, userId);
+      const record = (
+        await db.query(
+          `INSERT INTO public.media_sync_records ("workspaceId", "sourceId", kind, payload)
+           VALUES ($1, $2, 'work', $3) RETURNING id::text AS id`,
+          [workspaceId, sourceId, image(sourceId, sha256)]
+        )
+      ).rows[0].id;
+      await db.exec('RESET ROLE');
+      const file = (
+        await db.query(
+          `INSERT INTO public.media_file_records
+             ("workspaceId", "sourceId", version, path, "mimeType", width, height, bytes, sha256, status, "createdBy", "updatedBy")
+           VALUES ($1, $2, $3, $4, 'image/png', 1, 1, 10, $3, 'uploaded', $5, $5) RETURNING id`,
+          [workspaceId, sourceId, sha256, `${userId}/${workspaceId}/${sourceId}/${sha256}.png`, userId]
+        )
+      ).rows[0].id;
+      return { record, file };
+    };
+    const review = async ({ file }) => {
+      await actAs(db, userId);
+      return rpc(db, 'media_preview_image_delete', { p_file_id: file });
+    };
+    const [unclear, clear] = [await work('a'), await work('b')];
+    // 早先的版本写日志不带整行快照
+    await db.exec('RESET ROLE');
+    await db.query(
+      `INSERT INTO public.rx_change (namespace, entity, "entityId", type, "branchId", "snapshotComplete")
+       VALUES ('public', 'MediaSyncRecord', $1, 'UPDATE', 'main', false)`,
+      [unclear.record]
+    );
+    assert.equal((await review(unclear)).unknownHistory, 1);
+    assert.equal((await review(unclear)).allowed, false);
+    assert.equal((await review(clear)).allowed, true);
+
+    await db.exec('RESET ROLE');
+    await upgradeToLatest(db, 39);
+    assert.equal((await review(unclear)).allowed, false);
+    assert.equal((await review(unclear)).retainedReferences, 1);
+    assert.equal((await review(clear)).allowed, true);
   } finally {
     await db.close();
-    await fresh.close();
+  }
+});
+
+test('升级替人确认的只有媒体自己的四张表：多登记了一张表，或日志上少了限制，整个退回；多登记的可以由人确认', async () => {
+  const db = await historicalProject(39);
+  try {
+    const { sql } = await productionUpgrade('rx-change-log');
+    const unchanged = async (change, undo, expected) => {
+      await db.exec(change);
+      const before = await productState(db);
+      await assert.rejects(apply(db, sql), error => error.code === '55000' && expected.test(error.message));
+      assert.equal(await productState(db), before);
+      assert.equal(await schemaComment(db), 'aiao-media schema 39');
+      await db.exec(undo);
+    };
+    await unchanged(
+      `CREATE TABLE public.shop_orders (id uuid PRIMARY KEY); ALTER TABLE public.shop_orders ENABLE ROW LEVEL SECURITY;
+       SELECT public.rx_enable_sync_for_table('shop_orders', 'public', 'Order')`,
+      `SET rx.change_log_confirmed = 'on'`,
+      /public\.shop_orders/
+    );
+    // 媒体自己的限制没了，人确认过也不放行
+    await unchanged(
+      'DROP POLICY media_config_changes_scope ON public.rx_change',
+      `CREATE POLICY media_config_changes_scope ON public.rx_change AS RESTRICTIVE FOR SELECT TO authenticated USING (
+         namespace <> 'public' OR entity NOT IN ('MediaPromptTemplate', 'MediaProviderPolicy', 'MediaPlatformModel')
+         OR ("branchId" = 'main' AND public.media_admin_authorized()
+           AND media_private.owns_workspace(media_private.change_workspace("afterData", "beforeData"))))`,
+      /media_config_changes_scope/
+    );
+    await apply(db, sql);
+    assert.equal(await schemaComment(db), 'aiao-media schema 40');
+  } finally {
+    await db.close();
   }
 });
 
@@ -2794,29 +3259,30 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
       'name-guard.sql',
       '031-change-owner-scope.sql',
       '032-console-functions.sql',
-      '02-rx-sync-functions.sql',
-      '04-rx-utils-functions.sql',
-      'rx-change-grants.sql',
-      '003-rx-product-permissions.sql',
-      '031-change-owner-scope.sql',
       '033-rx-record-count.sql',
       '034-workbench-foundation.sql',
       '035-console-operations.sql',
       '036-task-ledger.sql',
       '037-provider-credentials.sql',
       '038-generation-limit.sql',
+      '039-rx-unique-handoff.sql',
+      'rx-sync-access-upgrade.sql',
+      '02-rx-sync-functions.sql',
       '04-rx-utils-functions.sql',
-      'rx-change-grants.sql',
       '003-rx-product-permissions.sql',
       '031-change-owner-scope.sql',
       '033-rx-record-count.sql',
-      '039-rx-unique-handoff.sql',
+      '040-rx-change-log.sql',
+      'rx-change-log-rebuild.sql',
+      'rx-change-grants.sql',
+      '003-rx-product-permissions.sql',
       'media-sso.sql'
     ]
   );
   for (const source of sources)
     assert.ok(sql.includes(`-- SOURCE ${source.relativePath} sha256=${source.digest}`), source.relativePath);
-  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/039'));
+  assert.ok(sql.indexOf(schemaMarker) > sql.lastIndexOf('END SOURCE infra/supabase/migrations/'));
+  assert.match(sql, /^BEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = 0;$/m);
   assert.ok(sql.indexOf(schemaMarker) < sql.indexOf('BEGIN SOURCE deploy/self-sso-hosted/media-sso.sql'));
 
   const statements = statementsOf(sql);
@@ -2832,7 +3298,7 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
   }
 });
 
-for (const version of [30, 32, 33, 36, 37, 38, 39])
+for (const version of [30, 32, 33, 36, 37, 38, 39, 40])
   test(`联合部署的库从 schema ${version} 一次升到最新，重跑一遍结果相同`, async () => {
     const db = await historicalJointProject(version);
     try {
@@ -3420,6 +3886,13 @@ async function platformCatalog(db) {
       `SELECT n.nspname || '.' || c.relname AS name, c.relkind, ${sortedAcl('c.relacl')} AS acl, c.relrowsecurity, c.relforcerowsecurity
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname IN ('public', 'media_private') AND c.relkind IN ('r', 'p', 'v', 'S', 'i') ORDER BY 1`
+    ),
+    columns: await query(
+      `SELECT a.attrelid::regclass::text AS relation, a.attname, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull,
+              pg_get_expr(d.adbin, d.adrelid) AS initial
+       FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+       WHERE c.relnamespace IN ('public'::regnamespace, 'media_private'::regnamespace) AND c.relkind IN ('r', 'p', 'v')
+         AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2`
     ),
     constraints: await query(
       `SELECT conrelid::regclass::text AS relation, conname, contype FROM pg_constraint

@@ -52,7 +52,8 @@ export const productionSources = [
   'infra/supabase/migrations/036-task-ledger.sql',
   'infra/supabase/migrations/037-provider-credentials.sql',
   'infra/supabase/migrations/038-generation-limit.sql',
-  'infra/supabase/migrations/039-rx-unique-handoff.sql'
+  'infra/supabase/migrations/039-rx-unique-handoff.sql',
+  'infra/supabase/migrations/040-rx-change-log.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -253,17 +254,7 @@ export const productionUpgrades = [
     name: 'rx-record-count',
     fromVersion: 32,
     toVersion: 33,
-    required: ['public.rx_change', 'public.rx_change_history'],
-    // 平台 SQL 随 @aiao/* 升到 0.0.31。重放 02、04 会把产品覆盖的函数与授权换回平台默认，
-    // 同一事务里接着重放 003 与 031 装回来，最后由 033 给变更通知补上事务编号
-    sources: [
-      'docker/sql/02-rx-sync-functions.sql',
-      'docker/sql/04-rx-utils-functions.sql',
-      'docker/sql/production/rx-change-grants.sql',
-      'infra/supabase/migrations/003-rx-product-permissions.sql',
-      'infra/supabase/migrations/031-change-owner-scope.sql',
-      'infra/supabase/migrations/033-rx-record-count.sql'
-    ]
+    required: ['public.rx_change', 'public.rx_change_history']
   },
   {
     name: 'workbench-foundation',
@@ -299,15 +290,28 @@ export const productionUpgrades = [
     name: 'rx-unique-handoff',
     fromVersion: 38,
     toVersion: 39,
-    required: ['public.rx_change', 'public.rx_change_history'],
-    // 平台 SQL 随 @aiao/* 升到 0.0.33，只有 04 和生产权限脚本变了。同 rx-record-count，重放之后要把产品的覆盖装回来
+    required: ['public.rx_change', 'public.rx_change_history']
+  },
+  {
+    name: 'rx-change-log',
+    fromVersion: 39,
+    toVersion: 40,
+    required: ['public.rx_change', 'public.rx_change_history', 'public.rx_sync_entity'],
+    // 平台 SQL 随 @aiao/* 升到 0.1.0：日志改由服务端照落库的行写，旧日志照业务表重做一次。次序的理由写在 040 开头：
+    // 产品的覆盖和 040 的核对在重做之前，生产权限脚本在重做之后，最后再放一遍 003 收紧日志表的授权。
+    // 换上新版函数和重做日志不能分在两个事务：中间推上来的，服务端认不出升级之前收过没有。所以 32 → 33 和 38 → 39 不再重放平台 SQL，
+    // 没到 39 的库也在这里一次换到最新。29 → 30 的改名离不开重放，只能让它和后面的连着做完
     sources: [
+      'docker/sql/production/rx-sync-access-upgrade.sql',
+      'docker/sql/02-rx-sync-functions.sql',
       'docker/sql/04-rx-utils-functions.sql',
-      'docker/sql/production/rx-change-grants.sql',
       'infra/supabase/migrations/003-rx-product-permissions.sql',
       'infra/supabase/migrations/031-change-owner-scope.sql',
       'infra/supabase/migrations/033-rx-record-count.sql',
-      'infra/supabase/migrations/039-rx-unique-handoff.sql'
+      'infra/supabase/migrations/040-rx-change-log.sql',
+      'docker/sql/production/rx-change-log-rebuild.sql',
+      'docker/sql/production/rx-change-grants.sql',
+      'infra/supabase/migrations/003-rx-product-permissions.sql'
     ]
   }
 ];
@@ -321,6 +325,8 @@ const upgradePaths = upgrade =>
       path.startsWith('infra/supabase/migrations/') && version > upgrade.fromVersion && version <= upgrade.toVersion
     );
   });
+/** 事务开头。等锁最多 5 秒；语句不限时：重做变更日志是一整条语句，托管库的账号默认只给两分钟，写在那份脚本里面已经晚了。 */
+const upgradeOpening = ['BEGIN;', "SET LOCAL lock_timeout = '5s';", 'SET LOCAL statement_timeout = 0;'];
 const digestLines = sources => sources.map(source => `-- SOURCE ${source.relativePath} sha256=${source.digest}`);
 const sourceBlock = source =>
   `-- BEGIN SOURCE ${source.relativePath}\n${source.sql}\n-- END SOURCE ${source.relativePath}`;
@@ -373,8 +379,7 @@ export async function buildProductionUpgrade(name) {
         ]
       : []),
       ...digestLines(sources),
-      'BEGIN;',
-      "SET LOCAL lock_timeout = '5s';",
+      ...upgradeOpening,
       upgradeGuard([upgrade.fromVersion, upgrade.toVersion], upgrade.required),
       ...sources.map(sourceBlock),
       `COMMENT ON SCHEMA media_private IS 'aiao-media schema ${upgrade.toVersion}';`,
@@ -404,8 +409,7 @@ export async function buildJointUpgrade() {
       `-- Aiao Media joint deployment upgrade: schema ${renameSchemaVersion} -> ${schemaVersion}, then media-sso.sql.`,
       '-- Run with psql -v ON_ERROR_STOP=1 -v app_id=... -v tenant_id=...',
       ...digestLines(sources),
-      'BEGIN;',
-      "SET LOCAL lock_timeout = '5s';",
+      ...upgradeOpening,
       upgradeGuard(
         Array.from({ length: schemaVersion - renameSchemaVersion + 1 }, (_, index) => renameSchemaVersion + index),
         [

@@ -80,26 +80,33 @@ $name_guard$;
 DO $sync_guard$
 DECLARE
   c_synced constant text[] := ARRAY['media_sync_records', 'media_prompt_templates', 'media_provider_policies', 'media_platform_models'];
-  c_tables constant text[] := ARRAY['rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history', 'rx_sync_entity'];
+  c_tables constant text[] := ARRAY['rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_before_rebuild',
+    'rx_change_history', 'rx_change_pending', 'rx_push_client', 'rx_push_receipt', 'rx_sync_entity'];
   -- 同步 SQL 装进 public 的全部函数，升级会换回媒体的写法。这三份名单由测试和装好的库比对
-  c_functions constant text[] := ARRAY['rx_assert_push_integrity', 'rx_assert_snapshot_filter_columns', 'rx_backend_id', 'rx_batch_delete', 'rx_batch_update',
-    'rx_batch_update_rows', 'rx_batch_upsert', 'rx_bucket_snapshot_point', 'rx_caller_buckets', 'rx_caller_can_edit',
-    'rx_caller_can_edit_default', 'rx_caller_grants', 'rx_caller_scopes', 'rx_change_broadcast', 'rx_change_serialize_append',
-    'rx_check_rls', 'rx_claim_branch', 'rx_enable_sync_for_branch', 'rx_enable_sync_for_table', 'rx_entity_history',
-    'rx_entity_sync_info', 'rx_entity_sync_infos', 'rx_execute_batch_update', 'rx_existing_ids', 'rx_id_array_type',
-    'rx_insert_changes', 'rx_jsonb_matches_filter', 'rx_jsonb_matches_rule', 'rx_jsonb_pick', 'rx_log_change_trigger',
-    'rx_mutations', 'rx_mutations_apply_group', 'rx_mutations_apply_groups', 'rx_mutations_deferred_columns',
-    'rx_mutations_depends_on', 'rx_mutations_fill_deferred', 'rx_mutations_reconcile', 'rx_mutations_replay_group',
-    'rx_pending_change_counts', 'rx_pull_bucket_changes', 'rx_pull_bucket_snapshot', 'rx_pull_changes', 'rx_record_change_history',
-    'rx_rotate_backend_id', 'rx_selectable_columns', 'rx_selectable_row_expression', 'rx_server_protocol', 'rx_server_version',
-    'rx_strip_bucket_change_payload', 'rx_sync_exchange', 'rx_update_timestamp_trigger'];
+  c_functions constant text[] := ARRAY['rx_assert_push_integrity', 'rx_assert_snapshot_filter_columns', 'rx_backend_id', 'rx_batch_delete',
+    'rx_batch_update', 'rx_batch_update_rows', 'rx_batch_upsert', 'rx_branch_snapshots', 'rx_bucket_snapshot_point', 'rx_caller_buckets',
+    'rx_caller_can_edit', 'rx_caller_can_edit_default', 'rx_caller_grants', 'rx_caller_scopes', 'rx_change_broadcast',
+    'rx_change_fingerprint', 'rx_change_serialize_append', 'rx_check_rls', 'rx_claim_branch', 'rx_compare_pushed_rows', 'rx_edit_time',
+    'rx_enable_sync_for_branch', 'rx_enable_sync_for_table', 'rx_entity_history', 'rx_entity_sync_info', 'rx_entity_sync_infos',
+    'rx_excluded_rows', 'rx_execute_batch_update', 'rx_existing_ids', 'rx_finish_push', 'rx_hidden_columns', 'rx_id_array_type',
+    'rx_index_columns', 'rx_insert_branch_changes', 'rx_is_follow_up_change', 'rx_jsonb_matches_filter', 'rx_jsonb_matches_rule',
+    'rx_jsonb_pick', 'rx_kept_change_logs', 'rx_known_changes', 'rx_known_row', 'rx_log_change_trigger', 'rx_log_row_change', 'rx_mark_utc',
+    'rx_merge_pending_changes', 'rx_mutations', 'rx_mutations_apply_group', 'rx_mutations_apply_groups', 'rx_mutations_deferred_columns',
+    'rx_mutations_depends_on', 'rx_mutations_fill_deferred', 'rx_mutations_reconcile', 'rx_mutations_replay_group', 'rx_old_values_differ',
+    'rx_order_by_needs', 'rx_order_pending_changes', 'rx_pending_change_counts', 'rx_pull_bucket_changes', 'rx_pull_bucket_snapshot',
+    'rx_pull_changes', 'rx_push_owner', 'rx_push_requests', 'rx_record_change_history', 'rx_removed_in_push', 'rx_rotate_backend_id',
+    'rx_selectable_columns', 'rx_selectable_row_expression', 'rx_server_protocol', 'rx_server_version', 'rx_strip_bucket_change_payload',
+    'rx_sync_exchange', 'rx_synced_entity', 'rx_text_numbers', 'rx_time_columns', 'rx_unique_values', 'rx_unsent_groups',
+    'rx_update_timestamp_trigger', 'rx_utc_time', 'rx_walk_needs', 'rx_wanted_row', 'rx_write_changes'];
+  -- 0.1.0 去掉的函数。升级之前先查一遍名字，那时它还在旧库里，不能当成别的应用
+  c_retired constant text[] := ARRAY['rx_insert_changes'];
   -- 同步 SQL、媒体和工作台自己在同步表、实时消息上的策略
   -- rx_change_read_own_void 是平台 0.1.0 的退回脚本建的：退回以后要装得上旧版，再升级也先查这里
   c_policies constant text[] := ARRAY['media_config_changes', 'media_config_changes_scope', 'media_main_branch', 'media_owned_changes',
     'media_sso_realtime', 'media_sso_session', 'media_sync_record_scope', 'rx_backend_read', 'rx_branch_read', 'rx_change_read_by_bucket',
     'rx_change_read_own_void', 'rx_changes_receive', 'rx_team_presence', 'rx_team_receive'];
   -- rx_caller_grants 归上面那段查。频道只算 rx:changes 和它下面的，名字只是开头相同的是别人的
-  c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables || pg_catalog.array_remove(c_functions, 'rx_caller_grants'), '|')
+  c_usage constant text := '\m(' || pg_catalog.array_to_string(c_tables || c_retired || pg_catalog.array_remove(c_functions, 'rx_caller_grants'), '|')
     || ')\M|(?<![[:alnum:]_:-])rx:changes(?![[:alnum:]_-])';
   v_conflicts text;
 BEGIN
@@ -126,7 +133,7 @@ BEGIN
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'rx_team', 'admin_private', 'media_private')
         AND n.nspname <> 'platform_registry'
-        AND NOT (n.nspname = 'public' AND (p.proname ~ '^(platform|rx_team)_' OR p.proname = ANY (c_functions)))
+        AND NOT (n.nspname = 'public' AND (p.proname ~ '^(platform|rx_team)_' OR p.proname = ANY (c_functions || c_retired)))
         AND pg_catalog.concat_ws(' ', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid)) ~ c_usage
     UNION ALL
     SELECT '视图 ' || c.oid::regclass::text

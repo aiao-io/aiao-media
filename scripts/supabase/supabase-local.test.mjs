@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { migrationFiles, supabaseRolePasswordSql, workbenchInstaller } from './supabase-local.mjs';
+import { migrationFiles, migrationSql, supabaseRolePasswordSql, workbenchInstaller } from './supabase-local.mjs';
+import { emptyProject } from './workbench-fixture.mjs';
 
 test('generates role password synchronization SQL for an existing Supabase database', () => {
   assert.equal(
@@ -23,17 +24,22 @@ test('rejects passwords that cannot come from the local environment format', () 
 
 test('装过工作台的库不再重放 01，其余文件和先后都不变', async () => {
   const fresh = await migrationFiles(false);
-  assert.deepEqual(
-    fresh.slice(0, 6).map(file => basename(file)),
-    [
-      'rx-rename-upgrade.sql',
-      '01-rx-system-tables.sql',
-      '02-rx-sync-functions.sql',
-      '04-rx-utils-functions.sql',
-      'rx-change-grants.sql',
-      '001-local-account-checks.sql'
-    ]
-  );
+  const names = fresh.map(file => basename(file));
+  assert.deepEqual(names.slice(0, 6), [
+    'rx-rename-upgrade.sql',
+    '01-rx-system-tables.sql',
+    'rx-sync-access-upgrade.sql',
+    '02-rx-sync-functions.sql',
+    '04-rx-utils-functions.sql',
+    '001-local-account-checks.sql'
+  ]);
+  // 重做变更日志照业务表写，要等产品迁移都跑完；生产权限脚本会放宽日志表，后面再收紧一遍
+  assert.deepEqual(names.slice(-4), [
+    '040-rx-change-log.sql',
+    'rx-change-log-rebuild.sql',
+    'rx-change-grants.sql',
+    '003-rx-product-permissions.sql'
+  ]);
   const system = resolve(import.meta.dirname, '../../docker/sql/01-rx-system-tables.sql');
   assert.deepEqual(
     await migrationFiles(true),
@@ -45,6 +51,88 @@ test('装过工作台的库不再重放 01，其余文件和先后都不变', as
   const opening = [];
   for (const file of fresh) if (grantsEverything.test(await readFile(file, 'utf8'))) opening.push(file);
   assert.deepEqual(opening, [system]);
+});
+
+test('本地库的迁移：空库、停在 0.0.33 的旧库都装成一样的，重跑不改数据也不重写日志', async () => {
+  const directory = resolve(import.meta.dirname, '../../infra/supabase/migrations');
+  const frozen = resolve(import.meta.dirname, 'fixtures/platform-0.0.33');
+  const project = async () => {
+    const db = await emptyProject();
+    await db.exec('CREATE PUBLICATION supabase_realtime');
+    return db;
+  };
+  const migrate = async db => {
+    const warnings = [];
+    await db.exec(await migrationSql(false), {
+      onNotice: ({ severity, message }) => severity === 'WARNING' && warnings.push(message)
+    });
+    return warnings;
+  };
+  const catalog = async db =>
+    (
+      await db.query(`
+        SELECT p.oid::regprocedure::text AS name, md5(p.prosrc) AS body,
+          (SELECT string_agg(item, ',' ORDER BY item) FROM unnest(p.proacl::text[]) AS item) AS acl
+          FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, 'media_private'::regnamespace)
+        UNION ALL
+        SELECT c.oid::regclass::text, c.relkind::text,
+          (SELECT string_agg(item, ',' ORDER BY item) FROM unnest(c.relacl::text[]) AS item)
+          FROM pg_class c WHERE c.relnamespace IN ('public'::regnamespace, 'media_private'::regnamespace)
+        UNION ALL
+        SELECT tablename || '.' || policyname, concat_ws(' ', permissive, cmd, qual, with_check), roles::text FROM pg_policies
+        ORDER BY 1, 2`)
+    ).rows;
+  const rows = async (db, table) =>
+    (await db.query(`SELECT to_jsonb(t.*) AS row FROM public.${table} t ORDER BY id::text`)).rows;
+
+  const fresh = await project();
+  const old = await project();
+  try {
+    assert.deepEqual(await migrate(fresh), []);
+    // 换新之前的本地库：01、02、04、生产权限脚本，再是到 039 为止的全部迁移
+    for (const name of ['01-rx-system-tables', '02-rx-sync-functions', '04-rx-utils-functions', 'rx-change-grants'])
+      await old.exec(await readFile(resolve(frozen, `${name}.sql`), 'utf8'));
+    for (const name of (await readdir(directory)).sort())
+      if (name < '040') await old.exec(await readFile(resolve(directory, name), 'utf8'));
+    const [user, workspace] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+    await old.query('INSERT INTO auth.users (id) VALUES ($1)', [user]);
+    await old.query('INSERT INTO public.media_workspaces (id, owner_id, request_id) VALUES ($1, $2, $1)', [
+      workspace,
+      user
+    ]);
+    await old.query(
+      `INSERT INTO public.media_sync_records ("workspaceId", "sourceId", kind, payload, "createdBy", "updatedBy")
+       VALUES ($1, 'before', 'provider', $2, $3, $3)`,
+      [
+        workspace,
+        JSON.stringify({
+          version: 1,
+          name: '升级前',
+          baseUrl: 'https://provider.example/v1',
+          model: 'fixture',
+          mode: 'direct'
+        }),
+        user
+      ]
+    );
+    const [records, log] = [await rows(old, 'media_sync_records'), await rows(old, 'rx_change')];
+    assert.equal(log.length, 1);
+
+    assert.deepEqual(await migrate(old), []);
+    assert.deepEqual(await rows(old, 'media_sync_records'), records);
+    assert.equal((await rows(old, 'rx_change_before_rebuild')).length, 1);
+    assert.equal((await rows(old, 'rx_change')).length, 1);
+    assert.deepEqual(await catalog(old), await catalog(fresh));
+
+    const settled = await rows(old, 'rx_change');
+    assert.deepEqual(await migrate(old), []);
+    assert.deepEqual(await rows(old, 'rx_change'), settled);
+    assert.deepEqual(await rows(old, 'media_sync_records'), records);
+    assert.deepEqual(await catalog(old), await catalog(fresh));
+  } finally {
+    await fresh.close();
+    await old.close();
+  }
 });
 
 test('工作台的安装程序还没构建时，迁移之前就说清楚', () => {

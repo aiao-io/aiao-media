@@ -12,12 +12,12 @@ INSERT INTO media_private.sso_binding (app_id, tenant_id) VALUES (:'app_id', :'t
 SELECT set_config('media.expected_app', :'app_id', true), set_config('media.expected_tenant', :'tenant_id', true);
 DO $$
 BEGIN
-  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 39'
+  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 40'
     OR NOT EXISTS (SELECT 1 FROM media_private.sso_binding b JOIN platform_registry.apps a USING (app_id)
       JOIN public.tenants t ON t.id = b.tenant_id
       WHERE b.app_id = current_setting('media.expected_app') AND b.tenant_id::text = current_setting('media.expected_tenant')
         AND a.auth_mode = 'shared' AND a.oauth_client_id IS NOT NULL AND a.status IN ('active','disabled') AND t.status = 'active')
-  THEN RAISE EXCEPTION 'Media SSO requires schema 39 and the same registered app and tenant'; END IF;
+  THEN RAISE EXCEPTION 'Media SSO requires schema 40 and the same registered app and tenant'; END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION media_private.sso_permission(p_action text)
@@ -67,7 +67,8 @@ DECLARE
     'media_file_records', 'media_image_deletions', 'media_installation_state', 'media_pgmq_generation_poc_config',
     'media_platform_configuration', 'media_platform_models', 'media_profiles', 'media_prompt_templates', 'media_provider_policies',
     'media_sync_records', 'media_task_reports', 'media_workspaces',
-    'rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history'];
+    'rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_before_rebuild', 'rx_change_history', 'rx_change_pending',
+    'rx_push_client', 'rx_push_receipt'];
   v_table text;
   rel record;
 BEGIN

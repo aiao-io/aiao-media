@@ -108,7 +108,7 @@ export async function install(db) {
 }
 
 /** 只带初始化包所依赖的 Auth、Realtime 和 Storage 对象的空项目，`public` 的默认授权与 Supabase 相同。 */
-async function emptyProject() {
+export async function emptyProject() {
   const db = await PGlite.create();
   await db.exec(`
     CREATE ROLE anon;
