@@ -1,9 +1,9 @@
-import { AUDIO_TEXT_MAX_LENGTH, validateMediaCapabilityCatalog } from '@aiao-media/api-contracts';
+import { AUDIO_TEXT_MAX_LENGTH, isProviderBaseUrl, validateMediaCapabilityCatalog } from '@aiao-media/api-contracts';
 import { structuralEqual } from '@aiao/rx-model/headless';
 import { Component, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { isDenied } from '../ops/console-access';
-import { ProductRequestError, type ProductClient } from '../product-client';
+import { CREDENTIAL_REASONS, ProductRequestError, type ProductClient } from '../product-client';
 import { AdminCapabilityEditorComponent, type CapabilityCommand } from './admin-capability-editor';
 import { capabilityTarget, type CapabilitySummary } from './admin-capability-fields';
 
@@ -55,6 +55,9 @@ function parseCatalogInput(text: string, label: string): unknown[] | null {
     throw new Error(`${label} 有语法错误${position}。请只粘贴 JSON，并检查双引号和逗号。`, { cause: error });
   }
   if (!Array.isArray(value)) throw new Error(`${label} 必须是数组，请保留最外层的 [ 和 ]。`);
+  const addresses = value.map(item => record(item)?.['baseUrl']).filter(address => address !== undefined);
+  if (!addresses.every(isProviderBaseUrl))
+    throw new Error(`${label} 里的供应商地址不合格。${CREDENTIAL_REASONS.base_url_invalid}`);
   return value;
 }
 

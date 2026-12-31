@@ -220,11 +220,11 @@ function upstreamBody(request: GenerationJobRequest, capability: PrivateMediaCap
   };
 }
 export async function mediaProviderInput(
-  request: Request,
+  submitted: unknown,
   env: WorkerEnv,
   ownerId: string
 ): Promise<MediaDispatch & { modelLabel: string }> {
-  const value = validateGenerationJobRequest(await request.json());
+  const value = validateGenerationJobRequest(submitted);
   if (value.kind === 'image') reject(400, '图片任务必须使用图片模型接口。');
   const capability = await capabilityFor(env, value);
   validateSelection(value, capability);

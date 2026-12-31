@@ -64,6 +64,29 @@ test('提交任务的契约写明每种拒绝能带的原因', async () => {
   assert.deepEqual(added.properties?.['reason'].enum, [...relayRefusals]);
 });
 
+test('安装状态的文档写全业务标记和统一登录的账号配置', async () => {
+  const response = await worker.fetch(new Request(`${origin}/api/openapi.json`), env);
+  const { components } = (await response.json()) as {
+    components: { schemas: Record<string, { properties: Record<string, unknown>; required: string[] }> };
+  };
+  const status = components.schemas['InstallationStatus'];
+  assert.deepEqual(Object.keys(status.properties).sort(), [
+    'auth',
+    'bootstrapRequired',
+    'business',
+    'icpFiling',
+    'initialized',
+    'managed'
+  ]);
+  assert.deepEqual([...status.required].sort(), ['auth', 'bootstrapRequired', 'initialized', 'managed']);
+  assert.match(JSON.stringify(status.properties['auth']), /InstallationAuth.*MediaPlatformSso/);
+  const sso = components.schemas['MediaPlatformSso'];
+  assert.deepEqual(
+    Object.keys(sso.properties).filter(name => !sso.required.includes(name)),
+    ['previousDataOrigin']
+  );
+});
+
 test('Swagger UI 可从 API 文档端点打开', async () => {
   const response = await worker.fetch(new Request(`${origin}/api/docs`), env);
 

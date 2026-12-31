@@ -1517,16 +1517,21 @@ test('后台 P0 回归：时间选择器同时约束任务列表与用量请求'
   ]);
 });
 
-async function legacyAdmin(request: APIRequestContext, origin: string, user: { email: string; password: string }) {
-  const login = await request.post('/api/admin/login', {
-    headers: { origin },
-    data: { email: user.email, password: user.password }
+/** 用公开凭据直接向账号服务登录，不经过页面。 */
+async function sessionOf(user: { email: string; password: string }) {
+  const client = createClient(serviceUrl, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
   });
-  expect(login.status()).toBe(200);
-  const session = await login.json();
+  const { data, error } = await client.auth.signInWithPassword(user);
+  if (error) throw error;
+  return { client, token: data.session.access_token };
+}
+
+async function legacyAdmin(request: APIRequestContext, user: { email: string; password: string }) {
+  const { token } = await sessionOf(user);
   return async (path: string) => {
     const response = await request.get('/api/admin/' + path, {
-      headers: { authorization: 'Bearer ' + session.accessToken }
+      headers: { authorization: 'Bearer ' + token }
     });
     expect(response.status()).toBe(200);
     expect(response.headers()['deprecation']).toBe('true');
@@ -1551,7 +1556,7 @@ test('后台直连与兼容：生产后台使用公开凭据，51 条本人积�
     });
   });
   const user = await signInAdmin(page, 'users');
-  const legacy = await legacyAdmin(request, new URL(page.url()).origin, user);
+  const legacy = await legacyAdmin(request, user);
   for (let index = 1; index <= 51; index++) {
     const adjustment = await admin.rpc('media_admin_adjust_credits', {
       p_actor: user.id,
@@ -1865,14 +1870,7 @@ test('后台直连与兼容：自己和其他管理员不能停用，权限被�
 test('后台直连与兼容：图片上限改了马上生效并记进操作记录，两个管理员不会互相盖掉，普通用户改不了', async ({ page }) => {
   const actor = await signInAdmin(page, 'generation-settings');
   const [colleague, owner] = [await administrator(), await account()];
-  const sessionOf = async (user: { email: string; password: string }) => {
-    const client = createClient(serviceUrl, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
-    });
-    expect((await client.auth.signInWithPassword(user)).error).toBeNull();
-    return client;
-  };
-  const [second, member] = [await sessionOf(colleague), await sessionOf(owner)];
+  const [{ client: second }, { client: member }] = [await sessionOf(colleague), await sessionOf(owner)];
   const current = async () => (await second.rpc('media_console_generation_settings')).data;
   const set = async (client: SupabaseClient, limit: number) =>
     client.rpc('media_console_set_image_limit', {

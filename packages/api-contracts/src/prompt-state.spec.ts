@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_PROMPT_LIMIT, plainPrompt, serializePrompt, type PromptState } from './prompt-state';
+import { ownedStudioPrompt } from './studio-draft';
 
 const field = { id: 'subject', label: '主体', defaultValue: '', required: true };
 const state = (value = '陶瓷杯'): PromptState => ({
@@ -28,6 +29,18 @@ describe('生成提示词契约', () => {
       before = structuredClone(value);
     expect(serializePrompt(value)).toEqual({ text, issues: [], valid: true });
     expect(value).toEqual(before);
+  });
+  it('贴进来 1500 行也存得进本机草稿，一个字不少，还能接着换行写', () => {
+    const text = Array.from({ length: 1500 }, (_, index) => `第 ${index} 行`).join('\n');
+    const state = plainPrompt(text);
+    expect(ownedStudioPrompt(state)).toEqual(state);
+    const result = serializePrompt(state);
+    expect(result.text).toBe(text);
+    expect(result.issues).toEqual([expect.stringContaining('超过 2000 字')]);
+    const more = Array.from({ length: 100 }, () => ({ type: 'paragraph' as const, content: [] }));
+    state.document.content!.push(...more);
+    expect(ownedStudioPrompt(state)).toEqual(state);
+    expect(serializePrompt(state).text).toBe(text + '\n'.repeat(100));
   });
   it('将声明字段与换行组合成最终请求，保留用户输入', () => {
     const value = state(),

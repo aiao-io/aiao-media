@@ -170,12 +170,15 @@ test('自托管首次安装持久化配置，服务重启后只能登录且公�
     assert.equal(state.initialized, true);
     assert.equal(state.auth.url, origin);
     assert.equal((await setup(base)).status, 409);
-    const login = await actualFetch(`${base}/api/admin/login`, {
+    const signedIn = await fetch(`${environment.MEDIA_SUPABASE_URL}/auth/v1/token?grant_type=password`, {
       method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
+      headers: { apikey: environment.MEDIA_SUPABASE_ANON_KEY, 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'owner@example.test', password: 'a-long-owner-password' })
     });
-    assert.equal(login.status, 200);
+    const { access_token: token } = (await signedIn.json()) as { access_token: string };
+    const session = await actualFetch(`${base}/api/admin/session`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(session.status, 200);
+    assert.deepEqual(await session.json(), { actorId: actor });
     assert.equal((await stat(join(directory, 'installation.sqlite'))).mode & 0o777, 0o600);
   } finally {
     await app.close();

@@ -324,9 +324,15 @@ test('同一个标识先提交图片被拒、接着改成视频：预留的空�
       t.platform.images.limit = 0;
       Object.assign(t.platform.env, fixtureMediaEnvironment());
       Object.assign(t.env, t.platform.env);
-      const [image, changed] = await Promise.all([t.send('PUT'), t.send('PUT', '', t.id, t.token, video)]);
+      // 图片正在申请名额时才发视频。两个一起发的话先后不定，视频先到时图片得到的是「标识已被用过」
+      let changing: Promise<Response> | undefined;
+      context.mock.method(globalThis, 'fetch', (input: string, init: RequestInit) => {
+        if (input.endsWith('/media_reserve_generation')) changing ??= t.send('PUT', '', t.id, t.token, video);
+        return t.platform.backendFetch(input, init);
+      });
+      const image = await t.send('PUT');
       assert.equal(((await image.json()) as { reason: string }).reason, 'account_limit');
-      assert.equal(changed.status, outcome);
+      assert.equal((await changing)?.status, outcome);
       // 视频占着 64 MiB 时，100 MiB 里放不下第二个
       const second = await t.send('PUT', '', crypto.randomUUID(), t.token, video);
       assert.deepEqual([second.status, await second.json()], [429, busy]);

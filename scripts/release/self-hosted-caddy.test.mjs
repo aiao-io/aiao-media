@@ -42,8 +42,10 @@ before(async () => {
   const caddyfile = await readFile(join(deploy, 'Caddyfile'), 'utf8');
   const local = caddyfile.replace(/\ttls \{[\s\S]*?\n\t\}\n/, '\ttls internal\n');
   assert.notEqual(local, caddyfile);
+  // API 在入口的回环地址上，替身也就放在入口自己的容器里
+  const api = `\nhttp://:8787 {\n\tbind 127.0.0.1\n\trespond "{http.request.body}"\n}\n`;
   directory = await mkdtemp(join(tmpdir(), 'aiao-media-caddy-'));
-  for (const [path, content] of Object.entries({ ...files, Caddyfile: local })) {
+  for (const [path, content] of Object.entries({ ...files, Caddyfile: local + api })) {
     await mkdir(dirname(join(directory, path)), { recursive: true });
     await writeFile(join(directory, path), content);
   }
@@ -122,6 +124,13 @@ test('009 AC15：接近 5 MiB 的请求体完整送到命令服务，超过的�
   assert.deepEqual([near.status, near.size], [200, limit]);
   const over = await fetchPage('/collaboration-api/teams/a', Buffer.alloc(limit + 1, 'a'));
   assert.equal(over.status, 413);
+});
+
+test('API 收得下语音识别上传的 16 MiB WAV，超过的在入口回 413', async () => {
+  const limit = 16 * 1024 * 1024;
+  const near = await fetchPage('/api/media-inputs/a', Buffer.alloc(limit, 'a'));
+  assert.deepEqual([near.status, near.size], [200, limit]);
+  assert.equal((await fetchPage('/api/media-inputs/a', Buffer.alloc(limit + 1, 'a'))).status, 413);
 });
 
 test('009 AC16：带哈希的文件长期缓存，首页不缓存；不存在的脚本回 404，不回首页', async () => {

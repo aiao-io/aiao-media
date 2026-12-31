@@ -7,7 +7,7 @@ status: Done
 priority: Medium
 epic: MEDIA-EPIC-004
 created: 2026-09-26
-updated: 2026-11-13
+updated: 2026-12-31
 dependsOn: [MEDIA-US-201, MEDIA-US-301]
 capabilities:
   - ref: rx:US-203
@@ -71,12 +71,14 @@ tags: [rx, sync, conflict, supabase]
 
 真实产品套件已验证双独立存储副本、离线连续编辑和重开、双方冲突保留、明确决议、tombstone 不复活，以及作品信息设备显示“本机无原图”。凭据、原图、文件路径与句柄固定排除。AC5 已通过真实本地服务的显式重扫验证：取消不扫描、从零重放旧日志、未上传修改遇远程删除保留双方、选择删除后重复扫描不复活且不增加业务 revision。扫描在账号/项目验证后、现有跨标签页锁内事务重置本机 pull 水位，保留 outbox、push 水位、业务 revision 和确认记录。D-06 不启用 TTL/清理；恢复依赖远程日志完整，不承诺日志截断或重建后的恢复。完整证据见[本地产品交付验收](../../plans/local-delivery-verification.md)。正式服务与域名仍单独验收。
 
+2026-12-31 起，生成或同步正忙时改的草稿，空闲后自动补采，状态变成待同步；以前要等下一次编辑或手动同步。读草稿的时候又改了，只由后一次采集，采完不再重读。用例在 `product-workspace.spec.ts`。
+
 2026-10-25 按用户本次结项指令，全部 AC 已验的本故事记为 Done；PR #154 仍未合并。状态口径见 [D-11](../../decisions.md)，原有验收与部署边界保留。
 
 ## 实现文件
 
 - [现有本地存储与稳定工作区](../../../apps/web/src/local-data/browser-media.ts)
-- [结构化草稿](../../../apps/web/src/local-data/studio-draft.ts)
+- [结构化草稿](../../../packages/api-contracts/src/studio-draft.ts)
 - [原生复制接线](../../../apps/web/src/local-data/product-sync-store.ts)、[私有投影](../../../apps/web/src/local-data/product-projection.ts)、[首次绑定控制器](../../../apps/web/src/app/product-workspace.ts)
 - [产品 schema/RLS](../../../infra/supabase/migrations/002-product-workspaces.sql)、[同步权限](../../../infra/supabase/migrations/003-rx-product-permissions.sql)
 

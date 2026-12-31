@@ -259,16 +259,11 @@ test('Worker 使用持久对象统一检查首次访问并加载安装后的服�
   }
 });
 
-test('后台登录拒绝跨站和普通用户，只返回已授权管理员的有限会话', async () => {
+test('后台接口只认账号服务签发的会话：普通用户 403、管理员放行，账号密码不经过这里', async () => {
   let allowed = false;
   const calls = mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
     if (String(url).includes('/token?'))
-      return Response.json({
-        access_token: 'session-token',
-        refresh_token: 'private-refresh',
-        expires_in: 3600,
-        user: { id: actor, email: input.email }
-      });
+      return Response.json({ access_token: 'session-token', expires_in: 3600, user: { id: actor } });
     if (String(url).endsWith('/auth/v1/user')) return Response.json({ id: actor });
     return Response.json(allowed);
   });
@@ -277,25 +272,31 @@ test('后台登录拒绝跨站和普通用户，只返回已授权管理员的�
     MEDIA_SUPABASE_ANON_KEY: input.anonKey,
     MEDIA_SUPABASE_SERVICE_ROLE_KEY: input.serviceRoleKey
   };
-  const login = (source = origin) =>
-    handleAdmin(
-      new Request(`${origin}/api/admin/login`, {
-        method: 'POST',
-        headers: { origin: source, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: input.email, password: input.password })
-      }),
-      env
-    );
-  assert.equal((await login('https://other.test')).status, 403);
+  const password = { email: input.email, password: input.password };
+  const posted = await handleAdmin(
+    new Request(`${origin}/api/admin/login`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(password)
+    }),
+    env
+  );
+  assert.equal(posted.status, 401);
   assert.equal(calls.mock.callCount(), 0);
-  assert.equal((await login()).status, 403);
+
+  const signedIn = await fetch(`${input.supabaseUrl}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { apikey: input.anonKey, 'content-type': 'application/json' },
+    body: JSON.stringify(password)
+  });
+  const { access_token: token } = (await signedIn.json()) as { access_token: string };
+  const session = () =>
+    handleAdmin(new Request(`${origin}/api/admin/session`, { headers: { authorization: `Bearer ${token}` } }), env);
+  assert.equal((await session()).status, 403);
   allowed = true;
-  const result = await login();
+  const result = await session();
   assert.equal(result.status, 200);
-  const session = await result.text();
-  assert.ok(session.includes('session-token'));
-  assert.ok(!session.includes('private-refresh'));
-  assert.ok(!session.includes(input.serviceRoleKey));
+  assert.deepEqual(await result.json(), { actorId: actor });
 });
 
 test('明确授权失败后可以修正管理员账号，未知结果仍保留原进度', async () => {

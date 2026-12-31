@@ -136,8 +136,12 @@ describe('平台配置里存的音视频能力', () => {
 });
 
 describe('供应商地址和密钥', () => {
-  it('地址只收 https，不带账号、参数和锚点', () => {
-    for (const url of ['https://api.example.test', 'https://api.example.test:8443/v1/', 'https://api.example.test/v1'])
+  it('地址只收 https 的公网域名，不带端口、账号、参数和锚点', () => {
+    for (const url of [
+      'https://api.example.test',
+      'https://api.example.test:443/v1/',
+      'https://localhost.example.test/v1'
+    ])
       expect(isProviderBaseUrl(url), url).toBe(true);
     for (const url of [
       '',
@@ -151,6 +155,20 @@ describe('供应商地址和密钥', () => {
       'https://api.example.test/v1#top',
       'https://api.example.test\\v1',
       'https://api.example.test:99999/v1',
+      'https://api.example.test:8443/v1',
+      'https://203.0.113.7/v1',
+      'https://127.1/v1',
+      'https://2130706433/v1',
+      'https://[::1]/v1',
+      'https://[::ffff:127.0.0.1]/v1',
+      'https://gateway/v1',
+      'https://gateway./v1',
+      'https://localhost/v1',
+      'https://LOCALHOST./v1',
+      'https://api.localhost/v1',
+      'https://nas.local/v1',
+      'https://nas.local./v1',
+      'https://metadata.google.internal/v1',
       'https://api<x>.example.test/v1',
       null
     ])

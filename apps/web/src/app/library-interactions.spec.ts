@@ -346,6 +346,34 @@ describe('图库里的成片', () => {
     expect(r.store.previewFilm).not.toHaveBeenCalled();
   });
 
+  it('音频和视频也直接取原文件保存，不经过预览地址；保存失败时写出原因', async () => {
+    const video = { ...audio, kind: 'video', jobId: 'yy' } as LocalMediaWorkSummary;
+    const r = await films(audio, video);
+    const assetBlob = vi.fn(async (kind: string, id: string) => new Blob([kind, id]));
+    const previewAsset = vi.fn(async (kind: string, id: string) => `blob:${kind}-${id}`);
+    Object.assign(r.store, { assetBlob, previewAsset });
+    const request = vi.fn().mockRejectedValue(new Error('blob 地址读不了'));
+    vi.stubGlobal('fetch', request);
+    const save = vi.spyOn(backend, 'saveDownload').mockResolvedValue(true);
+    for (const card of r.cards()) await r.press(card, '下载');
+    expect(save.mock.calls.map(([, name]) => name).sort()).toEqual(['audio-zz.wav', 'video-yy.mp4']);
+    expect(assetBlob.mock.calls.sort()).toEqual([
+      ['audio', 'zz'],
+      ['video', 'yy']
+    ]);
+    expect([request, previewAsset].map(call => call.mock.calls.length)).toEqual([0, 0]);
+    save.mockRejectedValueOnce(new Error('目标目录不可写'));
+    await r.press(r.cards()[0], '下载');
+    expect(r.component.mediaLibraryError()).toBe('目标目录不可写');
+  });
+
+  it('图片保存失败时写出原因', async () => {
+    const r = rig();
+    vi.spyOn(backend, 'interceptDownload').mockRejectedValueOnce(new Error('目标目录不可写'));
+    await r.component.downloadImage(new Event('click'), 'blob:image', 'aiao-1.png');
+    expect(r.component.toast()).toBe('文件保存未完成，请重试；原图保留。原因：目标目录不可写');
+  });
+
   it('删除前按名称确认，说明工程和素材不受影响；文件没了的也能删', async () => {
     const r = await films(film('b', '新的'), film('a', '旧的', { status: 'broken' }));
     expect(r.cards()[1].textContent).toContain('媒体文件待恢复');

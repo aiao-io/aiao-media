@@ -161,6 +161,9 @@ describe('供应商密钥', () => {
     expect(text).not.toContain('plain.example.test');
     expect(text).not.toContain('has space');
     expect(document.activeElement).toBe(page.field('供应商地址'));
+    await page.fill('供应商地址', 'https://203.0.113.7/v1');
+    await page.click('保存');
+    expect(page.field('供应商地址').getAttribute('aria-invalid')).toBe('true');
     for (const label of ['供应商地址', '密钥']) {
       const field = page.field(label);
       const message = document.getElementById(field.getAttribute('aria-describedby') ?? '');

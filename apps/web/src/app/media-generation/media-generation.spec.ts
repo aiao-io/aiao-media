@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalMediaStore } from '../../local-data';
 import { LocalMediaError } from '../../local-data/local-media-error';
 import * as log from '../../local-data/media-submissions';
+import * as backend from '../../platform/local-backend';
 import { ProviderFailure } from '../local-provider';
 import { ProductClient } from '../product-client';
 import * as relayApi from '../relay-task-client';
@@ -720,6 +721,7 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       return { enabled: !button.disabled, reason: reason && element.querySelector(`#${reason}`)!.textContent!.trim() };
     };
     return {
+      fixture,
       page: fixture.componentInstance,
       text: () => fixture.nativeElement.textContent as string,
       signInState,
@@ -1923,6 +1925,38 @@ describe('联合部署：媒体任务等账号核对完，只由提交它的账�
       ((await r.read('tasks-v1')) as { id: string; saved?: boolean }[]).filter(row => row.saved).map(row => row.id);
     return { ...r, savedIds };
   }
+
+  it('下载走和图片一样的保存：给出原文件，保存失败时写出原因', async () => {
+    const r = await openPage({ owner: accountA });
+    await r.signIn(accountA);
+    const save = vi.spyOn(backend, 'interceptDownload').mockResolvedValue();
+    const press = async () => {
+      r.fixture.detectChanges();
+      const link = [...(r.fixture.nativeElement as HTMLElement).querySelectorAll('a')].find(item => item.download)!;
+      link.addEventListener('click', event => event.preventDefault());
+      link.click();
+      await settle();
+      const [, url, name, source] = save.mock.lastCall!;
+      expect(url).toBe(r.page.downloadUrl());
+      return { name, blob: await source() };
+    };
+    expect(await press()).toEqual({ name: `audio-${taskId}.wav`, blob: r.outcome.blob });
+    save.mockRejectedValueOnce(new Error('目标目录不可写'));
+    await press();
+    r.fixture.detectChanges();
+    expect(r.text()).toContain('文件保存未完成，请重试；结果保留。原因：目标目录不可写');
+    await press();
+    r.fixture.detectChanges();
+    expect(r.text()).not.toContain('文件保存未完成');
+
+    // 转写给的是文字，不是平台回的 JSON
+    const { task, result, blob } = mediaTask('speech-to-text');
+    const received = { kind: 'transcript', manifest: result, blob } as unknown as relayApi.MediaRelayResult;
+    (r.page as unknown as { setResult(task: object, value: object): void }).setResult(task, received);
+    r.fixture.detectChanges();
+    const transcript = await press();
+    expect([transcript.name, transcript.blob.type]).toEqual([`transcript-${taskId}.txt`, 'text/plain;charset=utf-8']);
+  });
 
   it('空间满了，两个都存不进本机：先取到的一直能下载、能重试，不会被后面的顶掉', async () => {
     const r = await openUnsaved();

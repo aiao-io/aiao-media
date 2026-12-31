@@ -6,7 +6,7 @@ status: Done
 priority: High
 epic: MEDIA-EPIC-003
 created: 2026-11-15
-updated: 2026-12-24
+updated: 2026-12-31
 dependsOn: [MEDIA-US-201, MEDIA-US-203]
 tags: [supabase, auth, admin, database-function, rls]
 ---
@@ -34,7 +34,7 @@ tags: [supabase, auth, admin, database-function, rls]
 - 变更历史和变更通知按工作区所有者开放，与业务表的 RLS 同一口径。协作工作台的记录按成员权限开放，见 [MEDIA-US-009](../platform/MEDIA-US-009-workbench-service.md)。
 - 「媒体平台」支持按条新增、修改和确认删除。修改积分沿用目标凭据，其余能力及图片配置保持可用。每次只发送目标变更，服务端分配内部标识和修订。批量 JSON 导入保留变更预览。
 - 管理员写操作保留 `request_id` 幂等、revision/CAS 和审计记录。
-- 旧 `/api/admin/*` 和 Edge Function `admin-api` 保留给旧版 Admin，直到线上没有它们的请求。
+- 旧 `/api/admin/*` 和 Edge Function `admin-api` 保留给旧版 Admin，直到线上没有它们的请求。其中代收账号密码的 `/api/admin/login` 已在 2026-12-31 删除：Admin 改为直接向账号服务登录以后就没有调用方了。
 
 ### Out of Scope
 

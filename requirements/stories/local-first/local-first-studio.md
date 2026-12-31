@@ -4,7 +4,7 @@
 
 ## 本地模型与真相源
 
-[草稿 codec](../../../apps/web/src/local-data/studio-draft.ts)仅接受文本、paragraph、hardBreak、templateField 及声明的字段/values；未知节点/字段、版本或损坏 JSON 明确拒绝，不执行 HTML 或表达式。未填写必填字段、超出生成文本上限的输入可以先保存，不能据此绕过生成校验；snapshot 有 256 KiB 及节点/字段上限，超限保留页面输入并显示未保存。
+[草稿 codec](../../../packages/api-contracts/src/studio-draft.ts)仅接受文本、paragraph、hardBreak、templateField 及声明的字段/values；未知节点/字段、版本或损坏 JSON 明确拒绝，不执行 HTML 或表达式。未填写必填字段、超出生成文本上限的输入可以先保存，不能据此绕过生成校验；snapshot 有 256 KiB 及节点/字段上限，超限保留页面输入并显示未保存。
 
 [本地 store](../../../apps/web/src/local-data/browser-media.ts)按固定工作区 ID 隔离，snapshot 与 revision 原子提交，读到损坏数据不以空草稿覆盖，不做内存持久化降级。公开 Repository 活查询只订阅草稿 snapshot；主输入变化不触发整个作品库的大文件扫描。
 
@@ -22,6 +22,6 @@
 
 ## 验证
 
-[codec 单测](../../../apps/web/src/local-data/studio-draft.spec.ts)与[草稿会话单测](../../../apps/web/src/app/prompts/studio-draft-session.spec.ts)覆盖结构校验、防抖、初始读取竞争、自身保存回执、外部变更、冲突和关闭。`aiao-media-e2e:local-first-e2e` 验证真实 AiaoRX/wa-sqlite/IndexedDB 的本机草稿刷新恢复；供应商为 fixture。
+[codec 单测](../../../packages/api-contracts/src/studio-draft.spec.ts)与[草稿会话单测](../../../apps/web/src/app/prompts/studio-draft-session.spec.ts)覆盖结构校验、防抖、初始读取竞争、自身保存回执、外部变更、冲突和关闭。`aiao-media-e2e:local-first-e2e` 验证真实 AiaoRX/wa-sqlite/IndexedDB 的本机草稿刷新恢复；供应商为 fixture。
 
 桌面真实操作系统中文输入法与迁移/回退仍按 [MEDIA-US-301](MEDIA-US-301-browser-persistence.md) 和[验收记录](../../verification-report.md)单独验收；移动设备暂缓，不阻断当前桌面工作。

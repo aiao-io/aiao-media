@@ -666,7 +666,7 @@ flowchart LR
 
 1. Admin 引入 Supabase Auth 客户端和旧 session 迁移兼容层；
 2. Admin 直接执行登录、注册、刷新、退出和密码恢复；
-3. `/api/admin/login` 进入弃用期，不再接收新代码调用；
+3. `/api/admin/login` 进入弃用期，不再接收新代码调用（2026-12-31 已删除，登录只经账号服务）；
 4. 现有产品接口先继续接受 Bearer token，保证迁移期间业务可用；
 5. 验收 Web/Admin 同时打开、刷新、过期、退出、切换账号和 Tauri CORS。
 

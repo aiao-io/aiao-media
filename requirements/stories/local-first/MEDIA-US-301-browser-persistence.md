@@ -73,7 +73,7 @@ tags: [rx, web, offline, image, opfs, backup]
 ## 实现文件
 
 - [本地工作区与文件存储](../../../apps/web/src/local-data/browser-media.ts)
-- [草稿结构与校验](../../../apps/web/src/local-data/studio-draft.ts)
+- [草稿结构与校验](../../../packages/api-contracts/src/studio-draft.ts)
 - [草稿会话与冲突处理](../../../apps/web/src/app/prompts/studio-draft-session.ts)
 - [本机启动、设置与隔离导入](../../../apps/web/src/app/local-image-mvp.ts)
 - [备份编解码与校验](../../../apps/web/src/app/local-backup.ts)

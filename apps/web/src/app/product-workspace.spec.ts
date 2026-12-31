@@ -573,6 +573,82 @@ describe('local changes, deletion and conflict handling', () => {
     r.controller.close();
   });
 
+  it('忙的时候改了草稿：空闲后补采，状态变成待同步', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    vi.useFakeTimers();
+    r.replica.capture.mockClear().mockResolvedValue(1);
+    r.port.busy.mockReturnValue(true);
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.replica.capture).not.toHaveBeenCalled();
+    expect(r.controller.state.status).toBe('synced');
+    r.port.busy.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(r.replica.capture).toHaveBeenCalledOnce();
+    expect(r.controller.state.status).toBe('pending');
+    // 补上以后不再重复
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.replica.capture).toHaveBeenCalledOnce();
+    r.controller.close();
+  });
+
+  it('读草稿的时候移除了图片：这次采集作废，移除完再采一次', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    vi.useFakeTimers();
+    r.replica.capture.mockClear().mockResolvedValue(1);
+    const snapshot = await r.port.snapshot([]);
+    let read!: () => void;
+    r.port.snapshot.mockReturnValueOnce(new Promise(resolve => (read = () => resolve(snapshot))));
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(350);
+    r.api.authorization.mockRejectedValueOnce(new Error('offline'));
+    await r.controller.removeWork(id(50));
+    r.replica.capture.mockClear();
+    read();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.replica.capture).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(r.replica.capture).toHaveBeenCalledOnce();
+    r.controller.close();
+  });
+
+  it.each([900, 2500])('读一次要 %i 毫秒，读的时候又改了草稿：由后一次采集，采完不再重读', async duration => {
+    const r = await rig();
+    await r.controller.resume();
+    vi.useFakeTimers();
+    r.replica.capture.mockClear().mockResolvedValue(1);
+    const snapshot = await r.port.snapshot([]);
+    r.port.snapshot.mockClear();
+    r.port.snapshot.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(snapshot), duration)));
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(450);
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(r.replica.capture).toHaveBeenCalledOnce();
+    expect(r.controller.state.status).toBe('pending');
+    expect(r.port.snapshot).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    r.controller.close();
+  });
+
+  it('等着补采的时候断开或关掉，不再采集', async () => {
+    const r = await rig();
+    await r.controller.resume();
+    vi.useFakeTimers();
+    r.replica.capture.mockClear();
+    r.port.busy.mockReturnValue(true);
+    r.controller.captureSoon();
+    await vi.advanceTimersByTimeAsync(1000);
+    r.controller.pause();
+    r.port.busy.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.replica.capture).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    r.controller.close();
+  });
+
   it('reports capture failures while preserving the active replica', async () => {
     const r = await rig();
     await r.controller.resume();

@@ -6,7 +6,7 @@ status: Done
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-03
-updated: 2026-12-26
+updated: 2026-12-31
 dependsOn: [MEDIA-US-004]
 tags: [relay, durable-object, r2, generation]
 ---
@@ -26,6 +26,7 @@ tags: [relay, durable-object, r2, generation]
 ### In Scope
 
 - 生成统一走平台服务端任务（[D-19](../../decisions.md#d-19登录用户经平台积分生图移除用户自配供应商)）。浏览器先写本机任务记录和任务令牌，再以本机生成的任务标识接单（`PUT /api/relay/tasks/:id`）；Worker 沿用来源、允许列表、请求体和供应商策略校验，交给按任务标识寻址的 SQLite Durable Object，立即返回回执。浏览器不再保持长连接，也不用流式响应等待上游。
+- 接单请求的正文有大小上限，只读一次：图片任务可能带一张参考图，最多 5.7 MB；音视频任务只有文字和引用，最多 64 KiB。超过就停止读取，回 413 并带 `request_invalid`，不接单也不预占积分。独立部署和联合部署的 Caddy 入口另给 `/api/*` 设 16 MiB 的上限，正好放得下语音识别上传的 WAV。
 - 上游调用使用平台持有的模型凭据（D-19），用户不提供、不可见；凭据不写入 Durable Object 存储、R2、日志、本机任务记录、备份或界面，不支持“排队后再用 Key”。
 - 服务端只保存任务令牌的摘要、请求指纹与状态，不保存提示词原文。同一任务标识按指纹去重：相同参数返回原任务，不同参数被拒绝，均不再次调用上游。所以页面在接单回执不明时可以用同一标识重发，不会重复生成。
 - 上游用普通请求等待完整 JSON（不超过 24 MiB），服务端不解析、不转码，用任务令牌派生的密钥加密后写入独立私有 R2 bucket。图片解析、尺寸与格式校验沿用浏览器现有适配器。MiniMax 在任务模式下改为 `base64` 返回，避免暂存会过期的临时 URL。

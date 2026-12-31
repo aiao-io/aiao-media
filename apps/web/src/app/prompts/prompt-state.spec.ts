@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { ownedStudioPrompt } from '../../local-data/studio-draft';
 import { applyIssue, templateState, type PromptTemplate } from './prompt-catalog';
 import { plainPrompt, serializePrompt } from './prompt-state';
 
@@ -90,18 +89,6 @@ describe('prompt templates and parameters', () => {
     state.values['product'] = '字'.repeat(1100);
     expect(serializePrompt(state).text.length).toBeGreaterThan(2200);
     expect(serializePrompt(state).valid).toBe(false);
-  });
-  it('贴进来 1500 行也存得进本机草稿，一个字不少，还能接着换行写', () => {
-    const text = Array.from({ length: 1500 }, (_, index) => `第 ${index} 行`).join('\n');
-    const state = plainPrompt(text);
-    expect(ownedStudioPrompt(state)).toEqual(state);
-    const result = serializePrompt(state);
-    expect(result.text).toBe(text);
-    expect(result.issues).toEqual([expect.stringContaining('超过 2000 字')]);
-    const more = Array.from({ length: 100 }, () => ({ type: 'paragraph' as const, content: [] }));
-    state.document.content!.push(...more);
-    expect(ownedStudioPrompt(state)).toEqual(state);
-    expect(serializePrompt(state).text).toBe(text + '\n'.repeat(100));
   });
   it('protects busy, reference-required and over-limit apply but allows copying full catalog text', () => {
     expect(applyIssue(plain, true)).toContain('正在生成');

@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { ownedStudioPrompt } from '../../apps/web/src/local-data/studio-draft.ts';
+import { ownedStudioPrompt } from '../../packages/api-contracts/src/studio-draft.ts';
 
 const userId = '00000000-0000-4000-8000-000000000001';
 const workspaceId = '00000000-0000-4000-8000-000000000002';

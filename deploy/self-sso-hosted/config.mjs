@@ -124,6 +124,10 @@ ${headers.join('\n')}
 \theader @offline Cache-Control no-cache
 \tredir /admin /admin/ 308
 ${commands ? commandRoutes(commands) : ''}\thandle /api/* {
+\t\t# 接口自己也按用途限制大小；这里放得下最大的一种：语音识别上传的 16 MiB WAV
+\t\trequest_body {
+\t\t\tmax_size 16MiB
+\t\t}
 \t\t# 换版本时 API 会停一两秒，请求等着而不是失败；每个请求新建连接，不会落到正在退出的那个进程上
 \t\treverse_proxy 127.0.0.1:${port} {
 \t\t\tlb_try_duration 30s

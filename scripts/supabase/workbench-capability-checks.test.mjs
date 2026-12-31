@@ -149,6 +149,8 @@ test('地址和密钥的格式：样例的结论一致，契约不收的这里�
       'https://999.1.1.1/v1',
       'https://10.0.0.1:8443/v1',
       'https://10.0.0.1.5',
+      'https://api.example.test:80/v1',
+      'https://nas.local:443',
       'https://1.2.3',
       'https://0x7f000001',
       'https://a.0x7g',
@@ -177,7 +179,6 @@ test('地址和密钥的格式：样例的结论一致，契约不收的这里�
     if (valid !== undefined) assert.equal(accepted[index], valid, name);
     if (accepted[index]) assert.ok(isProviderBaseUrl(value), `契约不收：${name}`);
   }
-  assert.ok(accepted[urls.findIndex(sample => sample.value === 'https://10.0.0.1:8443/v1')]);
   assert.ok(accepted[urls.findIndex(sample => sample.value === 'https://api_1.example.test')]);
 
   const keys = [...providerApiKeySamples, { name: '带控制字符', value: 'sk\u007f', valid: false }];

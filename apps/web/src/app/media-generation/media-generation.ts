@@ -33,7 +33,7 @@ import { FormsModule } from '@angular/forms';
 import type { LocalMediaStore } from '../../local-data';
 import { transcriptDownload } from '../../local-data';
 import { duplicateSubmission } from '../../local-data/media-submissions';
-import { apiEndpoint, confirmAction } from '../../platform/local-backend';
+import { apiEndpoint, confirmAction, interceptDownload } from '../../platform/local-backend';
 import type { ProductClient } from '../product-client';
 import { foreignTaskMessage, type MediaRelayResult } from '../relay-task-client';
 import { reviewRefusal, type SignInState } from '../task-review';
@@ -184,6 +184,7 @@ export class MediaGeneration implements OnDestroy {
   readonly resultTask = signal<MediaTask | null>(null);
   readonly resultUrl = signal<string | null>(null);
   readonly downloadUrl = signal<string | null>(null);
+  readonly downloadError = signal('');
   readonly saved = signal(false);
   readonly busy = computed(() => this.working() !== null);
   /** 页面上的结果还没存进本机，是哪个任务的。空间满了只能靠它下载，自动取别的时不能收起来，也不能换掉。 */
@@ -589,6 +590,21 @@ export class MediaGeneration implements OnDestroy {
       setTimeout(() => this.copied.set(false), 1200);
     } catch {
       this.fail('复制失败，请手动选择文本。');
+    }
+  }
+
+  /** 浏览器照常走链接；安装版没有下载，改用系统的保存对话框。 */
+  async downloadResult(event: Event, url: string): Promise<void> {
+    const blob = this.transcriptDownload() ?? this.resultBlob;
+    this.downloadError.set('');
+    try {
+      await interceptDownload(event, url, this.downloadName(), async () => {
+        if (!blob) throw new Error('结果暂不可读。');
+        return blob;
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? `原因：${error.message}` : '';
+      this.downloadError.set(`文件保存未完成，请重试；结果保留。${reason}`);
     }
   }
 
@@ -1036,6 +1052,7 @@ export class MediaGeneration implements OnDestroy {
     this.ownedDownloadUrl = null;
     this.resultUrl.set(null);
     this.downloadUrl.set(null);
+    this.downloadError.set('');
   }
 
   private async deleteInputIfHandled(request: MediaRequest): Promise<void> {

@@ -148,6 +148,8 @@ export function validatePublishedTemplate(input) {
     https(value.source) &&
     ['github.com', 'x.com'].includes(new URL(value.source).hostname);
   if (!original && !reference) return fail();
+  // 发布的模板最多 1000 行，数据库也这样核对；plainPrompt 会合并多出来的行，要在这里拦
+  if (!value.templateDocument && value.prompt.split('\n').length > 1000) return fail();
   const fields = value.fields ?? [];
   const state = ownedStudioPrompt({
     document: value.templateDocument ?? plainPrompt(value.prompt).document,

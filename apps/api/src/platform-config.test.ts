@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { manageAdminPlatformConfiguration } from './admin-platform-config.ts';
+import { manageAdminPlatformConfiguration, validatePlatformConfiguration } from './admin-platform-config.ts';
+import { mediaCapabilityCatalog } from './media-capabilities.ts';
 import {
   platformConfigurationEnvironment,
   publicPlatformConfiguration,
   readPlatformConfiguration,
   type PlatformConfigurationDocument
 } from './platform-config.ts';
-import type { BackendClient, BackendOptions } from './product-http.ts';
+import { ProductApiError, type BackendClient, type BackendOptions } from './product-http.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
 const document: PlatformConfigurationDocument = {
@@ -39,6 +41,33 @@ const document: PlatformConfigurationDocument = {
     }
   ]
 };
+
+test('只在内网有效的供应商地址存不进来，已经存着的运行时也不用', () => {
+  const [speech] = JSON.parse(readFileSync(new URL('../examples/minimax-tts.json', import.meta.url), 'utf8'));
+  const entries = (baseUrl: string) => [{ ...speech, apiKey: 'tts-secret', baseUrl }];
+  const save = (baseUrl: string) => validatePlatformConfiguration([], entries(baseUrl));
+  const read = (baseUrl: string) =>
+    mediaCapabilityCatalog(
+      platformConfigurationEnvironment({}, { revision: 7, models: [], capabilities: entries(baseUrl) })
+    );
+  const refused = (status: number) => (error: unknown) => error instanceof ProductApiError && error.status === status;
+  for (const baseUrl of ['https://audio.example.test/v1', 'https://audio.example.test:443/v1/']) {
+    assert.equal(save(baseUrl).capabilities.length, 1);
+    assert.equal(read(baseUrl).capabilities.length, 1);
+  }
+  for (const baseUrl of [
+    'https://audio.example.test:8443/v1',
+    'https://203.0.113.7/v1',
+    'https://[::1]/v1',
+    'https://gateway/v1',
+    'https://localhost/v1',
+    'https://audio.local/v1',
+    'https://audio.internal/v1'
+  ]) {
+    assert.throws(() => save(baseUrl), refused(400), baseUrl);
+    assert.throws(() => read(baseUrl), refused(503), baseUrl);
+  }
+});
 
 test('后台配置转换为 Worker 私有运行时环境并覆盖旧允许列表', () => {
   const environment = platformConfigurationEnvironment(

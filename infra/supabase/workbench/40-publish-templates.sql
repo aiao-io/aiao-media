@@ -249,6 +249,7 @@ DECLARE
   v_workbench media_private.workbench;
   v_kind text;
   v_result jsonb := '{}';
+  v_problem text;
 BEGIN
   -- 与平台配置的写入共用一把锁。先拿锁再读，否则后完成的一方会用旧数据盖掉整份目录
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media-platform-configuration', 0));
@@ -268,6 +269,12 @@ BEGIN
       WHEN 'platform-configuration' THEN
         v_result := v_result || pg_catalog.jsonb_build_object(v_kind,
           media_private.publish_capabilities(v_workbench.team_id, v_workbench.app_id));
+        -- 只拦合并。换密钥不拦，几个连接都不合格时才能逐个换掉；安装时不拦，由最后的核对列出来
+        SELECT a.message INTO v_problem FROM media_private.provider_address_problems(v_workbench.team_id, v_workbench.app_id) a
+          WHERE p_commit_id IS NOT NULL AND a.used LIMIT 1;
+        IF FOUND THEN
+          RAISE EXCEPTION '%', v_problem USING ERRCODE = 'ZA001', DETAIL = 'invalid-address';
+        END IF;
       ELSE
         RAISE EXCEPTION '还不会发布这类内容：%', v_kind USING ERRCODE = '0A000';
     END CASE;

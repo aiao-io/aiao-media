@@ -351,7 +351,8 @@ export const IMAGE_LIMIT_HINT = `请填写 ${IMAGE_LIMIT.min} 到 ${IMAGE_LIMIT.
 
 /** 设置供应商密钥被拒绝的原因；填写时页面自己先查一遍，用同样的说法。 */
 export const CREDENTIAL_REASONS = {
-  base_url_invalid: '地址要以 https:// 开头，不能带账号、空格、问号和井号。',
+  base_url_invalid:
+    '地址要以 https:// 开头，写供应商的公网域名；不能是 IP、本机或内网的名字，不能带端口、账号、空格、问号和井号。',
   api_key_invalid: '密钥只能是看得见的英文字符，不能带空格和换行。',
   api_key_required: '换地址时要同时填新的密钥。',
   workbench_inactive: '协作工作台还没有启用，现在不能设置密钥。'

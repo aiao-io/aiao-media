@@ -66,16 +66,24 @@ export async function interceptDownload(
   void url;
   await saveDownload(await source(), name);
 }
+/** 原生的保存命令失败时给的是一句话，不是 Error。包一层，页面才能显示真正的原因。 */
+async function saveCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+}
 /** 分块写入临时文件，确认完成后原子替换用户选择的目标。 */
 export async function saveDownload(blob: Blob, name: string): Promise<boolean> {
-  const token = await invoke<string | null>('media_begin_save', { name });
+  const token = await saveCommand<string | null>('media_begin_save', { name });
   if (!token) return false;
   try {
     for (let offset = 0; offset < blob.size; offset += 65536) {
       const bytes = new Uint8Array(await blob.slice(offset, offset + 65536).arrayBuffer());
-      await invoke('media_write_save', { token, bytes: Array.from(bytes) });
+      await saveCommand('media_write_save', { token, bytes: Array.from(bytes) });
     }
-    await invoke('media_finish_save', { token });
+    await saveCommand('media_finish_save', { token });
     return true;
   } catch (error) {
     await invoke('media_abort_save', { token }).catch(() => undefined);

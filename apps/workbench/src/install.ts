@@ -7,6 +7,7 @@ import {
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type pg from 'pg';
+import { reportRestoredAddresses } from './capabilities.ts';
 import { installFiles } from './install-files.ts';
 import { demandInstalled } from './owner.ts';
 import { describe, Refusal } from './refusal.ts';
@@ -95,10 +96,11 @@ export async function rollback(db: pg.Pool, log: Log): Promise<void> {
     client.release();
   }
   log('已回退：旧页面恢复可写，协作数据和成员都保留。重新启用要再运行 install 和 init');
-  if (capabilities)
-    log(
-      '模型和音视频能力也恢复成启用前的配置，连同当时的供应商密钥；之后换过的要在旧页面重新填。重新启用工作台以后要再运行 enable-capabilities'
-    );
+  if (!capabilities) return;
+  log(
+    '模型和音视频能力也恢复成启用前的配置，连同当时的供应商密钥；之后换过的要在旧页面重新填。重新启用工作台以后要再运行 enable-capabilities'
+  );
+  await reportRestoredAddresses(db, log);
 }
 
 /** 允许命令服务的角色登录并设置口令。发给数据库的只有校验值，日志里看不到口令。 */

@@ -16,6 +16,24 @@
 - 在 Admin「媒体平台」列表新增、编辑或删除一项 ASR、TTS、音乐或视频能力。编辑时只在更换供应商密钥时输入 Key。图片模型或整组能力可通过 JSON 导入，提交前核对预览的移除项。
 - 既有 schema 28 使用安装页的 `upgrade-platform-capability.sql` 升到 29。新旧 Admin 都可使用 `media_admin_platform_configuration_self_write`，三参数版本通过 `p_change` 标识单条操作。数据库在同一把目录锁内比对修订、合并目标并写入审计。遇到版本冲突，重新读取后再修改。
 - `media_platform_configuration` 仅授予服务端 `service_role` 读取权限；普通管理员只能通过受保护 RPC 保存配置并读取去除私密字段的摘要。API Key、供应商地址、上游型号和请求路径不会进入 AiaoRX 同步表、浏览器产物或公开 `/api/models`、`/api/media/capabilities` 响应。
+- 供应商地址只收 https 的公网域名，用默认端口。带别的端口、IP、只有一段的主机名，以及 `localhost`、`local`、`internal` 结尾的域名，保存时拒绝，已经存着的读目录时也拒绝；有一条不合格，整份目录都读不出来。升级 API 之前用数据库属主列出存着的地址，不合格的先换掉：
+
+  ```sql
+  SELECT DISTINCT entry->>'baseUrl' AS base_url
+  FROM public.media_platform_configuration, jsonb_array_elements(models || capabilities) AS entry;
+  ```
+
+  schema 37 起还有两处，都要查：工作台的供应商密钥，合并公开时会写进目录；启用能力发布之前的备份，停用或回退时会写回目录。没装过工作台的，两处都是空的。
+
+  ```sql
+  SELECT '供应商密钥' AS source, base_url FROM media_private.provider_credentials
+  UNION
+  SELECT '启用前的备份', entry->>'baseUrl'
+  FROM media_private.platform_configuration_backup, jsonb_array_elements(models || capabilities) AS entry;
+  ```
+
+  正在公开的，没启用能力发布时在「媒体平台」页换，启用了在「供应商密钥」页换；供应商密钥里的都在「供应商密钥」页换。备份没有页面能改，记下来，停用或回退以后马上在「媒体平台」页换，命令也会写明是哪几条。
+
 - 图片模型的 `sizes/aspectRatios/qualities/complexities/counts`、Gemini 的 `imageOptions/thinkingLevels`，以及 ASR、TTS、音乐、视频的输入输出限制都由后台目录声明。未配置或停用能力时，接口明确返回不可用。
 - Cloudflare 配置 `RELAY_TASKS` Durable Object 与私有 `RELAY_RESULTS`、`MEDIA_INPUTS` 两个 R2 bucket。都不开公开访问，各配置 1 天生命周期规则；应用 24 小时清理前先确认账本终态，账本故障保留任务与密文并重试释放；上传后没有建任务的临时输入只靠生命周期规则回收。国内 Node 使用持久 SQLite 与加密文件目录，启动时恢复 alarm。
 - 浏览器接单带平台会话、公开模型 ID、提示词、单张模型参数、可选的短暂参考图片和设备任务令牌；后续查询、结果、确认与删除只用设备令牌。数量拆成独立单图任务顺序接单和结算。结果以 AES-GCM 密文暂存，成功保存本机后删除；保存失败保留原结果供续接。正式部署步骤见 [Cloudflare 发布](../cloudflare/local-first-pages.md#正式发布)与[国内部署](../../requirements/plans/dual-region-deployment.md)。
@@ -47,7 +65,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 1. 核对供应商运行策略，见下一节。
 2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38)，最后 [39](#平台同步-sql-0033schema-39)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
-4. 发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
+4. [核对存着的供应商地址](#平台模型与任务配置)，再发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
 
 以后给工作台加内容类型时注意：已经登记过的实体只能加可以为空、不必填的字段，其余要加的信息就新建实体，规则见[内容工作台](workbench.md)。`scripts/schema-manifest.mjs` 会拒绝不支持的改动。

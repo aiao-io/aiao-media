@@ -418,18 +418,18 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
     FROM (SELECT media_private.filled_fields(p_fields) AS v) r) f;
 $$;
 
--- 供应商地址：https，不带账号、参数和锚点。接口拿它拼请求，解析不了的地址会让整份目录读不出来，
--- 所以域名只收英文写法，比契约更严：不收方括号里的 IPv6 和 xn-- 开头的。
+-- 供应商地址：https 的公网域名，用默认端口，不带账号、参数和锚点；不收 IP、只有一段的主机名和本机、内网的域名。
+-- 规则和 api-contracts 的 isProviderBaseUrl 相同。接口读到不收的地址会让整份目录读不出来，
+-- 所以这里只会更严：域名只收英文写法，不收 xn-- 开头的。
 CREATE OR REPLACE FUNCTION media_private.provider_base_url_ok(p_value text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
   SELECT coalesce(pg_catalog.length(p_value) <= 2048
-    AND p_value ~ ('^https://[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?(:[0-9]{1,5})?'
+    AND p_value ~ ('^https://[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?(:443)?'
       '(/[^?#\\\u0001-\u0020\u007f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*)?$')
     AND p_value !~* '^https://([^/]*[.])?xn--'
-    AND coalesce(pg_catalog.substring(p_value, '^https://[^/:]+:([0-9]+)')::integer, 443) <= 65535
-    -- 最后一段是数字的会当成 IPv4 解析
-    AND (p_value !~* '^https://([^/:]*[.])?([0-9]+|0x[0-9a-f]*)(:[0-9]+)?(/|$)'
-      OR p_value ~ '^https://((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(:[0-9]+)?(/|$)'), false);
+    -- 至少两段；最后一段是数字的会当成 IPv4 解析
+    AND p_value ~ '^https://[^/:]+[.]'
+    AND p_value !~* '^https://[^/:]*[.]([0-9]+|0x[0-9a-f]*|localhost|local|internal)(:443)?(/|$)', false);
 $$;
 
 -- 供应商密钥：只收可见的英文字符。粘贴时多带的空格和换行会让请求发不出去。

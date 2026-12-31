@@ -116,8 +116,8 @@ export async function bounded(result: Response, max: number) {
   }
   return bytes;
 }
-/** 有界读取 JSON 请求，内容结构由调用方校验。 */
-export async function body<T = Record<string, unknown>>(request: Request, limit = 262144): Promise<T> {
+/** 有界读取 JSON 请求，同时给出正文的字节数，供调用方看过内容后再按更小的上限检查。 */
+export async function measuredBody(request: Request, limit: number): Promise<{ value: unknown; bytes: number }> {
   if (!request.headers.get('content-type')?.startsWith('application/json')) reject(400, '需要 JSON 请求。');
   const reader = request.body?.getReader();
   if (!reader) reject(400, '请求为空。');
@@ -140,10 +140,14 @@ export async function body<T = Record<string, unknown>>(request: Request, limit 
     offset += chunk.length;
   }
   try {
-    return JSON.parse(new TextDecoder().decode(value));
+    return { value: JSON.parse(new TextDecoder().decode(value)), bytes: length };
   } catch {
     return reject(400, 'JSON 无效。');
   }
+}
+/** 有界读取 JSON 请求，内容结构由调用方校验。 */
+export async function body<T = Record<string, unknown>>(request: Request, limit = 262144): Promise<T> {
+  return (await measuredBody(request, limit)).value as T;
 }
 /** 创建只向已配置产品后端发起请求的客户端。 */
 export function backend(env: WorkerEnv) {

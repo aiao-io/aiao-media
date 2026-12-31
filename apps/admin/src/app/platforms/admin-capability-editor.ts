@@ -1,4 +1,5 @@
 import {
+  isProviderBaseUrl,
   MINIMAX_ASR_MAX_DURATION_MS,
   validateMediaCapabilityCatalog,
   type MediaCapabilityOperation
@@ -7,6 +8,7 @@ import { EntityFormComponent } from '@aiao/rx-model-angular';
 import { structuralEqual, type EntityFormData, type FormValidationResult } from '@aiao/rx-model/headless';
 import { Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { CREDENTIAL_REASONS } from '../product-client';
 import {
   capabilityData,
   capabilityDefaults,
@@ -218,17 +220,15 @@ export class AdminCapabilityEditorComponent {
     }
     if (!row || this.replaceConnection) {
       const url = URL.parse(this.baseUrl.trim());
+      if (!url || !isProviderBaseUrl(url.href)) {
+        this.error.set(CREDENTIAL_REASONS.base_url_invalid);
+        return;
+      }
       if (
-        !url ||
-        url.protocol !== 'https:' ||
-        url.search ||
-        url.hash ||
-        url.username ||
-        url.password ||
         !/^\/[a-zA-Z0-9._~!$&'()*+,;=:@%/-]{1,180}$/.test(this.path.trim()) ||
         !/^[a-zA-Z0-9._:-]{1,128}$/.test(this.model.trim())
       ) {
-        this.error.set('请填写 HTTPS 供应商地址、以 / 开头的接口路径和上游模型。');
+        this.error.set('请填写以 / 开头的接口路径和上游模型。');
         return;
       }
       Object.assign(changes, {

@@ -66,12 +66,6 @@ const environment = (models = [imageModel, batchModel, geminiModel]) =>
     IMAGE_KEY: 'fixture-secret',
     GEMINI_KEY: 'fixture-gemini-secret'
   }) as WorkerEnv;
-const request = (value: unknown) =>
-  new Request('https://media.example.test/api/relay/tasks/00000000-0000-4000-8000-000000000001', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(value)
-  });
 
 test('platform catalog exposes each model resolution and quantity without upstream identifiers', async () => {
   const catalog = await platformCatalog(environment([imageModel, batchModel, editModel, geminiModel]));
@@ -146,7 +140,7 @@ test('platform catalog exposes each model resolution and quantity without upstre
 test('relay accepts only model-configured sizes and dispatches one image per task', async () => {
   const env = environment();
   const prepared = await platformImageInput(
-    request({ model: 'portrait-batch', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 1 }),
+    { model: 'portrait-batch', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 1 },
     env
   );
   assert.deepEqual(prepared.body, {
@@ -160,17 +154,11 @@ test('relay accepts only model-configured sizes and dispatches one image per tas
   assert.equal(prepared.protocol, 'openai');
   assert.equal(prepared.authHeader, 'authorization');
   await assert.rejects(
-    platformImageInput(
-      request({ model: 'square-only', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 1 }),
-      env
-    ),
+    platformImageInput({ model: 'square-only', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 1 }, env),
     /模型不支持此宽高比/
   );
   await assert.rejects(
-    platformImageInput(
-      request({ model: 'portrait-batch', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 2 }),
-      env
-    ),
+    platformImageInput({ model: 'portrait-batch', prompt: '测试', size: '1024x1536', aspectRatio: '2:3', n: 2 }, env),
     /参数无效/
   );
 });
@@ -220,7 +208,7 @@ test('Gemini uses its native generation contract and only declared image editing
   png.writeUInt32BE(1, 20);
   const image = png.toString('base64');
   const prepared = await platformImageInput(
-    request({
+    {
       model: 'gemini-image',
       prompt: '编辑图片',
       aspectRatio: '16:9',
@@ -228,7 +216,7 @@ test('Gemini uses its native generation contract and only declared image editing
       thinkingLevel: 'high',
       n: 1,
       referenceImage: { mimeType: 'image/png', data: image }
-    }),
+    },
     environment()
   );
   assert.equal(prepared.protocol, 'gemini');
@@ -251,14 +239,14 @@ test('Gemini uses its native generation contract and only declared image editing
   });
   await assert.rejects(
     platformImageInput(
-      request({
+      {
         model: 'square-only',
         prompt: '无编辑能力',
         size: '1024x1024',
         aspectRatio: '1:1',
         n: 1,
         referenceImage: { mimeType: 'image/png', data: image }
-      }),
+      },
       environment()
     ),
     /不支持图生图/
@@ -274,7 +262,7 @@ test('GPT Image editing uses the OpenAI multipart image edit endpoint', async ()
   png.writeUInt32BE(1, 20);
   const image = png.toString('base64');
   const prepared = await platformImageInput(
-    request({
+    {
       model: 'gpt-edit',
       prompt: '修改图片',
       size: '1024x1024',
@@ -283,7 +271,7 @@ test('GPT Image editing uses the OpenAI multipart image edit endpoint', async ()
       complexity: 'high',
       n: 1,
       referenceImage: { mimeType: 'image/png', data: image }
-    }),
+    },
     environment([imageModel, batchModel, editModel])
   );
   assert.equal(prepared.url, `${baseUrl}/images/edits`);

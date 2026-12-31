@@ -474,7 +474,8 @@ export const providerBaseUrlSamples: readonly CredentialSample[] = [
   { name: '只有域名', value: 'https://api.example.test', valid: true },
   { name: '带路径', value: 'https://api.example.test/v1', valid: true },
   { name: '末尾带斜杠', value: 'https://api.example.test/v1/', valid: true },
-  { name: '带端口', value: 'https://api.example.test:8443/v1', valid: true },
+  { name: '写明默认端口', value: 'https://api.example.test:443/v1', valid: true },
+  { name: '名字里带着 local 的普通域名', value: 'https://local.example.test/v1', valid: true },
   { name: '空文本', value: '', valid: false },
   { name: '不是 https', value: 'http://api.example.test/v1', valid: false },
   { name: '没有协议', value: 'api.example.test/v1', valid: false },
@@ -485,7 +486,17 @@ export const providerBaseUrlSamples: readonly CredentialSample[] = [
   { name: '带账号', value: 'https://user:secret@api.example.test/v1', valid: false },
   { name: '带参数', value: 'https://api.example.test/v1?key=1', valid: false },
   { name: '带锚点', value: 'https://api.example.test/v1#top', valid: false },
-  { name: '带反斜杠', value: 'https://api.example.test\\v1', valid: false }
+  { name: '带反斜杠', value: 'https://api.example.test\\v1', valid: false },
+  { name: '别的端口', value: 'https://api.example.test:8443/v1', valid: false },
+  { name: 'IPv4', value: 'https://10.0.0.1/v1', valid: false },
+  { name: '公网的 IPv4', value: 'https://203.0.113.7/v1', valid: false },
+  { name: '写成十六进制的 IPv4', value: 'https://0x7f000001/v1', valid: false },
+  { name: 'IPv6', value: 'https://[::1]/v1', valid: false },
+  { name: '只有一段的主机名', value: 'https://gateway/v1', valid: false },
+  { name: '本机', value: 'https://localhost/v1', valid: false },
+  { name: 'localhost 结尾', value: 'https://api.localhost/v1', valid: false },
+  { name: 'local 结尾', value: 'https://nas.local/v1', valid: false },
+  { name: 'internal 结尾', value: 'https://metadata.Internal/v1', valid: false }
 ];
 
 /** 供应商密钥。 */

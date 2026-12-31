@@ -420,6 +420,77 @@ test('AC8：地址和密钥不合格时拒绝，原来的密钥和目录不变�
     assert.equal(await everything(db), before);
   }));
 
+/** 规则收紧以前存下的地址：绕过密钥页直接写。 */
+const storeOldAddress = (db, ...ids) =>
+  db.query(
+    `INSERT INTO media_private.provider_credentials (connection_id, base_url, api_key)
+     SELECT id, 'https://marker-host.example.test:8443/v1', $2 FROM unnest($1::text[]) id
+     ON CONFLICT (connection_id) DO UPDATE SET base_url = excluded.base_url`,
+    [ids, MARKER]
+  );
+const addressMessage = name =>
+  `供应商连接「${name}」的地址不合格，请管理员在「供应商密钥」页换成 https 的公网域名，不能是 IP、内网名，也不能带端口`;
+
+test('以前存下的地址不合格：核对列出连接，用到它的公开条目合并被拒，目录不变；换掉以后能合并', () =>
+  withWorkbench(async (db, admin) => {
+    const hidden = model('b', { connectionId: 'old', visibility: 'internal' });
+    await merge(db, admin, [connection('main'), connection('old', { name: '旧线路' }), model('a'), hidden]);
+    await setKey(db, admin, 'main');
+    await storeOldAddress(db, 'old');
+    assert.deepEqual(await problems(db), [addressMessage('旧线路')]);
+    // 还是内部的，不影响别的合并
+    await merge(db, admin, [model('c')]);
+    const before = await everything(db);
+    await assert.rejects(
+      merge(db, admin, [model('b', { connectionId: 'old' })]),
+      refused(addressMessage('旧线路'), 'invalid-address')
+    );
+    assert.equal(await everything(db), before);
+    await setKey(db, admin, 'old');
+    await merge(db, admin, [model('b', { connectionId: 'old' })]);
+    assert.deepEqual(await modelIds(db), ['a', 'b', 'c']);
+    assert.deepEqual(await problems(db), []);
+  }));
+
+test('几个已公开的连接地址都不合格：可以逐个换掉或清掉，不会因为别的还没换而卡住', () =>
+  withWorkbench(async (db, admin) => {
+    const names = ['one', 'two', 'three'];
+    await merge(
+      db,
+      admin,
+      names.flatMap(name => [connection(name), model(name, { connectionId: name })])
+    );
+    await storeOldAddress(db, ...names);
+    // 重跑安装时照常对齐，最后的核对逐个列出来
+    await assert.rejects(install(db), error => {
+      for (const name of names) assert.ok(error.message.includes(addressMessage(`连接 ${name}`)), error.message);
+      assert.doesNotMatch(error.message, /marker/);
+      return true;
+    });
+    await setKey(db, admin, 'one');
+    await clearKey(db, admin, 'two');
+    assert.deepEqual(await problems(db), [addressMessage('连接 three')]);
+    await setKey(db, admin, 'three');
+    assert.deepEqual(await modelIds(db), ['one', 'three']);
+    await install(db);
+  }));
+
+test('启用之前：公开条目用到的连接地址不合格，演练列出来，启用被拒；只有内部条目在用的不拦', () =>
+  withWorkbench(
+    async (db, admin) => {
+      await merge(db, admin, [connection('main'), connection('old'), model('a'), model('b', { connectionId: 'old' })]);
+      await setKey(db, admin, 'main');
+      await storeOldAddress(db, 'old');
+      const message = addressMessage('连接 old');
+      assert.deepEqual((await value(db, 'SELECT media_private.workbench_capability_state()')).problems, [message]);
+      await assert.rejects(enable(db), { code: '55000', message: `主干上有发布不了的内容：${message}` });
+      await merge(db, admin, [model('b', { connectionId: 'old', visibility: 'internal' })]);
+      await enable(db);
+      assert.deepEqual(await modelIds(db), ['a']);
+    },
+    { enabled: false }
+  ));
+
 test('AC9：连接合并删除后密钥一起删掉，同标识的新连接没有密钥；操作记录写明是谁合并的', () =>
   withWorkbench(async (db, admin) => {
     const editor = await account(db, 'editor');

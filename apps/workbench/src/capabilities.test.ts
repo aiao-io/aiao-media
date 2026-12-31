@@ -147,6 +147,26 @@ test('主干上有发布不了的公开条目：逐条列出，不启用', () =>
     assert.deepEqual(await bench.models(), ['legacy']);
   }));
 
+test('启用前的配置里有不合格的地址：停用和回退照常恢复，并逐条写明要换掉哪些，不带地址', () =>
+  withBench(async bench => {
+    const warning = /读不出来[\s\S]*「媒体平台」页[\s\S]*图片模型「旧模型」\n {2}- 音视频能力「旧配音」$/;
+    await bench.exclusive(db =>
+      db.query(
+        `UPDATE public.media_platform_configuration
+         SET models = jsonb_set(models, '{0,baseUrl}', '"https://marker-host.example.test:8443"')
+             || jsonb_build_array(models->0 || '{"id": "good", "name": "新模型"}'),
+           capabilities = '[{"label": "旧配音", "baseUrl": "https://203.0.113.7/marker"}]'`
+      )
+    );
+    for (const command of ['disable-capabilities', 'rollback']) {
+      await bench.run('enable-capabilities --allow-empty');
+      const output = await bench.run(command);
+      assert.match(output, warning, command);
+      assert.doesNotMatch(output, /marker|新模型/, command);
+      assert.deepEqual(await bench.models(), ['legacy', 'good']);
+    }
+  }));
+
 test('不认识的参数、写了两遍的参数都拒绝', () =>
   withBench(async bench => {
     assert.match(await bench.refuse('enable-capabilities --force'), /只能跟 --dry-run 或 --allow-empty/);

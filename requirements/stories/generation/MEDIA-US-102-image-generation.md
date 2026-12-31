@@ -87,7 +87,7 @@ tags: [image, text-to-image, local-first, credits]
 
 - [本地创作入口](../../../apps/web/src/app/local-image-mvp.ts)及[界面](../../../apps/web/src/app/local-image-mvp.html)
 - [平台模型目录与请求协议](../../../apps/api/src/platform-models.ts)
-- [提示词序列化与校验](../../../apps/web/src/app/prompts/prompt-state.ts)
+- [提示词序列化与校验](../../../packages/api-contracts/src/prompt-state.ts)
 - [本地文件与作品存储](../../../apps/web/src/local-data/browser-media.ts)
 - [真实应用浏览器测试](../../../apps/web-e2e/src/local-first.spec.ts)
 

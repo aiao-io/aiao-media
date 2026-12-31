@@ -1,9 +1,15 @@
+import type { ProductRecordKind } from '@aiao-media/api-contracts';
 import { Entity, EntityBase, PropertyType, type UUID } from '@aiao/rx';
 
-export const MEDIA_SYNC_RECORD_KINDS = ['draft', 'provider', 'work'] as const;
-export type MediaSyncRecordKind = (typeof MEDIA_SYNC_RECORD_KINDS)[number];
+export type MediaSyncRecordKind = ProductRecordKind;
+/** 写成对象，类型里多一种或少一种都编译不过。 */
+const kinds = { draft: true, provider: true, work: true } satisfies Record<ProductRecordKind, true>;
+export const MEDIA_SYNC_RECORD_KINDS = Object.keys(kinds) as ProductRecordKind[];
 
-/** 与现有 Supabase media_sync_records 表一一对应的共享同步实体。 */
+/**
+ * 与现有 Supabase media_sync_records 表一一对应的共享同步实体。
+ * 用户端的本机同步库另有一份声明（apps/web 的 product-sync-store.ts），表名、字段和唯一索引的列要一样。
+ */
 @Entity({
   name: 'MediaSyncRecord',
   tableName: 'media_sync_records',

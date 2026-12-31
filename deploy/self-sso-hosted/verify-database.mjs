@@ -124,7 +124,22 @@ try {
   const client = createClient(env.url, anon, common);
   const password = randomUUID();
   const email = 'fixture@example.test';
-  const created = await system.auth.admin.createUser({ email, password, email_confirm: true });
+  /** 平台把账号分成员工和普通用户以后，没有一次性凭证就建不出账号；以前的平台没有这个函数，照旧建。 */
+  const createAccount = async (address, kind) => {
+    const { rows } = await db.query(
+      `SELECT to_regprocedure('platform_registry.open_account_ticket(text,text)') IS NOT NULL AS required`
+    );
+    const ticket =
+      rows[0].required &&
+      (await db.query('SELECT platform_registry.open_account_ticket($1,$2) AS ticket', [address, kind])).rows[0].ticket;
+    return system.auth.admin.createUser({
+      email: address,
+      password,
+      email_confirm: true,
+      ...(ticket && { app_metadata: { platform_user_provisioning: ticket } })
+    });
+  };
+  const created = await createAccount(email, 'staff');
   assert.ifError(created.error);
   const user = created.data.user.id;
   const tenant = randomUUID();
@@ -215,7 +230,7 @@ try {
   ]);
   assert.equal(await (await rpc('media_admin_authorized', media)).json(), true);
   const guestEmail = 'guest@example.test';
-  const guest = await system.auth.admin.createUser({ email: guestEmail, password, email_confirm: true });
+  const guest = await createAccount(guestEmail, 'staff');
   assert.ifError(guest.error);
   const guestId = guest.data.user.id;
   await db.query(`INSERT INTO platform_registry.tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'member')`, [
@@ -297,11 +312,7 @@ try {
     assert.equal(reply.status, 200, `${name} ${JSON.stringify(seen[name])}`);
   }
   assert.deepEqual([seen.account.role, seen.account.workbench, seen.users.total], ['admin', false, 2]);
-  const stranger = await system.auth.admin.createUser({
-    email: 'stranger@example.test',
-    password,
-    email_confirm: true
-  });
+  const stranger = await createAccount('stranger@example.test', 'customer');
   assert.ifError(stranger.error);
   for (const p_target of [stranger.data.user.id, randomUUID()]) {
     const reply = await rpc('media_console_credit_read', media, { p_target });

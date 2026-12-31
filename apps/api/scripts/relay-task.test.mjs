@@ -694,6 +694,69 @@ test('平台任务校验非法参数、未知模型与失效会话，上游零�
   assert.equal(t.calls.length, 0);
 });
 
+/** 只在被读到时才产生的 JSON 正文，记下实际读走了多少。 */
+function streamedBody(start, total) {
+  const encoder = new TextEncoder();
+  const chunk = encoder.encode('x'.repeat(65_536));
+  const progress = { read: 0 };
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        const part = progress.read === 0 ? encoder.encode(start) : chunk;
+        progress.read += part.length;
+        controller.enqueue(part);
+        if (progress.read >= total) controller.close();
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  return { progress, stream };
+}
+const createFrom = (t, stream) =>
+  worker.fetch(
+    new Request(`${origin}/api/relay/tasks/${t.task.id}`, {
+      method: 'PUT',
+      headers: {
+        origin,
+        authorization: 'Bearer fixture-session',
+        'content-type': 'application/json',
+        'x-relay-task-token': t.task.token
+      },
+      body: stream,
+      duplex: 'half'
+    }),
+    t.env
+  );
+
+for (const [label, prepare, start] of [
+  ['图片', setup, '{"model":"standard","n":1,"size":"1024x1024","prompt":"'],
+  ['音视频', mediaSetup, '{"kind":"audio","operation":"text-to-speech","text":"']
+])
+  test(`${label}任务的正文超过上限就停止读取，回 413 并说明是请求本身的问题`, async context => {
+    const t = prepare(context);
+    const { progress, stream } = streamedBody(start, 32 * 1024 * 1024);
+    const response = await createFrom(t, stream);
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), { error: '请求过大。', reason: 'request_invalid' });
+    assert.ok(progress.read < 6_000_000, `读了 ${progress.read} 字节`);
+    assert.equal(t.calls.length, 0);
+    assert.equal(t.holds.size, 0);
+  });
+
+test('音视频任务只带文字和引用，正文超过 64 KiB 就拒绝；图片任务要带参考图，同样大小照常处理', async context => {
+  const media = mediaSetup(context);
+  const refused = await media.create({ ...fixtureSpeech, text: '字'.repeat(22_000) });
+  assert.equal(refused.status, 413);
+  assert.equal((await refused.json()).reason, 'request_invalid');
+  assert.equal(media.calls.length, 0);
+  assert.equal(media.holds.size, 0);
+  context.mock.restoreAll();
+  const t = setup(context);
+  const invalid = await t.create({ ...image, prompt: '字'.repeat(22_000) });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error, '图片生成参数无效。');
+});
+
 test('桌面来源的预检放行任务接口的方法与令牌头', async () => {
   const response = await worker.fetch(
     new Request(`${origin}/api/relay/tasks/${crypto.randomUUID()}`, {

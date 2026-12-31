@@ -73,6 +73,10 @@
 	}
 
 	handle /api/* {
+		# 接口自己也按用途限制大小；这里放得下最大的一种：语音识别上传的 16 MiB WAV
+		request_body {
+			max_size 16MiB
+		}
 		reverse_proxy 127.0.0.1:8787
 	}
 

@@ -6,7 +6,7 @@ status: In Progress
 priority: High
 epic: MEDIA-EPIC-005
 created: 2026-12-22
-updated: 2026-12-24
+updated: 2026-12-31
 dependsOn: [MEDIA-US-309, MEDIA-US-209]
 tags: [admin, models, capabilities, credentials, tasks, cleanup]
 ---
@@ -27,7 +27,7 @@ tags: [admin, models, capabilities, credentials, tasks, cleanup]
 
 - `ProviderConnection`、`ImageModel`、`ImageModelOption`、`MediaCapability`、`CapabilityVoice` 五个实体和校验规则。
 - 合并时发布到 `media_platform_configuration`，API 读到的格式不变。
-- 供应商地址和 API Key 存私有表，由管理员在线设置和清除。
+- 供应商地址和 API Key 存私有表，由管理员在线设置和清除。地址只收 https 的公网域名，用默认端口；不收 IP、只有一段的主机名和 `localhost`、`local`、`internal` 结尾的域名。填写、保存和接口运行时用同一条规则（`isProviderBaseUrl`），数据库函数只会更严。规则收紧以前存下的不合格地址，由安装核对和启用演练列出是哪个连接；有公开条目在用它时合并被拒，不写进目录。
 - 能力发布启用后，旧媒体平台页和批量 JSON 导入下线，旧的写入方式停写，并有回退。没启用的部署照旧用旧页面。
 - 预占表记录能力类型、模型和结束时间；任务页按天、模型、类型汇总。
 - 联合部署放行新函数。

@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { ASR_AUDIO_MAX_BYTES } from '../../packages/api-contracts/src/index.ts';
 import { deploymentTemplates, mediaDeployment, mediaIngress, mediaProductIngress } from './config.mjs';
 
 const env = {
@@ -89,6 +90,14 @@ test('后台的缓存规则和独立部署的 Caddyfile 相同', async () => {
   const patterns = text => [...text.matchAll(/path_regexp (.+)$/gm)].map(match => match[1]);
   assert.equal(patterns(fragment).length, 2);
   assert.deepEqual(patterns(fragment), patterns(caddyfile));
+});
+
+test('两份入口都限制 /api/* 的请求体，上限正好放得下语音识别上传的 WAV', async () => {
+  const caddyfile = await readFile(new URL('../self-hosted/Caddyfile', import.meta.url), 'utf8');
+  for (const entry of [caddyfile, mediaIngress(mediaDeployment(env), routing), deploymentTemplates()['site.caddy']]) {
+    const [, size] = /handle \/api\/\* \{\s*(?:#.*\s*)?request_body \{\s*max_size (\d+)MiB\s*\}/.exec(entry) ?? [];
+    assert.equal(Number(size) * 1024 * 1024, ASR_AUDIO_MAX_BYTES);
+  }
 });
 
 test('只有业务模式转发命令服务，三个回环端口互不相同', () => {

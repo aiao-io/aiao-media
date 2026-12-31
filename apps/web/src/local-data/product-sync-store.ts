@@ -52,7 +52,8 @@ export interface ProductConflict {
   reason: string;
 }
 
-function models() {
+/** 本机同步库的实体。`Record` 的表名、字段和唯一索引的列要和 domain 的 `MediaSyncRecord` 一样。 */
+export function models() {
   @Entity({
     name: 'MediaSyncRecord',
     tableName: 'media_sync_records',

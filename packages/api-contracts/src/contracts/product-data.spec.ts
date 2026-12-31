@@ -85,6 +85,14 @@ describe('product transport field whitelists', () => {
   it('publishes only validated template snapshots', () => {
     expect(validatePublishedTemplate(template)).toEqual(template);
     expect(() => validatePublishedTemplate({ ...template, image: 'javascript:alert(1)' })).toThrow();
+    // 草稿会合并多出来的行，发布的模板不会：最多 1000 行
+    const lines = (count: number) => ({
+      ...template,
+      templateDocument: undefined,
+      prompt: Array(count).fill('行').join('\n')
+    });
+    expect(validatePublishedTemplate(lines(1000))).toEqual(lines(1000));
+    expect(() => validatePublishedTemplate(lines(1001))).toThrow();
     expect(() => validatePublishedTemplate({ ...template, templateDocument: { type: 'script' } })).toThrow();
   });
 

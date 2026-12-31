@@ -24,7 +24,7 @@ pub struct Saves(Mutex<HashMap<String, SaveSession>>);
 fn valid_save_name(name: &str) -> bool {
     name.len() <= 160
         && !name.contains(['/', '\\'])
-        && [".png", ".jpg", ".json", ".zip"]
+        && [".png", ".jpg", ".json", ".zip", ".wav", ".mp4", ".txt"]
             .iter()
             .any(|ext| name.ends_with(ext))
 }
@@ -313,5 +313,26 @@ mod tests {
         assert!(valid_save_name("aiao-sync-metadata.json"));
         assert!(!valid_save_name("../aiao-backup.zip"));
         assert!(!valid_save_name("aiao-backup.exe"));
+    }
+    #[test]
+    fn save_names_allow_every_exported_work() {
+        for name in [
+            "aiao-1.png",
+            "aiao-1.jpg",
+            "audio-1.wav",
+            "video-1.mp4",
+            "transcript-1.txt",
+        ] {
+            assert!(valid_save_name(name), "{name}");
+        }
+        for name in [
+            "audio-1.mp3",
+            "video-1.mov",
+            "transcript-1.txt.sh",
+            "..\\video-1.mp4",
+            "a/transcript-1.txt",
+        ] {
+            assert!(!valid_save_name(name), "{name}");
+        }
     }
 }

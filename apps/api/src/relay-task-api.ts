@@ -1,7 +1,7 @@
 import { isRelayTaskToken, relayTaskTokenHeader } from '@aiao-media/api-contracts';
 import { mediaProviderInput } from './media-provider.ts';
 import { platformImageInput } from './platform-models.ts';
-import { ProductApiError, endpoint, member, originAllowed, reject, uuid } from './product-http.ts';
+import { ProductApiError, endpoint, measuredBody, member, originAllowed, reject, uuid } from './product-http.ts';
 import { missingRelayTask, relayResultBytesHeader, relayTaskLimits, relayTaskOwnerHeader } from './relay-task.ts';
 import type { WorkerEnv } from './worker-env.ts';
 
@@ -33,6 +33,19 @@ async function checked<T>(input: Promise<T>): Promise<T> {
   }
 }
 
+/** 图片任务可能带一张参考图，正文最多这么大。 */
+const imageRequestBytes = 5_700_000;
+/** 音视频任务只有文字和引用。 */
+const mediaRequestBytes = 65_536;
+/** 接单的正文只读一次；看过是哪类任务，再按那一类的上限检查。 */
+async function submission(request: Request): Promise<{ value: unknown; media: boolean }> {
+  const { value, bytes } = await measuredBody(request, imageRequestBytes);
+  const kind = (value as { kind?: unknown } | null)?.kind;
+  const media = kind === 'audio' || kind === 'video';
+  if (media && bytes > mediaRequestBytes) reject(413, '请求过大。');
+  return { value, media };
+}
+
 /** 创建需要真实平台账号，续接和结清继续使用本机任务令牌。 */
 export function handleRelayTask(request: Request, env: WorkerEnv) {
   return endpoint(async () => {
@@ -48,12 +61,9 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
     const task = env.RELAY_TASKS.get(env.RELAY_TASKS.idFromName(`relay-task:${taskId}`));
     if (operation === 'PUT ') {
       const { userId } = await member(request, env);
-      const preview = await request
-        .clone()
-        .json<Record<string, unknown>>()
-        .catch(() => null);
-      if (preview?.kind === 'audio' || preview?.kind === 'video') {
-        const input = await checked(mediaProviderInput(request, env, userId));
+      const submitted = await checked(submission(request));
+      if (submitted.media) {
+        const input = await checked(mediaProviderInput(submitted.value, env, userId));
         return task.fetch('https://relay-task.internal/', {
           method: 'PUT',
           headers: {
@@ -78,7 +88,7 @@ export function handleRelayTask(request: Request, env: WorkerEnv) {
           })
         });
       }
-      const input = await checked(platformImageInput(request, env));
+      const input = await checked(platformImageInput(submitted.value, env));
       return task.fetch('https://relay-task.internal/', {
         method: 'PUT',
         headers: {

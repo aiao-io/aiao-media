@@ -6,7 +6,7 @@ status: In Review
 priority: High
 epic: MEDIA-EPIC-002
 created: 2026-11-20
-updated: 2026-12-27
+updated: 2026-12-31
 dependsOn: [MEDIA-US-108, MEDIA-US-109, MEDIA-US-202, MEDIA-US-301]
 tags: [tts, asr, music, video, generation, local-first, credits]
 ---
@@ -102,6 +102,10 @@ tags: [tts, asr, music, video, generation, local-first, credits]
 ## 2026-12-20 隔离复验
 
 补齐 Node 与开发代理的临时 WAV 输入。单进程最多 256 条、合计 64 MiB，核对所有者与过期时间，任务清理或到期回收。重启后尚未提交的引用失效，需要重新上传。Node 测试 9 项、开发代理 4 项、多模态浏览器 7 项通过。未使用正式供应商。
+
+## 2026-12-31 安装版下载
+
+生成页的下载和图片走同一套：浏览器照常走链接，安装版打开系统的保存对话框，能存 WAV、MP4 和 TXT，单个不超过 64 MiB。图库里下载音频和视频直接取原文件，不再经过预览地址。保存失败时写出原因。用例在 `media-generation.spec.ts`、`library-interactions.spec.ts`、桌面端的 `local-backend.spec.ts` 和 `files.rs`；没有在真机安装版上点过。
 
 ## References
 

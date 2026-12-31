@@ -115,7 +115,7 @@ AC15 还没有验：浏览器用例只模拟了组字和选字的按键，不能
 - [模板类型与套用检查](../../../apps/web/src/app/prompts/prompt-catalog.ts)、[公开目录的校验](../../../packages/api-contracts/src/contracts/product-data.mjs)
 - [首页快捷输入](../../../apps/web/src/app/home/quick-input.ts)及[单元测试](../../../apps/web/src/app/home/quick-input.spec.ts)
 - [瀑布流分列与封面比例](../../../apps/web/src/app/inspiration-feed.ts)及[元素宽度观察](../../../apps/web/src/app/element-width.directive.ts)
-- [提示词状态与序列化](../../../apps/web/src/app/prompts/prompt-state.ts)及[单元测试](../../../apps/web/src/app/prompts/prompt-state.spec.ts)
+- [提示词状态与序列化](../../../packages/api-contracts/src/prompt-state.ts)及[单元测试](../../../apps/web/src/app/prompts/prompt-state.spec.ts)
 - [Tiptap 输入组件](../../../apps/web/src/app/prompts/prompt-input.ts)、[运行时](../../../apps/web/src/app/prompts/prompt-editor-runtime.ts)及[焦点保护](../../../apps/web/src/app/prompts/prompt-focus.ts)
 - [草稿会话](../../../apps/web/src/app/prompts/studio-draft-session.ts)
 - [编辑器资源构建](../../../apps/web/scripts/build-prompt-assets.mjs)

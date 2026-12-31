@@ -52,6 +52,10 @@ BEGIN
           SELECT 2, NULL, NULL, d.place, d.message
           FROM media_private.trunk_duplicate_keys(v_workbench.team_id, v_workbench.app_id)
             WITH ORDINALITY AS d(record_id, message, place)
+          UNION ALL
+          SELECT 3, NULL, NULL, a.place, a.message
+          FROM media_private.provider_address_problems(v_workbench.team_id, v_workbench.app_id)
+            WITH ORDINALITY AS a(used, message, place) WHERE a.used
         ) p
       )
     )

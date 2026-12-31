@@ -31,9 +31,24 @@ export type StoredCapability = MediaCapability &
 const upstreamModel = /^[a-zA-Z0-9._:-]{1,128}$/;
 const requestPath = /^\/[a-zA-Z0-9._~!$&'()*+,;=:@%/-]{1,180}$/;
 
-/** 供应商地址：https，不带账号、参数和锚点。 */
+/** 以这些结尾的名字只在本机或内网里有效。 */
+const privateDomains = new Set(['localhost', 'local', 'internal']);
+/** 至少两段的公网域名。各种写法的 IPv4 都已由 URL 换成四段数字，IPv6 里没有点，算作一段。 */
+function publicHost(hostname: string): boolean {
+  const labels = hostname.replace(/\.$/, '').split('.');
+  const last = labels[labels.length - 1];
+  return labels.length > 1 && !/^\d+$/.test(last) && !privateDomains.has(last);
+}
+
+/**
+ * 供应商地址：https 的公网域名，用默认端口，不带账号、参数和锚点。不收 IP、只有一段的主机名和本机、内网的域名。
+ *
+ * 填写、保存和接口运行时都用这一条；工作台的数据库函数 `provider_base_url_ok` 只会更严。
+ */
 export function isProviderBaseUrl(value: unknown): value is string {
-  return typeof value === 'string' && /^https:\/\/[^/@?#\\\s]+(?:\/[^?#\\\s]*)?$/.test(value) && URL.canParse(value);
+  if (typeof value !== 'string' || !/^https:\/\/[^/@?#\\\s]+(?:\/[^?#\\\s]*)?$/.test(value)) return false;
+  const url = URL.parse(value);
+  return url !== null && url.port === '' && publicHost(url.hostname);
 }
 
 /** 供应商密钥：只收可见的英文字符，粘贴时多带的空格和换行会让请求发不出去。 */

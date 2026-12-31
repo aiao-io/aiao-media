@@ -1970,8 +1970,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         throw new Error('原图暂不可读。');
       });
       if (!nativeBackend) this.notify(downloadHint);
-    } catch {
-      this.notify('文件保存未完成，请重试；原图保留。');
+    } catch (error) {
+      const reason = error instanceof Error ? `原因：${error.message}` : '';
+      this.notify(`文件保存未完成，请重试；原图保留。${reason}`);
     }
   }
   async exportBackup() {
@@ -2710,18 +2711,9 @@ export class LocalImageMvp implements OnInit, OnDestroy {
         return;
       }
       if (work.kind !== 'audio' && work.kind !== 'video') return;
-      const existing = this.mediaPreview(work);
-      const url = existing ?? (await store.previewAsset(work.kind, work.jobId));
-      try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error('媒体下载失败。');
-        await saveDownload(
-          await response.blob(),
-          `${work.kind}-${work.jobId}.${work.kind === 'audio' ? 'wav' : 'mp4'}`
-        );
-      } finally {
-        if (!existing) store.release(url);
-      }
+      // 直接取原文件：安装版的 WebView 读不了自己的 blob 地址
+      const blob = await store.assetBlob(work.kind, work.jobId);
+      await saveDownload(blob, `${work.kind}-${work.jobId}.${work.kind === 'audio' ? 'wav' : 'mp4'}`);
     } catch (error) {
       this.mediaLibraryError.set(error instanceof Error ? error.message : '媒体下载失败，本机文件保留。');
     }

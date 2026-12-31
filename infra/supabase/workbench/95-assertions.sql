@@ -398,6 +398,9 @@ BEGIN
         WHERE r.namespace = 'media' AND r.entity = 'ProviderConnection' AND r.entity_id = c.connection_id);
   END IF;
 
+  -- 供应商地址不合格的连接，内部条目在用的和没人用的也列出来：等到公开时才发现，合并会被拒
+  RETURN QUERY SELECT a.message FROM media_private.provider_address_problems(v_workbench.team_id, v_workbench.app_id) a;
+
   -- 十一、能力发布启用以后有备份能回去，平台配置就是主干上配好密钥的那些，先后也相同
   IF 'platform-configuration' = ANY (v_workbench.kinds) <> EXISTS (SELECT 1 FROM media_private.platform_configuration_backup) THEN
     RETURN NEXT '能力发布的开关和启用前的备份对不上';

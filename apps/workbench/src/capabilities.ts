@@ -1,3 +1,4 @@
+import { isProviderBaseUrl } from '@aiao-media/api-contracts';
 import type pg from 'pg';
 import { demandInstalled } from './owner.ts';
 import { Refusal } from './refusal.ts';
@@ -76,15 +77,38 @@ export async function enableCapabilities(
   );
 }
 
+/**
+ * 停用能力部分以后，写回来的配置里如果有不合格的供应商地址，逐条说明要换掉哪些。只写名称，不写地址。
+ *
+ * 有一条不合格，接口就读不出整份目录。恢复本身不能因此拒绝，所以由做这件事的人马上改。
+ */
+export async function reportRestoredAddresses(db: pg.Pool | pg.PoolClient, log: Log): Promise<void> {
+  const { rows } = await db.query<{ title: string; baseUrl: unknown }>(
+    `SELECT e.title, e."baseUrl" FROM public.media_platform_configuration c CROSS JOIN LATERAL (
+       SELECT 1 AS part, n, '图片模型「' || (item->>'name') || '」' AS title, item->'baseUrl' AS "baseUrl"
+       FROM jsonb_array_elements(c.models) WITH ORDINALITY m(item, n)
+       UNION ALL
+       SELECT 2, n, '音视频能力「' || (item->>'label') || '」', item->'baseUrl'
+       FROM jsonb_array_elements(c.capabilities) WITH ORDINALITY m(item, n)
+     ) e WHERE c.id = 'default' ORDER BY e.part, e.n`
+  );
+  const unusable = rows.filter(({ baseUrl }) => !isProviderBaseUrl(baseUrl));
+  if (unusable.length === 0) return;
+  log('恢复的配置里有不合格的供应商地址，换掉之前整份目录都读不出来。马上在旧的「媒体平台」页改掉这些：');
+  for (const { title } of unusable) log(`  - ${title}`);
+}
+
 /** 停用能力部分，写回启用前的配置；提示词模板照常合并发布。没启用时什么都不做。 */
 export async function disableCapabilities(db: pg.Pool, log: Log): Promise<void> {
   await demandInstalled(db);
   const { rows } = await db.query<{ disabled: boolean }>(
     'SELECT media_private.workbench_disable_capabilities() AS disabled'
   );
+  const disabled = rows[0]?.disabled ?? false;
   log(
-    rows[0]?.disabled ?
+    disabled ?
       '已停用：模型和音视频能力恢复成启用前的配置，旧页面可以改了。主干上的记录和密钥都保留'
     : '模型和音视频能力没有启用，没有改动'
   );
+  if (disabled) await reportRestoredAddresses(db, log);
 }

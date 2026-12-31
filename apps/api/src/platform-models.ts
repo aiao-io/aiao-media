@@ -8,7 +8,7 @@ import {
   type PlatformModel
 } from '@aiao-media/api-contracts';
 import { platformConfigurationEnvironment, readPlatformConfiguration } from './platform-config.ts';
-import { body, fields, reject } from './product-http.ts';
+import { fields, reject } from './product-http.ts';
 import type { RelayTaskUsage } from './relay-credits.ts';
 import { base, providerAllowlist } from './relay-input.ts';
 import type { WorkerEnv } from './worker-env.ts';
@@ -195,7 +195,7 @@ export async function platformCatalog(env: WorkerEnv) {
 }
 
 /** 浏览器只提交平台模型标识、模型选项和可选的短暂参考图片。 */
-export async function platformImageInput(request: Request, env: WorkerEnv) {
+export async function platformImageInput(submitted: unknown, env: WorkerEnv) {
   const input = fields<{
     model: string;
     prompt: string;
@@ -207,7 +207,7 @@ export async function platformImageInput(request: Request, env: WorkerEnv) {
     thinkingLevel?: string;
     n: number;
     referenceImage?: { mimeType: string; data: string };
-  }>(await body(request, 5_700_000), [
+  }>(submitted, [
     'model',
     'prompt',
     'size',

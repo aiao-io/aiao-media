@@ -147,6 +147,13 @@ test('009 AC21：接近 5 MiB 的请求体完整送到命令服务，超过的�
   assert.equal(over.status, 413);
 });
 
+test('API 收得下语音识别上传的 16 MiB WAV，超过的在入口回 413', async () => {
+  const limit = 16 * 1024 * 1024;
+  const near = await fetchPage('/api/media-inputs/a', { body: Buffer.alloc(limit, 'a') });
+  assert.deepEqual([near.status, near.size], [200, limit]);
+  assert.equal((await fetchPage('/api/media-inputs/a', { body: Buffer.alloc(limit + 1, 'a') })).status, 413);
+});
+
 test('009 AC21、310 AC19：身份入口放行清单里的每一条，邀请、只给命令服务用的函数和管理接口都是 404', async () => {
   const listed = [
     ...tables.map(name => `/rest/v1/${name}?select=*`),

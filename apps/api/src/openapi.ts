@@ -1,4 +1,4 @@
-import { relayRefusals } from '@aiao-media/api-contracts';
+import { relayRefusals, type InstallationStatus } from '@aiao-media/api-contracts';
 import { createRoute, z } from '@hono/zod-openapi';
 
 const ApiErrorSchema = z.object({ error: z.string().openapi({ example: '请求数据无效。' }) }).openapi('ApiError');
@@ -18,15 +18,34 @@ const InstallationAuthSchema = z
   })
   .openapi('InstallationAuth');
 
+const MediaPlatformSsoSchema = z
+  .object({
+    mode: z.literal('platform-sso'),
+    appId: z.string().openapi({ example: 'aiao-media' }),
+    loginUrl: z.string().url().openapi({ example: 'https://login.example.com' }),
+    exchangeUrl: z.string().url(),
+    oauthClientId: z.string(),
+    url: z.string().url(),
+    anonKey: z.string(),
+    redirectUris: z.tuple([z.string().url(), z.string().url()]),
+    previousDataOrigin: z.string().url().optional().openapi({ description: '换登录域以前的数据源，用来找回旧副本' })
+  })
+  .openapi('MediaPlatformSso');
+
 const InstallationStatusSchema = z
   .object({
+    business: z.literal(true).optional().openapi({ description: '统一登录的部署才有这一项' }),
     initialized: z.boolean(),
     managed: z.boolean(),
     bootstrapRequired: z.boolean(),
-    auth: InstallationAuthSchema.nullable(),
+    auth: z.union([InstallationAuthSchema, MediaPlatformSsoSchema]).nullable(),
     icpFiling: z.string().optional().openapi({ example: '京ICP备12345678号-1' })
   })
   .openapi('InstallationStatus');
+
+/** 文档和契约的字段、可选与否都一样时才是 `true`，少写一个可选字段也算不一样。 */
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+true satisfies Same<z.infer<typeof InstallationStatusSchema>, InstallationStatus>;
 
 const InstallationInputSchema = z
   .object({

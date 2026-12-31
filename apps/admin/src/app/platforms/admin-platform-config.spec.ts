@@ -100,7 +100,9 @@ it.each([
   ['[null]', '[]', '平台配置目录无效'],
   ['[{}]', '[]', '每个图片模型都需要填写 id'],
   ['[{"id":"same"},{"id":"same"}]', '[]', '重复'],
-  ['[]', '[{}]', '每项媒体能力都需要填写']
+  ['[]', '[{}]', '每项媒体能力都需要填写'],
+  ['[{"id":"a","baseUrl":"https://203.0.113.7/v1"}]', '[]', '图片模型 JSON 里的供应商地址'],
+  ['[]', '[{"baseUrl":"https://gateway/v1","apiKey":"fixture-key"}]', '不能是 IP']
 ])('无效输入不能进入保存步骤 %s %s', async (models, capabilities, reason) => {
   const platformConfiguration = vi.fn(async () => ({ revision: 0, models: [], capabilities: [] }));
   const { fixture, root, button, enter } = await render({ platformConfiguration });
@@ -340,6 +342,33 @@ it('未修正的小数积分不能按旧积分保存，改成整数后可重试'
   button('保存能力').click();
   await fixture.whenStable();
   expect(writes).toBe(1);
+});
+
+it('单条能力的供应商地址要写公网域名，写成带端口、IP 或内网名时不提交', async () => {
+  const savePlatformCapability = vi.fn(async () => ({ revision: 1 }));
+  const { fixture, root, button } = await render({
+    platformConfiguration: async () => ({ revision: 0, models: [], capabilities: [] }),
+    savePlatformCapability
+  });
+  button('新增能力').click();
+  await fixture.whenStable();
+  const fill = (name: string, value: string) => {
+    const field = root.querySelector<HTMLInputElement>(name)!;
+    field.value = value;
+    field.dispatchEvent(new Event('input'));
+  };
+  fill('input[type=password]', crypto.randomUUID());
+  for (const address of ['https://api.example.test:8443/v1', 'https://203.0.113.7/v1', 'https://nas.local/v1']) {
+    fill('[name="providerBase"]', address);
+    button('保存能力').click();
+    await fixture.whenStable();
+    expect(root.querySelector('[role=alert]')?.textContent, address).toContain('不能是 IP');
+  }
+  expect(savePlatformCapability).not.toHaveBeenCalled();
+  fill('[name="providerBase"]', 'https://api.example.test/v1/');
+  button('保存能力').click();
+  await fixture.whenStable();
+  expect(savePlatformCapability).toHaveBeenCalledOnce();
 });
 
 it('MiniMax 转写接口路径带末尾斜杠时照样限制 500 秒，并按去掉末尾斜杠的路径保存', async () => {

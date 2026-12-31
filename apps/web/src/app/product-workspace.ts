@@ -88,6 +88,8 @@ interface EnablePlan {
 export class ProductWorkspaceController {
   private generation = 0;
   private captureVersion = 0;
+  /** 最近一次 `captureSoon` 的版本。作废以后要不要重采，只由这一次决定。 */
+  private latestCapture = 0;
   private previewVersion = 0;
   private closed = false;
   private replica: ProductReplica | null = null;
@@ -277,9 +279,11 @@ export class ProductWorkspaceController {
     }
   }
 
+  /** 停下 350 毫秒后采集。那时正忙就接着等，空闲了再采。 */
   captureSoon(): void {
     const version = ++this.captureVersion,
       generation = this.generation;
+    this.latestCapture = version;
     if (this.captureTimer) clearTimeout(this.captureTimer);
     this.captureTimer = setTimeout(() => {
       void this.capture(version, generation);
@@ -473,12 +477,16 @@ export class ProductWorkspaceController {
 
   private async capture(version: number, generation: number): Promise<void> {
     const replica = this.replica;
-    if (!replica || !this.current(generation) || this.frame.value.busy || this.port.busy()) return;
+    if (!replica || !this.current(generation)) return;
+    if (this.frame.value.busy || this.port.busy()) return this.captureSoon();
     // 第一次同步没做完：现在采集出来的冲突选完了也不算启用，等用户重试，那一轮会接着采集
     if (!this.port.profile()?.binding?.initialized) return;
     try {
       const snapshot = await this.port.snapshot(await replica.records());
-      if (!this.current(generation) || version !== this.captureVersion || this.frame.value.busy) return;
+      // 读的时候又改了：后一次采集已经在排队或在读，交给它。这里再排会让它也作废，两次互相作废就永远采不进去
+      if (!this.current(generation) || version !== this.latestCapture) return;
+      // 读的时候别的操作改了记录，或者正在进行：这份不能用，重新采
+      if (version !== this.captureVersion || this.frame.value.busy) return this.captureSoon();
       const changed = await replica.capture(snapshot.entries),
         conflicts = await replica.conflicts();
       if (this.current(generation))

@@ -140,9 +140,9 @@ Shared gates inherited from aiao-io/rxdb (same scripts and rules, scoped to this
 
 Not carried over: rxdb's `audit:workspace-patches`. It guards published packages against relying on workspace-only patches, but nothing here is published (every `package.json` is `private`), and the only patch (`typescript@6.0.3`) fixes a compiler crash while reporting diagnostics; it does not change emitted code, so the deployed artifacts are unaffected.
 
-Repository settings that a maintainer has to restore (the deploy cannot succeed until then; code cannot do this):
+The ruleset 「main 检查通过才能合并」 is active on `main`: a pull request can only be merged after `gate` (from `ci.yml`) passes.
 
-- `main` has no branch protection or ruleset yet, so `gate` and `pr-title` are not required checks: a pull request with red CI can still be merged. Protect `main` and require both `gate` (from `ci.yml`) and `pr-title` (from `pr-title.yml`).
+Repository settings that a maintainer has to restore (the deploy cannot succeed until then; code cannot do this):
 
 - Repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (they exist on aiao-io/rxdb, not here).
 - Repository (or `production` environment) variables `AIAO_SUPABASE_URL`, `AIAO_SUPABASE_ANON_KEY` and, if used, `AIAO_SUPABASE_STORAGE_URL`: without them the build has no account service and the deploy is refused.
@@ -168,7 +168,6 @@ Not checks: dev servers and previews (`dev*`, `serve*`, `preview`), local stack 
 
 Still open:
 
-- `main` has no branch protection or ruleset, so `gate` and `pr-title` are not required checks and a pull request with red CI can be merged. A maintainer has to protect `main` and require both (see the repository settings above).
 - Copied from aiao-io/rxdb and no longer following upstream changes (re-sync by hand when rxdb changes them): `scripts/commit-lint.mjs` (only the CI modes; only GitHub's `Revert "…"` is exempt; exactly one ASCII space after the colon), `scripts/commit-convention.mjs` (trimmed from rxdb's `scripts/commitizen.mjs`), `scripts/audit/workflow-action-pins.mjs` (rewritten on a YAML parser, `docker://` needs a digest), `scripts/ci/workflow-gate.mjs` (modelled on the `gate` job of rxdb's `ci-template.yml`), `.github/workflows/codeql.yml` and `dependency-review.yml`, the pull request and issue templates, and the requirement templates and review rules (from rxdb `requirements/app-template` and `requirements/reviews` at `bc30421`). `docker/sql/` stays vendored from aiao-io/aiao `v0.0.33` and is kept in step by `scripts/ci/rx-version.mjs`.
 - `pnpm peers check` reports one transitive warning inside the Nx toolchain (`@napi-rs/wasm-runtime` wants `@emnapi/core` `^1.7.1 || 2.0.0-beta.x`, `2.0.0-alpha.6` is installed); the same resolution was already in the lockfile before this branch and no direct dependency is involved.
 - The published `@aiao/*` packages still declare the `@aiao/source` export condition pointing at `src/`; that is an rxdb packaging issue.

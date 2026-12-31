@@ -362,7 +362,12 @@
               </div>
             }
             @if (downloadUrl(); as url) {
-              <a class="secondary" [download]="downloadName()" [href]="url">下载 {{ downloadName() }}</a>
+              <a class="secondary" [download]="downloadName()" [href]="url" (click)="downloadResult($event, url)">
+                下载 {{ downloadName() }}
+              </a>
+              @if (downloadError(); as reason) {
+                <p class="inline-alert" role="alert">{{ reason }}</p>
+              }
             }
             @if (!saved()) {
               <button class="secondary" [disabled]="busy()" (click)="retrySave()" type="button">重试保存到本机</button>
