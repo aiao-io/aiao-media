@@ -17,6 +17,7 @@ import {
   schemaMarker,
   schemaVersion
 } from './build-production-supabase-bundle.mjs';
+import { historicalSql } from './historical-database.mjs';
 import { renameSchemaVersion, toLegacySystemNames } from './legacy-system-names.mjs';
 import {
   bindVariables,
@@ -285,30 +286,10 @@ test('已有站点必须由原管理员接入，不能用安装向导添加新�
   }
 });
 
-/**
- * 停在某个 schema 的已部署库。schema 30 之前的库在 030 改名之前一直是 rxdb_* 旧名：
- * 平台 SQL 与产品迁移都按旧名执行，与这些库在线上的真实形态一致（030 不跑，它是改名本身）。
- *
- * 到 schema 39 为止的库装的是 0.0.33 或更早的平台 SQL。那一版存在 fixtures/platform-0.0.33 里，与 aiao-io/aiao 的 v0.0.33 逐字节相同，
- * 不随 docker/sql 换新：用仓库里现在的 SQL 搭旧库，升级换没换掉旧函数、旧数据要不要处理都看不出来。
- */
-const platformSqlFrozenAt = 39;
+/** 停在某个 schema 的已部署库，装的是当时的平台 SQL。 */
 async function historicalProject(version) {
   const db = await supabaseProject();
-  const legacyNames = version < renameSchemaVersion;
-  for (const relativePath of productionSources) {
-    const number = Number(/\/(\d{3})-[^/]+\.sql$/.exec(relativePath)?.[1] ?? 0);
-    if (relativePath.startsWith('infra/supabase/migrations/') && number > version) continue;
-    const frozen = version <= platformSqlFrozenAt && relativePath.startsWith('docker/sql/');
-    const sql = await readFile(
-      frozen ?
-        resolve(import.meta.dirname, 'fixtures/platform-0.0.33', basename(relativePath))
-      : resolve(application, relativePath),
-      'utf8'
-    );
-    await db.exec(legacyNames ? toLegacySystemNames(sql) : sql);
-  }
-  await db.exec(`COMMENT ON SCHEMA media_private IS 'aiao-media schema ${version}';`);
+  await db.exec(await historicalSql(version));
   return db;
 }
 

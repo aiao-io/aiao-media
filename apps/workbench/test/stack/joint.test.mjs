@@ -5,7 +5,7 @@
  * scripts/supabase/platform-standin.mjs 定的，令牌用这一套环境自己的密钥签。证明的是产品自己的判断；
  * 真的平台令牌、入口和私有网关由 deploy/self-sso-hosted/verify-database.mjs 和上线时的手工核对验收。
  *
- * 自己起一套环境；各条按先后执行，前面的建好数据，后面的接着用。
+ * 自己起一套环境，库是 0.0.33 建的，第一条升到最新；各条按先后执行，前面的建好数据，后面的接着用。
  * 要先启动 Docker。用法：pnpm nx run aiao-media-workbench:stack-test
  */
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { packageSelfSsoHosted } from '../../../../deploy/self-sso-hosted/package.mjs';
+import { historicalSql } from '../../../../scripts/supabase/historical-database.mjs';
 import {
   foreignTokens,
   grant,
@@ -54,6 +55,8 @@ import {
 } from './stack.mjs';
 import { syncWork } from './sync.mjs';
 import { template } from './template.mjs';
+
+program.database = () => historicalSql(39);
 
 const people = {};
 /** 组织里的一个账号，从媒体登录。`actions` 是平台给他的媒体权限。 */
@@ -121,6 +124,38 @@ async function merge(caller, title, items) {
 }
 
 let templates;
+/** 升级之前就有的草稿。 */
+const former = randomUUID();
+
+/** 以旧库的样子写下一位用户的作品：一份改过的草稿，一份删掉的。返回升级以后拿来对照的查询。 */
+async function writeFormerWork({ id: user }) {
+  const [workspace, removed] = [randomUUID(), randomUUID()];
+  const payload = JSON.stringify({
+    version: 1,
+    state: { document: { type: 'doc', content: [] }, fields: [], values: {} }
+  });
+  await owner.query('INSERT INTO public.media_workspaces (id, owner_id, request_id) VALUES ($1, $2, $1)', [
+    workspace,
+    user
+  ]);
+  for (const id of [former, removed])
+    await owner.query(
+      `INSERT INTO public.media_sync_records (id, "workspaceId", "sourceId", kind, payload, "createdBy", "updatedBy")
+       VALUES ($1, $2, $3, 'draft', $4, $5, $5)`,
+      [id, workspace, id, payload, user]
+    );
+  await owner.query('UPDATE public.media_sync_records SET "baseRevision" = 1, revision = 2 WHERE id = $1', [former]);
+  await owner.query('DELETE FROM public.media_sync_records WHERE id = $1', [removed]);
+  return {
+    records: () => rows('SELECT to_jsonb(r) AS row FROM public.media_sync_records r ORDER BY id'),
+    // 升级给日志加了 columnTimes 一列
+    log: table => rows(`SELECT to_jsonb(c) - 'columnTimes' AS row FROM public.${table} c ORDER BY id`),
+    rebuilt: [
+      { id: former, type: 'INSERT', revision: 2 },
+      { id: removed, type: 'DELETE', revision: null }
+    ]
+  };
+}
 
 check('009 AC19：发布包里的升级文件用 psql 一次升完；还没装工作台时平台管理员照常能用后台', async () => {
   const source = join(directory, 'browser');
@@ -137,19 +172,29 @@ check('009 AC19：发布包里的升级文件用 psql 一次升完；还没装�
   program.server = join(release, 'workbench/server.mjs');
 
   await owner.query(platformSchema);
-  // 结构真的停在旧版本的情形在 PGlite 里逐个试过，这里只看这个文件能不能用 psql 执行
-  await owner.query(`COMMENT ON SCHEMA media_private IS 'aiao-media schema 30'`);
+  people.visitor = await person('visitor', ['use']);
+  const work = await writeFormerWork(people.visitor);
+  const [records, log] = [await work.records(), await work.log('rx_change')];
+  assert.equal(log.length, 4);
   await upgrade();
   assert.equal(
     await value(`SELECT obj_description('media_private'::regnamespace, 'pg_namespace')`),
     'aiao-media schema 40'
   );
+  // 0.1.0 照业务表把旧日志重做一次：作品没动，换下来的原样留底，新日志里每条记录只有现在的样子
+  assert.deepEqual(await work.records(), records);
+  assert.deepEqual(await work.log('rx_change_before_rebuild'), log);
+  const rebuilt = await rows(
+    `SELECT "entityId" AS id, type, (patch->>'revision')::int AS revision FROM public.rx_change
+     WHERE "branchId" = 'main' ORDER BY "entityId" = $1 DESC`,
+    [former]
+  );
+  assert.deepEqual(rebuilt, work.rebuilt);
   await executeSso(await readFile(join(release, 'database/seed-templates.sql'), 'utf8'), platform.app, platform.tenant);
   people.owner = await person('owner', ['use', 'admin']);
   people.peer = await person('peer', ['use', 'admin']);
   people.editor = await person('editor', ['use', 'admin']);
   people.manager = await person('manager', ['admin']);
-  people.visitor = await person('visitor', ['use']);
   assert.deepEqual(await summary(people.peer), ['admin', false]);
   templates = await publicTemplates();
   assert.equal(Object.keys(templates).length, 11);
@@ -169,7 +214,9 @@ check('009 AC21：安装、初始化、启动命令服务都用文件给口令�
   assert.deepEqual(await summary(people.owner), ['admin', true]);
 });
 
-check('009 AC21：启用工作台以后，用户从媒体登录的两台设备照常同步作品', () => syncWork(people.visitor));
+check('009 AC21：启用工作台以后，用户从媒体登录的两台设备照常同步作品，升级之前的也拉得到', () =>
+  syncWork(people.visitor, [former])
+);
 
 check('009 AC21：启用以后按手册再升级一次，停服务、升级、安装、启动，成员和模板都不变', async () => {
   await addMember(people.owner, people.editor, roles.editor);

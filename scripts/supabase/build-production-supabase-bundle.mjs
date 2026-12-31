@@ -142,7 +142,8 @@ function digest(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-function withoutTransactionBoundaries(text) {
+/** 去掉文件自带的事务，由调用方放进一个事务里。 */
+export function withoutTransactionBoundaries(text) {
   return text.replace(transactionBoundary, '').trim();
 }
 
