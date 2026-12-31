@@ -5,7 +5,7 @@ self-hosted 安装后首次访问进入 `/admin/`，配置账号服务和管理�
 在仓库根目录启动本地开发环境：
 
 ```bash
-pnpm nx dev aiao-media
+pnpm dev
 ```
 
 需要 Node.js 26+、pnpm 和已启动的 Docker。首次运行自动初始化本地 Supabase 配置、拉起容器并迁移数据库、启动 Studio 管理页面，之后安装内容工作台，再启动 Web、Admin、API 和管理端的命令服务。
@@ -14,7 +14,7 @@ Web、Admin 和 API 就绪后自动打开[开发导航](http://127.0.0.1:8787/)�
 
 Admin 分两部分：提示词模板在工作台里改，经过推送和合并才公开；用户、积分、任务、媒体平台和操作记录是运营页，直接调用数据库函数。各部分的关系见[组成](#组成)。
 
-无需自动打开浏览器时使用 `AIAO_DEV_OPEN=false pnpm nx dev aiao-media`。
+无需自动打开浏览器时使用 `AIAO_DEV_OPEN=false pnpm dev`。
 
 | 服务              | 地址                                           |
 | ----------------- | ---------------------------------------------- |
@@ -32,15 +32,17 @@ Admin 分两部分：提示词模板在工作台里改，经过推送和合并�
 
 端口冲突时先停止占用服务，再重试启动，不自动换号；失败提示会列出占用进程的 pid、命令与目录。多个检出目录使用同一套固定端口，不能同时启动；可用 `COMPOSE_PROJECT_NAME` 隔离数据卷，已有数据卷的密码须与对应 `.env` 一致。
 
-交互终端默认使用 Nx TUI，可切换查看 Web、API、Admin 与数据库日志。使用 `pnpm nx dev aiao-media --tui=false` 输出普通日志。
+交互终端默认使用 Nx TUI，可切换查看 Web、API、Admin 与数据库日志。使用 `pnpm dev --tui=false` 输出普通日志。
 
 Ctrl-C 停止应用与日志进程；Supabase 容器继续运行并保留数据。Nx 被强制终止（如 `kill -9`）时，API、开发导航与日志进程会在数秒内自行退出，不会遗留进程占住固定端口。停止数据库：
 
 ```bash
-pnpm nx run aiao-media:supabase-down
+pnpm dev:down
 ```
 
 开发配置从 `infra/supabase/ports.env` 读取固定端口，从本地 `infra/supabase/.env` 读取凭据，不覆盖已有的 Worker `.dev.vars`。本地 Worker 的临时配置和服务端密钥生成在忽略的 `apps/api/.wrangler/local-dev/`，Web 应用只接收本地 URL 和公开 anon Key。命令服务的设置生成在忽略的 `apps/workbench/tmp/local-dev.env`，数据库口令每次启动都换，里面没有 JWT secret 和 service role key。
+
+要在本机看到登录按钮下面的 ICP 备案号，在仓库根目录的 `.env.local` 里写 `MEDIA_ICP_FILING=京ICP备12345678号-1`，重启 `pnpm dev`；`pnpm nx serve aiao-media` 也读它。这个文件不进 Git，号码也不会打进发布包：线上的写在部署环境里，见[联合部署说明](deploy/self-sso-hosted/README.md#发布)。
 
 开发导航只由绑定 `127.0.0.1` 的本地 Worker 提供，包含本地测试账号和数据库密码，不进入 Web 静态资源或生产部署产物。JWT secret 和 service role key 不写入导航页面。
 
