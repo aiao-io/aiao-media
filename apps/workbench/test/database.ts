@@ -10,6 +10,7 @@ import { createServer, type Socket } from 'node:net';
 
 /** `scripts/supabase/workbench-fixture.mjs` 里用到的那几个函数。它是脚本，没有类型声明。 */
 export interface Fixture {
+  emptyProject(): Promise<PGlite>;
   mediaProject(): Promise<PGlite>;
   installedProject(): Promise<PGlite>;
   /** 联合部署：数据库里有登录平台的替身，权限函数是联合版本。 */
@@ -36,6 +37,11 @@ export interface Fixture {
 }
 export const fixture: Fixture = await import(
   new URL('../../../scripts/supabase/workbench-fixture.mjs', import.meta.url).href
+);
+
+/** 停在某个 schema 的库当时执行过的 SQL，同样没有类型声明。 */
+export const { historicalSql }: { historicalSql(version: number): Promise<string> } = await import(
+  new URL('../../../scripts/supabase/historical-database.mjs', import.meta.url).href
 );
 
 /** 挂在端口上的数据库。`exclusive` 里直接用 PGlite，期间别的连接都等着。 */

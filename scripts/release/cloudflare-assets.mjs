@@ -7,6 +7,9 @@ import { productionUpgrades } from '../supabase/build-production-supabase-bundle
 import { missingCloudflareCredentials } from './release-account.mjs';
 
 const productRoot = resolve(import.meta.dirname, '../..');
+/** 40 → 41 的步骤。说明页是公开的静态文字，只能指到仓库里的手册。 */
+const changeLogManual =
+  'https://github.com/aiao-io/aiao-media/blob/main/deploy/supabase/platform-services.md#平台同步-sql-010schema-41';
 
 /** 管理端说明页。只有静态文字和下载链接，不带脚本，站内任何 `/admin/` 地址都显示它。 */
 export function adminNotice() {
@@ -40,6 +43,7 @@ export function adminNotice() {
       <ul>
 ${upgrades}
       </ul>
+      <p>40 → 41 从执行到提交，网站的读写都停着，要挑人少的时候。文件有四百多 KB，用 <code>psql</code> 执行，不要贴进 SQL 编辑器。数据库在 29 或更早的，从 29 → 30 起要连着做到 41，再让用户进来。步骤和要核对的输出见<a href="${changeLogManual}">平台同步 SQL 0.1.0</a>。</p>
       <p>发布不再内置模板的用户端之前，还要执行一次<a download href="/admin/seed-templates.sql">首批提示词模板</a>。</p>
     </main>
   </body>

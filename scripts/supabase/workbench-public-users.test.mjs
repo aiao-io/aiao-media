@@ -19,6 +19,7 @@ import {
   revoke,
   useClaims
 } from './platform-standin.mjs';
+import { accessOf, executable, policiesOf, tablePrivileges, withdrawPublicExecution } from './public-user-access.mjs';
 import {
   account,
   as,
@@ -79,22 +80,6 @@ const adjust = (user, delta, reason = '测试') =>
     'service_role'
   );
 
-/** 收回写给所有人的函数执行权，只留给原来的几个角色。普通用户能用的都要另外写明，不能靠它。 */
-const withdrawPublicExecution = db =>
-  db.exec(`DO $$
-    DECLARE v_signature text;
-    BEGIN
-      FOR v_signature IN
-        SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'platform_registry') AND p.proname !~ '^platform_'
-          AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype)
-          AND EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) g WHERE g.grantee = 0)
-      LOOP
-        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', v_signature);
-        EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO anon, authenticated, service_role', v_signature);
-      END LOOP;
-    END $$`);
-
 /** 装好工作台的联合部署，媒体已经对外开放。 */
 let db;
 /** 两个普通用户。 */
@@ -113,48 +98,6 @@ after(() => db.close());
 
 // ---- 授权和规则 ----
 
-/** 每张表、每个字段上某个角色实际有的权限，写给所有人的也算。 */
-const tablePrivileges = async role =>
-  new Set(
-    (
-      await rows(
-        db,
-        `WITH tables AS (
-           SELECT c.oid, c.oid::regclass::text AS name, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-             AND has_schema_privilege($1, n.oid, 'USAGE')
-         )
-         SELECT privilege || ' ' || name AS item FROM tables,
-           unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS privilege
-         WHERE has_table_privilege($1, tables.oid, privilege)
-         UNION ALL
-         SELECT privilege || ' ' || name || ' (' || a.attname || ')' FROM tables
-           JOIN pg_attribute a ON a.attrelid = tables.oid AND a.attnum > 0 AND NOT a.attisdropped,
-           unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS privilege
-         WHERE has_column_privilege($1, tables.oid, a.attnum, privilege)`,
-        [role]
-      )
-    ).map(row => row.item)
-  );
-const executable = async role =>
-  new Set(
-    (
-      await rows(
-        db,
-        `SELECT p.oid::regprocedure::text AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND has_schema_privilege($1, n.oid, 'USAGE')
-           AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype) AND has_function_privilege($1, p.oid, 'EXECUTE')`,
-        [role]
-      )
-    ).map(row => row.name)
-  );
-const policiesOf = role =>
-  rows(
-    db,
-    `SELECT p.polrelid::regclass::text AS name, p.polname AS policy, p.polpermissive AS permissive, p.polcmd AS command
-     FROM pg_policy p WHERE p.polroles && ARRAY[0, $1::regrole]::oid[]`,
-    [role]
-  );
 /** 登录限制的规则名：媒体自己的表都叫一个名字，存储和实时频道的表是共用的，各有一条。 */
 const signInPolicy = name =>
   ({ 'storage.objects': 'media_sso_objects', 'realtime.messages': 'media_sso_realtime' })[name] ?? 'media_sso_session';
@@ -170,13 +113,13 @@ const staffOnlyRestrictions = new Set(['rx_change 的 media_config_changes_scope
 /** 普通用户比员工多的权限，和少了的限制，逐条写明。 */
 async function deviations() {
   const found = [];
-  const [granted, staff] = [await tablePrivileges(customer), await tablePrivileges('authenticated')];
+  const [granted, staff] = [await tablePrivileges(db, customer), await tablePrivileges(db, 'authenticated')];
   for (const item of granted) if (!staff.has(item)) found.push(`比员工多：${item}`);
-  const staffFunctions = await executable('authenticated');
-  for (const name of await executable(customer))
+  const staffFunctions = await executable(db, 'authenticated');
+  for (const name of await executable(db, customer))
     if (!staffFunctions.has(name) && !platformOnly.has(name)) found.push(`比员工多：执行 ${name}`);
 
-  const [own, shared] = [await policiesOf(customer), await policiesOf('authenticated')];
+  const [own, shared] = [await policiesOf(db, customer), await policiesOf(db, 'authenticated')];
   const has = (list, { name, policy }) => list.some(item => item.name === name && item.policy === policy);
   const reached = new Set([...granted].map(item => item.replace(/^\w+ /, '').replace(/ \(.*$/, '')));
   for (const policy of own) {
@@ -207,41 +150,15 @@ async function deviations() {
 }
 
 test('普通用户的授权和规则没有一项比员工多，碰得到的每张表都带登录限制', async () => {
-  assert.ok((await tablePrivileges(customer)).size > 0, '普通用户还没有任何授权');
+  assert.ok((await tablePrivileges(db, customer)).size > 0, '普通用户还没有任何授权');
   assert.deepEqual(await deviations(), []);
 });
 
-/** 普通用户碰得到的每一项，平台自己给的不算。名字都带模式，写法和登录平台的名单一样。 */
-async function accessOf(role) {
-  await db.exec("BEGIN; SET LOCAL search_path = ''");
-  try {
-    const schemas = await rows(
-      db,
-      `SELECT privilege || ' schema ' || nspname AS item FROM pg_namespace, unnest(ARRAY['USAGE', 'CREATE']) AS privilege
-       WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' AND has_schema_privilege($1, oid, privilege)`,
-      [role]
-    );
-    const tables = [...(await tablePrivileges(role))];
-    const whole = new Set(tables.filter(item => !item.endsWith(')')));
-    return [
-      ...schemas.map(row => row.item).filter(item => item !== 'USAGE schema public'),
-      ...tables.filter(item => whole.has(item) || !whole.has(item.replace(/ \(.*$/, ''))),
-      ...[...(await executable(role))]
-        .map(name => `EXECUTE ${name}`)
-        .filter(item => !item.includes(' public.platform_')),
-      ...(await policiesOf(role)).map(policy => `policy ${policy.policy} on ${policy.name}`)
-    ]
-      .map(item => `${role} ${item}`)
-      .sort();
-  } finally {
-    await db.exec('ROLLBACK');
-  }
-}
 test('清单写全了普通用户碰得到的每一项，没有多也没有少', async () => {
   const listed = JSON.parse(
     await readFile(new URL('../../deploy/self-sso-hosted/public-user-access.json', import.meta.url), 'utf8')
   );
-  assert.deepEqual(Object.keys(listed).sort(), await accessOf(customer));
+  assert.deepEqual(Object.keys(listed).sort(), await accessOf(db, customer));
   for (const [item, reason] of Object.entries(listed)) assert.ok(reason.length >= 4, `${item} 没写为什么给`);
 });
 
@@ -262,22 +179,24 @@ const json = content => JSON.stringify(content);
 
 /** 连接、推送和拉取：函数、参数和表与同步适配器发出的一样。返回记录标识。 */
 async function synchronize(user, workspace, others) {
-  for (const name of ['rx_server_version', 'rx_server_protocol']) assert.ok(await call(name), name);
+  assert.ok(await call('rx_server_protocol'));
   const backend = await call('rx_backend_id');
   assert.deepEqual(await call('rx_caller_buckets'), ['public', `user:${user}`]);
   const [table] = await call('rx_check_rls', json([{ schema: 'public', table: 'media_sync_records' }]));
   assert.equal(table.rlsEnabled, true);
-  await call('rx_enable_sync_for_branch', json([{ id: 'main' }]));
-  await assert.rejects(call('rx_enable_sync_for_branch', json([{ id: 'other' }])), denied);
-  assert.ok(await call('rx_entity_sync_info', 'public', 'MediaSyncRecord'));
-  const entities = json([{ namespace: 'public', entity: 'MediaSyncRecord' }]);
-  assert.equal((await call('rx_entity_sync_infos', entities)).length, 1);
+  const registered = await call('rx_entity_sync_info', 'public', 'MediaSyncRecord');
+  assert.equal(registered.tableName, 'media_sync_records');
+  // 频道都加入以后重算待拉数，登记信息一次问齐
+  const entities = [{ namespace: 'public', entity: 'MediaSyncRecord' }];
+  assert.deepEqual(await call('rx_entity_sync_infos', json(entities)), [registered]);
 
   const target = { schema: 'public', table: 'media_sync_records' };
-  /** 一批同类的改动，返回每条的结果。 */
-  const push = async (type, ...items) => {
+  /** 每台设备一个编号，它的每条源变更再按先后编号：答复没收到时重推的是同样的编号，服务端靠它认出来。 */
+  const device = randomUUID();
+  let last = 0;
+  const change = (type, { id, ...patch }) => {
     const at = new Date().toISOString();
-    const log = ({ id, ...patch }, n) => ({
+    return {
       ...target,
       namespace: 'public',
       entity: 'MediaSyncRecord',
@@ -286,34 +205,35 @@ async function synchronize(user, workspace, others) {
       branchId: 'main',
       patch,
       inversePatch: null,
-      clientId: randomUUID(),
-      localId: n + 1,
+      clientId: device,
+      localId: ++last,
       transactionId: null,
       createdAt: at,
       updatedAt: at
-    });
-    const data = [{ ...target, data: items.map(item => ({ ...item, updatedBy: user })) }];
-    const inserts = [{ ...target, data: items.map(item => ({ ...item, createdBy: user, updatedBy: user })) }];
-    const [upserts, updates] = type === 'INSERT' ? [inserts, []] : [[], data];
+    };
+  };
+  /** 推一批：新建的整行、改过的几列，和对应的源变更。返回每条记录的结果。 */
+  const push = async ({ upserts = [], updates = [], changes }) => {
+    const group = items =>
+      items.length ? [{ ...target, data: items.map(item => ({ ...item, updatedBy: user })) }] : [];
     const receipt = await call(
       'rx_mutations',
-      json(upserts),
+      json(group(upserts.map(item => ({ ...item, createdBy: user })))),
       '[]',
-      json(items.map(log)),
+      json(changes),
       true,
-      json(updates),
+      json(group(updates)),
       true,
       '[]',
       backend
     );
-    return items.map(({ id }) => {
-      const { status, code } = receipt.entity_results.find(result => result.entityId === id);
-      return code ? `${status} ${code}` : status;
-    });
+    return receipt.entity_results.map(({ status, code }) => (code ? `${status} ${code}` : status));
   };
+  const create = (...items) => push({ upserts: items, changes: items.map(item => change('INSERT', item)) });
+  const revise = (...items) => push({ updates: items, changes: items.map(item => change('UPDATE', item)) });
   const id = randomUUID();
   const now = new Date().toISOString();
-  const row = {
+  const blank = {
     workspaceId: workspace,
     kind: 'draft',
     payload: draft('第一稿'),
@@ -323,26 +243,41 @@ async function synchronize(user, workspace, others) {
     createdAt: now,
     updatedAt: now
   };
+  const row = { ...blank, id, sourceId: randomUUID() };
   // 同一批里写进别人工作区的那条被拒绝，不影响自己的
-  const elsewhere = { ...row, id: randomUUID(), sourceId: randomUUID(), workspaceId: others.workspace };
-  assert.deepEqual(await push('INSERT', { ...row, id, sourceId: randomUUID() }, elsewhere), [
-    'applied',
-    'rejected 42501'
-  ]);
-  assert.deepEqual(await push('UPDATE', { id, payload: draft('第二稿'), baseRevision: 1, revision: 2 }), ['applied']);
-  assert.deepEqual(await push('UPDATE', { id, deleted: true, baseRevision: 2, revision: 3 }), ['applied']);
+  const elsewhere = { ...blank, id: randomUUID(), sourceId: randomUUID(), workspaceId: others.workspace };
+  assert.deepEqual(await create(row, elsewhere), ['applied', 'rejected 42501']);
+  assert.deepEqual(await revise({ id, payload: draft('第二稿'), baseRevision: 1, revision: 2 }), ['applied']);
+
+  // 没收到答复的设备再推一次：收过的不重复写；这中间又改了的，只写没收过的那几列
+  const resent = { ...blank, id: randomUUID(), sourceId: randomUUID() };
+  const first = change('INSERT', resent);
+  const edit = { payload: draft('没收到答复又改了'), baseRevision: 1, revision: 2 };
+  for (let n = 0; n < 2; n++)
+    assert.deepEqual(await push({ upserts: [resent], changes: [first] }), ['applied'], `第 ${n + 1} 次`);
+  assert.deepEqual(
+    await push({ upserts: [{ ...resent, ...edit }], changes: [first, change('UPDATE', { id: resent.id, ...edit })] }),
+    ['applied']
+  );
+
+  // 一个作品只有一条记录：换一个标识再建一次，整批退回，并说明撞上了哪一条规则
+  const twin = { ...blank, id: randomUUID(), sourceId: row.sourceId };
+  await assert.rejects(create({ ...blank, id: randomUUID(), sourceId: randomUUID() }, twin), { code: '23505' });
+
+  assert.deepEqual(await revise({ id, deleted: true, baseRevision: 2, revision: 3 }), ['applied']);
   const gone = { id: randomUUID(), deleted: true, baseRevision: 1, revision: 2 };
-  assert.deepEqual(await push('UPDATE', gone, { ...gone, id: others.record }), ['rejected RX001', 'rejected 42501']);
+  assert.deepEqual(await revise(gone, { ...gone, id: others.record }), ['rejected RX001', 'rejected 42501']);
   const probe = { namespace: 'public', entity: 'MediaSyncRecord', bucket: null, afterId: 0, excludeIds: [] };
-  assert.deepEqual(await call('rx_pending_change_counts', json([probe]), ['main']), [3]);
+  assert.deepEqual(await call('rx_pending_change_counts', json([probe]), ['main']), [5]);
   const changes = await rows(
     db,
-    `SELECT type FROM public.rx_change WHERE id > 0 AND bucket IS NULL AND namespace = 'public' AND entity = 'MediaSyncRecord'
-       AND "branchId" = 'main' ORDER BY id LIMIT 1000`
+    `SELECT type, "entityId" = $1 AS first FROM public.rx_change WHERE id > 0 AND bucket IS NULL AND namespace = 'public'
+       AND entity = 'MediaSyncRecord' AND "branchId" = 'main' ORDER BY id LIMIT 1000`,
+    [id]
   );
   assert.deepEqual(
-    changes.map(change => change.type),
-    ['INSERT', 'UPDATE', 'UPDATE']
+    changes.map(({ type, first }) => `${type} ${first ? '第一条' : '第二条'}`),
+    ['INSERT 第一条', 'UPDATE 第一条', 'INSERT 第二条', 'UPDATE 第二条', 'UPDATE 第一条']
   );
   return id;
 }
@@ -463,6 +398,29 @@ test('普通用户能用用户端的全部数据库操作，和员工走同一�
   });
 });
 
+test('同步用的函数一个都不多给：收回清单里的任何一个，同步就走不完', async () => {
+  const functions = [...(await executable(db, customer))].filter(name => name.startsWith('rx_'));
+  assert.ok(functions.length > 20);
+  /** 一个新来的人从头同步一遍。 */
+  const newcomer = async name => {
+    const user = await publicUser(db, name);
+    const workspace = await asPublic(db, user, () => call('media_ensure_workspace', randomUUID()));
+    return () => asPublic(db, user, () => synchronize(user, workspace.id, used.ada));
+  };
+  await (
+    await newcomer('with-all')
+  )();
+  for (const name of functions) {
+    const run = await newcomer(`without-${name.replace(/\W.*$/, '')}`);
+    await db.exec(`REVOKE EXECUTE ON FUNCTION public.${name} FROM platform_customer`);
+    try {
+      await assert.rejects(run(), undefined, `${name} 没有用到`);
+    } finally {
+      await db.exec(`GRANT EXECUTE ON FUNCTION public.${name} TO platform_customer`);
+    }
+  }
+});
+
 /** 这个人读得到的全部数据。表名、哪一列是本人写在这里，少一张表用例会报出来。 */
 const ownerOf = {
   media_workspaces: ['owner_id'],
@@ -476,7 +434,7 @@ const ownerOf = {
   'realtime.messages': []
 };
 test('两个普通用户之间、普通用户和员工之间都读不到对方的数据', async () => {
-  const readable = [...(await tablePrivileges(customer))].filter(
+  const readable = [...(await tablePrivileges(db, customer))].filter(
     item => item.startsWith('SELECT ') && !item.endsWith(')')
   );
   assert.deepEqual(readable.map(item => item.slice(7)).sort(), Object.keys(ownerOf).sort());
@@ -649,26 +607,169 @@ test('日志写的是哪个实体，改的就得是哪一行：不能拿自己�
     [randomUUID(), { entity: 'MediaFileRecord', patch: {} }],
     [randomUUID(), { entity: 'MediaSyncRecord', namespace: 'other', patch: {} }]
   ];
+  // 推送先看表登记成了哪个实体，对不上的整批退回，什么都没写
+  const mismatched = { code: 'RX002' };
   const before = await logged();
   for (const [id, log] of attempts) {
     await assert.rejects(
       asPublic(db, ben, () => disguise(ben, used.ben, id, log)),
-      denied,
+      mismatched,
       json(log)
     );
     await assert.rejects(
       as(db, used.staff.user, () => disguise(used.staff.user, used.staff, id, log)),
-      denied,
+      mismatched,
       json(log)
     );
   }
   assert.equal(await logged(), before);
 });
 
+const table = 'media_sync_records';
+const entity = 'MediaSyncRecord';
+const at = () => new Date().toISOString();
+/** 自己的一份新草稿。 */
+const freshDraft = (user, workspace, patch = {}) => ({
+  id: randomUUID(),
+  workspaceId: workspace,
+  sourceId: randomUUID(),
+  kind: 'draft',
+  payload: draft('新的'),
+  deleted: false,
+  revision: 1,
+  baseRevision: 0,
+  createdBy: user,
+  updatedBy: user,
+  createdAt: at(),
+  updatedAt: at(),
+  ...patch
+});
+const logsOf = ids =>
+  rows(
+    db,
+    `SELECT type, entity, "branchId", "entityId", "afterData", patch FROM public.rx_change WHERE "entityId" = ANY ($1) ORDER BY id`,
+    [ids]
+  );
+
+test('日志照真正落库的行写：载荷里另外说的内容不算，换个实体名整批退回，别人的记录改不了也留不下日志', async () => {
+  const everyone = { ben: work => asPublic(db, ben, work), staff: work => as(db, used.staff.user, work) };
+  for (const [name, run] of Object.entries(everyone)) {
+    const own = used[name];
+    const row = freshDraft(own.user, own.workspace);
+    const push = log =>
+      run(() =>
+        pushRaw([{ table, entity, entityId: row.id, type: 'INSERT', ...log }], { upserts: [{ table, data: [row] }] })
+      );
+    for (const log of [{ entity: 'MediaPromptTemplate' }, { entity: 'Any' }, { namespace: 'other' }])
+      await assert.rejects(push(log), { code: 'RX002' }, json(log));
+    assert.deepEqual(await logsOf([row.id]), []);
+
+    await push({ patch: { ...row, workspaceId: used.ada.workspace, payload: '假的' } });
+    const [log, ...rest] = await logsOf([row.id]);
+    assert.deepEqual(rest, []);
+    for (const written of [log.afterData, log.patch])
+      assert.deepEqual([written.workspaceId, written.payload], [own.workspace, row.payload], name);
+
+    const before = await logged();
+    const theirs = { id: used.ada.record, deleted: true, baseRevision: 3, revision: 4, updatedBy: own.user };
+    const result = await run(() =>
+      call(
+        'rx_mutations',
+        '[]',
+        '[]',
+        json([{ table, entity, namespace: 'public', entityId: theirs.id, type: 'UPDATE', patch: theirs, localId: 1 }]),
+        true,
+        json([{ table, data: [theirs] }]),
+        true
+      )
+    );
+    assert.deepEqual(
+      result.entity_results.map(item => `${item.status} ${item.code}`),
+      ['rejected 42501']
+    );
+    assert.equal(await logged(), before, name);
+  }
+});
+
+test('表上的规则少了一条时，日志这一层仍然拒绝，整批退回', async () => {
+  const workspace = await value(db, 'SELECT id FROM public.media_workspaces WHERE owner_id = $1', [admin]);
+  const before = [await logged(), (await rows(db, 'SELECT id FROM public.media_prompt_templates')).length];
+  const refusal = { ...denied, message: 'The change does not belong to the caller' };
+  await db.exec(`ALTER TABLE public.media_prompt_templates DISABLE ROW LEVEL SECURITY;
+    GRANT SELECT, INSERT, UPDATE ON public.media_prompt_templates TO platform_customer`);
+  try {
+    const everyone = [
+      [ben, work => asPublic(db, ben, work)],
+      [used.staff.user, work => as(db, used.staff.user, work)]
+    ];
+    for (const [user, run] of everyone) {
+      const id = randomUUID();
+      const data = {
+        id,
+        workspaceId: workspace,
+        key: id,
+        title: '模板',
+        prompt: '画',
+        tags: [],
+        enabled: true,
+        revision: 1,
+        createdBy: user,
+        updatedBy: user,
+        createdAt: at(),
+        updatedAt: at()
+      };
+      const log = { table: 'media_prompt_templates', entity: 'MediaPromptTemplate', entityId: id, type: 'INSERT' };
+      const upserts = [{ table: 'media_prompt_templates', data: [data] }];
+      await assert.rejects(
+        run(() => pushRaw([{ ...log, patch: data }], { upserts })),
+        refusal
+      );
+    }
+  } finally {
+    await db.exec(`REVOKE ALL ON public.media_prompt_templates FROM platform_customer;
+      ALTER TABLE public.media_prompt_templates ENABLE ROW LEVEL SECURITY`);
+  }
+  assert.deepEqual([await logged(), (await rows(db, 'SELECT id FROM public.media_prompt_templates')).length], before);
+});
+
+test('一次推一批、直接写表，普通用户和员工都照常记日志，只有本人读得到', async () => {
+  const people = [
+    [await publicUser(db, 'batch'), work => asPublic(db, people[0][0], work)],
+    [await employee(db, 'batch-staff'), work => as(db, people[1][0], work)]
+  ];
+  for (const [user, run] of people) {
+    const { id: workspace } = await run(() => call('media_ensure_workspace', randomUUID()));
+    const items = Array.from({ length: 30 }, () => freshDraft(user, workspace));
+    const ids = items.map(item => item.id);
+    const logs = (type, list) => list.map(item => ({ table, entity, entityId: item.id, type, patch: item }));
+    const edits = (revision, patch) =>
+      ids.map(id => ({ id, baseRevision: revision - 1, revision, updatedBy: user, ...patch }));
+    await run(async () => {
+      await pushRaw(logs('INSERT', items), { upserts: [{ table, data: items }] });
+      for (const list of [edits(2, { payload: draft('改过') }), edits(3, { deleted: true })])
+        await pushRaw(logs('UPDATE', list), { updates: [{ table, data: list }] });
+      // 不经过推送函数，按接口直接改一行
+      await db.query(
+        `UPDATE public.media_sync_records SET deleted = false, "baseRevision" = 3, revision = 4 WHERE id = $1`,
+        [ids[0]]
+      );
+    });
+    const written = await logsOf(ids);
+    assert.deepEqual(
+      ['INSERT', 'UPDATE'].map(type => written.filter(log => log.type === type).length),
+      [30, 61]
+    );
+    assert.ok(written.every(log => log.entity === entity && log.branchId === 'main'));
+    const count = () => value(db, 'SELECT count(*)::int FROM public.rx_change WHERE "entityId" = ANY ($1)', [ids]);
+    assert.equal(await run(count), 91);
+    assert.equal(await asPublic(db, ben, count), 0);
+    assert.equal(await as(db, used.staff.user, count), 0);
+  }
+});
+
 test('管理员的配置照常推送：新增、修改、删除，同一批里新增又删除', async () => {
   const workspace = await value(db, 'SELECT id FROM public.media_workspaces WHERE owner_id = $1', [admin]);
-  const table = 'media_prompt_templates';
-  const entity = 'MediaPromptTemplate';
+  const [table, entity] = ['media_prompt_templates', 'MediaPromptTemplate'];
   const [kept, brief] = [randomUUID(), randomUUID()];
   const now = new Date().toISOString();
   const shape = {
@@ -703,7 +804,8 @@ test('管理员的配置照常推送：新增、修改、删除，同一批里�
   );
   assert.deepEqual(
     changes.map(change => `${change.type} ${change.kept ? '留过的' : '没留的'}`),
-    ['INSERT 留过的', 'UPDATE 留过的', 'DELETE 留过的', 'INSERT 没留的', 'DELETE 没留的']
+    ['INSERT 留过的', 'UPDATE 留过的', 'DELETE 留过的'],
+    '同一批里新增又删除的，库里什么都没变，不记日志'
   );
 });
 
@@ -724,7 +826,6 @@ async function shutOut(user, token) {
       assert.equal(Number((await call('media_sync_status')).records), 0);
       await assert.rejects(call('media_ensure_workspace', randomUUID()), denied);
       await assert.rejects(call('media_submit_task_reports', '[]'), denied);
-      await assert.rejects(call('rx_enable_sync_for_branch', json([{ id: 'main' }])), denied);
       await assert.rejects(
         db.query(`INSERT INTO storage.objects (bucket_id, name) VALUES ('aiao-media-images', $1)`, [
           used.ada.image.path
@@ -802,8 +903,8 @@ test('被拒绝时问得到原因：应用没开放、没有使用权限、在�
 });
 
 test('还没同意协议的令牌在媒体里没有任何授权', async () => {
-  assert.deepEqual([...(await tablePrivileges(pending))], []);
-  const own = [...(await executable(pending))].filter(name => !name.startsWith('platform_'));
+  assert.deepEqual([...(await tablePrivileges(db, pending))], []);
+  const own = [...(await executable(db, pending))].filter(name => !name.startsWith('platform_'));
   assert.deepEqual(own, []);
   await assert.rejects(
     asPublic(db, ada, () => call('media_sso_member_authorized'), { role: pending }),
@@ -812,9 +913,9 @@ test('还没同意协议的令牌在媒体里没有任何授权', async () => {
 });
 
 test('普通用户打不开后台：管理、工作台和成员函数都拒绝，给了管理权限代码也不行', async () => {
-  const management = [...(await executable('authenticated'))].filter(name => /admin|console|rx_team/.test(name));
+  const management = [...(await executable(db, 'authenticated'))].filter(name => /admin|console|rx_team/.test(name));
   assert.ok(management.length > 50);
-  const granted = await executable(customer);
+  const granted = await executable(db, customer);
   assert.deepEqual(
     management.filter(name => granted.has(name)),
     []
@@ -1294,9 +1395,9 @@ test('员工也能清；当过管理员或工作台成员的明确拒绝，没�
 });
 
 test('登录文件重跑不改变授权；平台还没有普通用户时报清楚的错误，什么都不改', async () => {
-  const before = await accessOf(customer);
+  const before = await accessOf(db, customer);
   await db.exec(await mediaSso());
-  assert.deepEqual(await accessOf(customer), before);
+  assert.deepEqual(await accessOf(db, customer), before);
   for (const name of [
     'public.platform_has_customer_permission(text, text)',
     'public.platform_can_enter_app(text)',
@@ -1308,7 +1409,7 @@ test('登录文件重跑不改变授权；平台还没有普通用户时报清�
     await db.exec('ROLLBACK');
     const [, schema, original, parameters] = name.match(/^(\w+)\.(\w+)(\(.*\))$/);
     await db.exec(`ALTER FUNCTION ${schema}.renamed${parameters} RENAME TO ${original}`);
-    assert.deepEqual(await accessOf(customer), before);
+    assert.deepEqual(await accessOf(db, customer), before);
   }
 });
 

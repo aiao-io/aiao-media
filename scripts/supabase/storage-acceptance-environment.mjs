@@ -199,13 +199,13 @@ export async function storageAcceptanceEnvironment(browserOrigin, options = {}) 
         sql
       );
     },
-    async start() {
+    /** 起好容器，装上产品的结构：默认是现在的生产初始化包，验证升级的给出旧库的 SQL。 */
+    async start(database = async () => (await buildProductionBundle(resolve(directory, 'bootstrap.sql'))).sql) {
       console.log(`Starting isolated PostgreSQL, Auth${options.storage === false ? '' : ', Storage'} and Kong.`);
       await compose(['up', '-d', '--wait', '--wait-timeout', '180']);
       if (options.storage === false)
         await execute(await readFile(resolve(root, 'infra/supabase/migrations/001-local-storage-standin.sql'), 'utf8'));
-      const { sql } = await buildProductionBundle(resolve(directory, 'bootstrap.sql'));
-      await execute(sql);
+      await execute(await database());
       await execute(
         'CREATE SCHEMA storage_acceptance; GRANT USAGE ON SCHEMA storage_acceptance TO anon, authenticated, service_role;'
       );

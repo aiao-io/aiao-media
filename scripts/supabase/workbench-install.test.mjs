@@ -742,3 +742,28 @@ test('产品的 SQL 装好以后，协作包自己的核对照样通过；只重
     await installPackage(db);
     assert.deepEqual(await problems(db), []);
   }));
+
+test('0.0.33 的协作包装过的库：它留下的空表不碰，重装以后两边的核对都通过', () =>
+  withDatabase(installedProject, async db => {
+    const admin = await account(db, 'admin');
+    await initialize(db, admin);
+    await merge(db, admin, { one: template('cup') });
+    // 协作包 0.1.0 不再建这张表，也不删旧的。写法与 0.0.33 的迁移 202612200290 相同
+    await db.exec(`
+      CREATE TABLE admin_private.catalog_item_ids (
+        entity_id text PRIMARY KEY,
+        team_id text NOT NULL,
+        app_id text NOT NULL,
+        FOREIGN KEY (team_id, app_id) REFERENCES admin_private.workspaces(team_id, app_id) ON DELETE CASCADE
+      );
+      REVOKE ALL ON admin_private.catalog_item_ids FROM PUBLIC, anon, authenticated, admin_collaboration;
+      ALTER TABLE admin_private.catalog_item_ids ENABLE ROW LEVEL SECURITY;
+    `);
+    const before = await catalogue(db);
+
+    await run(db, workbenchSource('name-guard.sql'));
+    await install(db);
+    assert.deepEqual(await problems(db), []);
+    assert.deepEqual(await catalogue(db), before);
+    assert.deepEqual(await rows(db, 'SELECT * FROM admin_private.catalog_item_ids'), []);
+  }));

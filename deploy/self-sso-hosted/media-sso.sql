@@ -12,12 +12,12 @@ INSERT INTO media_private.sso_binding (app_id, tenant_id) VALUES (:'app_id', :'t
 SELECT set_config('media.expected_app', :'app_id', true), set_config('media.expected_tenant', :'tenant_id', true);
 DO $$
 BEGIN
-  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 40'
+  IF pg_catalog.obj_description('media_private'::regnamespace, 'pg_namespace') IS DISTINCT FROM 'aiao-media schema 41'
     OR NOT EXISTS (SELECT 1 FROM media_private.sso_binding b JOIN platform_registry.apps a USING (app_id)
       JOIN public.tenants t ON t.id = b.tenant_id
       WHERE b.app_id = current_setting('media.expected_app') AND b.tenant_id::text = current_setting('media.expected_tenant')
         AND a.auth_mode = 'shared' AND a.oauth_client_id IS NOT NULL AND a.status IN ('active','disabled') AND t.status = 'active')
-  THEN RAISE EXCEPTION 'Media SSO requires schema 40 and the same registered app and tenant'; END IF;
+  THEN RAISE EXCEPTION 'Media SSO requires schema 41 and the same registered app and tenant'; END IF;
   IF pg_catalog.to_regrole('platform_customer') IS NULL
     OR pg_catalog.to_regprocedure('public.platform_has_customer_permission(text,text)') IS NULL
     OR pg_catalog.to_regprocedure('public.platform_can_enter_app(text)') IS NULL
@@ -101,7 +101,8 @@ DECLARE
     'media_file_records', 'media_image_deletions', 'media_installation_state', 'media_pgmq_generation_poc_config',
     'media_platform_configuration', 'media_platform_models', 'media_profiles', 'media_prompt_templates', 'media_provider_policies',
     'media_sync_records', 'media_task_reports', 'media_workspaces',
-    'rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_history'];
+    'rx_backend', 'rx_branch', 'rx_branch_owner', 'rx_change', 'rx_change_before_rebuild', 'rx_change_history', 'rx_change_pending',
+    'rx_push_client', 'rx_push_receipt'];
   -- 普通用户碰得到的，授权和规则在下面「普通用户」一节
   c_public_user_tables constant text[] := ARRAY['media_accounts', 'media_binding_requests', 'media_credit_accounts', 'media_credit_ledger',
     'media_file_records', 'media_sync_records', 'media_task_reports', 'media_workspaces', 'rx_change'];
@@ -195,19 +196,21 @@ GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized(), public.media_sso
   public.media_preview_image_delete(uuid), public.media_begin_image_delete(uuid,bigint,bigint,uuid),
   public.media_complete_image_delete(uuid), public.media_preview_image_reupload(uuid,text,text),
   public.media_prepare_image_reupload(uuid,bigint,bigint,uuid) TO platform_customer;
--- 同步：连接时的核对、待拉数和推送
-GRANT EXECUTE ON FUNCTION public.rx_server_version(), public.rx_server_protocol(), public.rx_backend_id(), public.rx_caller_buckets(),
-  public.rx_check_rls(jsonb), public.rx_enable_sync_for_branch(jsonb), public.rx_entity_sync_info(text,text),
-  public.rx_entity_sync_infos(jsonb), public.rx_pending_change_counts(jsonb,text[]),
+-- 同步：连接时的核对、订阅以后的待拉数和推送，只给客户端真的会调的，由 public-user-sync.test.mjs 用真的客户端核对。
+-- 网页只用主分支，也不问服务端的版本，调不到下面收回的两个；schema 40 的库给过它们。
+REVOKE EXECUTE ON FUNCTION public.rx_server_version(), public.rx_enable_sync_for_branch(jsonb) FROM platform_customer;
+GRANT EXECUTE ON FUNCTION public.rx_server_protocol(), public.rx_backend_id(), public.rx_caller_buckets(), public.rx_check_rls(jsonb),
+  public.rx_entity_sync_info(text,text), public.rx_entity_sync_infos(jsonb), public.rx_pending_change_counts(jsonb,text[]),
   public.rx_mutations(jsonb,jsonb,jsonb,boolean,jsonb,boolean,jsonb,uuid) TO platform_customer;
 -- rx_mutations 按调用者的权限再调这几个，写的每一行仍然过上面的规则。记录用删除标记，不真删，所以没有 rx_batch_delete；
--- 直接写远端、表之间互相引用时才会走到的几个也没有给。
-GRANT EXECUTE ON FUNCTION public.rx_assert_push_integrity(jsonb,jsonb,jsonb,boolean,jsonb),
-  public.rx_mutations_apply_groups(jsonb,jsonb,text[],boolean,boolean,jsonb),
+-- 直接写远端、表之间互相引用时才会走到的几个也没有给。日志由 rx_finish_push 照真正落库的行写，只有 rx_mutations 里调得动。
+GRANT EXECUTE ON FUNCTION public.rx_assert_push_integrity(jsonb,jsonb,jsonb,boolean,jsonb), public.rx_synced_entity(oid),
+  public.rx_mutations_deferred_columns(jsonb), public.rx_known_changes(jsonb), public.rx_unsent_groups(jsonb,jsonb,jsonb),
+  public.rx_branch_snapshots(jsonb), public.rx_mutations_apply_groups(jsonb,jsonb,text[],boolean,boolean,jsonb),
   public.rx_mutations_apply_group(text,text,text,jsonb,boolean), public.rx_mutations_replay_group(text,text,text,jsonb,boolean),
-  public.rx_mutations_deferred_columns(jsonb), public.rx_insert_changes(jsonb), public.rx_batch_upsert(text,text,jsonb),
-  public.rx_batch_update(text,text,jsonb), public.rx_execute_batch_update(text,text,jsonb,boolean),
-  public.rx_existing_ids(text,text,text[]) TO platform_customer;
+  public.rx_removed_in_push(regclass,text[]), public.rx_batch_upsert(text,text,jsonb), public.rx_batch_update(text,text,jsonb),
+  public.rx_execute_batch_update(text,text,jsonb,boolean), public.rx_existing_ids(text,text,text[]),
+  public.rx_finish_push(jsonb,jsonb,jsonb,jsonb,boolean) TO platform_customer;
 
 -- 管理范围是部署组织的 Media 成员，和用过 Media 的普通用户，不调用中央 Auth 管理接口。
 -- 普通用户不属于组织，账号库里还有只用别的应用的人，所以要在 Media 里留有账号行或工作区才算；没用过的和不存在的账号一样对待。
@@ -458,6 +461,7 @@ DECLARE
   v_workspaces uuid[];
   v_records text[];
   v_branches text[];
+  v_log regclass;
   v_member boolean := false;
 BEGIN
   IF p_user IS NULL THEN RAISE EXCEPTION 'Account required' USING ERRCODE = '22023'; END IF;
@@ -501,10 +505,21 @@ BEGIN
   DELETE FROM public.media_accounts WHERE user_id = p_user;
   -- 变更日志和历史里有记录的全文。上面的删除也会写日志，所以放在最后。
   -- 日志里的实体名可能和记录对不上，按记录找不到；历史写着是谁推的，照它找到对应的那条日志
-  DELETE FROM public.rx_change c USING public.rx_change_history h
-    WHERE h.actor = p_user AND c.id = h."changeId" AND c.namespace = h.namespace AND c.entity = h.entity AND c."entityId" = h."entityId";
-  DELETE FROM public.rx_change c WHERE (c.namespace = 'public' AND c.entity = 'MediaSyncRecord' AND c."entityId" = ANY (v_records))
-    OR c.bucket = 'user:' || p_user::text OR c."branchId" = ANY (v_branches);
+  -- 升级时换下来的旧日志另外存着，里面一样有全文，和现在的日志一起清。rx:void 是退回旧版时补的记号，写着是谁推的
+  FOR v_log IN
+    SELECT c.oid::regclass FROM pg_catalog.pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+      AND c.relname ~ '^rx_change(_before_rebuild(_[0-9]+)?)?$'
+  LOOP
+    EXECUTE pg_catalog.format('DELETE FROM %s c USING public.rx_change_history h
+      WHERE h.actor = $1 AND c.id = h."changeId" AND c.namespace = h.namespace AND c.entity = h.entity AND c."entityId" = h."entityId"', v_log)
+      USING p_user;
+    EXECUTE pg_catalog.format('DELETE FROM %s c WHERE (c.namespace IN (''public'', ''rx:void'') AND c.entity = ''MediaSyncRecord''
+      AND c."entityId" = ANY ($1)) OR c.bucket = ANY ($2) OR c."branchId" = ANY ($3)', v_log)
+      USING v_records, ARRAY['user:' || p_user::text, 'rx:void:' || p_user::text], v_branches;
+  END LOOP;
+  -- 推送的回执和设备编号按账号记。升级时从旧日志补的回执，查不到归谁的按记录找
+  DELETE FROM public.rx_push_receipt r WHERE r."ownerId" = p_user::text OR (r."ownerId" = '' AND r."entityId" = ANY (v_records));
+  DELETE FROM public.rx_push_client WHERE "ownerId" = p_user::text;
   DELETE FROM public.rx_change_history h WHERE (h.namespace = 'public' AND h.entity = 'MediaSyncRecord' AND h."entityId" = ANY (v_records))
     OR h.bucket = 'user:' || p_user::text OR h."branchId" = ANY (v_branches) OR h.actor = p_user;
   DELETE FROM public.rx_branch_owner WHERE "ownerId" = p_user;

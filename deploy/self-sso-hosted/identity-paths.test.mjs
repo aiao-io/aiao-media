@@ -41,7 +41,9 @@ async function browserSources() {
   ];
   const sources = [];
   for await (const file of glob(patterns, { cwd: root })) {
-    if (/\/dist\/(server|testing)\b|\.d\.ts$|\.(spec|test|testing|fixture)\.ts$|\/(testing|test-setup)\.ts$/.test(file))
+    if (
+      /\/dist\/(server|testing)\b|\.d\.ts$|\.(spec|test|testing|fixture)\.[jt]s$|\/(testing|test-setup)\.ts$/.test(file)
+    )
       continue;
     const code = await readFile(resolve(root, file), 'utf8');
     const loader = file.endsWith('.ts') ? 'ts' : 'js';

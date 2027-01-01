@@ -5,6 +5,7 @@ import { chmod, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { changeLogRebuild, confirmReadScopes } from './change-log-rebuild.mjs';
 
 export const workspaceRoot = resolve(import.meta.dirname, '../..');
 const directory = resolve(workspaceRoot, 'infra/supabase');
@@ -155,22 +156,39 @@ const psql = ['exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgre
 
 /** 迁移要执行的文件，按先后。装过工作台的库不重放 01：它把 public 里全部的表授给访客和登录账号，工作台的表也在里面。 */
 export async function migrationFiles(workbenchInstalled) {
-  // 改名升级打头：0.0.30 之前建的本地库还是 rxdb_* 旧名，先原地改名，后面的新名参考 SQL 才不会另建一套空表；
-  // 新库与已改名的库上它是空操作。整批同一事务，提交前由它核对 02 / 04 / 权限脚本都已重放
-  const core = [
-    'production/rx-rename-upgrade.sql',
-    ...(workbenchInstalled ? [] : ['01-rx-system-tables.sql']),
-    '02-rx-sync-functions.sql',
-    '04-rx-utils-functions.sql',
-    'production/rx-change-grants.sql'
-  ];
+  const platform = name => resolve(workspaceRoot, 'docker/sql', name);
+  const product = name => resolve(directory, 'migrations', name);
   return [
-    ...core.map(name => resolve(workspaceRoot, 'docker/sql', name)),
+    // 改名升级打头：0.0.30 之前建的本地库还是 rxdb_* 旧名，先原地改名，后面的新名参考 SQL 才不会另建一套空表；
+    // 新库与已改名的库上它是空操作。整批同一事务，提交前由它核对 02 / 04 / 权限脚本都已重放
+    platform('production/rx-rename-upgrade.sql'),
+    ...(workbenchInstalled ? [] : [platform('01-rx-system-tables.sql')]),
+    // 旧库缺的系统表和列由这份补：装过工作台的库不重放 01；重放 01 也不会给已有日志的库标上「不用重做」
+    platform('production/rx-sync-access-upgrade.sql'),
+    platform('02-rx-sync-functions.sql'),
+    platform('04-rx-utils-functions.sql'),
     ...(await readdir(resolve(directory, 'migrations')))
       .filter(name => name.endsWith('.sql'))
       .sort()
-      .map(name => resolve(directory, 'migrations', name))
+      .map(product),
+    // 照业务表核对日志，对不上才重做，所以排在全部产品迁移之后。
+    // 权限脚本在它之后，再放一遍 003 收紧日志表。先后与升级包 40 → 41 相同
+    resolve(workspaceRoot, changeLogRebuild),
+    platform('production/rx-change-grants.sql'),
+    product('003-rx-product-permissions.sql')
   ];
+}
+
+/** 全部迁移合成一个事务。重做日志那份和升级包一样，只替人确认媒体的四张表。 */
+export async function migrationSql(workbenchInstalled) {
+  const rebuild = resolve(workspaceRoot, changeLogRebuild);
+  const scripts = await Promise.all(
+    (await migrationFiles(workbenchInstalled)).map(async file => {
+      const sql = (await readFile(file, 'utf8')).replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '');
+      return file === rebuild ? confirmReadScopes(sql) : sql;
+    })
+  );
+  return `BEGIN;\n${scripts.join('\n')}\nCOMMIT;`;
 }
 
 /** 工作台的安装程序，由 apps/workbench 构建出来。 */
@@ -186,10 +204,7 @@ async function migrate() {
     (await compose([...psql, '-Atc', "SELECT to_regnamespace('rx_team') IS NOT NULL"], { capture: true })).trim() ===
     't';
   const installer = workbenchInstalled ? workbenchInstaller() : undefined;
-  const scripts = await Promise.all((await migrationFiles(workbenchInstalled)).map(file => readFile(file, 'utf8')));
-  await compose(psql, {
-    input: `BEGIN;\n${scripts.map(sql => sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, '')).join('\n')}\nCOMMIT;`
-  });
+  await compose(psql, { input: await migrationSql(workbenchInstalled) });
   if (!installer) return;
   // 刚才的重放把授权函数换回了平台默认，也把停写的权限授了回去，所以安装要在最后
   const { env } = await localEnvironment();

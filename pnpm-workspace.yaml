@@ -33,7 +33,7 @@ overrides:
   # 1.0.1 保留 RoughJS（@visactor/vtable 的依赖）使用的曲线实现和子路径。
   'points-on-path@0.2.1>points-on-curve': 1.0.1
   'roughjs@4.6.6>points-on-curve': 1.0.1
-  # @aiao/rx-client-generator 0.0.33 要的 glob 14 没有修复版；@aiao/* 换到依赖 glob 15 的版本后删掉。
+  # @aiao/rx-client-generator 0.1.0-rc.1 要的 glob 14 没有修复版；@aiao/* 换到依赖 glob 15 的版本后删掉。
   '@aiao/rx-client-generator>glob': ^15.0.14
   # jsdom 22 要的 parse5 7 没有修复版；jsdom 升到依赖 parse5 8 的版本后删掉。
   'jsdom@22>parse5': ^8.1.1

@@ -22,7 +22,7 @@
 
 ## 第一次启用（自托管）
 
-先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 40。以下命令都在部署目录（`tmp/self-hosted`）里执行。
+先备份数据库，并按[平台服务配置与运维](platform-services.md)升到 schema 41。以下命令都在部署目录（`tmp/self-hosted`）里执行。
 
 1. **准备文件**。在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，域名和首次安装时相同，别名不用再写，会沿用。它在 `.env` 里补上随机生成的 `MEDIA_WORKBENCH_DB_PASSWORD`，生成 `workbench/`（命令服务）和 `workbench-install/`（一次性安装包），其余的值不变。
 
@@ -129,7 +129,7 @@ docker compose run --rm workbench-install import-templates
 
 初始化只做一次。以后每次发版把那一步换成**登记数据模式**：
 
-1. 备份数据库，[查一下工作台是用哪一版协作包装的](#先查是不是旧协作包装的)。再[核对存着的供应商地址](platform-services.md#平台模型与任务配置)，三处都要查，不合格的先换掉。然后 `docker compose stop workbench`，执行这一版的编号升级包。
+1. 备份数据库，[查一下工作台是用哪一版协作包装的](#先查是不是旧协作包装的)。第一次换到 0.1.0 的协作包，再看[那一节](#从-0033-的协作包升上来)。再[核对存着的供应商地址](platform-services.md#平台模型与任务配置)，三处都要查，不合格的先换掉。然后 `docker compose stop workbench`，执行这一版的编号升级包。
 2. 在仓库根重跑 `AIAO_DEPLOY_ORIGIN=https://<canonical-host> pnpm nx run aiao-media:prepare-self-hosted`，换成新的安装包、命令服务和 API。出现 `compose.yaml.new` 或 `Caddyfile.new` 时，按第一次启用的第 1 步合并。
 
    `compose.yaml.new` 里的镜像版本和现在不同时，下一步会连数据库、登录、文件存储和实时服务一起换成新版，并在现有数据上执行它们自己的升级。CI 只测过全新安装，换之前先用这份备份在另一台机器上试一遍，能登录、能同步、能取回文件再动正式环境。
@@ -174,6 +174,68 @@ SELECT to_regnamespace('admin_private') IS NOT NULL AS installed,
 查到旧包装的库，先在备份恢复出来的副本里按上面的步骤升级一遍：`install` 的最后一行是「安装完成，核对全部通过」，成员、历史和公开的模板都还在，再升级正式库。
 
 这个查法是对比新旧两个包的 SQL 得出的：旧包没有 `admin_private.installed_in_host_mode()`，新包一定会建。在内存数据库里试过，旧包装的库再装新包，核对通过，原有数据不变；**还没有在真实的库上查过，也没有在真实的库上升级过**。
+
+### 从 0.0.33 的协作包升上来
+
+工作台用 0.0.33 的 `@aiao/rx-collaboration` 装过的部署，换到 0.1.0 的协作包时看这一节。用更早版本装的没有试过，先在副本里走通。
+
+和以前的升级有这几处不同：
+
+- **先升数据库，再装工作台，反过来装不上。** 0.1.0 的协作包要求数据库至少在 schema 41。还没升到时，`install` 在改动数据库之前就停下，写着「产品的数据库还没升级到 schema 41，先执行编号迁移」。
+- **不用给商城的应用目录。** 上游 0.1.0 的说明里有一步 `ADMIN_INSTALL_APPLICATION`，只用于装过示例商城的独占库。Media 的工作台和产品的表在同一个库里，从来没装过商城。
+- **留着 `admin_private.catalog_item_ids`。** 旧包建的空表，新包不再用，核对也不看它，不要手工删。
+- 日志里有 `deadlock with other sessions` 时不用管：和正在进行的同步撞上了，那个文件会自动重跑。
+
+次序照[升级](#升级)的五步，联合部署照[同机交付手册 7.4](../self-sso-hosted/cohosted-release.md#74-以后每次发版)，要注意的是：
+
+1. **升级之前**记下现在的情况，联合部署要在 `pnpm release` 之前做。查询用数据库所有者的连接，只读：
+
+   ```sql
+   SELECT obj_description('media_private'::regnamespace, 'pg_namespace') AS schema,
+     (SELECT count(*) FROM rx_team.members) AS members,
+     (SELECT count(*) FROM rx_team.commits) AS commits,
+     (SELECT count(*) FROM rx_team.records) AS records,
+     (SELECT count(*) FROM public.media_public_content) AS published;
+   ```
+
+2. **停写**。命令服务从编号升级之前停到 `install` 通过之后，这段时间后台保存不了内容，管理员以外的成员进不了后台。用户端不用停，但[编号升级](platform-services.md#平台同步-sql-010schema-41)执行期间，`public` 里的表读写都等着，登录和上传也可能等着。
+
+   联合部署的编号升级包含在 `pnpm release` 里，所以先停命令服务再发布。照[手册第 2 节](../self-sso-hosted/cohosted-release.md#2-变量从哪里来)载入变量以后，在服务器上执行下面的命令；发布完照 7.3 做时，第 1 步已经做过。升级失败、数据库没变的，直接把它启动回来。
+
+   ```bash
+   cd "$MEDIA_RELEASE_DIR"
+   docker compose -f compose.business.yaml --profile workbench stop workbench
+   ```
+
+   Cloudflare 上没有单独停命令服务的命令，请后台用户在这段时间不要保存内容。
+
+3. **升级之后**再执行上面的查询：`schema` 是 `aiao-media schema 41`，其余四个数不变。再运行 `verify`，结果是「核对全部通过」。数据模式没有变化，`register-schema` 只回答「数据模式已经是 2」。
+
+要回退时：
+
+- **只退应用，数据库留在 41。** 新版的 `install` 在升过的库上通过以后，才能换回旧的程序，那时旧版的命令服务和页面照常工作。编号升级做了、`install` 还没通过的，旧版的命令服务也起不来，日志里是「数据库没有通过核对，命令服务不启动」，要[先补上新版的安装](#只退应用之前补上新版的安装)。以后再换回新版时，重跑新版的 `install`。
+- **连数据库一起退回 40**，只在推送本身不对、还没有发布用 0.1.0 客户端的版本时才做，步骤见[退回 0.0.33 的平台 SQL](platform-services.md#退回-0033-的平台-sql)。最后一步是旧版的 `install`；新版的会停下。成员、历史和公开的模板都不变，以后能照常再升上来。
+
+#### 只退应用之前补上新版的安装
+
+编号升级把工作台用的授权函数换回了平台默认，要由新版的 `install` 换回来。新版的安装程序这样取：
+
+- **自托管**：用新版的检出照[升级](#升级)的第 2 步准备文件，执行 `docker compose run --rm workbench-install install`。通过以后再用旧版的检出准备一次文件，启动命令服务和 API。
+- **联合部署**：新版起不来、线上留在旧版时，`MEDIA_RELEASE_DIR` 指的是旧版，不能用它里面的。在新版的检出里执行 `pnpm nx run aiao-media:package-self-sso-hosted`，把 `tmp/media-self-sso-hosted/workbench-install/` 整个目录传到服务器上单独的位置，照[手册 7.3](../self-sso-hosted/cohosted-release.md#73-安装和启用) 设好数据库属主的连接文件，再执行 `node <那个目录>/workbench.mjs install`。通过以后照 7.3 第 7 步启动旧版的命令服务。新版已经换上、准备用 `pnpm release <环境> rollback` 退回的，退回之前就在 `MEDIA_RELEASE_DIR` 里执行。
+- **Cloudflare**：用升级数据库时的那份发布包，同样设好连接文件，在里面执行 `node workbench-install/workbench.mjs install`，通过以后再回退 Worker。
+
+**联合部署里不要用旧版的 `install` 代替**：它不认得 0.1.0 新加的平台函数，会报「数据库里已经有别的应用在用媒体的同步表或变更频道」，停在改动之前。新版的装不上时，命令服务先停着，用户端不受影响，按它列出的问题处理。独立部署不查这一项，新版的实在装不上时，可以执行旧版的 `install` 让旧版先用起来。
+
+#### 这些步骤在哪里走过
+
+都在内存数据库里走过，从用 0.0.33 的协作包装好、启用、合并过内容的 schema 40 的库开始，独立部署和联合部署各一遍：
+
+- 升到 41、换新包，再按上面两种办法回退，核对都通过，成员、历史和公开的模板没有变。
+- 升到 41、没有换新包时，旧版的命令服务起不来；执行新版的 `install` 以后起得来。
+
+内存数据库只有一个连接，看不出停顿多久、会不会撞锁；**还没有在真实的 PostgreSQL 上走过**，动正式库之前先在恢复出来的副本里走一遍。
+
+### 能怎样改实体
 
 改实体时能新增实体、给已经登记的实体加**可以为空、不必填**的字段，或者收紧约束。打开过旧版的浏览器会自己补上新列，已有记录的新字段是空的。加的字段不能带默认值，以后也不能改成不可为空；要求必填时写 `required: true`，并保留 `nullable: true`。删字段和改取值类型都不支持。`scripts/schema-manifest.mjs` 会拒绝不支持的改法。
 

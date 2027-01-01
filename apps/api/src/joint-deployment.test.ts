@@ -5,35 +5,39 @@ import { jointDeployment, type Connect } from './joint-deployment.ts';
 import { identityOrigin, jointBindings, mediaOrigin, settings } from './joint-fixtures.ts';
 import { readPlatformConfiguration } from './platform-config.ts';
 import { ProductApiError } from './product-http.ts';
-import { concurrentImages } from './relay-credits.ts';
+import { BackendRelayCredits, concurrentImages } from './relay-credits.ts';
 
 const unused: Connect = () => assert.fail('不该连接数据库');
+
+const supabaseScript = (name: string) => import(new URL(`../../../scripts/supabase/${name}`, import.meta.url).href);
+const { emptyProject, jointProject } = (await supabaseScript('workbench-fixture.mjs')) as Record<
+  'emptyProject' | 'jointProject',
+  () => Promise<PGlite>
+>;
+/** 部署时建的运行时登录，每次调用都用它连接。 */
+const runtimeLogin = `
+  CREATE ROLE media_sso_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  GRANT media_sso_runtime TO media_sso_login;`;
 
 /** 装好联合部署授权的数据库，加上运行时登录和一个没有媒体角色的登录。 */
 let db: PGlite;
 before(async () => {
-  const fixture = (await import(new URL('../../../scripts/supabase/workbench-fixture.mjs', import.meta.url).href)) as {
-    jointProject(): Promise<PGlite>;
-  };
-  db = await fixture.jointProject();
-  await db.exec(`
-    CREATE ROLE media_sso_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-    GRANT media_sso_runtime TO media_sso_login;
-    CREATE ROLE stranger LOGIN NOSUPERUSER;
-  `);
+  db = await jointProject();
+  await db.exec(`${runtimeLogin} CREATE ROLE stranger LOGIN NOSUPERUSER;`);
 });
 after(() => db.close());
 
 /** 以某个登录账号连接，记下开了几个、关了几个。 */
-function connection(user: string) {
+function connection(user: string, target = db) {
   const count = { opened: 0, closed: 0 };
   const connect: Connect = async (_binding, work) => {
     count.opened++;
-    await db.exec(`SET SESSION AUTHORIZATION "${user}"`);
+    await target.exec(`SET SESSION AUTHORIZATION "${user}"`);
     try {
-      return await work(db);
+      return await work(target);
     } finally {
-      await db.exec('RESET SESSION AUTHORIZATION');
+      // PGlite 的 RESET 换不回属主，要写明
+      await target.exec('SET SESSION AUTHORIZATION postgres');
       count.closed++;
     }
   };
@@ -129,4 +133,56 @@ test('连不上数据库时健康检查不通过，业务请求回 503', async t
     concurrentImages(environment),
     (error: unknown) => error instanceof ProductApiError && error.status === 503
   );
+});
+
+test('0.0.33 建的库升级以后，一直开着的 Worker 不用重新发布就照常处理业务，升级之前占的积分照样结算', async () => {
+  const { historicalMediaSso, historicalSql } = (await supabaseScript('historical-database.mjs')) as Record<
+    'historicalMediaSso' | 'historicalSql',
+    (version: number) => Promise<string>
+  >;
+  const { buildJointUpgrade, schemaVersion } = (await supabaseScript('build-production-supabase-bundle.mjs')) as {
+    buildJointUpgrade(): Promise<{ sql: string }>;
+    schemaVersion: number;
+  };
+  const { bindVariables, platformSchema } = (await supabaseScript('platform-standin.mjs')) as {
+    bindVariables(sql: string): string;
+    platformSchema: string;
+  };
+  const old = await emptyProject();
+  const owner = '00000000-0000-4000-8000-000000000002';
+  const schema = async () =>
+    (await old.query(`SELECT obj_description('media_private'::regnamespace, 'pg_namespace') AS marker`)).rows;
+  try {
+    for (const sql of [await historicalSql(40), platformSchema, await historicalMediaSso(40), runtimeLogin])
+      await old.exec(sql);
+    await old.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [owner, 'artist@example.test']);
+    await old.query('INSERT INTO public.media_credit_accounts (user_id, balance) VALUES ($1, 5)', [owner]);
+    const { connect } = connection('media_sso_login', old);
+    const { environment, ready } = jointDeployment(jointBindings(), connect);
+    const ledger = new BackendRelayCredits(environment);
+    const task = (cost: number) => ({
+      taskId: crypto.randomUUID(),
+      ownerId: owner,
+      cost,
+      fingerprint: 'a'.repeat(64),
+      tokenHash: 'b'.repeat(64),
+      usage: { operation: 'text-to-image', modelId: 'poster', modelLabel: '海报' } as const
+    });
+    const [before, after] = [task(2), task(1)];
+    assert.equal(await ready(), true);
+    assert.equal(await ledger.reserve(before), 'reserved');
+    assert.deepEqual(await schema(), [{ marker: 'aiao-media schema 40' }]);
+
+    await old.exec(bindVariables((await buildJointUpgrade()).sql));
+    assert.deepEqual(await schema(), [{ marker: `aiao-media schema ${schemaVersion}` }]);
+    assert.equal(await ledger.complete(before.taskId), 'charged');
+    assert.equal(await ledger.reserve(after), 'reserved');
+    assert.equal(await ledger.release(after), 'released');
+    assert.equal(await concurrentImages(environment), 3);
+    assert.equal(await ready(), true);
+    const { rows } = await old.query('SELECT balance FROM public.media_credit_accounts WHERE user_id = $1', [owner]);
+    assert.deepEqual(rows, [{ balance: 3 }]);
+  } finally {
+    await old.close();
+  }
 });

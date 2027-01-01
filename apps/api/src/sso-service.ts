@@ -104,7 +104,7 @@ export async function assertLedgerReady(database: SsoDatabase) {
     ]
   );
   if (ready !== true)
-    throw new Error('Media SSO database is older than this service: upgrade it to schema 40 and re-run media-sso.sql');
+    throw new Error('Media SSO database is older than this service: upgrade it to schema 41 and re-run media-sso.sql');
 }
 
 const privilegedSettings = [

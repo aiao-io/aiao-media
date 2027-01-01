@@ -19,7 +19,6 @@ const fromWorkbench = createRequire(join(application, 'apps/workbench/package.js
 const packageDirectory = dirname(fromWorkbench.resolve('@aiao/rx-collaboration/package.json'));
 const {
   CollaborationRepository,
-  exampleMigrations,
   hostRefusalState,
   installAdmin,
   parseSchemaManifest,
@@ -51,12 +50,12 @@ export const platformSource = name => join(packageDirectory, 'docker/sql', name)
 /** 协作包写明自己往数据库里放了什么的那份清单。 */
 export const installBaseline = async () =>
   JSON.parse(await readFile(join(packageDirectory, 'supabase/install-baseline-host.json'), 'utf8'));
-/** 协作包装进别的应用时执行的全部 SQL：不含示例业务的迁移。 */
+/** 协作包装进别的应用时执行的全部 SQL。 */
 export async function hostSql() {
   const directory = await teamSqlDirectory();
   const team = (await readdir(directory)).filter(name => name.endsWith('.sql'));
   return [
-    ...(await readMigrations()).filter(({ name }) => !exampleMigrations.includes(name)).map(({ sql }) => sql),
+    ...(await readMigrations()).map(({ sql }) => sql),
     ...(await Promise.all(team.map(name => readFile(join(directory, name), 'utf8'))))
   ];
 }
@@ -108,7 +107,7 @@ export async function install(db) {
 }
 
 /** 只带初始化包所依赖的 Auth、Realtime 和 Storage 对象的空项目，`public` 的默认授权与 Supabase 相同。 */
-async function emptyProject() {
+export async function emptyProject() {
   const db = await PGlite.create();
   await db.exec(`
     CREATE ROLE anon;

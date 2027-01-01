@@ -36,9 +36,9 @@ const next = 'aiao-media-next';
 async function migrate(directory) {
   const infra = join(directory, 'infra/supabase');
   await mkdir(infra, { recursive: true });
-  await mkdir(join(directory, 'scripts/supabase'), { recursive: true });
   await mkdir(join(directory, 'apps/workbench'), { recursive: true });
-  await cp(join(root, 'scripts/supabase/supabase-local.mjs'), join(directory, 'scripts/supabase/supabase-local.mjs'));
+  // 整个目录一起拷：迁移脚本引用同目录的别的模块。
+  await cp(join(root, 'scripts/supabase'), join(directory, 'scripts/supabase'), { recursive: true });
   for (const path of [
     'docker',
     'infra/supabase/migrations',
