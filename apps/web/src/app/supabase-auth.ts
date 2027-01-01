@@ -28,6 +28,7 @@ export interface ProductAuthorization {
   session: Session;
   userId: string;
 }
+type PlatformAuth = ReturnType<typeof createPlatformAuth>;
 export type SupabaseAuthPort = Pick<
   SupabaseClient['auth'],
   'getSession' | 'signInWithPassword' | 'signUp' | 'signOut' | 'onAuthStateChange' | 'stopAutoRefresh'
@@ -37,7 +38,7 @@ export type SupabaseAuthPort = Pick<
   ): Promise<
     { data: { user: User }; error: null } | { data: { user: null }; error: { status?: number; code?: string } }
   >;
-  platform?: ReturnType<typeof createPlatformAuth>;
+  platform?: PlatformAuth;
 };
 export type SupabaseAuthFactory = (config: SupabaseAuthConfig) => Promise<SupabaseAuthPort>;
 
@@ -48,15 +49,15 @@ export function authStorageKey(config: SupabaseAuthConfig): string {
   return `${SUPABASE_AUTH_SESSION_KEY}:${encodeURIComponent(config.url)}`;
 }
 
-/** 本机现在存着的会话令牌；没有或读不出来是 null。 */
-function storedToken(config: SupabaseAuthConfig): string | null {
+/** 本机现在存着的会话；没有或读不出来是 null。 */
+function storedSession(config: SupabaseAuthConfig): Partial<Session> | null {
   try {
-    const session = JSON.parse(localStorage.getItem(authStorageKey(config)) ?? 'null') as Partial<Session> | null;
-    return session?.access_token ?? null;
+    return JSON.parse(localStorage.getItem(authStorageKey(config)) ?? 'null') as Partial<Session> | null;
   } catch {
     return null;
   }
 }
+const storedToken = (config: SupabaseAuthConfig): string | null => storedSession(config)?.access_token ?? null;
 
 /**
  * 向账号服务核对令牌。SDK 的 `getUser` 遇到已经撤销的会话，会不看是不是同一个就删掉本机存着的会话：
@@ -106,6 +107,18 @@ async function platformAuth(config: Extract<SupabaseAuthConfig, { mode: 'platfor
   };
   const platform = createPlatformAuth(options, adapters);
   return Object.assign(auth, { platform, getUser: (token: string) => verifiedUser(config, token) });
+}
+
+/**
+ * 退出平台账号。本机数据不删，所以排队等别的标签页没等到时也算退出了。
+ *
+ * @returns 别的标签页已经换了账号：要退出的早就不在了，现在登着的是另一个人，没有动他
+ */
+async function leavePlatform(platform: PlatformAuth, userId: string): Promise<boolean> {
+  const left = await platform.signOut({ userId });
+  if (left.ok || left.error === 'local_data_not_removed') return false;
+  if (left.error === 'account_changed') return true;
+  throw new Error('退出登录失败，请重试。');
 }
 
 async function sdkAuth(config: SupabaseAuthConfig): Promise<SupabaseAuthPort> {
@@ -285,31 +298,35 @@ export class SupabaseAuthClient {
     return { config: this.config, session: data.session, userId };
   }
   async signOut(): Promise<void> {
+    const stored = storedSession(this.config);
+    // 被拒绝或一时没核对成时，页面上没有账号，要退出的是本机存着的那一个
+    const userId = this.current.user?.id ?? stored?.user?.id;
     ++this.generation;
     this.clearTimers();
     // Invalidate application authorization before any potentially slow network operation.
     this.publish({ status: 'signed-out', user: null, message: '' });
     this.mutating = true;
-    const leaving = storedToken(this.config);
+    const leaving = stored?.user?.id === userId ? stored?.access_token : null;
+    let changed = false;
     try {
       const port = await this.port();
-      if (port.platform) {
-        if (!(await port.platform.signOut()).ok) throw new Error('退出登录失败，请重试。');
-        return;
+      if (port.platform) changed = userId !== undefined && (await leavePlatform(port.platform, userId));
+      else {
+        const { error } = await port.signOut({ scope: 'local' });
+        if (error) throw authError(error);
       }
-      const { error } = await port.signOut({ scope: 'local' });
-      if (error) throw authError(error);
     } finally {
       // 等注销请求的时候，另一个标签页可能已经重新登录。
       // 令牌过期或快过期时 SDK 先续期，再注销它那时读到的会话，那种情况下还是会退出新登录的（记在 roadmap）
-      const stored = storedToken(this.config);
+      const token = storedToken(this.config);
       try {
-        if (!stored || stored === leaving) localStorage.removeItem(authStorageKey(this.config));
+        if (!token || token === leaving) localStorage.removeItem(authStorageKey(this.config));
       } catch {
         /* storage may be unavailable */
       }
       this.mutating = false;
     }
+    if (changed) await this.restore();
   }
   dispose(): void {
     if (this.disposed) return;

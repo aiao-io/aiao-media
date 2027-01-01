@@ -412,9 +412,12 @@ describe('联合部署的登录存在本机', () => {
   const webKey = 'aiao.auth.identity.example.test.aiao-media.session';
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const session_id = '20000000-0000-4000-8000-000000000001';
-  const accessToken = [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, session_id, exp: stored.expires_at }, {}]
-    .map(encode)
-    .join('.');
+  const accessToken = () =>
+    [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, session_id, role, exp: stored.expires_at }, {}]
+      .map(encode)
+      .join('.');
+  /** 换到的令牌里写的数据库角色。 */
+  let role: string;
   const exchanges: Record<string, string>[] = [];
   /** 平台换会话时的回答，不设就是成功。 */
   let refuse: (() => Response) | null = null;
@@ -423,6 +426,7 @@ describe('联合部署的登录存在本机', () => {
   beforeEach(() => {
     exchanges.length = 0;
     refuse = null;
+    role = 'authenticated';
     sessionStorage.clear();
     // 浏览器都有，jsdom 没有：几个标签页靠它排队登录和退出
     Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
@@ -433,7 +437,7 @@ describe('联合部署的登录存在本机', () => {
         if (url === '/api/installation') return Response.json({ ...STANDALONE.status, auth: sso, business: true });
         if (url === sso.exchangeUrl) {
           exchanges.push(JSON.parse(String(init?.body)) as Record<string, string>);
-          return refuse?.() ?? Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
+          return refuse?.() ?? Response.json({ access_token: accessToken(), refresh_token: 'refresh-token' });
         }
         if (url.endsWith('/auth/v1/user')) return Response.json(user);
         // 平台说本机记着的会话为什么结束：null 是还在用，或者说不清
@@ -483,6 +487,19 @@ describe('联合部署的登录存在本机', () => {
     refuse = answer;
     await expect(signIn()).rejects.toThrow(reason);
     expect(localStorage.getItem(adminKey)).toBeNull();
+  });
+
+  it('普通用户登录后台：不留下登录，说明只给员工使用', async () => {
+    role = 'platform_customer';
+    await expect(signIn()).rejects.toThrow('后台只给有权限的员工使用');
+    expect(localStorage.getItem(adminKey)).toBeNull();
+  });
+
+  it('登录过的账号和用户端各记一份', async () => {
+    localStorage.setItem('aiao.auth.aiao-media.accounts', 'web-accounts');
+    await signIn();
+    expect(localStorage.getItem('aiao.auth.aiao-media.accounts')).toBe('web-accounts');
+    expect(localStorage.getItem('aiao.auth.aiao-media.accounts.admin')).toContain(user.id);
   });
 
   it('退出只清后台自己的，用户端的登录还在', async () => {

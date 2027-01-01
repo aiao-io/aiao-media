@@ -799,6 +799,21 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     );
   });
 
+  it.each([
+    ['没退成', 'session_error', '退出登录失败，请重试。'],
+    ['排队等别的标签页没等到', 'local_data_not_removed', undefined]
+  ])('退出时 SDK 说%s', async (_name, error, message) => {
+    const { client, port } = joint();
+    localStorage.setItem(authStorageKey(client.config), JSON.stringify(session()));
+    const signOut = vi.fn(async () => ({ ok: false, error }));
+    Object.assign(port, { platform: { signOut } });
+    await client.restore();
+    const failed = await client.signOut().catch((reason: Error) => reason.message);
+    expect(failed).toBe(message);
+    expect(signOut).toHaveBeenCalledExactlyOnceWith({ userId: user.id });
+    expect([client.state.status, localStorage.getItem(authStorageKey(client.config))]).toEqual(['signed-out', null]);
+  });
+
   it('还没去登录页就被拦下时，也说明原因', async () => {
     const { client, port } = joint();
     const startLogin = vi.fn(() => Promise.reject(new Error('network_unavailable')));
@@ -1137,6 +1152,46 @@ describe('联合部署用真的 SDK', () => {
     await settled();
     expect(client.state).toMatchObject({ status: 'signed-in', user: { id: user.id } });
     expect(saved()).toBe(next);
+  });
+
+  /** 发给账号服务的注销请求，带的是哪个会话的令牌。 */
+  const loggedOut = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).startsWith(`${identity}/auth/v1/logout`))
+      .map(([, init]) => new Headers(init?.headers).get('authorization')?.replace('Bearer ', ''));
+
+  it.each([
+    ['已经登录', () => Response.json(user), 'signed-in'],
+    ['一时没核对成，页面上没有账号', () => new Response('{}', { status: 503 }), 'unverified'],
+    ['被拒绝', revoked, 'unverified']
+  ])('退出：%s，都注销本机存着的那个会话', async (_name, answer, status) => {
+    const client = open({ [old]: answer });
+    await client.restore();
+    expect(client.state.status).toBe(status);
+    await client.signOut();
+    expect(client.state).toEqual({ status: 'signed-out', user: null, message: '' });
+    expect([saved(), loggedOut()]).toEqual([undefined, [old]]);
+  });
+
+  it('断网也能退出：本机的会话清掉，不报失败', async () => {
+    const client = open({ [old]: () => Response.json(user) });
+    await client.restore();
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    await client.signOut();
+    expect([client.state.status, saved()]).toEqual(['signed-out', undefined]);
+  });
+
+  it('点退出时别的标签页已经换了账号：不动那个账号的登录，接着显示他', async () => {
+    const other = { id: '00000000-0000-4000-8000-0000000000b2', email: 'other@example.com' } as User;
+    const theirs = token('theirs', other.id);
+    const client = open({ [old]: () => Response.json(user), [theirs]: () => Response.json(other) });
+    await client.restore();
+    expect(client.state.user?.id).toBe(user.id);
+    store(theirs, other);
+    await client.signOut();
+    await vi.waitFor(() => expect(client.state).toMatchObject({ status: 'signed-in', user: { id: other.id } }));
+    expect([saved(), loggedOut()]).toEqual([theirs, []]);
   });
 });
 
