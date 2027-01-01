@@ -233,7 +233,7 @@ export class SupabaseAuthClient {
     const platform = (await this.port()).platform;
     if (!platform) throw new Error('平台统一登录未配置。');
     const address = await platform.startLogin('zh-CN').catch((error: Error) => {
-      throw new Error(mediaSsoExchangeFailure(error.message), { cause: error });
+      throw new Error(mediaSsoExchangeFailure(error.message, 'web'), { cause: error });
     });
     return address.href;
   }
@@ -244,7 +244,7 @@ export class SupabaseAuthClient {
     const port = await this.port();
     if (!port.platform) throw new Error('平台统一登录未配置。');
     const result = await port.platform.completeLogin(callback);
-    if (!result.ok) throw new Error(mediaSsoExchangeFailure(result.error));
+    if (!result.ok) throw new Error(mediaSsoExchangeFailure(result.error, 'web'));
     await this.restoreChanged((await port.getSession()).data.session?.access_token);
   }
   /**
@@ -297,7 +297,8 @@ export class SupabaseAuthClient {
     if (this.stale(generation)) throw new Error('账号会话已变化，远程操作未执行。');
     return { config: this.config, session: data.session, userId };
   }
-  async signOut(): Promise<void> {
+  /** @returns 别的标签页已经换了账号，所以没有退出：现在登录的是那个账号 */
+  async signOut(): Promise<boolean> {
     const stored = storedSession(this.config);
     // 被拒绝或一时没核对成时，页面上没有账号，要退出的是本机存着的那一个
     const userId = this.current.user?.id ?? stored?.user?.id;
@@ -327,6 +328,7 @@ export class SupabaseAuthClient {
       this.mutating = false;
     }
     if (changed) await this.restore();
+    return changed;
   }
   dispose(): void {
     if (this.disposed) return;

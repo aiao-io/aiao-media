@@ -1346,12 +1346,38 @@ describe('联合部署：去统一登录再回来', () => {
     expect(left()).toBe(true);
   });
 
+  it.each<[string, SupabaseAuthState, string]>([
+    [
+      '核对过了',
+      { ...signedIn(accountB), user: { id: accountB, email: 'b@example.test' } },
+      '别的标签页已经换了账号，现在登录的是 b@example.test，没有退出。'
+    ],
+    ['没有邮箱', signedIn(accountB), `别的标签页已经换了账号，现在登录的是 ${accountB}，没有退出。`],
+    ['一时没核对成', offline, '别的标签页已经换了账号，那个账号没有退出。']
+  ])('点退出时别的标签页已经换了账号（%s）：说明现在登录的是谁，不说已经退出', async (_name, next, message) => {
+    const r = await open({ state: signedIn(accountA) });
+    const notify = vi.spyOn(r.component as unknown as { notify(text: string): void }, 'notify');
+    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => {
+      await r.publish(signedOut);
+      await r.publish(next);
+      return true;
+    });
+    await r.component.signOut();
+    expect(r.component.authUser()).toEqual(next.user);
+    expect(r.component.authMessage()).toBe(message);
+    expect(notify.mock.calls).toEqual([[message]]);
+  });
+
   it('退出以后换个人登录，看不到上一个人没提交的文字', async () => {
     history.replaceState(null, '', '/tts');
     const r = await open({ state: signedIn(accountA) });
-    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => r.publish(signedOut));
+    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => {
+      await r.publish(signedOut);
+      return false;
+    });
     r.component.mediaText.set(text);
     await r.component.signOut();
+    expect(r.component.authMessage()).toBe('已退出账号。本机数据保留在当前浏览器。');
     expect(r.component.mediaText()).toBe('');
     r.component.mediaText.set('没登录时写的');
     await r.publish(signedIn(accountB));
@@ -1415,7 +1441,10 @@ describe('联合部署：去统一登录再回来', () => {
   it('首页快捷输入里的文字退出或换个人登录就清空，自己重新登录还在', async () => {
     history.replaceState(null, '', '/');
     const r = await open({ state: signedIn(accountA) });
-    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => r.publish(signedOut));
+    vi.spyOn(SupabaseAuthClient.prototype, 'signOut').mockImplementation(async () => {
+      await r.publish(signedOut);
+      return false;
+    });
     r.component.quickText.set('雨后的山谷');
     await r.publish(signedOut);
     await r.publish(signedIn(accountA));

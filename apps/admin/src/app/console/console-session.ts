@@ -203,7 +203,7 @@ export class ConsoleSession {
     await this.session.initialize();
     if (!this.platform) throw new Error('平台统一登录未配置。');
     const address = await this.platform.startLogin('zh-CN').catch((error: Error) => {
-      throw new Error(mediaSsoExchangeFailure(error.message), { cause: error });
+      throw new Error(mediaSsoExchangeFailure(error.message, 'admin'), { cause: error });
     });
     return address.href;
   }
@@ -218,7 +218,7 @@ export class ConsoleSession {
         const result = await platform.completeLogin(callback);
         if (result.ok) return auth.getSession();
         const reason: string = result.error;
-        failure = reason === 'access_denied' ? notForThisAccount : mediaSsoExchangeFailure(reason);
+        failure = reason === 'access_denied' ? notForThisAccount : mediaSsoExchangeFailure(reason, 'admin');
         return { data: { session: null }, error: new Error(result.error) };
       });
     } catch (error) {

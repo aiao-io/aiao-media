@@ -232,6 +232,12 @@ const sharedSync = [
     '触发器 shop_feed on rx_change'
   ],
   [
+    '触发器的名字像媒体的也算',
+    `CREATE FUNCTION public.media_change_shop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+     CREATE TRIGGER media_change_shop AFTER INSERT ON public.rx_change FOR EACH ROW EXECUTE FUNCTION public.media_change_shop()`,
+    '触发器 media_change_shop on rx_change'
+  ],
+  [
     '别人的写入策略用到同步的分区，升级会把分区换回默认',
     `CREATE TABLE public.carts (bucket text); ALTER TABLE public.carts ENABLE ROW LEVEL SECURITY;
      CREATE POLICY shop_buckets ON public.carts FOR INSERT WITH CHECK (bucket = ANY (public.rx_caller_buckets()))`,

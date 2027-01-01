@@ -670,14 +670,13 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
   describe('普通用户没有组织，照样能用', () => {
     const token = ['{"alg":"ES256"}', '{"role":"platform_customer"}', 'c2ln'].map(btoa).join('.');
 
-    /** `answers` 是 Media 和平台对这个账号的回答；员工的接口不认他的令牌。 */
+    /** `answers.refusal` 是 Media 不让这个账号用的原因；员工的接口不认他的令牌。 */
     function customer() {
       const r = joint();
-      const answers = { member: true, open: true, permission: true };
-      const replies: Record<string, () => boolean> = {
-        media_sso_member_authorized: () => answers.member,
-        platform_can_enter_app: () => answers.open,
-        platform_has_customer_permission: () => answers.permission
+      const answers: { refusal: string | null } = { refusal: null };
+      const replies: Record<string, () => unknown> = {
+        media_sso_member_authorized: () => answers.refusal === null,
+        media_sso_refusal: () => answers.refusal
       };
       r.port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: token } }, error: null });
       vi.mocked(fetch).mockImplementation(async input => {
@@ -697,17 +696,17 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     });
 
     it.each([
-      ['应用改成只给员工用', { open: false, permission: false }, '这个应用没有对你的账号开放。'],
-      ['收回了权限', { permission: false }, '你的账号没有使用这个应用的权限。'],
-      ['在 Media 被停用', {}, '你的账号在这个应用里已停用。']
-    ])('%s：说明是哪一种，恢复以后再核对就能用', async (_name, change, message) => {
+      ['应用改成只给员工用', 'app_closed', '这个应用没有对你的账号开放。'],
+      ['收回了权限', 'no_permission', '你的账号没有使用这个应用的权限。'],
+      ['在 Media 被停用', 'disabled', '你的账号在这个应用里已停用。']
+    ])('%s：说明是哪一种，恢复以后再核对就能用', async (_name, refusal, message) => {
       const { client, answers } = customer();
       await client.restore();
-      Object.assign(answers, { member: false }, change);
+      answers.refusal = refusal;
       const error = await failure(client);
       expect(error).toBeInstanceOf(MediaAccessRefused);
       expect(client.state).toEqual({ status: 'unverified', user: null, message, refused: true });
-      Object.assign(answers, { member: true, open: true, permission: true });
+      answers.refusal = null;
       await client.restore();
       expect(client.state.status).toBe('signed-in');
     });
@@ -788,7 +787,7 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
   });
 
   it.each([
-    ['app_unavailable', '没有此应用权限，或应用已停用，请联系平台管理员。'],
+    ['app_unavailable', '这个应用现在不能使用，请稍后再试。'],
     ['network_unavailable', '现在连不上平台，请稍后重新登录。'],
     ['code_expired', '登录回调已失效，请重新登录。']
   ])('统一登录换会话没成时说明原因：%s', async (error, message) => {
@@ -801,15 +800,14 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
 
   it.each([
     ['没退成', 'session_error', '退出登录失败，请重试。'],
-    ['排队等别的标签页没等到', 'local_data_not_removed', undefined]
-  ])('退出时 SDK 说%s', async (_name, error, message) => {
+    ['排队等别的标签页没等到', 'local_data_not_removed', false]
+  ])('退出时 SDK 说%s', async (_name, error, answer) => {
     const { client, port } = joint();
     localStorage.setItem(authStorageKey(client.config), JSON.stringify(session()));
     const signOut = vi.fn(async () => ({ ok: false, error }));
     Object.assign(port, { platform: { signOut } });
     await client.restore();
-    const failed = await client.signOut().catch((reason: Error) => reason.message);
-    expect(failed).toBe(message);
+    expect(await client.signOut().catch((reason: Error) => reason.message)).toBe(answer);
     expect(signOut).toHaveBeenCalledExactlyOnceWith({ userId: user.id });
     expect([client.state.status, localStorage.getItem(authStorageKey(client.config))]).toEqual(['signed-out', null]);
   });
@@ -1169,9 +1167,33 @@ describe('联合部署用真的 SDK', () => {
     const client = open({ [old]: answer });
     await client.restore();
     expect(client.state.status).toBe(status);
-    await client.signOut();
+    expect(await client.signOut()).toBe(false);
     expect(client.state).toEqual({ status: 'signed-out', user: null, message: '' });
     expect([saved(), loggedOut()]).toEqual([undefined, [old]]);
+  });
+
+  it.each<[string, (client: SupabaseAuthClient) => Promise<unknown>]>([
+    ['点退出', client => client.signOut()],
+    [
+      '平台说账号已经停用',
+      client => {
+        const answer = vi.mocked(fetch).getMockImplementation()!;
+        vi.mocked(fetch).mockImplementation(async (input, init) =>
+          String(input).endsWith('/platform_session_ending') ? Response.json('account_disabled') : answer(input, init)
+        );
+        return client.startPlatformLogin();
+      }
+    ]
+  ])('%s：只清登录，这台设备上的作品和草稿一项不少', async (_name, leave) => {
+    const client = open({ [old]: () => Response.json(user) });
+    await client.restore();
+    const profile = '00000000-0000-4000-8000-0000000000d1';
+    localStorage.setItem('aiao-local-profile-v1', profile);
+    sessionStorage.setItem('aiao.draft', '还没提交的文字');
+    await leave(client);
+    expect(saved()).toBeUndefined();
+    expect(localStorage.getItem('aiao-local-profile-v1')).toBe(profile);
+    expect(sessionStorage.getItem('aiao.draft')).toBe('还没提交的文字');
   });
 
   it('断网也能退出：本机的会话清掉，不报失败', async () => {
@@ -1189,7 +1211,7 @@ describe('联合部署用真的 SDK', () => {
     await client.restore();
     expect(client.state.user?.id).toBe(user.id);
     store(theirs, other);
-    await client.signOut();
+    expect(await client.signOut()).toBe(true);
     await vi.waitFor(() => expect(client.state).toMatchObject({ status: 'signed-in', user: { id: other.id } }));
     expect([saved(), loggedOut()]).toEqual([theirs, []]);
   });

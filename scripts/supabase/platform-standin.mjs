@@ -62,6 +62,19 @@ export const platformSchema = `
   REVOKE ALL ON FUNCTION public.platform_has_customer_permission(text, text) FROM PUBLIC, anon, authenticated, service_role;
   GRANT EXECUTE ON FUNCTION public.platform_has_customer_permission(text, text) TO platform_customer;
 
+  -- 账号进不进得了这个应用：员工看组织，普通用户看应用有没有对外开放。平台不认的会话直接报错，不回答
+  CREATE FUNCTION public.platform_can_enter_app(app_id text)
+  RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = auth.uid()) THEN RAISE insufficient_privilege; END IF;
+    RETURN EXISTS (SELECT 1 FROM platform_registry.tenant_memberships m WHERE m.user_id = auth.uid())
+      OR EXISTS (SELECT 1 FROM platform_registry.customers c, platform_registry.apps a
+        WHERE c.user_id = auth.uid() AND a.app_id = $1 AND a.status = 'active' AND a.customer_codes <> '{}');
+  END;
+  $$;
+  REVOKE ALL ON FUNCTION public.platform_can_enter_app(text) FROM PUBLIC, anon, authenticated, service_role;
+  GRANT EXECUTE ON FUNCTION public.platform_can_enter_app(text) TO authenticated, platform_customer;
+
   -- 应用登记的注销清理函数：注销账号时平台以属主身份逐个执行，再删账号。都清完之前，还有没登记的表引用账号就不删。
   CREATE TABLE platform_registry.cleanups (app_id text PRIMARY KEY, cleanup text NOT NULL, relations text[] NOT NULL);
   CREATE FUNCTION platform_registry.register_app_erasure(app_id text, cleanup regprocedure, relations regclass[])

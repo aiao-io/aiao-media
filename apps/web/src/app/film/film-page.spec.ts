@@ -1578,6 +1578,12 @@ describe('成片工程页面', () => {
         await page.press('打开 甲');
         const closed = '平台还没有开放配音，请联系管理员。';
         expect(status(page)).toBe(closed);
+        // 联合部署也给普通用户用，他们没有管理员可以联系
+        page.fixture.componentRef.setInput('appSessionRequired', true);
+        await page.settle();
+        expect(status(page)).toBe('配音还没有开放，可以稍后再来看。');
+        page.fixture.componentRef.setInput('appSessionRequired', false);
+        await page.settle();
         expect(page.element.textContent).not.toContain('现在换过去');
         expect(page.element.textContent).toContain('提交过的配音先不取回，不用换了或者换回这一份以后会接着取');
         // 只是在核对时也一样

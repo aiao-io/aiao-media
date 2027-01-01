@@ -137,12 +137,16 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
 ## 普通用户（schema 40）
 
-为联合部署接受普通用户做准备，背景见 [MEDIA-US-213](../../requirements/stories/account/MEDIA-US-213-public-users.md)。独立部署没有普通用户，升级以后行为不变。
+为联合部署接受普通用户做准备，背景见 [MEDIA-US-213](../../requirements/stories/account/MEDIA-US-213-public-users.md)。独立部署没有普通用户，升级以后网页、桌面版和后台照常使用。
 
-升级包 `upgrade-public-users.sql`（39 → 40）做两件事，不动已有数据，重复执行没有副作用：
+升级包 `upgrade-public-users.sql`（39 → 40）做四件事，不动已有数据，重复执行没有副作用：
 
 - 换掉两个触发器函数：配置提交的投影表以前把「不是 `authenticated` 或 `anon`」的数据库角色都当成服务端，现在只认 `postgres`、`supabase_admin` 和 `service_role`。
 - 积分流水的账号和操作人、积分预占的账号允许为空：账号注销以后，账务记录去掉身份继续保留。
+- 后台的用户列表函数多了账号种类，标明是员工还是普通用户。独立部署不分这两种，返回的内容不变。
+- 变更日志 `rx_change` 加两个触发器，核对客户端推送的日志：只收主分支；实体要登记过，那一行要归推送的人。数据库属主和 `service_role` 不受限制。独立部署和员工也受约束，客户端本来就只推主分支，不用改。自己写程序往别的分支推送的，升级后会收到 `42501`。
+
+以后加同步实体时，实体的表要同时写进 `media_private.guard_change_entity` 和 `rx_caller_can_edit`，漏写的实体推不上来。
 
 1. 备份正式项目，确认数据库在 schema 39。
 2. 执行 `upgrade-public-users.sql`。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。

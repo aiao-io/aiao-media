@@ -22,6 +22,7 @@
   "platform_customer EXECUTE public.media_release_image_conflict(uuid,uuid,text,bigint)": "冲突解决后不再保留",
   "platform_customer EXECUTE public.media_retain_image_conflict(uuid,uuid,text,text[])": "有冲突时保留两边的原图",
   "platform_customer EXECUTE public.media_sso_member_authorized()": "接口和页面问这个人能不能用媒体，第一次通过时登记",
+  "platform_customer EXECUTE public.media_sso_refusal()": "被拒绝时页面问原因：应用没开放、没有权限、在媒体停用",
   "platform_customer EXECUTE public.media_submit_task_reports(jsonb)": "上报自己的任务状态",
   "platform_customer EXECUTE public.media_sync_capabilities()": "问服务器支持哪些同步能力",
   "platform_customer EXECUTE public.media_sync_status()": "看自己同步了多少数据",

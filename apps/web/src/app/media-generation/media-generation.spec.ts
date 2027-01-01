@@ -272,6 +272,20 @@ describe('多模态媒体独立页面配置', () => {
   });
 
   describe('平台没有开放的能力', () => {
+    it.each([
+      ['独立部署的人自己管后台', false, '需要时请联系管理员，在后台「媒体平台」添加这项能力后重新读取。'],
+      ['联合部署也给普通用户用，不提管理员和后台', true, '这项功能还没有开放，可以稍后再来看。']
+    ])('说明怎么办：%s', async (_name, joint, advice) => {
+      const { fixture, element, loaded } = await visit('text-to-music', [
+        async () => Response.json({ revision: 1, capabilities: [] })
+      ]);
+      fixture.componentRef.setInput('appSessionRequired', joint);
+      await loaded();
+      const notice = element.querySelector('.media-closed [role=status]')!;
+      expect(notice.querySelector('h2')!.textContent).toBe('平台还没有开放「生成音乐」');
+      expect(notice.querySelector('p')!.textContent.trim()).toBe(advice);
+    });
+
     /** 打开 `operation` 这一页，按顺序用 `answers` 回答每次读取。 */
     async function visit(
       operation: (typeof musicCatalog)['capabilities'][number]['operation'],

@@ -1435,13 +1435,20 @@ export class LocalImageMvp implements OnInit, OnDestroy {
     this.leaveAccount();
     this.lastAccount = null;
     try {
-      await this.auth.signOut();
-      if (!this.disposed) {
-        this.authMessage.set(
-          nativeBackend ? '已退出账号。本机数据保留在此应用目录。' : '已退出账号。本机数据保留在当前浏览器。'
-        );
-        this.notify('已退出账号');
+      const changed = await this.auth.signOut();
+      if (this.disposed) return;
+      if (changed) {
+        const user = this.authUser();
+        const now = user ? `现在登录的是 ${user.email || user.id}，没有退出。` : '那个账号没有退出。';
+        const message = `别的标签页已经换了账号，${now}`;
+        this.authMessage.set(message);
+        this.notify(message);
+        return;
       }
+      this.authMessage.set(
+        nativeBackend ? '已退出账号。本机数据保留在此应用目录。' : '已退出账号。本机数据保留在当前浏览器。'
+      );
+      this.notify('已退出账号');
     } catch {
       if (!this.disposed) this.authMessage.set('本机会话已清除，远程退出未确认。请联网后在账号服务检查会话。');
     } finally {

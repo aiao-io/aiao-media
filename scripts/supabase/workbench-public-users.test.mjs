@@ -557,8 +557,161 @@ test('实时频道只收得到本人的和公共的通知，不能往频道里�
   );
 });
 
+// ---- 变更日志 ----
+
+/** 直接调推送函数，不按用户端的规矩来：日志写什么由调用者填，`writes` 是同一次的业务写入。 */
+const pushRaw = (logs, { upserts = [], deletes = [], updates = [] } = {}) =>
+  call(
+    'rx_mutations',
+    json(upserts),
+    json(deletes),
+    json(
+      logs.map((log, n) => ({
+        schema: 'public',
+        namespace: 'public',
+        inversePatch: null,
+        clientId: randomUUID(),
+        localId: n + 1,
+        branchId: 'main',
+        ...log
+      }))
+    ),
+    true,
+    json(updates)
+  );
+/** 只写日志的推送：换一个分支，就不用改业务表。 */
+const pushElsewhere = log =>
+  pushRaw([{ branchId: randomUUID(), entity: 'Any', entityId: randomUUID(), type: 'UPDATE', patch: { a: 1 }, ...log }]);
+/** 日志和分支登记的行数：被拒绝的推送一行都不能留下。 */
+const logged = async () =>
+  json(
+    await rows(
+      db,
+      `SELECT (SELECT count(*) FROM public.rx_change) AS changes, (SELECT count(*) FROM public.rx_change_history) AS history,
+         (SELECT count(*) FROM public.rx_branch_owner) AS branches`
+    )
+  );
+
+test('用户端只推主分支：谁都不能把日志写进别的分支，也占不了分支的名字', async () => {
+  const before = await logged();
+  await assert.rejects(asPublic(db, ada, pushElsewhere), denied);
+  for (const staff of [used.staff.user, admin]) await assert.rejects(as(db, staff, pushElsewhere), denied);
+  // 日志的标识已经用过时不会再写一行，名字也不能占
+  const [{ clientId, localId }] = await rows(
+    db,
+    'SELECT "clientId", "localId" FROM public.rx_change WHERE "clientId" IS NOT NULL LIMIT 1'
+  );
+  await assert.rejects(
+    asPublic(db, ada, () => pushElsewhere({ clientId, localId })),
+    denied
+  );
+  assert.equal(await logged(), before);
+});
+
+test('日志写的是哪个实体，改的就得是哪一行：不能拿自己的数据冒充别人的记录、模板和没登记的实体', async () => {
+  const workspace = await value(db, 'SELECT id FROM public.media_workspaces WHERE owner_id = $1', [admin]);
+  const now = new Date().toISOString();
+  /** 登记一张自己的图片，`id` 由写的人定，日志里说它是别的。 */
+  const disguise = (user, own, id, log) => {
+    const source = randomUUID();
+    const digest = sha256(source);
+    const file = {
+      id,
+      workspaceId: own.workspace,
+      sourceId: source,
+      version: digest,
+      path: `${user}/${own.workspace}/${source}/${digest}.png`,
+      mimeType: 'image/png',
+      width: 1,
+      height: 1,
+      bytes: 10,
+      sha256: digest,
+      status: 'pending',
+      deleted: false,
+      revision: 1,
+      baseRevision: 0,
+      createdBy: user,
+      updatedBy: user,
+      createdAt: now,
+      updatedAt: now
+    };
+    const table = 'media_file_records';
+    return pushRaw([{ table, entityId: id, type: 'INSERT', ...log }], {
+      upserts: [{ schema: 'public', table, data: [file] }]
+    });
+  };
+  const forged = { workspaceId: used.ada.workspace, kind: 'draft', payload: '假的' };
+  const attempts = [
+    [used.ada.record, { entity: 'MediaSyncRecord', patch: forged }],
+    [used.ada.record, { entity: 'MediaSyncRecord', type: 'UPDATE', patch: { deleted: true } }],
+    [randomUUID(), { entity: 'MediaSyncRecord', patch: forged }],
+    [randomUUID(), { entity: 'MediaPromptTemplate', patch: { workspaceId: workspace, title: '假模板' } }],
+    [randomUUID(), { entity: 'MediaFileRecord', patch: {} }],
+    [randomUUID(), { entity: 'MediaSyncRecord', namespace: 'other', patch: {} }]
+  ];
+  const before = await logged();
+  for (const [id, log] of attempts) {
+    await assert.rejects(
+      asPublic(db, ben, () => disguise(ben, used.ben, id, log)),
+      denied,
+      json(log)
+    );
+    await assert.rejects(
+      as(db, used.staff.user, () => disguise(used.staff.user, used.staff, id, log)),
+      denied,
+      json(log)
+    );
+  }
+  assert.equal(await logged(), before);
+});
+
+test('管理员的配置照常推送：新增、修改、删除，同一批里新增又删除', async () => {
+  const workspace = await value(db, 'SELECT id FROM public.media_workspaces WHERE owner_id = $1', [admin]);
+  const table = 'media_prompt_templates';
+  const entity = 'MediaPromptTemplate';
+  const [kept, brief] = [randomUUID(), randomUUID()];
+  const now = new Date().toISOString();
+  const shape = {
+    workspaceId: workspace,
+    title: '模板',
+    prompt: '画一张{主题}',
+    tags: [],
+    enabled: true,
+    revision: 1,
+    createdBy: admin,
+    updatedBy: admin,
+    createdAt: now,
+    updatedAt: now
+  };
+  const template = id => ({ ...shape, id, key: id });
+  const log = (type, entityId, patch = null) => ({ table, entity, entityId, type, patch });
+  await as(db, admin, async () => {
+    await pushRaw([log('INSERT', kept, template(kept))], {
+      upserts: [{ schema: 'public', table, data: [template(kept)] }]
+    });
+    await pushRaw([log('UPDATE', kept, { title: '改过' })], {
+      updates: [{ schema: 'public', table, data: [{ id: kept, title: '改过', updatedBy: admin }] }]
+    });
+    await pushRaw([log('DELETE', kept), log('INSERT', brief, template(brief)), log('DELETE', brief)], {
+      deletes: [{ schema: 'public', table, ids: [kept, brief] }]
+    });
+  });
+  const changes = await rows(
+    db,
+    `SELECT type, "entityId" = $1 AS kept FROM public.rx_change WHERE "entityId" IN ($1, $2) ORDER BY id`,
+    [kept, brief]
+  );
+  assert.deepEqual(
+    changes.map(change => `${change.type} ${change.kept ? '留过的' : '没留的'}`),
+    ['INSERT 留过的', 'UPDATE 留过的', 'DELETE 留过的', 'INSERT 没留的', 'DELETE 没留的']
+  );
+});
+
+// ---- 停用和撤权 ----
+
 /** 这个令牌在媒体里什么都做不了：核对不通过，已有的数据读不到，也写不进去。 */
 async function shutOut(user, token) {
+  const before = await logged();
   await asPublic(
     db,
     user,
@@ -578,9 +731,22 @@ async function shutOut(user, token) {
         ]),
         denied
       );
+      // 推送：别的分支和主分支都不收
+      await assert.rejects(pushElsewhere(), denied);
+      const { workspace } = used.ada;
+      const row = { id: randomUUID(), workspaceId: workspace, kind: 'draft', payload: draft('写不进') };
+      const own = { ...row, sourceId: randomUUID(), createdBy: user, updatedBy: user };
+      const table = 'media_sync_records';
+      await assert.rejects(
+        pushRaw([{ table, entity: 'MediaSyncRecord', entityId: row.id, type: 'INSERT', patch: row }], {
+          upserts: [{ schema: 'public', table, data: [own] }]
+        }),
+        denied
+      );
     },
     token
   );
+  assert.equal(await logged(), before);
 }
 test('没有权限、改成内部应用、被停用、拿别处的令牌，普通用户都进不来，恢复以后马上能用', async () => {
   const welcome = () => asPublic(db, ada, async () => assert.equal(await call('media_sso_member_authorized'), true));
@@ -605,6 +771,34 @@ test('没有权限、改成内部应用、被停用、拿别处的令牌，普�
     'nobody@example.test'
   ]);
   await shutOut(nobody);
+});
+
+test('被拒绝时问得到原因：应用没开放、没有使用权限、在媒体停用，能用的没有原因', async () => {
+  const user = await publicUser(db, 'refused');
+  const reason = (token = {}) => asPublic(db, user, () => call('media_sso_refusal'), token);
+  assert.equal(await reason(), null);
+  for (const token of Object.values(foreignCustomerTokens)) assert.equal(await reason(token), 'no_permission');
+  await openToCustomers(db, ['admin']);
+  assert.equal(await reason(), 'no_permission');
+  await openToCustomers(db);
+  assert.equal(await reason(), 'app_closed');
+  await openToCustomers(db, ['use']);
+  await setDisabled(db, user, true);
+  assert.equal(await reason(), 'disabled');
+  await setDisabled(db, user, false);
+  assert.equal(await reason(), null);
+
+  const colleague = await employee(db, 'refused-staff');
+  const ask = () => as(db, colleague, () => call('media_sso_refusal'));
+  assert.equal(await ask(), null);
+  await revoke(db, colleague, 'use');
+  assert.equal(await ask(), 'no_permission');
+
+  // 账号已经删了，令牌还没到期：平台不认这个会话，页面要请他重新登录
+  await db.query('DELETE FROM platform_registry.customers WHERE user_id = $1', [user]);
+  await db.query('DELETE FROM auth.users WHERE id = $1', [user]);
+  await assert.rejects(reason(), denied);
+  await assert.rejects(reason({ role: 'anon' }), denied);
 });
 
 test('还没同意协议的令牌在媒体里没有任何授权', async () => {
@@ -857,6 +1051,9 @@ test('员工的名单不变：有使用权限的都在，没用过的也在，�
   const colleague = await employee(db, 'colleague');
   assert.equal((await listed('colleague@')).length, 1);
   assert.equal((await listed('colleague@', 'media_sso_admin_users')).length, 1);
+  // 员工按权限列出来，打开媒体时不写账号行
+  assert.equal(await as(db, colleague, () => call('media_sso_member_authorized')), true);
+  assert.deepEqual(await rows(db, 'SELECT * FROM public.media_accounts WHERE user_id = $1', [colleague]), []);
   await setDisabled(db, colleague, false);
   assert.equal((await listed('colleague@')).length, 1, '有账号行的员工也只列一次');
   await revoke(db, colleague, 'use');
@@ -886,29 +1083,39 @@ async function everything() {
     for (const { row } of await rows(db, `SELECT to_jsonb(t)::text AS row FROM ${name} t`)) found.add(`${name} ${row}`);
   return found;
 }
-/** 往自己的分支推一条日志。用户端只用主分支，但函数允许这样写，清理时也要带上。 */
-const pushToBranch = async (user, branchId, entityId) => {
-  const at = new Date().toISOString();
-  const change = { namespace: 'public', entity: 'MediaSyncRecord', entityId, type: 'UPDATE', branchId };
-  const log = {
-    ...change,
-    schema: 'public',
-    table: 'media_sync_records',
-    patch: { kind: 'draft' },
-    inversePatch: null
-  };
-  const entry = { ...log, clientId: user, localId: 1, transactionId: null, createdAt: at, updatedAt: at };
-  await call('rx_mutations', '[]', '[]', json([entry]), true, '[]', true, '[]', await call('rx_backend_id'));
-};
+/**
+ * 只可能是以前留下的日志，现在写不进去：自己分支上的，和主分支上实体名写错的。
+ * 实体名写错的没有记录可以对，只有变更历史写着是谁推的。
+ */
+async function leaveOldLogs(user, name, made) {
+  await db.query('INSERT INTO public.rx_branch_owner ("branchId", "ownerId") VALUES ($1, $2)', [
+    `${name}-branch`,
+    user
+  ]);
+  const log = (entity, entityId, branchId) =>
+    value(
+      db,
+      `INSERT INTO public.rx_change (namespace, entity, "entityId", type, patch, "branchId", "afterData")
+       VALUES ('public', $1, $2, 'UPDATE', $3, $4, $3) RETURNING id`,
+      [entity, entityId, json({ title: `${name}的草稿` }), branchId]
+    );
+  await log('MediaSyncRecord', made.record, `${name}-branch`);
+  const misnamed = await log('Renamed', randomUUID(), 'main');
+  await db.query(
+    `INSERT INTO public.rx_change_history ("changeId", namespace, entity, "entityId", type, "afterData", actor, source)
+     SELECT id, namespace, entity, "entityId", type, "afterData", $2, 'push' FROM public.rx_change WHERE id = $1`,
+    [misnamed, user]
+  );
+}
 /** 用过媒体的普通用户：有记录、原图、任务、积分流水、被停用过，也删过数据。 */
 async function customerWithHistory(name) {
   const user = await publicUser(db, name);
   const data = await asPublic(db, user, async () => {
     const made = await useProduct(user, used.staff);
     await call('media_delete_remote_metadata', randomUUID());
-    await pushToBranch(user, `${name}-branch`, made.record);
     return made;
   });
+  await leaveOldLogs(user, name, data);
   await manage('media_console_credit_adjust', user, 9, `给${name}的补偿`, randomUUID());
   const usage = [sha256('task'), sha256('token'), 'text-to-image', 'fixture', '测试模型'];
   for (const received of [true, false]) {
@@ -1016,6 +1223,18 @@ test('注销以后，留下的账务金额和时间不变，后台的任务、�
   );
 });
 
+test('注销以后旧令牌还没到期，也什么都写不进来', async () => {
+  const leaver = await customerWithHistory('lingering');
+  await deleteObjects(leaver.user);
+  await erase(leaver.user);
+  // 平台接着删掉账号
+  await db.query('DELETE FROM platform_registry.customers WHERE user_id = $1', [leaver.user]);
+  await db.query('DELETE FROM auth.users WHERE id = $1', [leaver.user]);
+  const before = await everything();
+  await shutOut(leaver.user);
+  assert.deepEqual(await everything(), before);
+});
+
 test('还有生成中的任务时先不清；超过一天没有结果的按退回处理', async () => {
   const user = await publicUser(db, 'busy');
   await asPublic(db, user, () => call('media_sso_member_authorized'));
@@ -1033,6 +1252,30 @@ test('还有生成中的任务时先不清；超过一天没有结果的按退�
     await value(db, 'SELECT state FROM public.media_credit_reservations WHERE task_id = $1', [task]),
     'released'
   );
+});
+
+test('不是工作台成员、但在媒体里留下过管理痕迹的，每一种都单独拒绝，什么都没动', async () => {
+  const shared = `id, "workspaceId", "createdBy", "updatedBy"`;
+  const owned = `gen_random_uuid(), (SELECT id FROM public.media_workspaces WHERE owner_id = $1::uuid), $1::text, $1::text`;
+  const traces = {
+    管理员名单: 'INSERT INTO public.media_admin_memberships (user_id, enabled) VALUES ($1::uuid, false)',
+    操作记录: `INSERT INTO public.media_admin_audit (actor_id, action, target_id, request_id)
+      VALUES ($1::uuid, 'account-enable', 'someone', gen_random_uuid())`,
+    配置提交: `INSERT INTO public.media_config_commits (id, workspace_id, branch_id, author_id, message, operation_id, content_fingerprint)
+      SELECT gen_random_uuid(), w.id, 'main', $1::uuid, '改模型', gen_random_uuid(), repeat('a', 64)
+      FROM public.media_workspaces w WHERE w.owner_id = $1::uuid`,
+    模板: `INSERT INTO public.media_prompt_templates (${shared}, key, title, prompt) VALUES (${owned}, 'k', '模板', '画')`,
+    策略: `INSERT INTO public.media_provider_policies (${shared}, key) VALUES (${owned}, 'k')`,
+    模型: `INSERT INTO public.media_platform_models (${shared}, "providerId", "modelId", "displayName") VALUES (${owned}, 'p', 'm', '模型')`
+  };
+  for (const [n, [name, sql]] of Object.entries(traces).entries()) {
+    const manager = await employee(db, `manager-${n}`);
+    await as(db, manager, () => call('media_ensure_workspace', randomUUID()));
+    await db.query(sql, [manager]);
+    const before = await everything();
+    await assert.rejects(erase(manager), { code: '23514', message: /managed/ }, name);
+    assert.deepEqual(await everything(), before, name);
+  }
 });
 
 test('员工也能清；当过管理员或工作台成员的明确拒绝，没用过媒体的什么都不做', async () => {
@@ -1056,6 +1299,7 @@ test('登录文件重跑不改变授权；平台还没有普通用户时报清�
   assert.deepEqual(await accessOf(customer), before);
   for (const name of [
     'public.platform_has_customer_permission(text, text)',
+    'public.platform_can_enter_app(text)',
     'platform_registry.customer_has_permission(uuid, text, text)',
     'platform_registry.register_app_erasure(text, regprocedure, regclass[])'
   ]) {

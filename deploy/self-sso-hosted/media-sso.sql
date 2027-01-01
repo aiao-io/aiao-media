@@ -20,6 +20,7 @@ BEGIN
   THEN RAISE EXCEPTION 'Media SSO requires schema 40 and the same registered app and tenant'; END IF;
   IF pg_catalog.to_regrole('platform_customer') IS NULL
     OR pg_catalog.to_regprocedure('public.platform_has_customer_permission(text,text)') IS NULL
+    OR pg_catalog.to_regprocedure('public.platform_can_enter_app(text)') IS NULL
     OR pg_catalog.to_regprocedure('platform_registry.customer_has_permission(uuid,text,text)') IS NULL
     OR pg_catalog.to_regprocedure('platform_registry.register_app_erasure(text,regprocedure,regclass[])') IS NULL
   THEN RAISE EXCEPTION 'Media SSO requires a platform release with public user accounts; upgrade the platform first'; END IF;
@@ -59,6 +60,17 @@ BEGIN
 END;
 $$;
 
+-- 上面不让用的时候，页面来问原因：应用没对这个账号开放、没有使用权限、在媒体停用。能用时没有原因。
+-- 页面只问媒体的函数，平台的判断在数据库里代问。平台不认这次登录时报 42501，页面请用户重新登录。
+CREATE OR REPLACE FUNCTION public.media_sso_refusal()
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT CASE
+    WHEN NOT public.platform_can_enter_app(b.app_id) THEN 'app_closed'
+    WHEN NOT media_private.sso_permission('use') THEN 'no_permission'
+    WHEN NOT media_private.account_enabled() THEN 'disabled'
+  END FROM media_private.sso_binding b;
+$$;
+
 -- 工作台启用以后，还要是它的管理员：成员同步到旧管理员表。
 CREATE OR REPLACE FUNCTION public.media_admin_authorized(p_actor uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -72,8 +84,9 @@ CREATE OR REPLACE FUNCTION public.media_admin_authorized()
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT public.media_admin_authorized(auth.uid());
 $$;
-REVOKE ALL ON FUNCTION public.media_sso_member_authorized() FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized() TO authenticated;
+REVOKE ALL ON FUNCTION public.media_sso_member_authorized(), public.media_sso_refusal()
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized(), public.media_sso_refusal() TO authenticated;
 
 -- 与各表现有所有者、字段和版本策略取交集；不放宽任何既有允许策略。
 -- 中央库里还有别的应用，只加在下面写明的表上，不按名字的前缀挑。新增带行级权限的媒体表要加进来，
@@ -175,7 +188,7 @@ REVOKE ALL ON FUNCTION media_private.js_length(text), media_private.json_fields(
   media_private.valid_studio(jsonb), media_private.valid_record_payload(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION media_private.js_length(text), media_private.json_fields(jsonb,text[],text[]),
   media_private.valid_studio(jsonb), media_private.valid_record_payload(text,text) TO authenticated, service_role, platform_customer;
-GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized(), public.media_ensure_workspace(uuid),
+GRANT EXECUTE ON FUNCTION public.media_sso_member_authorized(), public.media_sso_refusal(), public.media_ensure_workspace(uuid),
   public.media_submit_task_reports(jsonb), public.media_sync_capabilities(), public.media_sync_status(), public.media_export_sync(),
   public.media_delete_remote_metadata(uuid), public.media_file_capabilities(), public.media_image_upload_allowed(uuid,text,text),
   public.media_retain_image_conflict(uuid,uuid,text,text[]), public.media_release_image_conflict(uuid,uuid,text,bigint),
@@ -486,11 +499,14 @@ BEGIN
   DELETE FROM public.media_credit_accounts WHERE user_id = p_user;
   DELETE FROM public.media_profiles WHERE user_id = p_user;
   DELETE FROM public.media_accounts WHERE user_id = p_user;
-  -- 变更日志和历史里有记录的全文。上面的删除也会写日志，所以放在最后
+  -- 变更日志和历史里有记录的全文。上面的删除也会写日志，所以放在最后。
+  -- 日志里的实体名可能和记录对不上，按记录找不到；历史写着是谁推的，照它找到对应的那条日志
+  DELETE FROM public.rx_change c USING public.rx_change_history h
+    WHERE h.actor = p_user AND c.id = h."changeId" AND c.namespace = h.namespace AND c.entity = h.entity AND c."entityId" = h."entityId";
   DELETE FROM public.rx_change c WHERE (c.namespace = 'public' AND c.entity = 'MediaSyncRecord' AND c."entityId" = ANY (v_records))
     OR c.bucket = 'user:' || p_user::text OR c."branchId" = ANY (v_branches);
   DELETE FROM public.rx_change_history h WHERE (h.namespace = 'public' AND h.entity = 'MediaSyncRecord' AND h."entityId" = ANY (v_records))
-    OR h.bucket = 'user:' || p_user::text OR h."branchId" = ANY (v_branches);
+    OR h.bucket = 'user:' || p_user::text OR h."branchId" = ANY (v_branches) OR h.actor = p_user;
   DELETE FROM public.rx_branch_owner WHERE "ownerId" = p_user;
 END;
 $$;

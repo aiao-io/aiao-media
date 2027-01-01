@@ -227,7 +227,11 @@ export class FilmVoices {
   readonly blocked = computed(() => {
     if (!this.page.authReady()) return '登录平台账号后才能生成配音，每段扣一次积分。';
     // 换过去、核对完也一样不能生成
-    if (this.closed()) return '平台还没有开放配音，请联系管理员。';
+    if (this.closed()) {
+      // 联合部署也给普通用户用，他们没有管理员可以联系
+      if (this.page.appSessionRequired()) return '配音还没有开放，可以稍后再来看。';
+      return '平台还没有开放配音，请联系管理员。';
+    }
     if (this.page.paused()) return this.switchFirst() || '正在核对本机工作区，核对完就能生成配音。';
     if (this.batch() && !this.generating()) return '另一个成片的配音还在生成，做完就能在这里生成。';
     if (!this.catalog()) return this.catalogProblem() || '正在读取可用的声音…';

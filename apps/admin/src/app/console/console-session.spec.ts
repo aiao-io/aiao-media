@@ -421,11 +421,14 @@ describe('联合部署的登录存在本机', () => {
   const exchanges: Record<string, string>[] = [];
   /** 平台换会话时的回答，不设就是成功。 */
   let refuse: (() => Response) | null = null;
+  /** 平台说本机记着的会话为什么结束：null 是还在用，或者说不清。 */
+  let ending: string | null = null;
 
   /** 用真的平台 SDK 和 supabase-js，只替换网络：存储键和发给平台的应用标识以它们实际写出来的为准。 */
   beforeEach(() => {
     exchanges.length = 0;
     refuse = null;
+    ending = null;
     role = 'authenticated';
     sessionStorage.clear();
     // 浏览器都有，jsdom 没有：几个标签页靠它排队登录和退出
@@ -440,8 +443,7 @@ describe('联合部署的登录存在本机', () => {
           return refuse?.() ?? Response.json({ access_token: accessToken(), refresh_token: 'refresh-token' });
         }
         if (url.endsWith('/auth/v1/user')) return Response.json(user);
-        // 平台说本机记着的会话为什么结束：null 是还在用，或者说不清
-        if (url.endsWith('/platform_session_ending')) return Response.json(null);
+        if (url.endsWith('/platform_session_ending')) return Response.json(ending);
         if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
         throw new TypeError('Failed to fetch');
       })
@@ -500,6 +502,25 @@ describe('联合部署的登录存在本机', () => {
     await signIn();
     expect(localStorage.getItem('aiao.auth.aiao-media.accounts')).toBe('web-accounts');
     expect(localStorage.getItem('aiao.auth.aiao-media.accounts.admin')).toContain(user.id);
+  });
+
+  it.each<[string, (console: ConsoleSession) => Promise<unknown>]>([
+    ['点退出', console => console.session.logout()],
+    [
+      '平台说账号已经停用',
+      console => {
+        ending = 'account_disabled';
+        return console.startPlatformLogin();
+      }
+    ]
+  ])('%s：只清登录，这台设备上的别的内容一项不少', async (_name, leave) => {
+    const console = await signIn();
+    localStorage.setItem('workbench-draft', '还没提交的修改');
+    sessionStorage.setItem('workbench-view', '打开的页面');
+    await leave(console);
+    expect(localStorage.getItem(adminKey)).toBeNull();
+    expect(localStorage.getItem('workbench-draft')).toBe('还没提交的修改');
+    expect(sessionStorage.getItem('workbench-view')).toBe('打开的页面');
   });
 
   it('退出只清后台自己的，用户端的登录还在', async () => {

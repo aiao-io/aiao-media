@@ -126,6 +126,55 @@ REVOKE ALL ON FUNCTION public.media_console_users(text, integer, integer, text, 
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.media_console_users(text, integer, integer, text, boolean) TO authenticated;
 
+-- 变更日志由推送函数和业务表的同步触发器写。分支和实体名是媒体自己的规则，在这里核对。触发器挂在日志表上，重放平台参考 SQL（docker/sql 的 02、04）以后仍然有效。
+-- 服务端只认列出的几个：没有切换角色的数据库连接、数据库属主和 service_role，没列出的一律按客户端核对。
+CREATE OR REPLACE FUNCTION media_private.client_request()
+RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT COALESCE(pg_catalog.current_setting('role', true), 'none') NOT IN ('none', 'postgres', 'supabase_admin', 'service_role');
+$$;
+-- 客户端只用 main。在去重之前执行，重复的日志也拒绝，不会留下分支登记。
+CREATE OR REPLACE FUNCTION media_private.guard_change_branch()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF media_private.client_request() THEN
+    RAISE EXCEPTION 'Only the main branch is synchronized' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER media_change_branch BEFORE INSERT ON public.rx_change
+  FOR EACH ROW WHEN (NEW."branchId" IS DISTINCT FROM 'main') EXECUTE FUNCTION media_private.guard_change_branch();
+-- 日志说的那一行要归调用者。按实体自己的表读它现在的工作区，已经删掉的按日志里的快照；能不能改和变更历史同一个函数，
+-- 没登记的实体一律拒绝。新增同步实体时两处一起写。同步触发器写的日志来自实际的写入，不用再核对。
+CREATE OR REPLACE FUNCTION media_private.guard_change_entity()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF media_private.client_request() AND EXISTS (
+    SELECT 1 FROM (
+      SELECT DISTINCT i.namespace, i.entity, COALESCE(
+        CASE i.entity
+          WHEN 'MediaSyncRecord' THEN (SELECT t."workspaceId" FROM public.media_sync_records t WHERE t.id = i."entityId"::uuid)
+          WHEN 'MediaPromptTemplate' THEN (SELECT t."workspaceId" FROM public.media_prompt_templates t WHERE t.id = i."entityId"::uuid)
+          WHEN 'MediaProviderPolicy' THEN (SELECT t."workspaceId" FROM public.media_provider_policies t WHERE t.id = i."entityId"::uuid)
+          WHEN 'MediaPlatformModel' THEN (SELECT t."workspaceId" FROM public.media_platform_models t WHERE t.id = i."entityId"::uuid)
+        END,
+        media_private.change_workspace(i."afterData", i."beforeData")
+      ) AS workspace FROM inserted i
+    ) AS changed
+    WHERE NOT COALESCE(public.rx_caller_can_edit(
+      changed.namespace, changed.entity, pg_catalog.jsonb_build_object('workspaceId', changed.workspace)), false)
+  ) THEN
+    RAISE EXCEPTION 'The change does not belong to the caller' USING ERRCODE = '42501';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE TRIGGER media_change_entity AFTER INSERT ON public.rx_change
+  REFERENCING NEW TABLE AS inserted
+  FOR EACH STATEMENT WHEN (pg_catalog.pg_trigger_depth() = 0) EXECUTE FUNCTION media_private.guard_change_entity();
+REVOKE ALL ON FUNCTION media_private.client_request(), media_private.guard_change_branch(), media_private.guard_change_entity()
+  FROM PUBLIC, anon, authenticated, service_role;
+
 NOTIFY pgrst, 'reload schema';
 
 COMMIT;

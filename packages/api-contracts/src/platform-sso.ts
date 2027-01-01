@@ -81,13 +81,13 @@ type MediaAccess = 'use' | 'admin';
 export class MediaAccessRefused extends Error {}
 
 const signInExpired = '登录已过期，请重新登录。';
+const refusedForNow = '你的账号现在不能使用这个应用。';
 
 const exchangeFailures: Record<string, string> = {
   access_denied: '这个账号用不了这个应用，请换一个账号登录。',
   sign_out_before_login: '现在登录着另一个账号，请先退出它再登录。',
   session_revoked: signInExpired,
   unauthenticated: signInExpired,
-  app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
   app_retired: '这个应用已经下架。',
   network_unavailable: '现在连不上平台，请稍后重新登录。',
   session_error: '现在连不上平台，请稍后重新登录。',
@@ -95,9 +95,15 @@ const exchangeFailures: Record<string, string> = {
   local_data_not_removed: '另一个标签页正在处理登录，请稍后再试，或先关掉其他标签页。'
 };
 
+/** 用户端也给普通用户用，他们没有管理员可以联系。 */
+const unavailable: Record<MediaSsoSurface, string> = {
+  web: '这个应用现在不能使用，请稍后再试。',
+  admin: '没有此应用权限，或应用已停用，请联系平台管理员。'
+};
+
 /** 去平台登录、向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
-export const mediaSsoExchangeFailure = (code: string): string =>
-  exchangeFailures[code] ?? '登录回调已失效，请重新登录。';
+export const mediaSsoExchangeFailure = (code: string, surface: MediaSsoSurface): string =>
+  code === 'app_unavailable' ? unavailable[surface] : (exchangeFailures[code] ?? '登录回调已失效，请重新登录。');
 
 async function platformRpc(
   config: MediaPlatformSso,
@@ -137,24 +143,23 @@ function roleOf(token: string): unknown {
   return claims && typeof claims === 'object' && 'role' in claims ? claims.role : null;
 }
 
-/** 普通用户不属于任何组织。能不能用由 Media 自己的函数一次答完，被拒绝了才去平台问原因。 */
+/** 普通用户被拒绝的原因。 */
+const refusals: Record<string, string> = {
+  app_closed: '这个应用没有对你的账号开放。',
+  no_permission: '你的账号没有使用这个应用的权限。',
+  disabled: '你的账号在这个应用里已停用。'
+};
+
+/** 普通用户不属于任何组织。能不能用、为什么不能用，都由 Media 自己的函数回答。 */
 async function checkCustomerAccess(config: MediaPlatformSso, token: string, send: typeof fetch): Promise<void> {
-  const ask = (procedure: string, parameters: object) =>
-    platformRpc(config, token, procedure, parameters, send, signInExpired);
-  if ((await ask('media_sso_member_authorized', {})) === true) return;
-  const application = { app_id: config.appId };
-  /** 已经确定是拒绝：问不到原因时也不能说成一时连不上。 */
-  const reason = (procedure: string, parameters: object) =>
-    ask(procedure, parameters).catch((cause: unknown) => {
-      if (cause instanceof MediaAccessRefused) throw cause;
-      throw new MediaAccessRefused('你的账号现在不能使用这个应用。', { cause });
-    });
-  if ((await reason('platform_can_enter_app', application)) !== true)
-    throw new MediaAccessRefused('这个应用没有对你的账号开放。');
-  const permission = { ...application, permission: `${config.appId}:workspace:use` };
-  if ((await reason('platform_has_customer_permission', permission)) !== true)
-    throw new MediaAccessRefused('你的账号没有使用这个应用的权限。');
-  throw new MediaAccessRefused('你的账号在这个应用里已停用。');
+  const ask = (procedure: string) => platformRpc(config, token, procedure, {}, send, signInExpired);
+  if ((await ask('media_sso_member_authorized')) === true) return;
+  // 已经确定是拒绝：问不到原因时也不能说成一时连不上
+  const reason = await ask('media_sso_refusal').catch((cause: unknown) => {
+    if (cause instanceof MediaAccessRefused) throw cause;
+    throw new MediaAccessRefused(refusedForNow, { cause });
+  });
+  throw new MediaAccessRefused(refusals[String(reason)] ?? refusedForNow);
 }
 
 /**

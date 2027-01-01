@@ -44,7 +44,13 @@
     <div class="media-closed">
       <div role="status">
         <h2>平台还没有开放「{{ operationLabel() }}」</h2>
-        <p>需要时请联系管理员，在后台「媒体平台」添加这项能力后重新读取。</p>
+        <p>
+          {{
+            appSessionRequired() ? '这项功能还没有开放，可以稍后再来看。' : (
+              '需要时请联系管理员，在后台「媒体平台」添加这项能力后重新读取。'
+            )
+          }}
+        </p>
       </div>
       <button class="secondary" (click)="loadCapabilities()" type="button">
         {{ capabilityBusy() ? '正在读取…' : '重新读取' }}
