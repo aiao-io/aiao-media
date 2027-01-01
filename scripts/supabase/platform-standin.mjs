@@ -62,6 +62,38 @@ export const platformSchema = `
   REVOKE ALL ON FUNCTION public.platform_has_customer_permission(text, text) FROM PUBLIC, anon, authenticated, service_role;
   GRANT EXECUTE ON FUNCTION public.platform_has_customer_permission(text, text) TO platform_customer;
 
+  -- 应用登记的注销清理函数：注销账号时平台以属主身份逐个执行，再删账号。都清完之前，还有没登记的表引用账号就不删。
+  CREATE TABLE platform_registry.cleanups (app_id text PRIMARY KEY, cleanup text NOT NULL, relations text[] NOT NULL);
+  CREATE FUNCTION platform_registry.register_app_erasure(app_id text, cleanup regprocedure, relations regclass[])
+  RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = $2 AND p.prorettype = 'void'::regtype
+      AND pg_catalog.oidvectortypes(p.proargtypes) = 'uuid') THEN
+      RAISE invalid_parameter_value USING MESSAGE = 'cleanup must take one uuid and return void';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role', 'platform_customer', 'platform_consent_pending']) r
+      WHERE pg_catalog.has_function_privilege(r, $2, 'EXECUTE')) THEN
+      RAISE insufficient_privilege USING MESSAGE = 'cleanup must not be callable through the API';
+    END IF;
+    INSERT INTO platform_registry.cleanups VALUES ($1, $2::text, $3::text[])
+      ON CONFLICT ON CONSTRAINT cleanups_pkey DO UPDATE SET cleanup = excluded.cleanup, relations = excluded.relations;
+  END;
+  $$;
+  CREATE FUNCTION platform_registry.unregistered_references()
+  RETURNS TABLE (relation regclass, reference name) LANGUAGE sql STABLE SET search_path = '' AS $$
+    WITH RECURSIVE registered AS (
+      SELECT pg_catalog.unnest(c.relations)::regclass::oid AS id FROM platform_registry.cleanups c
+    ), found AS (
+      SELECT k.conrelid, k.conname, k.confdeltype FROM pg_catalog.pg_constraint k
+        WHERE k.contype = 'f' AND k.confrelid = 'auth.users'::regclass
+      UNION
+      SELECT k.conrelid, k.conname, k.confdeltype FROM found JOIN pg_catalog.pg_constraint k
+        ON k.contype = 'f' AND k.confrelid = found.conrelid
+        WHERE found.confdeltype = 'c' AND found.conrelid NOT IN (SELECT r.id FROM registered r)
+    )
+    SELECT f.conrelid::regclass, f.conname FROM found f WHERE f.conrelid NOT IN (SELECT r.id FROM registered r)
+  $$;
+
   INSERT INTO public.tenants (id) VALUES ('${platform.tenant}'), ('${other.tenant}');
   INSERT INTO platform_registry.apps VALUES ('${platform.app}', 'shared', '${platform.client}', 'active'),
     ('${other.app}', 'shared', '${other.client}', 'active');

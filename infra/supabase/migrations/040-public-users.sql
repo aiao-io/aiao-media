@@ -65,6 +65,10 @@ END;
 $$;
 REVOKE ALL ON FUNCTION media_private.guard_config_projection_change() FROM PUBLIC, anon, authenticated;
 
+-- 账号注销以后，账务记录去掉身份继续保留：这几列清空，外键就不会把整行一起删掉。写入仍由积分函数负责，它们不收空的账号。
+ALTER TABLE public.media_credit_ledger ALTER COLUMN user_id DROP NOT NULL, ALTER COLUMN actor_id DROP NOT NULL;
+ALTER TABLE public.media_credit_reservations ALTER COLUMN user_id DROP NOT NULL;
+
 NOTIFY pgrst, 'reload schema';
 
 COMMIT;

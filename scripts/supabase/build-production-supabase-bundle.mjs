@@ -315,7 +315,12 @@ export const productionUpgrades = [
     name: 'public-users',
     fromVersion: 39,
     toVersion: 40,
-    required: ['public.media_config_projection_commits', 'public.media_config_projection_changes']
+    required: [
+      'public.media_config_projection_commits',
+      'public.media_config_projection_changes',
+      'public.media_credit_ledger',
+      'public.media_credit_reservations'
+    ]
   }
 ];
 

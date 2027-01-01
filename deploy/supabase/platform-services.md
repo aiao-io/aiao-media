@@ -139,7 +139,10 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
 为联合部署接受普通用户做准备，背景见 [MEDIA-US-213](../../requirements/stories/account/MEDIA-US-213-public-users.md)。独立部署没有普通用户，升级以后行为不变。
 
-升级包 `upgrade-public-users.sql`（39 → 40）只换掉两个触发器函数：配置提交的投影表以前把「不是 `authenticated` 或 `anon`」的数据库角色都当成服务端，现在只认 `postgres`、`supabase_admin` 和 `service_role`。不改表结构，也不动已有数据，重复执行没有副作用。
+升级包 `upgrade-public-users.sql`（39 → 40）做两件事，不动已有数据，重复执行没有副作用：
+
+- 换掉两个触发器函数：配置提交的投影表以前把「不是 `authenticated` 或 `anon`」的数据库角色都当成服务端，现在只认 `postgres`、`supabase_admin` 和 `service_role`。
+- 积分流水的账号和操作人、积分预占的账号允许为空：账号注销以后，账务记录去掉身份继续保留。
 
 1. 备份正式项目，确认数据库在 schema 39。
 2. 执行 `upgrade-public-users.sql`。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。

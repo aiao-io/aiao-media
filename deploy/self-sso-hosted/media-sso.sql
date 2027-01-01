@@ -21,6 +21,7 @@ BEGIN
   IF pg_catalog.to_regrole('platform_customer') IS NULL
     OR pg_catalog.to_regprocedure('public.platform_has_customer_permission(text,text)') IS NULL
     OR pg_catalog.to_regprocedure('platform_registry.customer_has_permission(uuid,text,text)') IS NULL
+    OR pg_catalog.to_regprocedure('platform_registry.register_app_erasure(text,regprocedure,regclass[])') IS NULL
   THEN RAISE EXCEPTION 'Media SSO requires a platform release with public user accounts; upgrade the platform first'; END IF;
 END $$;
 
@@ -421,6 +422,81 @@ GRANT EXECUTE ON FUNCTION public.media_sso_admin_users(text,integer,integer,text
   public.media_sso_admin_credit_adjust(uuid,integer,text,uuid),
   public.media_sso_admin_audit(integer,integer,text,text,timestamptz,timestamptz), public.media_sso_admin_rollbacks(uuid[])
   TO authenticated;
+
+-- 账号注销。本人在登录平台注销以后，平台以数据库属主的身份调 erase_account，再删账号；这里报错，那边整个退回，改好再来。
+-- 顺序：先用存储接口删掉 account_objects 列出的原图，再清数据。原图不能在这里删：删表里的行不会删掉文件。
+-- 两个函数都能动任何人的数据，接口的任何角色都不能执行。
+CREATE OR REPLACE FUNCTION media_private.account_objects(p_user uuid)
+RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT o.name FROM storage.objects o WHERE o.bucket_id = 'aiao-media-images' AND split_part(o.name, '/', 1) = p_user::text;
+$$;
+-- 只清这一个人的，可以重跑。账务去掉身份后保留：金额、余额、时间和任务类型不变，账号清空，管理员手写的原因换成固定的字。
+-- 管过后台的人另外处理：工作区里是大家共用的模型和模板，操作记录里的执行人也要留，所以在这里拒绝。
+CREATE OR REPLACE FUNCTION media_private.erase_account(p_user uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_workspaces uuid[];
+  v_records text[];
+  v_branches text[];
+  v_member boolean := false;
+BEGIN
+  IF p_user IS NULL THEN RAISE EXCEPTION 'Account required' USING ERRCODE = '22023'; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text, 0));
+  v_workspaces := ARRAY(SELECT w.id FROM public.media_workspaces w WHERE w.owner_id = p_user);
+
+  -- 工作台是另外装的，没装时没有这张表
+  IF pg_catalog.to_regclass('rx_team.members') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM rx_team.members m WHERE m.user_id = $1)' INTO v_member USING p_user::text;
+  END IF;
+  IF v_member OR EXISTS (SELECT 1 FROM public.media_admin_memberships m WHERE m.user_id = p_user)
+    OR EXISTS (SELECT 1 FROM public.media_admin_audit a WHERE a.actor_id = p_user)
+    OR EXISTS (SELECT 1 FROM public.media_config_commits c WHERE c.author_id = p_user)
+    OR EXISTS (SELECT 1 FROM public.media_prompt_templates t WHERE t."workspaceId" = ANY (v_workspaces))
+    OR EXISTS (SELECT 1 FROM public.media_provider_policies t WHERE t."workspaceId" = ANY (v_workspaces))
+    OR EXISTS (SELECT 1 FROM public.media_platform_models t WHERE t."workspaceId" = ANY (v_workspaces))
+  THEN RAISE EXCEPTION 'This account has managed Media; its records need a handover first' USING ERRCODE = '23514'; END IF;
+  IF EXISTS (SELECT 1 FROM media_private.account_objects(p_user)) THEN
+    RAISE EXCEPTION 'Delete the originals through the storage API first' USING ERRCODE = 'PT409';
+  END IF;
+  -- 任务最长保留 24 小时，更久还没有结果的不会再来结算
+  IF EXISTS (SELECT 1 FROM public.media_credit_reservations r
+    WHERE r.user_id = p_user AND r.state = 'reserved' AND r.created_at > pg_catalog.now() - interval '24 hours')
+  THEN RAISE EXCEPTION 'A generation task is still running' USING ERRCODE = 'PT409'; END IF;
+
+  UPDATE public.media_credit_reservations SET state = 'released' WHERE user_id = p_user AND state = 'reserved';
+  UPDATE public.media_credit_reservations SET user_id = NULL, fingerprint = '', token_hash = '' WHERE user_id = p_user;
+  UPDATE public.media_credit_ledger SET user_id = NULL, actor_id = NULLIF(actor_id, p_user),
+    reason = CASE source WHEN 'admin' THEN '账号已注销' ELSE reason END WHERE user_id = p_user;
+  UPDATE public.media_admin_audit SET target_id = '已注销账号', before_data = before_data - ARRAY['user_id', 'reason'],
+    after_data = after_data - ARRAY['user_id', 'reason'] WHERE target_id = p_user::text;
+
+  v_records := ARRAY(SELECT r.id::text FROM public.media_sync_records r WHERE r."workspaceId" = ANY (v_workspaces));
+  v_branches := ARRAY(SELECT b."branchId" FROM public.rx_branch_owner b WHERE b."ownerId" = p_user);
+  -- 记录、原图登记、删除和重新上传的登记都跟着工作区一起删
+  DELETE FROM public.media_workspaces WHERE owner_id = p_user;
+  DELETE FROM public.media_task_reports WHERE owner_id = p_user;
+  DELETE FROM media_private.deletion_requests WHERE owner = p_user;
+  DELETE FROM public.media_credit_accounts WHERE user_id = p_user;
+  DELETE FROM public.media_profiles WHERE user_id = p_user;
+  DELETE FROM public.media_accounts WHERE user_id = p_user;
+  -- 变更日志和历史里有记录的全文。上面的删除也会写日志，所以放在最后
+  DELETE FROM public.rx_change c WHERE (c.namespace = 'public' AND c.entity = 'MediaSyncRecord' AND c."entityId" = ANY (v_records))
+    OR c.bucket = 'user:' || p_user::text OR c."branchId" = ANY (v_branches);
+  DELETE FROM public.rx_change_history h WHERE (h.namespace = 'public' AND h.entity = 'MediaSyncRecord' AND h."entityId" = ANY (v_records))
+    OR h.bucket = 'user:' || p_user::text OR h."branchId" = ANY (v_branches);
+  DELETE FROM public.rx_branch_owner WHERE "ownerId" = p_user;
+END;
+$$;
+REVOKE ALL ON FUNCTION media_private.account_objects(uuid), media_private.erase_account(uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
+-- 列出引用账号的每张表：新加一张而没有写进来，平台会停下来，不会留下没清的数据。
+SELECT platform_registry.register_app_erasure(b.app_id, 'media_private.erase_account(uuid)'::regprocedure, ARRAY[
+  'public.media_accounts', 'public.media_admin_memberships', 'public.media_binding_requests', 'public.media_config_commits',
+  'public.media_config_projection_commits', 'public.media_config_records', 'public.media_credit_accounts',
+  'public.media_credit_ledger', 'public.media_credit_reservations', 'public.media_file_records', 'public.media_image_deletions',
+  'public.media_installation_state', 'public.media_platform_configuration', 'public.media_profiles', 'public.media_task_reports',
+  'public.media_workspaces', 'media_private.provider_credentials']::regclass[])
+FROM media_private.sso_binding b;
 
 -- 后台凭据无表权限，只执行媒体任务结算和读取媒体供应商配置。
 DO $$ BEGIN

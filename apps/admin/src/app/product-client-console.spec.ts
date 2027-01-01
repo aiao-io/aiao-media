@@ -177,6 +177,24 @@ describe('后台运营函数的调用', () => {
     expect(sent()).toEqual({ url: 'media_console_usage', body: { ...filters, p_timezone: 'Asia/Shanghai' } });
   });
 
+  it('账号注销以后，留下的任务没有账号标识，照常读取', async () => {
+    const task = {
+      id: requestId,
+      userId: null,
+      email: null,
+      operation: 'text-to-image',
+      modelId: 'image-01',
+      modelLabel: '海螺图片',
+      state: 'charged',
+      credits: 2,
+      createdAt: '2026-12-02T00:00:00Z',
+      endedAt: '2026-12-02T00:01:00Z'
+    };
+    respond({ tasks: [task], page: 1, perPage: 25, total: 1 });
+    const query = { from: null, to: null, operation: '', model: '', state: '', search: '' } as const;
+    expect(await new ProductClient(async () => access).consoleTasks(query, page)).toEqual({ rows: [task], total: 1 });
+  });
+
   it.each([
     { reason: '缺总数', value: { users: [user] } },
     { reason: '列表不是数组', value: { users: null, total: 1 } },

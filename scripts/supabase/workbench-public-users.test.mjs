@@ -14,6 +14,7 @@ import {
   joinTenant,
   mediaSso,
   openToCustomers,
+  platform,
   registerCustomer,
   revoke,
   useClaims
@@ -336,7 +337,7 @@ async function synchronize(user, workspace, others) {
   return id;
 }
 
-/** 一张图片从登记、上传到删除、重新上传。返回重新上传以后的文件行和路径。 */
+/** 一张图片从登记、上传到删除、重新上传。返回前后两行登记、最后的路径和来源。 */
 async function exchangeImage(user, workspace) {
   const source = randomUUID();
   const digest = sha256(source);
@@ -388,7 +389,7 @@ async function exchangeImage(user, workspace) {
   const next = await call('media_prepare_image_reupload', file, 3, 1, randomUUID());
   await upload(next.path);
   await uploaded(next.id);
-  return { file: next.id, path: next.path, source };
+  return { previous: file, file: next.id, path: next.path, source };
 }
 
 const report = (workspace, status) => ({
@@ -823,13 +824,201 @@ test('员工的名单不变：有使用权限的都在，没用过的也在，�
   assert.deepEqual(await listed('colleague@'), []);
 });
 
+// ---- 注销 ----
+
+/** 平台以属主身份执行清理函数，没有登录会话。 */
+const erase = user => db.query('SELECT media_private.erase_account($1)', [user]);
+const objectsOf = async user =>
+  (await rows(db, 'SELECT name FROM media_private.account_objects($1) AS name ORDER BY name', [user])).map(
+    row => row.name
+  );
+/** 存储接口删原图，连同文件一起删，不经过 SQL；这里只有元数据，直接删行。 */
+const deleteObjects = user => db.query("DELETE FROM storage.objects WHERE split_part(name, '/', 1) = $1", [user]);
+
+/** 除了平台和账号自己的表，数据库里的每一行。 */
+async function everything() {
+  const tables = await rows(
+    db,
+    `SELECT c.oid::regclass::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'auth', 'platform_registry')`
+  );
+  const found = new Set();
+  for (const { name } of tables)
+    for (const { row } of await rows(db, `SELECT to_jsonb(t)::text AS row FROM ${name} t`)) found.add(`${name} ${row}`);
+  return found;
+}
+/** 往自己的分支推一条日志。用户端只用主分支，但函数允许这样写，清理时也要带上。 */
+const pushToBranch = async (user, branchId, entityId) => {
+  const at = new Date().toISOString();
+  const change = { namespace: 'public', entity: 'MediaSyncRecord', entityId, type: 'UPDATE', branchId };
+  const log = {
+    ...change,
+    schema: 'public',
+    table: 'media_sync_records',
+    patch: { kind: 'draft' },
+    inversePatch: null
+  };
+  const entry = { ...log, clientId: user, localId: 1, transactionId: null, createdAt: at, updatedAt: at };
+  await call('rx_mutations', '[]', '[]', json([entry]), true, '[]', true, '[]', await call('rx_backend_id'));
+};
+/** 用过媒体的普通用户：有记录、原图、任务、积分流水、被停用过，也删过数据。 */
+async function customerWithHistory(name) {
+  const user = await publicUser(db, name);
+  const data = await asPublic(db, user, async () => {
+    const made = await useProduct(user, used.staff);
+    await call('media_delete_remote_metadata', randomUUID());
+    await pushToBranch(user, `${name}-branch`, made.record);
+    return made;
+  });
+  await manage('media_console_credit_adjust', user, 9, `给${name}的补偿`, randomUUID());
+  const usage = [sha256('task'), sha256('token'), 'text-to-image', 'fixture', '测试模型'];
+  for (const received of [true, false]) {
+    const task = randomUUID();
+    await as(db, null, () => call('media_reserve_generation', user, task, 2, ...usage), 'media_sso_runtime');
+    await as(db, null, () => call('media_settle_credits', task, received), 'media_sso_runtime');
+  }
+  const [{ revision }] = await listed(`${name}@`);
+  const { account: stopped } = await manage(
+    'media_console_set_account',
+    user,
+    revision,
+    true,
+    randomUUID(),
+    `${name}违规`
+  );
+  await manage('media_console_set_account', user, stopped.revision, false, randomUUID());
+  return { user, ...data };
+}
+
+test('注销清理登记在平台上，引用账号的表一张不漏，接口的任何角色都调不动', async () => {
+  const [registered] = await rows(db, 'SELECT app_id, cleanup FROM platform_registry.cleanups');
+  assert.deepEqual(registered, { app_id: platform.app, cleanup: 'media_private.erase_account(uuid)' });
+  assert.deepEqual(await rows(db, 'SELECT * FROM platform_registry.unregistered_references()'), []);
+  for (const role of ['anon', 'authenticated', 'service_role', 'media_sso_runtime', customer, pending])
+    for (const name of ['erase_account', 'account_objects'])
+      assert.equal(
+        await value(db, 'SELECT has_function_privilege($1, $2, $3)', [role, `media_private.${name}(uuid)`, 'EXECUTE']),
+        false,
+        `${role} ${name}`
+      );
+});
+
+test('原图没删完就拒绝，什么都没动；删完以后只清这个人的，账务去掉身份后保留，可以重跑', async () => {
+  const leaver = await customerWithHistory('leaver');
+  const before = await everything();
+  assert.deepEqual(await objectsOf(leaver.user), [leaver.image.path]);
+  await assert.rejects(erase(leaver.user), { code: 'PT409', message: /originals/ });
+  assert.deepEqual(await everything(), before);
+
+  await deleteObjects(leaver.user);
+  assert.deepEqual(await objectsOf(leaver.user), []);
+  await erase(leaver.user);
+  const after = await everything();
+  const { user, workspace, record, image, task } = leaver;
+  const traces = [user, workspace, record, image.previous, image.file, image.source, task, 'leaver'];
+  for (const row of after) for (const trace of traces) assert.equal(row.includes(trace), false, row);
+  // 少掉的每一行都是他的；多出来的只有去掉身份的账务和操作记录
+  const identified = row => traces.some(trace => row.includes(trace));
+  for (const row of before) if (!after.has(row)) assert.ok(identified(row), `不该动：${row}`);
+  const kept = [...after].filter(row => !before.has(row)).map(row => row.split(' ')[0]);
+  const count = name => kept.filter(table => table === name).length;
+  assert.deepEqual([...new Set(kept)].sort(), [
+    'media_admin_audit',
+    'media_credit_ledger',
+    'media_credit_reservations'
+  ]);
+  assert.deepEqual(
+    [count('media_admin_audit'), count('media_credit_ledger'), count('media_credit_reservations')],
+    [3, 2, 2]
+  );
+
+  await erase(leaver.user);
+  assert.deepEqual(await everything(), after);
+  assert.equal((await db.query('DELETE FROM auth.users WHERE id = $1', [leaver.user])).affectedRows, 1);
+  assert.deepEqual(await everything(), after);
+});
+
+test('注销以后，留下的账务金额和时间不变，后台的任务、用量和操作记录照常能看', async () => {
+  const leaver = await customerWithHistory('accountant');
+  const ledger = () =>
+    rows(
+      db,
+      'SELECT id, delta, balance_after, source, request_id, created_at FROM public.media_credit_ledger ORDER BY id'
+    );
+  const tasks = () =>
+    rows(
+      db,
+      'SELECT task_id, cost, state, operation, model_id, created_at, ended_at FROM public.media_credit_reservations ORDER BY task_id'
+    );
+  const before = [await ledger(), await tasks()];
+  await deleteObjects(leaver.user);
+  await erase(leaver.user);
+  assert.deepEqual([await ledger(), await tasks()], before);
+  const last = await rows(
+    db,
+    'SELECT user_id, actor_id, source, reason FROM public.media_credit_ledger ORDER BY id DESC LIMIT 2'
+  );
+  assert.deepEqual(last, [
+    { user_id: null, actor_id: null, source: 'generation', reason: '图片生成' },
+    { user_id: null, actor_id: admin, source: 'admin', reason: '账号已注销' }
+  ]);
+  const page = await manage('media_console_tasks');
+  assert.ok(page.tasks.some(task => task.userId === null && task.email === null && task.credits === 2));
+  const audit = await as(db, admin, () =>
+    value(db, 'SELECT public.media_console_audit(p_page => 1, p_query => $1)', ['已注销账号'])
+  );
+  assert.ok(audit.total >= 3);
+  // 同一个任务标识再来预占，不会认成别人的
+  const task = before[1].find(item => item.state === 'charged').task_id;
+  const usage = [sha256('task'), sha256('token'), 'text-to-image', 'fixture', '测试模型'];
+  await assert.rejects(
+    as(db, null, () => call('media_reserve_generation', ada, task, 2, ...usage), 'media_sso_runtime'),
+    { code: 'PT409' }
+  );
+});
+
+test('还有生成中的任务时先不清；超过一天没有结果的按退回处理', async () => {
+  const user = await publicUser(db, 'busy');
+  await asPublic(db, user, () => call('media_sso_member_authorized'));
+  await adjust(user, 5);
+  const task = randomUUID();
+  const usage = [sha256('task'), sha256('token'), 'text-to-image', 'fixture', '测试模型'];
+  await as(db, null, () => call('media_reserve_generation', user, task, 2, ...usage), 'media_sso_runtime');
+  await assert.rejects(erase(user), { code: 'PT409', message: /running/ });
+  await db.query(
+    "UPDATE public.media_credit_reservations SET created_at = now() - interval '25 hours' WHERE task_id = $1",
+    [task]
+  );
+  await erase(user);
+  assert.equal(
+    await value(db, 'SELECT state FROM public.media_credit_reservations WHERE task_id = $1', [task]),
+    'released'
+  );
+});
+
+test('员工也能清；当过管理员或工作台成员的明确拒绝，没用过媒体的什么都不做', async () => {
+  const colleague = await employee(db, 'former');
+  await as(db, colleague, () => call('media_ensure_workspace', randomUUID()));
+  await erase(colleague);
+  assert.deepEqual(await rows(db, 'SELECT * FROM public.media_workspaces WHERE owner_id = $1', [colleague]), []);
+
+  const writer = await employee(db, 'writer', ['use', 'admin']);
+  await manage('media_console_add_member', writer, roles.editor);
+  const before = await everything();
+  for (const user of [admin, writer]) await assert.rejects(erase(user), { code: '23514', message: /managed/ });
+  await erase(randomUUID());
+  assert.deepEqual(await everything(), before);
+  await assert.rejects(erase(null), { code: '22023' });
+});
+
 test('登录文件重跑不改变授权；平台还没有普通用户时报清楚的错误，什么都不改', async () => {
   const before = await accessOf(customer);
   await db.exec(await mediaSso());
   assert.deepEqual(await accessOf(customer), before);
   for (const name of [
     'public.platform_has_customer_permission(text, text)',
-    'platform_registry.customer_has_permission(uuid, text, text)'
+    'platform_registry.customer_has_permission(uuid, text, text)',
+    'platform_registry.register_app_erasure(text, regprocedure, regclass[])'
   ]) {
     await db.exec(`ALTER FUNCTION ${name} RENAME TO renamed`);
     await assert.rejects(db.exec(await mediaSso()), /upgrade the platform first/, name);

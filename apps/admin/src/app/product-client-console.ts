@@ -82,10 +82,10 @@ export interface ConsoleTaskQuery {
   /** 邮箱、账号标识的一部分，或完整的任务标识 */
   readonly search: string;
 }
-/** 升级前的任务没有记下能力类型、模型和结束时间，冻结中的还没有结束，都是 null。 */
+/** 升级前的任务没有记下能力类型、模型和结束时间，冻结中的还没有结束，账号注销了的没有标识和邮箱，都是 null。 */
 export interface ConsoleTask {
   readonly id: string;
-  readonly userId: string;
+  readonly userId: string | null;
   readonly email: string | null;
   readonly operation: string | null;
   readonly modelId: string | null;
@@ -334,7 +334,7 @@ export function parseTasks(value: unknown): ConsolePage<ConsoleTask> {
     rows: rows(page['tasks'], task => ({
       ...taskKind(task),
       id: text(task['id']),
-      userId: text(task['userId']),
+      userId: optionalText(task['userId']),
       email: optionalText(task['email']),
       state: text(task['state']),
       credits: count(task['credits']),
