@@ -371,6 +371,29 @@ describe('联合部署的登录', () => {
     expect(requests.filter(url => url.endsWith('platform_has_shared_app_permission'))).toHaveLength(2);
   });
 
+  it('平台说这个账号用不了应用：说明后台只给有权限的员工用，不引导他反复登录', async () => {
+    const { console, platform } = joint();
+    platform.completeLogin.mockResolvedValueOnce({ ok: false, error: 'access_denied' });
+    await expect(console.completePlatformLogin(callback)).rejects.toThrow(
+      '这个账号进不了后台，后台只给有权限的员工使用。请换一个账号登录。'
+    );
+    expect(console.session.user).toBeNull();
+  });
+
+  it('普通用户的会话有效也进不了后台：不问平台就拒绝，没有后台角色，说明只给员工用', async () => {
+    const { console, store, requests } = joint();
+    await console.completePlatformLogin(callback);
+    const claims = btoa(JSON.stringify({ sub: user.id, role: 'platform_customer' }));
+    store.session = { ...stored, access_token: `header.${claims}.signature` };
+    requests.length = 0;
+    const message = '后台只给员工使用，请换员工账号登录。';
+    await expect(console.authorization()).rejects.toMatchObject({ status: 403, message });
+    const account = new ConsoleAccount(console.session, new ProductClient(() => console.authorization()));
+    await account.ready();
+    expect([account.role(), account.refusal(), account.failure()]).toEqual([null, message, '']);
+    expect(requests).toEqual([]);
+  });
+
   it('只管换会话，不核对应用权限：恢复的会话也要核对，所以都放在预览页和登录守卫里', async () => {
     const { console, platformReplies, requests } = joint({ business: false });
     platformReplies.allowed = false;

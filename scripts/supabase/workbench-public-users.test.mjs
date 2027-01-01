@@ -619,6 +619,8 @@ test('普通用户打不开后台：管理、工作台和成员函数都拒绝�
   try {
     for (const sql of [
       'SELECT public.media_admin_authorized()',
+      'SELECT public.media_console_identity()',
+      'SELECT public.media_console_account()',
       'SELECT public.media_console_users()',
       "SELECT public.media_sso_admin_users('', 1, 25)",
       'SELECT public.media_sso_admin_account()',
@@ -638,6 +640,9 @@ test('普通用户打不开后台：管理、工作台和成员函数都拒绝�
     assert.equal(await value(db, "SELECT media_private.sso_permission('use')"), true);
     assert.equal(await value(db, "SELECT media_private.sso_permission('admin')"), false);
     assert.equal(await value(db, 'SELECT public.media_admin_authorized()'), false);
+    // 旧的管理入口先核对令牌，再用服务端密钥问这个人是不是管理员
+    const asked = () => value(db, 'SELECT public.media_admin_authorized($1)', [ada]);
+    for (const caller of [ada, null]) assert.equal(await as(db, caller, asked, 'service_role'), false);
   } finally {
     await openToCustomers(db, ['use']);
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixture, serveDatabase } from '../test/database.ts';
-import { anonToken } from '../test/rest.ts';
+import { anonToken, customerToken } from '../test/rest.ts';
 import { editorOf, publicKey, serviceSettings, withService, withStack } from '../test/stack.ts';
 import { EditorClient, type Fields } from './editor-client.ts';
 import { listenAddress, workbenchService } from './service.ts';
@@ -16,6 +16,29 @@ test('默认只监听本机的 8790，不用协作包的 8088', () => {
   assert.throws(() => listenAddress({ ADMIN_API_PORT: 'http' }));
 });
 
+/** 拿这个令牌去调两半命令，各答什么状态。 */
+async function statusesAt(base: string, token: string | undefined) {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    ...(token ? { authorization: `Bearer ${token}` } : {})
+  };
+  const team = await fetch(`${base}/collaboration-api/teams/aiao-media/apps/media/workbench`, { headers });
+  const command = await fetch(`${base}/collaboration-api/workspaces/aiao-media/media/commands`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ type: 'read_notice', operationId: 'op-1', id: 'n-1' })
+  });
+  return [team.status, command.status];
+}
+
+test('联合部署：普通用户的令牌有效也进不了工作台，两半命令都答没有后台资格', () =>
+  withStack(async ({ database, env }) => {
+    const customer = await database.exclusive(db => fixture.account(db, 'customer'));
+    await withService(env, async base => {
+      assert.deepEqual(await statusesAt(base, customerToken(customer)), [403, 403]);
+    });
+  }, fixture.jointProject));
+
 test('两半命令都分清令牌无效、没有后台资格和暂时判断不了', () =>
   withStack(async ({ database, rest, env }) => {
     const { admin, visitor, disabled } = await database.exclusive(async db => ({
@@ -24,19 +47,7 @@ test('两半命令都分清令牌无效、没有后台资格和暂时判断不�
       disabled: await fixture.account(db, 'disabled', { admin: true, disabled: true })
     }));
     await withService(env, async base => {
-      const statuses = async (token: string | undefined) => {
-        const headers: Record<string, string> = {
-          'content-type': 'application/json',
-          ...(token ? { authorization: `Bearer ${token}` } : {})
-        };
-        const team = await fetch(`${base}/collaboration-api/teams/aiao-media/apps/media/workbench`, { headers });
-        const command = await fetch(`${base}/collaboration-api/workspaces/aiao-media/media/commands`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ type: 'read_notice', operationId: 'op-1', id: 'n-1' })
-        });
-        return [team.status, command.status];
-      };
+      const statuses = (token: string | undefined) => statusesAt(base, token);
       assert.deepEqual(await statuses(undefined), [401, 401]);
       assert.deepEqual(await statuses('expired'), [401, 401]);
       assert.deepEqual(await statuses(anonToken), [401, 401]);

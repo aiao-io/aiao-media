@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { EditorClient, readPullRevision, readTrunk, type TrunkVersion } from '../src/editor-client.ts';
 import { workbenchService } from '../src/service.ts';
 import type { Environment } from '../src/settings.ts';
-import { fixture, serveDatabase, type TestDatabase } from './database.ts';
+import { fixture, serveDatabase, type Fixture, type TestDatabase } from './database.ts';
 import { serveRest, type TestRest } from './rest.ts';
 
 const encoded = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -18,9 +18,9 @@ export const serviceSettings = (database: TestDatabase, restUrl: string): Enviro
   ADMIN_ALLOWED_ORIGINS: 'https://media.example.test'
 });
 
-/** 装好的数据库，命令服务的账号已经能登录，相当于执行过 `service-password`。 */
-export async function openInstalled() {
-  const db = await fixture.installedProject();
+/** 装好的数据库，命令服务的账号已经能登录，相当于执行过 `service-password`。默认是独立部署。 */
+export async function openInstalled(project = fixture.installedProject) {
+  const db = await project();
   await db.exec('ALTER ROLE admin_collaboration LOGIN');
   return db;
 }
@@ -30,8 +30,8 @@ export interface Stack {
   readonly rest: TestRest;
   readonly env: Environment;
 }
-export async function withStack(work: (stack: Stack) => Promise<void>): Promise<void> {
-  const database = await serveDatabase(await openInstalled());
+export async function withStack(work: (stack: Stack) => Promise<void>, project?: Fixture['jointProject']) {
+  const database = await serveDatabase(await openInstalled(project));
   const rest = await serveRest(database);
   try {
     await work({ database, rest, env: serviceSettings(database, rest.url) });

@@ -106,6 +106,8 @@ function signInError(error: unknown): Error {
   );
 }
 
+const notForThisAccount = '这个账号进不了后台，后台只给有权限的员工使用。请换一个账号登录。';
+
 /** 没有回应时报的错和运营函数一样：断网时联合部署的页面说的、给的，和独立部署一样。 */
 const platformFetch: typeof fetch = (...request) => fetch(...request).catch(unreachable);
 
@@ -200,7 +202,8 @@ export class ConsoleSession {
       await this.session.signIn(async auth => {
         const result = await platform.completeLogin(callback);
         if (result.ok) return auth.getSession();
-        failure = mediaSsoExchangeFailure(result.error);
+        const reason: string = result.error;
+        failure = reason === 'access_denied' ? notForThisAccount : mediaSsoExchangeFailure(reason);
         return { data: { session: null }, error: new Error(result.error) };
       });
     } catch (error) {
