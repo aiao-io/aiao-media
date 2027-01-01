@@ -240,6 +240,7 @@ ADMIN_RELEASE_ID=<发布编号> node workbench-install/workbench.mjs register-sc
 | `Policy media_sso_session on … was not created by this file`          | 只是提醒，升级照常完成。处理办法见下面。                                                              |
 | `violates foreign key constraint "sso_binding_…"`                     | `app_id` 或 `tenant_id` 写错了，或者平台还没有登记这个应用、这个组织。                                |
 | `Media SSO requires schema 40 and the same registered app and tenant` | `app_id` 或 `tenant_id` 和上次绑定的不同；或者应用没有按共享登录登记、没有 OAuth 客户端，组织已停用。 |
+| `Media SSO requires a platform release with public user accounts`     | 登录平台的版本太旧，还没有普通用户。先升级平台，再执行同一份，见[普通用户](README.md#普通用户)。      |
 | `canceling statement due to lock timeout`                             | 有别的事务占着表，等了 5 秒没等到。换个空闲的时间再执行同一份。                                       |
 
 旧版的 `media-sso.sql` 按名字的前缀加登录限制，中央数据库里别的应用叫 `media_*`、`rx_*` 的表也会被加上，它们的用户就读不到、写不了。重跑现在的版本会自动去掉，只删和旧版写法完全一样的 `media_sso_session`。同名而写法不同的会留着，并给出上面那条提醒：请和那张表所属的应用一起看清是谁建的，确认是媒体误加的，再由数据库管理员执行 `DROP POLICY media_sso_session ON public.<表名>;`。

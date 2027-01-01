@@ -78,7 +78,7 @@ pnpm nx run aiao-media:prepare-self-sso-hosted
 - 数据库准备好以后，由只可访问该副本的 DBA 会话设置 `MEDIA_SSO_ADMIN_DATABASE_FILE` 并运行 `node api/dist-node/sso-role.mjs`。脚本生成独立后台登录角色与 `MEDIA_SSO_DATABASE_FILE` 0600 连接文件，重复运行前核对已有状态；泄露时先撤销该角色再重建。DBA 凭据只给一次性准备命令，不能挂载或注入业务容器；业务容器只读挂载专用登录连接文件。连接文件由 `MEDIA_API_UID` 对应的运行用户持有，保持 `0600`；该用户也必须能读 `sso.json` 并写入独立任务目录。
 - 提供 `MEDIA_SSO_GATEWAY_URL`（平台本机私有网关的规范 `http://127.0.0.1:<port>`）及 `MEDIA_SSO_DATABASE_FILE`（只含 Media 专用 PostgreSQL 登录连接地址，文件私有）及 `MEDIA_TASK_DIRECTORY`（独立持久任务目录），再启动 `docker compose -f compose.business.yaml up -d --wait`。服务启动验证绑定、OAuth 客户端和连接角色，不读取中央私钥或旧安装状态。
 - 以 `MEDIA_SSO_BUSINESS=1` 和 `IDENTITY_GATEWAY_PORT` 生成 `media-identity.caddy`，平台按 `MEDIA_IDENTITY_ROUTES` 导入该文件；只暴露明确的 Media 资源，ACL 不绕开 RLS。中央网关仍须支持 publishable key、用户 JWT、精确 CORS、私有 Storage/TUS 与 Realtime。
-- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；页面等登录核对完再续接，换了账号不会去动上一个账号的任务。平台拒绝登录时（没有权限、没选组织），用户端写出原因，可以重新验证或退出；普通管理员只管理部署组织里的 Media 成员。撤权或停用以后，打开着的用户端页面在下一次请求被拒时断开实时连接，页面看得见但没有操作时最晚 1 分钟，后台工作台最晚 10 秒；恢复以后用户端重新核对就能连上，后台要刷新页面，见 [MEDIA-US-008](../../requirements/stories/platform/MEDIA-US-008-self-sso-hosted.md#撤权以后断开实时连接)。
+- 积分结算与供应商私密配置只经专用后台数据库角色；旧安装和密码入口仍关闭。历史任务续接要同时提交设备令牌和当前账号会话，服务端验证任务所有者；页面等登录核对完再续接，换了账号不会去动上一个账号的任务。平台拒绝登录时（没有权限、没选组织），用户端写出原因，可以重新验证或退出；普通管理员只管理部署组织里的 Media 成员，以及用过 Media 的[普通用户](#普通用户)。撤权或停用以后，打开着的用户端页面在下一次请求被拒时断开实时连接，页面看得见但没有操作时最晚 1 分钟，后台工作台最晚 10 秒；恢复以后用户端重新核对就能连上，后台要刷新页面，见 [MEDIA-US-008](../../requirements/stories/platform/MEDIA-US-008-self-sso-hosted.md#撤权以后断开实时连接)。
 
 - 内容工作台（多人编辑、审核提示词模板、图片模型和音视频能力）随发布包一起提供，默认不启用：数据库部分由 `workbench-install/` 里的命令安装，命令服务是 `compose.business.yaml` 里的 `workbench`，要加 `--profile workbench` 才启动。前置代理只转发它的 `/collaboration-api/config`、`teams`、`workspaces` 三类路径。它不持有签名密钥和服务角色密钥，数据库连接串从只读文件读。安装之前要有平台侧的书面确认，步骤见[同机交付手册](cohosted-release.md#7-内容工作台)。
 
@@ -87,6 +87,25 @@ AIAO_PLATFORM_CHECKOUT=/path/to/platform pnpm nx run aiao-media:self-sso-hosted-
 ```
 
 以上测试只连接一次性 Docker 栈：用平台真的发出的令牌验证媒体数据、运营函数和内容工作台的越权，验证 PostgreSQL 备份恢复、原图卷独立恢复，以及关闭 Media 后复制任务目录并用第二个 OAuth 会话读取同一任务。第二个会话仍需原设备保留的任务令牌，平台登录不会传递该令牌。这些不替代正式环境的数据恢复、实际生成和写后回滚演练。
+
+## 普通用户
+
+登录平台有两种账号：部署组织里的员工，和不属于任何组织的普通用户。数据库两种都认，页面和业务 API 还没有接好，进度见 [MEDIA-US-213](../../requirements/stories/account/MEDIA-US-213-public-users.md)。能不能用只看登录平台：Media 没有对外开放时，普通用户什么都读不到、写不了。
+
+- **先升级登录平台，再升级 Media。** `media-sso.sql` 要用平台的普通用户角色和函数，平台还没有时报错退回，不改任何东西。
+- 普通用户碰得到的每一项写在 [`public-user-access.json`](public-user-access.json)，改授权时一起改，用例逐项核对。登录平台按它登记。
+- 后台只看得到用过 Media 的普通用户，可以停用、恢复、调整积分。他们进不了后台，也加不进内容工作台。
+- 升级时迁移会把规则改回只给员工，`media-sso.sql` 在同一个事务的最后再加上普通用户。单独重放迁移以后要重跑它，漏跑时普通用户进不来。
+
+### 注销
+
+清理函数 `media_private.erase_account` 已经登记在登录平台上，平台删账号之前会执行它。原图要先删，不然它会拒绝。**还没有自动删原图的程序**，现在要手动做：
+
+1. 用数据库属主的连接列出原图：`SELECT media_private.account_objects('<账号标识>')`。
+2. 经存储接口从 `aiao-media-images` 删掉这些文件。不要直接删 `storage.objects` 里的行，那样文件还在磁盘上。
+3. 在登录平台继续注销。中途失败会整个退回，可以重来。
+
+积分流水、任务扣费和后台操作记录去掉身份后保留，其他数据都删掉。当过后台管理员或工作台成员的账号会被拒绝，交接办法还没有定。
 
 ## 切流门禁
 
