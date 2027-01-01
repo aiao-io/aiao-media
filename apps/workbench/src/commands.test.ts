@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fixture, serveDatabase, type TestDatabase } from '../test/database.ts';
+import { fixture, historicalSql, serveDatabase, type TestDatabase } from '../test/database.ts';
 import { openInstalled } from '../test/stack.ts';
 import { asAdministrator } from './acting-admin.ts';
 import { runCommand } from './commands.ts';
@@ -100,12 +100,52 @@ test('权限被改过时核对逐条指出来；重跑安装能修好换掉的�
     );
   }));
 
-test('产品的迁移没做完时不安装', () =>
-  withBench(fixture.mediaProject, async bench => {
-    await bench.exclusive(db => db.exec('DROP TABLE media_private.provider_credentials'));
-    assert.match(await bench.refuse('install'), /先执行编号迁移/);
-    assert.equal(await bench.exclusive(db => fixture.value(db, "SELECT to_regnamespace('rx_team')")), null);
-  }));
+/** 产品的数据库停在 schema 40：平台 SQL 还是 0.0.33 的。 */
+async function formerProject(): Promise<PGlite> {
+  const db = await fixture.emptyProject();
+  await db.exec(await historicalSql(40));
+  return db;
+}
+/** 另一个用 AiaoRX 0.1.0 的项目：平台 SQL 是新的，没有媒体的表。 */
+async function otherProject(): Promise<PGlite> {
+  const db = await fixture.emptyProject();
+  for (const name of [
+    '01-rx-system-tables',
+    '02-rx-sync-functions',
+    '04-rx-utils-functions',
+    'production/rx-change-grants'
+  ])
+    await db.exec(await readFile(new URL(`../../../docker/sql/${name}.sql`, import.meta.url), 'utf8'));
+  return db;
+}
+/** 平台 SQL 是新的，媒体的编号迁移停在半路。 */
+async function unfinishedProject(): Promise<PGlite> {
+  const db = await fixture.mediaProject();
+  await db.exec('DROP TABLE media_private.provider_credentials');
+  return db;
+}
+/** 协作包一开始安装就会改的两样：多出来的模式，和换掉的授权函数。 */
+const packageTraces = ({ exclusive }: TestDatabase) =>
+  exclusive(db =>
+    fixture.rows(
+      db,
+      `SELECT to_regnamespace('rx_team') AS team, to_regnamespace('admin_private') AS admin, prosrc AS grants
+         FROM pg_proc WHERE oid = 'public.rx_caller_grants()'::regprocedure`
+    )
+  );
+
+for (const [name, open] of [
+  ['停在 schema 40 ', formerProject],
+  ['缺媒体的表', unfinishedProject],
+  ['是别的项目的库', otherProject]
+] as const)
+  test(`产品的数据库${name}时不安装，说明要先升到哪一版，什么都不改`, () =>
+    withBench(open, async bench => {
+      const before = await packageTraces(bench);
+      assert.equal(await bench.refuse('install'), '产品的数据库还没升级到 schema 41，先执行编号迁移');
+      assert.deepEqual(await packageTraces(bench), before);
+      assert.deepEqual([before[0]!['team'], before[0]!['admin']], [null, null]);
+    }));
 
 test('设口令之前命令服务登录不了；口令只以校验值发给数据库，命令的输出里也没有', () =>
   withBench(fixture.installedProject, async bench => {

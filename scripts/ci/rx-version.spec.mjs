@@ -109,11 +109,13 @@ test('锁文件里只有一份 @aiao/rx，传递依赖带进来的 @aiao/* 也�
     .at(-1)
     .toJS();
   // `packages` 按版本列；`snapshots` 按装出来的份数列：同一个版本配了两套对等依赖，就有两条
+  // 试装：@aiao/* 指到仓库里的安装包，文件名就是包名和版本
+  const trialFile = name => `file:vendor/aiao-${version}/${name.slice(1).replace('/', '-')}-${version}.tgz`;
   for (const section of ['packages', 'snapshots']) {
     const locked = Object.keys(lock[section])
       .map(key => /^(@aiao\/[^@]+)@([^(]+)/.exec(key))
       .filter(Boolean)
-      .map(([, name, locked]) => ({ name, version: locked }));
+      .map(([, name, locked]) => ({ name, version: locked === trialFile(name) ? version : locked }));
     assert.deepEqual(
       locked.filter(({ name }) => name === '@aiao/rx'),
       [{ name: '@aiao/rx', version }],

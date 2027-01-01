@@ -45,8 +45,8 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 1. 备份正式项目，在安装页核对当前数据库版本（`media_private` 的 schema 注释）。
 2. 停在 schema 16 且仍是旧同步布局的库，先运行一次性脚本 [`upgrade-schema16-image-sync.sql`](upgrade-schema16-image-sync.sql)，再用 [`verify-schema16-image-sync.sql`](verify-schema16-image-sync.sql) 核对。这两份脚本作用于改名前的库，按旧名 `rxdb_*` 断言，刻意不改。
 3. 按安装页的顺序逐个执行升级包，直到 schema 29。schema 30 之前的升级包都按旧名生成，对还没改名的库执行。
-4. 执行安装页的 `upgrade-rx-rename.sql`（29 → 30）。它在一个事务里把旧名对象原地改名（保留数据、序列当前值、权限与 RLS），接着重放平台 SQL 与产品权限迁移 003，提交前核对整批完整；任何一步失败整批回滚，库停在 29。取不到日志表的锁会在 5 秒后放弃，稍后重试即可。已在 30 的库重复执行是空操作。
-5. 数据库到 30 之后，再发布新版 Worker、Web 与桌面；新版 Admin 还要先升到 32，见下一节。旧版应用在这之后无法同步，需要刷新或更新。
+4. 执行安装页的 `upgrade-rx-rename.sql`（29 → 30）。它在一个事务里把旧名对象原地改名（保留数据、序列当前值、权限与 RLS），接着重放平台 SQL 与产品权限迁移 003，提交前核对整批完整；任何一步失败整批回滚，库停在 29。取不到日志表的锁会在 5 秒后放弃，稍后重试即可。输出里的警告 `rx: the change log written before this upgrade has not been rebuilt yet` 是正常的，重做在 40 → 41。已在 30 的库重复执行是空操作。
+5. 接着按顺序升到 [41](#平台同步-sql-010schema-41)，再发布新版 Worker、Web、Admin 与桌面。从改名开始到 41 要连着做完再让用户进来：这一步换上的已经是最新的平台函数，旧日志却要到 41 才重做，中间重推的修改服务端认不出来，会盖掉后来的。旧版应用在改名之后无法同步，需要刷新或更新。
 
 ## 后台函数（schema 32）
 
@@ -63,7 +63,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38)，再 [39](#平台同步-sql-0033schema-39)，最后 [40](#普通用户schema-40)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38) 、[39](#平台同步-sql-0033schema-39) 和 [40](#普通用户schema-40)，最后 [41](#平台同步-sql-010schema-41)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql`，它从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)；已经在用的要先用 schema 40 的发布包升到 40、发布，再升到 41，见[联合部署的发布说明](../self-sso-hosted/README.md#发布)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. [核对存着的供应商地址](#平台模型与任务配置)，再发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
@@ -91,8 +91,8 @@ SELECT payload FROM public.media_public_content WHERE kind = 'provider-policy' A
 `@aiao/*` 升到 0.0.31，同步函数随之更新：待拉数把同一次事务里的多行变更算成一条，变更日志和通知带上事务编号。表结构不变，也不动已有数据。
 
 1. 备份正式项目，确认数据库在 schema 32。
-2. 执行 `upgrade-rx-record-count.sql`（32 → 33）。它在一个事务里重放平台 SQL 02、04 与生产权限脚本，接着重放产品迁移 003、031，最后执行 033；重复执行没有副作用。
-3. 发布新版 Worker、Web、Admin 与桌面。新旧应用与新旧数据库可以任意搭配：旧库上的新应用、新库上的旧应用都继续按行计数，同步本身不受影响。
+2. 执行 `upgrade-rx-record-count.sql`（32 → 33）。它给变更通知补上事务编号，重复执行没有副作用。平台自己的函数由 [40 → 41](#平台同步-sql-010schema-41) 一次换到最新，在那之前待拉数仍按行计，同步本身不受影响。
+3. 接着往后升，到 41 再发布新版应用。
 
 ## 工作台基础、运营页、任务台账与供应商密钥（schema 34–37）
 
@@ -131,9 +131,8 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 `@aiao/*` 升到 0.0.33，数据库里的推送函数和读取权限随之更新：一次推送里先改名或删除、再用原来的名字新建时，不再整批报唯一冲突；变更日志和变更频道的读取权限每条语句只判断一次。表结构不变，也不动已有数据。
 
 1. 备份正式项目，确认数据库在 schema 38。
-2. 执行 `upgrade-rx-unique-handoff.sql`（38 → 39）。它在一个事务里重放平台 SQL 04 与生产权限脚本，接着重放产品迁移 003、031、033；重复执行没有副作用。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
-3. 装过工作台的库重跑它的安装：04 会把工作台用的授权函数换回平台默认，见[内容工作台](workbench.md)。
-4. 发布新版 API、Web、Admin 与桌面。
+2. 执行 `upgrade-rx-unique-handoff.sql`（38 → 39）。它只登记版本，函数和权限由 [40 → 41](#平台同步-sql-010schema-41) 一次换到最新：换函数和重做旧日志要在同一个事务里。
+3. 接着升到 41。
 
 ## 普通用户（schema 40）
 
@@ -150,6 +149,119 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 
 1. 备份正式项目，确认数据库在 schema 39。
 2. 执行 `upgrade-public-users.sql`。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
+3. 接着升到 41。已经在用的联合部署要先把这一版发布到线上，见[联合部署的发布说明](../self-sso-hosted/README.md#发布)。
+
+## 平台同步 SQL 0.1.0（schema 41）
+
+`@aiao/*` 升到 0.1.0，变更日志改由服务端照真正落库的行写，别的设备拉到什么，库里就是什么。已经在用的库要照业务表把旧日志重做一次，和换函数在同一个事务里做完，失败就整个退回。业务数据、变更历史和远端身份都不变。背景和全部细节见 AiaoRX 文档的[升级 Supabase 服务端到 0.1.0](https://rx.aiao.io/docs/migration/supabase-server-change-log)。
+
+**先升级数据库，再发布新版应用。** 0.0.31 到 0.0.33 的客户端在新库上照常推送和拉取，离线时没推的修改升级之后照样收；升级前推过、没等到答复的，再推一次也认得出来，不会盖掉别人后来的修改。
+
+1. 备份正式项目，恢复一份副本，在副本上先跑一遍，记下用了多久。确认数据库在 schema 40。
+
+   已经在用的联合部署，不管装没装工作台，还要确认**线上正在用的就是 schema 40 的最后一版**：它认得退回时留下的策略。数据库不是 40，或者第二条输出 0，就先照[联合部署的发布说明](../self-sso-hosted/README.md#发布)发布那一版，再回到这里；跳过去也升得上来，但数据库[退不回去](#退回-0033-的平台-sql)。
+
+   ```bash
+   psql "$DATABASE_URL" -X -At -c "SELECT obj_description('media_private'::regnamespace, 'pg_namespace')"
+   grep -c rx_change_read_own_void "$MEDIA_RELEASE_DIR/workbench-install/sql/workbench/name-guard.sql"
+   ```
+
+2. 挑人少的时候，先停掉后台任务。从执行到提交，`public` 里的表读写都等着，登录和上传也可能等着：一万条旧日志在本机的容器里 5 到 9 秒，以副本上量到的为准。留出和变更日志一样大的空间。
+3. 用建表的账号（托管项目是 `postgres`）和直连或会话模式的连接串执行，不要用事务模式的连接池（6543 端口）。文件有四百多 KB，用 `psql`，不要贴进 SQL 编辑器：
+
+   ```bash
+   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f upgrade-rx-change-log.sql
+   ```
+
+   联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
+
+4. 看输出。`rx: confirmed before the change log is rebuilt` 下面应当正好四行：`media_platform_models`、`media_prompt_templates`、`media_provider_policies`、`media_sync_records`，每行都写着 `its read policies do not open every row to every signed-in user`。这几张表只有所有者读得到，变更日志上有同样的限制，升级只替你确认这四行，多一行别的都会停下来。另有一行 `this command had no script of entityTablesSql()`，也是正常的：同步的几张表不缺列，用不上那份脚本。
+5. 核对：
+
+   ```sql
+   -- changeWriter 与 pushLog 都是 1
+   SELECT public.rx_server_protocol();
+   -- 换下来的旧日志。不要删：以后再跑升级、退回旧版都要用它
+   SELECT count(*) FROM public.rx_change_before_rebuild;
+   ```
+
+6. 装过工作台的库重跑它的安装：04 会把工作台用的授权函数换回平台默认。工作台要用这一版的安装包，它要求数据库至少在 schema 41，次序见[从 0.0.33 的协作包升上来](workbench.md#从-0033-的协作包升上来)。
+7. 发布新版 API、Web、Admin 与桌面。
+
+联合部署接受普通用户的，登录平台登记的清单随这次升级换成新的一份，见[普通用户](../self-sso-hosted/README.md#普通用户)。
+
+重复执行没有副作用：它会把日志和业务表从头核对一遍，对得上就什么都不改。升级之后停着触发器改过数据的，再跑一遍就补上。
+
+升级之后每台设备第一次同步会把云端的记录整份重新下载一次，不用重新登录，也不用清空本机数据。旧日志里有读不出引用了哪张图的历史时，那件作品的图片以前不能从云端删，升级之后仍然不能，删除前的核对里从「未知历史」改列在旧版本引用里。
+
+停下来的几种情况，这时库里什么都没改：
+
+| 报错                                                          | 原因和做法                                                                                                                           |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `rx: check these before the change log is rebuilt`            | 要人先看过的都列在下面，上面说的四行不用管，看多出来的，做法见表后                                                                   |
+| `变更日志上缺少限制读取范围的策略`                            | `rx_change` 上媒体的策略被删了，或者不再是只限读取的 `AS RESTRICTIVE`。照迁移 023 里的写法只把这条策略补回来再升级，不要重放整份 023 |
+| `rx: other sessions kept using the tables for a whole minute` | 一直有人占着表：没结束的事务、长查询、正在备份。结束那个会话再执行同一份                                                             |
+
+`rx: check these before the change log is rebuilt` 下面多出来的行，常见的有三种，别的见 AiaoRX 文档同名一节：
+
+- `the table is empty or at the default in … rows where devices last wrote something else`：这一列是后来才加的，设备写过的值只留在日志里，表里是空的。照现在的表重做，这个值就从所有设备上消失，只剩 `rx_change_before_rebuild` 里那一份。要留设备写的，照提示里的 `SET rx.change_log_fill = '…'` 原样抄。
+- `the change log has values for it, the table has no such column`、`no table is registered for it`：日志里有，表里没有这一列，或者没有登记这个实体。先弄清是不是少跑了哪份迁移。
+- 不是媒体的表，写着 `its read policies do not open every row`：有人给别的表登记了同步。重做会把它的每一行写进登录用户读得到的日志，先在 `rx_change` 上给它加同样的 `AS RESTRICTIVE` 策略。
+
+逐行看过、确定照数据库现在的样子就行的，再确认：`SET rx.change_log_confirmed = 'on'`。**这一句会放行列出来的每一行**，值只留在日志里的也算。两句 `SET` 都写在 `-f` 前面，和升级在同一个会话里：
+
+```bash
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SET rx.change_log_fill = '…'" -f upgrade-rx-change-log.sql
+```
+
+联合部署的自动发布停在这里时，线上还是原来的版本。用同一份发布包手动执行一次 `database/upgrade.sql`，`SET` 同样写在前面，再重新发布。
+
+### 退回 0.0.33 的平台 SQL
+
+应用出了问题只退应用，数据库留在 41：旧版应用在新库上照常工作。装过工作台的，要等新版的安装（上面第 6 步）通过，旧版的命令服务才起得来，见[只退应用之前补上新版的安装](workbench.md#只退应用之前补上新版的安装)；不用重跑旧版的安装。只有推送本身不对，而且还没有发布用 0.1.0 客户端的版本，才退数据库。先备份，再用升级之前那个版本的仓库检出（`OLD`）和现在的检出（`NEW`）拼出一份脚本，用建表的账号执行：
+
+```bash
+{
+  echo 'BEGIN; SET LOCAL statement_timeout = 0;'
+  sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/d' \
+    "$OLD/docker/sql/02-rx-sync-functions.sql" \
+    "$OLD/docker/sql/04-rx-utils-functions.sql" \
+    "$OLD/infra/supabase/migrations/003-rx-product-permissions.sql" \
+    "$OLD/infra/supabase/migrations/031-change-owner-scope.sql" \
+    "$OLD/infra/supabase/migrations/033-rx-record-count.sql" \
+    "$NEW/docker/sql/production/rx-change-log-downgrade.sql" \
+    "$OLD/docker/sql/production/rx-change-grants.sql" \
+    "$OLD/infra/supabase/migrations/003-rx-product-permissions.sql"
+  echo "COMMENT ON SCHEMA media_private IS 'aiao-media schema 40'; COMMIT;"
+} > rollback-rx-change-log.sql
+```
+
+日志一条不删，设备接着原来的进度拉。装过工作台的库重跑旧版的安装。以后照常再执行一次升级，日志会重新做一遍。
+
+联合部署先执行旧版的 `media-sso.sql`，再用数据库属主执行下面这一份：
+
+```bash
+{
+  echo 'BEGIN;'
+  echo 'ALTER POLICY rx_change_read_own_void ON public.rx_change TO authenticated, platform_customer;'
+  sed -n '/^CREATE OR REPLACE FUNCTION media_private.erase_account(/,/^\$\$;$/p' "$NEW/deploy/self-sso-hosted/media-sso.sql"
+  echo 'COMMIT;'
+} > rollback-public-users.sql
+```
+
+- 第一句让普通用户也读得到自己那份退回记号：设备没等到答复的推送再推一次，旧版才认得出来。少了它，那台设备会一直报修订冲突，推不上去。
+- 第二段把注销清理换成新版的：换下来的旧日志、推送回执和设备编号里也有这个人的内容，旧版不认识。旧版的 `media-sso.sql` 和 `database/upgrade.sql` 都会把它换回去，退回期间每次重跑以后都要再执行这一份。
+
+登录平台登记的清单也换回 schema 40 那一份，见[普通用户](../self-sso-hosted/README.md#普通用户)。
+
+退回会在 `rx_change` 上留一条策略 `rx_change_read_own_void`，旧版靠它认出重复的推送，不要删。
+
+联合部署的 `OLD` 只能是升级之前在线上、第 1 步确认过的那一版，装没装工作台都一样。退回以后数据库是 schema 40，再早的版本接不上：
+
+- 不是 schema 40 的版本，`media-sso.sql` 报 `Media SSO requires schema …`，`database/upgrade.sql` 报 `schema version does not match`。
+- 不认得这条策略的版本，`database/upgrade.sql` 和工作台的安装都报「数据库里已经有别的应用在用媒体的同步表或变更频道」。
+
+没有先发布过那一版就升到 41 的，数据库留在 41，只退应用。
 
 ## 首批提示词模板
 

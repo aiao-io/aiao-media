@@ -1,11 +1,11 @@
-/** 用户端的云同步：用同一套同步库开两台设备，一台新建一份草稿并推送，另一台拉下来。 */
+/** 用户端的云同步：用同一套同步库开两台设备，一台新建一份草稿并推送，另一台拉下来。`existing` 是云端本来就有的记录，也要拉得到。 */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
 import { MediaSyncRecord, openBackendAiaoRx } from '../../../api/dist-node/backend-rx.mjs';
 import { rpc, supabase } from './stack.mjs';
 
-export async function syncWork(person) {
+export async function syncWork(person, existing = []) {
   const workspace = await rpc(person, 'media_ensure_workspace', { p_request_id: randomUUID() });
   const device = () =>
     openBackendAiaoRx({
@@ -45,12 +45,14 @@ export async function syncWork(person) {
 
     await second.db.syncManager.syncBranches();
     await second.db.syncManager.sync();
-    const where = { combinator: 'and', rules: [{ field: 'id', operator: '=', value: id }] };
-    const pulled = await firstValueFrom(second.db.entityManager.getRepository(MediaSyncRecord).findAll({ where }));
-    assert.deepEqual(
-      pulled.map(record => record.id),
-      [id]
-    );
+    for (const wanted of [id, ...existing]) {
+      const where = { combinator: 'and', rules: [{ field: 'id', operator: '=', value: wanted }] };
+      const pulled = await firstValueFrom(second.db.entityManager.getRepository(MediaSyncRecord).findAll({ where }));
+      assert.deepEqual(
+        pulled.map(record => record.id),
+        [wanted]
+      );
+    }
   } finally {
     await first.close();
     await second.close();

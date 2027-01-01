@@ -112,17 +112,43 @@ pnpm --dir apps/web exec wrangler secret put MEDIA_WORKBENCH_DATABASE_URL --name
 
 ## 更新、回退和排查
 
-- **更新**：先升级数据库，再执行 `joint-deploy`。命令服务的新镜像随 Worker 一起生效。
-- **回退**：`wrangler rollback --name aiao-media-joint`，数据库不退。加了新的持久对象类以后，不能退到加之前的版本。
+- **更新**：先升级数据库，再执行 `joint-deploy`，步骤见[下面](#更新)。
+- **回退**：`wrangler rollback --name aiao-media-joint`，数据库不退，旧版在新库上照常工作。装过工作台的，升级数据库以后要等新版的 `install` 通过再回退，不然旧版的命令服务也起不来，见[只退应用之前补上新版的安装](../supabase/workbench.md#只退应用之前补上新版的安装)。加了新的持久对象类以后，不能退到加之前的版本。
 - **`/api/health` 回 503**：看 Worker 日志。写着 `misconfigured` 是设置问题，后面有变量名；没有就是数据库连不上，或者登录账号、应用绑定不对。
 - **命令回 502**：Worker 日志里 `Workbench service unavailable` 后面是原因。`exited before it was ready` 说明服务自己拒绝启动，多半是连接串不是 `admin_collaboration`，或者工作台没装好；用同一个连接串在本机跑 `workbench.mjs verify` 能看到具体是哪一条。
 - 没取回的生成任务在设置有问题时不会丢，每 30 秒再试一次。
+
+### 更新
+
+`joint-deploy` 不碰数据库，也不替你备份：和自托管的 `pnpm release` 不一样，升级要自己执行。
+
+1. 用要发布的提交打发布包，备份数据库。
+2. 升级数据库。用属主的账号，直连或者会话模式的连接串，不经过 Hyperdrive。它和自托管的联合部署是同一份文件，升完剩下的全部版本，最后重放 `media-sso.sql`；整份是一个事务，可以重复执行：
+
+   ```bash
+   psql "$OWNER_URL" -X -v ON_ERROR_STOP=1 -v app_id="$MEDIA_PLATFORM_APP_ID" -v tenant_id="$MEDIA_TENANT_ID" -f database/upgrade.sql
+   ```
+
+3. 核对升上去了：版本是这一版的（现在是 `aiao-media schema 41`），`changeWriter` 和 `pushLog` 都是 1。库停在 38 到 40 时，后面没有一步会发现：`joint-deploy` 不查数据库，Worker 的就绪检查只看记账函数的授权，`/api/health` 照样回 `{"ok":true}`。
+
+   ```bash
+   psql "$OWNER_URL" -X -At -c "SELECT obj_description('media_private'::regnamespace, 'pg_namespace'), public.rx_server_protocol()"
+   ```
+
+4. 执行 `joint-deploy`。命令服务的新镜像随 Worker 一起生效。
+5. 装过工作台的，马上照[同机交付手册 7.4](../self-sso-hosted/cohosted-release.md#74-以后每次发版)重跑 `install`、登记数据模式，停启容器的命令不用执行。做完之前，管理员以外的成员进不了后台，新的命令服务也起不来，命令回 502。
+
+升到 schema 41 的那一次会重做变更日志，动手之前先看[平台同步 SQL 0.1.0](../supabase/platform-services.md#平台同步-sql-010schema-41)：在副本上跑一遍，和平台侧约好时间，要看哪几行输出，停下来或者要退回怎么办。已经在用的同样不能从更早的版本直接跳到 41：先用 schema 40 的最后一版更新一次（那一次第 3 步只核对版本是 40），再升。和那里写的有两处不同：
+
+- 这里没有 `$MEDIA_RELEASE_DIR`。那里第 1 步的第二条命令，要在上次发布用的那个提交的检出里查：`grep -c rx_change_read_own_void infra/supabase/workbench/name-guard.sql`。
+- 不用停 Worker。提交之前业务请求会等到超时、回 503，生成任务要退的积分和要让出的名额每 30 秒重试一次；提交以后，还没换掉的旧版 Worker 照常处理。
 
 ## 还没有验证的
 
 本机用 Wrangler 的本地运行环境接演练数据库走过：数据库就绪检查、积分和目录读取、持久对象里的连接、静态文件规则、命令服务启动和转发。下面几项要在真的环境里做：
 
 - Hyperdrive 本身，包括关掉缓存以后的读取，和它到 Supabase 的连接。
+- 托管项目上的 `database/upgrade.sql`。在同一版本的 PostgreSQL 容器里用不是超级用户的属主升级、退回、再升级过，没有在真的托管项目上跑过。
 - 容器连 Supabase 数据库。直连地址可能只有 IPv6，连不上时改用会话模式的连接池，用户名是 `admin_collaboration.<项目编号>`。命令服务的代码接受这种写法，没有实测。
 - 第一次发布以后容器多久能用。超过 20 秒没就绪会先回 502，过一会儿再试。
 - 真的平台登录、文件续传、实时消息和工作台协作，以及带真实供应商的生成。

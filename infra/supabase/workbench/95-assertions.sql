@@ -70,7 +70,7 @@ BEGIN
       AND g.tgrelid = pg_catalog.to_regclass(t.relation) AND g.tgfoid = pg_catalog.to_regprocedure(t.function)
       AND g.tgenabled IN ('O', 'A'));
 
-  -- 三、协作包的示例迁移没有装上：它们只放行购物车的写入，装上以后用户端的推送全部被拒。
+  -- 三、协作包的示例迁移没有装上：它们只放行购物车的写入，装上以后用户端的推送全部被拒。0.1.0 起协作包不带它们，旧包还带着。
   -- 看它们建在 admin_private 里的东西：public 里那几张表的名字，别的应用也会用
   RETURN QUERY
     SELECT '装上了协作包的示例迁移：' || o.name FROM (VALUES

@@ -1,6 +1,6 @@
 /** 安装前查有没有别的应用占着工作台的名字（MEDIA-US-009 AC20 里数据库看得到的那一半）。 */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   account,
@@ -66,6 +66,16 @@ test('同步用的三份名单与装好的库一致，同步 SQL 加了表或函
     );
     assert.deepEqual(listed('c_synced'), await installed('SELECT "tableName" AS name FROM public.rx_sync_entity'));
   });
+  // 联合部署的升级第一步就查名字，那时库里还是旧版的函数：新版去掉的要另外列着，不然会把自己当成别的应用
+  const frozen = new URL('fixtures/platform-0.0.33/', import.meta.url);
+  const former = (
+    await Promise.all((await readdir(frozen)).map(name => readFile(new URL(name, frozen), 'utf8')))
+  ).flatMap(sql => [...sql.matchAll(/^CREATE (?:OR REPLACE )?FUNCTION public\.(rx_\w+)/gm)].map(match => match[1]));
+  assert.ok(former.length > 50);
+  assert.deepEqual(
+    listed('c_retired'),
+    [...new Set(former)].filter(name => !listed('c_functions').includes(name)).sort()
+  );
 });
 
 test('自己的库都放行：没装过、重放了平台 SQL、装好、启用、回退，装到一半失败过的也行', () =>
@@ -189,7 +199,7 @@ test('名字只是相像的不受影响，工作台照样装得上、核对得�
       CREATE FUNCTION public.admin_list_users() RETURNS int LANGUAGE sql AS 'SELECT 1';
       CREATE FUNCTION public.rx_team_roster() RETURNS int LANGUAGE sql AS 'SELECT 1';
       REVOKE ALL ON FUNCTION public.rx_team_roster() FROM PUBLIC, anon, authenticated;
-      -- 协作包的示例迁移也用这四个名字，这里没有装它们
+      -- 旧协作包的示例迁移也用这四个名字，这里没有装它们
       CREATE TABLE public.published_catalog_items (id int);
       CREATE TABLE public.admin_orders (id int);
       CREATE TABLE public.storefront_cart_items (id int);

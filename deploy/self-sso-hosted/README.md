@@ -26,6 +26,12 @@ pnpm release production rollback         # 退回上一个启用过的版本，�
 - **本机发布**：把 [`environments/example.yml`](environments/example.yml) 复制成 `<环境>.yml` 并填好，内容和平台那份的 `server` 一段相同。本仓库是公开的，这个文件不进 Git。
 - **GitHub 发布**：需要仓库 Secret `DEPLOY_TARGET_<环境大写>` 和 `DEPLOY_KEY_<环境大写>`，在平台仓库执行 `pnpm release <环境> github` 会一起写好。这把密钥只能发布和退回 Media、查看状态。
 
+**已经在用的环境升到 schema 41，要分两次发布**，装没装内容工作台都一样。从更早的版本一次升到 41 也能成功，但之后数据库退不回来，原因见[退回 0.0.33 的平台 SQL](../supabase/platform-services.md#退回-0033-的平台-sql)。全新的环境装好就是 41，不用分。
+
+1. 先发布 schema 40 的最后一版，它接受[普通用户](#普通用户)，要先升级登录平台。`main` 上已经有 `infra/supabase/migrations/041-rx-change-log.sql` 的，检出加进它之前的那个提交再打 tag。
+2. 用 `status` 确认线上换成了这一版，再照[平台同步 SQL 0.1.0](../supabase/platform-services.md#平台同步-sql-010schema-41) 的第 1 步核对数据库，在副本上跑一遍升级。
+3. 约好时间，再给带 schema 41 的提交打 tag：打了就会自动升级，重做变更日志期间，中央库 `public` 里所有应用的表都不能读写，见[手册第 6 节](cohosted-release.md#6-业务准备验收与切流)。
+
 发布时先升级数据库（自动备份，一个事务，失败就全部撤销），再换 API，最后换页面。API 只能有一个实例写任务目录，所以先停旧的：等正在进行的生成任务做完才退出，这期间新任务返回 429，查询照常；之后一两秒内的请求由入口暂存，不会报错。API 没有变化时不重启。
 
 环境名会出现在工作流日志、Secret 名字和别的环境的 tag 里，这些都是公开的，所以不要写域名、公司名或服务器名。
@@ -94,7 +100,14 @@ AIAO_PLATFORM_CHECKOUT=/path/to/platform pnpm nx run aiao-media:self-sso-hosted-
 
 - **先升级登录平台，再升级 Media。** `media-sso.sql` 要用平台的普通用户角色和函数，平台还没有时报错退回，不改任何东西。页面用的登录 SDK 也要求平台先升级，否则登录过的浏览器再次登录时会说连不上平台。
 - 网关的放行清单多了 `media_sso_refusal`：普通用户被拒绝时，页面靠它说明原因。平台按新生成的 `media-identity.caddy` 重新导入，漏了只是说不清原因，不影响放不放行。
-- 普通用户碰得到的每一项写在 [`public-user-access.json`](public-user-access.json)，改授权时一起改，用例逐项核对。登录平台按它登记。
+- 普通用户碰得到的每一项写在 [`public-user-access.json`](public-user-access.json)，改授权时一起改，用例逐项核对。登录平台按它登记，用哪一份看数据库的版本：
+
+  | 数据库                              | 登录平台登记哪一份                                                                                                                                                                                                               |
+  | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | schema 40，平台 SQL 0.0.33，先发布  | 那一版发布带的清单，和 [`public-user-access-schema-40.json`](../../scripts/supabase/fixtures/public-user-access-schema-40.json) 相同                                                                                             |
+  | 升到 schema 41，平台 SQL 0.1.0 以后 | 现在这一份。只有函数不同：少 `rx_insert_changes`、`rx_server_version`、`rx_enable_sync_for_branch`，多 `rx_synced_entity`、`rx_known_changes`、`rx_unsent_groups`、`rx_branch_snapshots`、`rx_removed_in_push`、`rx_finish_push` |
+  | 照手册退回 schema 40                | 换回 schema 40 那份，再加一条规则 `platform_customer policy rx_change_read_own_void on public.rx_change`                                                                                                                         |
+
 - 后台只看得到用过 Media 的普通用户，列表里标明是员工还是普通用户，可以停用、恢复、调整积分。他们进不了后台，也加不进内容工作台：令牌有效也会被拒绝，页面说明只给员工使用。
 - 升级时迁移会把规则改回只给员工，`media-sso.sql` 在同一个事务的最后再加上普通用户。单独重放迁移以后要重跑它，漏跑时普通用户进不来。
 
