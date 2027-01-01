@@ -2962,6 +2962,97 @@ describe('正在导出成片时换账号、换副本', () => {
   });
 });
 
+describe('员工和普通用户在同一个浏览器里换着登录', () => {
+  const tokenOf = (role: string) => ['{"alg":"ES256"}', JSON.stringify({ role }), 'c2ln'].map(btoa).join('.');
+  const staff = { id: accountA, token: tokenOf('authenticated'), copy: local, balance: 7 };
+  const customer = { id: accountB, token: tokenOf('platform_customer'), copy: second, balance: 3 };
+  type Person = typeof staff;
+
+  /** 登录核对和接口请求都是真的，只有账号服务、平台和接口的回答是假的；`signIn` 换掉本机存着的会话再核对。 */
+  async function signedInAs(first: Person) {
+    let current = first;
+    const expires = Math.floor(Date.now() / 1000) + 3600;
+    const port = {
+      getSession: async () => ({
+        data: { session: { access_token: current.token, expires_at: expires, user: { id: current.id } } },
+        error: null
+      }),
+      getUser: async () => ({ data: { user: { id: current.id } }, error: null }),
+      stopAutoRefresh: async () => undefined
+    } as unknown as SupabaseAuthPort;
+    const sent: { url: string; token: string | null }[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? null;
+      sent.push({ url, token });
+      if (url.endsWith('platform_get_tenant_context'))
+        return token === staff.token ? Response.json({ tenant_id: local }) : new Response('{}', { status: 403 });
+      if (url.includes('/rest/v1/rpc/')) return Response.json(true);
+      const person = [staff, customer].find(item => item.token === token);
+      if (url.includes('/api/credits') && person)
+        return Response.json({
+          account: { balance: person.balance, reserved: 0, available: person.balance },
+          entries: []
+        });
+      throw new Error('测试禁止真实网络');
+    });
+    const copies = [staff, customer].map(({ id, copy }) => unsynced(id, origin, copy));
+    const r = await open({ port, profiles: first === staff ? copies : copies.reverse() });
+    const signIn = async (person: Person) => {
+      current = person;
+      await r.component.restoreAuth();
+      await vi.waitFor(() => expect(r.component.creditAccount()?.available).toBe(person.balance));
+      await vi.waitFor(() => expect(r.component.currentProfileId()).toBe(person.copy));
+      await vi.waitFor(() => expect(r.component.workspaceChecking()).toBe(false));
+    };
+    await signIn(first);
+    return { ...r, sent, signIn };
+  }
+
+  it.each<[string, Person, Person]>([
+    ['员工换成普通用户', staff, customer],
+    ['普通用户换成员工', customer, staff]
+  ])('%s：各用各的本机副本和积分，不留上一个人的文字，也不拿他的令牌发请求', async (_name, first, next) => {
+    const r = await signedInAs(first);
+    expect(r.component.authUser()?.id).toBe(first.id);
+    r.component.onPromptChanged(plainPrompt('上一个人写的提示词'));
+    r.component.mediaText.set('上一个人写的配音稿');
+    r.component.quickText.set('上一个人写的首页文字');
+    r.sent.length = 0;
+
+    await r.signIn(next);
+    expect(r.component.authUser()?.id).toBe(next.id);
+    expect(r.component.promptState()).toEqual(plainPrompt(''));
+    expect([r.component.mediaText(), r.component.quickText()]).toEqual(['', '']);
+    expect(new Set(r.sent.map(request => request.token))).toEqual(new Set([next.token]));
+    // 写进了他自己那一份，换回来还在
+    expect(r.memory.store.saveStudioDraft.mock.calls.at(-1)?.[0]).toMatchObject(plainPrompt('上一个人写的提示词'));
+    expect(r.other.store.saveStudioDraft).not.toHaveBeenCalled();
+    expect(
+      r
+        .registry()
+        .profiles.map(({ id, account }) => [id, account?.userId])
+        .sort()
+    ).toEqual([
+      [local, staff.id],
+      [second, customer.id]
+    ]);
+  });
+
+  it('普通用户登录以后能用积分提交生图', async () => {
+    const r = await signedInAs(customer);
+    r.component.models.set([{ id: 'standard', name: '平台生图', credits: 3, protocol: 'openai' }]);
+    r.component.modelId.set('standard');
+    r.component.editorReady.set(true);
+    r.component.modelBusy.set(false);
+    r.component.onPromptChanged(plainPrompt('测试图片'));
+    await r.component.generate();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(r.component.error()).toBe('');
+    expect(r.openStore).toHaveBeenLastCalledWith(second);
+  });
+});
+
 describe('没有权限时断开实时连接', () => {
   const pixel = Uint8Array.from(
     atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV1kAAAAASUVORK5CYII='),

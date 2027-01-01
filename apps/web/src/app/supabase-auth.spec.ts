@@ -666,6 +666,52 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
     expect(r.client.state).toEqual({ status: 'unverified', user: null, message, ...(refused && { refused }) });
   });
 
+  describe('普通用户没有组织，照样能用', () => {
+    const token = ['{"alg":"ES256"}', '{"role":"platform_customer"}', 'c2ln'].map(btoa).join('.');
+
+    /** `answers` 是 Media 和平台对这个账号的回答；员工的接口不认他的令牌。 */
+    function customer() {
+      const r = joint();
+      const answers = { member: true, open: true, permission: true };
+      const replies: Record<string, () => boolean> = {
+        media_sso_member_authorized: () => answers.member,
+        platform_can_enter_app: () => answers.open,
+        platform_has_customer_permission: () => answers.permission
+      };
+      r.port.getSession.mockResolvedValue({ data: { session: { ...session(), access_token: token } }, error: null });
+      vi.mocked(fetch).mockImplementation(async input => {
+        const reply = replies[String(input).split('/').at(-1)!];
+        return reply ? Response.json(reply()) : new Response('{}', { status: 403 });
+      });
+      return { ...r, answers };
+    }
+
+    it('登录以后就能取授权，不问组织', async () => {
+      const { client } = customer();
+      await client.restore();
+      expect(client.state).toEqual({ status: 'signed-in', user: { id: user.id, email: user.email }, message: '' });
+      expect((await client.authorizeProduct()).session.access_token).toBe(token);
+      const asked = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+      expect(new Set(asked)).toEqual(new Set([`${platform.url}/rest/v1/rpc/media_sso_member_authorized`]));
+    });
+
+    it.each([
+      ['应用改成只给员工用', { open: false, permission: false }, '这个应用没有对你的账号开放。'],
+      ['收回了权限', { permission: false }, '你的账号没有使用这个应用的权限。'],
+      ['在 Media 被停用', {}, '你的账号在这个应用里已停用。']
+    ])('%s：说明是哪一种，恢复以后再核对就能用', async (_name, change, message) => {
+      const { client, answers } = customer();
+      await client.restore();
+      Object.assign(answers, { member: false }, change);
+      const error = await failure(client);
+      expect(error).toBeInstanceOf(MediaAccessRefused);
+      expect(client.state).toEqual({ status: 'unverified', user: null, message, refused: true });
+      Object.assign(answers, { member: true, open: true, permission: true });
+      await client.restore();
+      expect(client.state.status).toBe('signed-in');
+    });
+  });
+
   describe('旧会话还没核对完就换了新会话', () => {
     const next = (change: Partial<Session> = {}): Session => ({ ...session(), access_token: 'next', ...change });
     const valid = { data: { user }, error: null };
