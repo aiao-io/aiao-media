@@ -90,10 +90,12 @@ const exchangeFailures: Record<string, string> = {
   app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
   app_retired: '这个应用已经下架。',
   network_unavailable: '现在连不上平台，请稍后重新登录。',
-  session_error: '现在连不上平台，请稍后重新登录。'
+  session_error: '现在连不上平台，请稍后重新登录。',
+  // 本机数据本来就不删，只会是排队等别的标签页等到了时限
+  local_data_not_removed: '另一个标签页正在处理登录，请稍后再试，或先关掉其他标签页。'
 };
 
-/** 向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
+/** 去平台登录、向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
 export const mediaSsoExchangeFailure = (code: string): string =>
   exchangeFailures[code] ?? '登录回调已失效，请重新登录。';
 

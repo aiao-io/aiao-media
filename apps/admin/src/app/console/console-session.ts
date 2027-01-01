@@ -50,6 +50,13 @@ function hardenedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   });
 }
 
+/** SDK 记着在这个浏览器登录过的账号，键只按应用分。两端各登各的，后台的换一个键，不然会把用户端的账号当成自己的。 */
+const adminAccounts = {
+  getItem: (key: string) => localStorage.getItem(`${key}.admin`),
+  setItem: (key: string, value: string) => localStorage.setItem(`${key}.admin`, value),
+  removeItem: (key: string) => localStorage.removeItem(`${key}.admin`)
+};
+
 const browserClients: ConsoleClients = {
   async standalone(url, key, options) {
     const { createClient } = await import('@supabase/supabase-js');
@@ -70,10 +77,15 @@ const browserClients: ConsoleClients = {
       undefined,
       config.oauthClientId
     );
-    return {
-      client,
-      platform: createPlatformAuth({ ...config, redirectUri }, { transaction: sessionStorage, session: client.auth })
+    const adapters = {
+      transaction: sessionStorage,
+      session: client.auth,
+      durableStorage: adminAccounts,
+      // 和用户端一样，退出和停用都不删本机内容
+      clearLocalState: async () => undefined,
+      identity: { url: config.url, publishableKey: config.anonKey }
     };
+    return { client, platform: createPlatformAuth({ ...config, redirectUri }, adapters) };
   }
 };
 
@@ -190,7 +202,10 @@ export class ConsoleSession {
   async startPlatformLogin(): Promise<string> {
     await this.session.initialize();
     if (!this.platform) throw new Error('平台统一登录未配置。');
-    return (await this.platform.startLogin('zh-CN')).href;
+    const address = await this.platform.startLogin('zh-CN').catch((error: Error) => {
+      throw new Error(mediaSsoExchangeFailure(error.message), { cause: error });
+    });
+    return address.href;
   }
 
   async completePlatformLogin(callback: URL): Promise<void> {

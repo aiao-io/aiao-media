@@ -10,6 +10,7 @@ import {
   type SupabaseClient,
   type User
 } from '@supabase/supabase-js';
+import { locks } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductClient } from '../product-client';
 import { pageAddress } from '../shell/page-address';
@@ -332,10 +333,13 @@ describe('联合部署的登录', () => {
   const joint = (status: object = {}) => setup({ status: { auth: sso, business: true, ...status } });
 
   it('不接受邮箱密码，跳去平台登录', async () => {
-    const { console, clients, auth } = joint();
+    const { console, clients, auth, platform } = joint();
     await expect(console.signIn('owner@example.test', 'password')).rejects.toThrow('请使用平台统一登录。');
     expect(auth.signInWithPassword).not.toHaveBeenCalled();
     expect(await console.startPlatformLogin()).toBe('https://login.example.test/start');
+    // 还没去登录页就被拦下时说明原因，不显示错误码
+    platform.startLogin.mockRejectedValueOnce(new Error('network_unavailable'));
+    await expect(console.startPlatformLogin()).rejects.toThrow('现在连不上平台，请稍后重新登录。');
     expect(clients.standalone).not.toHaveBeenCalled();
   });
 
@@ -407,7 +411,8 @@ describe('联合部署的登录存在本机', () => {
   const adminKey = 'aiao.auth.identity.example.test.aiao-media-admin.session';
   const webKey = 'aiao.auth.identity.example.test.aiao-media.session';
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const accessToken = [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, exp: stored.expires_at }, {}]
+  const session_id = '20000000-0000-4000-8000-000000000001';
+  const accessToken = [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, session_id, exp: stored.expires_at }, {}]
     .map(encode)
     .join('.');
   const exchanges: Record<string, string>[] = [];
@@ -419,6 +424,8 @@ describe('联合部署的登录存在本机', () => {
     exchanges.length = 0;
     refuse = null;
     sessionStorage.clear();
+    // 浏览器都有，jsdom 没有：几个标签页靠它排队登录和退出
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -429,11 +436,15 @@ describe('联合部署的登录存在本机', () => {
           return refuse?.() ?? Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
         }
         if (url.endsWith('/auth/v1/user')) return Response.json(user);
+        // 平台说本机记着的会话为什么结束：null 是还在用，或者说不清
+        if (url.endsWith('/platform_session_ending')) return Response.json(null);
         if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
         throw new TypeError('Failed to fetch');
       })
     );
   });
+
+  afterEach(() => Reflect.deleteProperty(navigator, 'locks'));
 
   async function signIn(): Promise<ConsoleSession> {
     const console = new ConsoleSession();
@@ -447,7 +458,7 @@ describe('联合部署的登录存在本机', () => {
   it('存在后台自己的键下，向平台登录和换会话仍用登记的应用标识；重新打开直接恢复，不用再去平台', async () => {
     const first = await signIn();
     expect(exchanges).toEqual([expect.objectContaining({ app_id: sso.appId, redirect_uri: sso.redirectUris[1] })]);
-    expect(Object.keys(localStorage).filter(key => key.startsWith('aiao.auth.'))).toEqual([adminKey]);
+    expect(Object.keys(localStorage).filter(key => key.endsWith('.session'))).toEqual([adminKey]);
     first.session.dispose();
 
     const { session } = new ConsoleSession();

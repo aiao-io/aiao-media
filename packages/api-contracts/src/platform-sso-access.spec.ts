@@ -100,6 +100,9 @@ describe('Media 子应用授权', () => {
     expect(mediaSsoExchangeFailure('app_retired')).toBe('这个应用已经下架。');
     expect(mediaSsoExchangeFailure('network_unavailable')).toBe('现在连不上平台，请稍后重新登录。');
     expect(mediaSsoExchangeFailure('session_error')).toBe('现在连不上平台，请稍后重新登录。');
+    expect(mediaSsoExchangeFailure('local_data_not_removed')).toBe(
+      '另一个标签页正在处理登录，请稍后再试，或先关掉其他标签页。'
+    );
     expect(mediaSsoExchangeFailure('code_expired')).toBe('登录回调已失效，请重新登录。');
   });
 });

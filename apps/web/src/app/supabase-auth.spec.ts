@@ -1,6 +1,7 @@
 import { MediaAccessRefused } from '@aiao-media/api-contracts';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { webcrypto } from 'node:crypto';
+import { locks } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SupabaseAuthClient, authStorageKey, type SupabaseAuthPort } from './supabase-auth';
 import { readSupabaseAuthConfig, validateSupabaseAuthConfig, type SupabaseAuthConfig } from './supabase-auth-config';
@@ -797,6 +798,13 @@ describe('联合部署取授权：明确拒绝和一时连不上要分清', () =
       message
     );
   });
+
+  it('还没去登录页就被拦下时，也说明原因', async () => {
+    const { client, port } = joint();
+    const startLogin = vi.fn(() => Promise.reject(new Error('network_unavailable')));
+    Object.assign(port, { platform: { startLogin } });
+    await expect(client.startPlatformLogin()).rejects.toThrow('现在连不上平台，请稍后重新登录。');
+  });
 });
 
 describe('核对通过以后再核对，一时没成', () => {
@@ -952,7 +960,7 @@ it.each(['读本机会话', '核对', '撤销后的退出'])(
   }
 );
 
-describe('联合部署用真的 SDK：平台撤销了会话', () => {
+describe('联合部署用真的 SDK', () => {
   const identity = 'https://identity.example.test';
   const media = 'https://media.example.test';
   const exchange = 'https://api.example.test/v1/apps/aiao-media/exchange';
@@ -968,23 +976,37 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
     redirectUris: [`${media}/auth/callback`, `${media}/admin/auth/callback`]
   } as const;
   const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, '');
-  const token = (name: string) =>
-    [encode({ alg: 'HS256', typ: 'JWT' }), encode({ sub: user.id, exp: session().expires_at, name }), 'c2ln'].join('.');
+  const person = '00000000-0000-4000-8000-0000000000a1';
+  /** 平台签发的令牌：账号、会话号和数据库角色写在里面，名字不同就是不同的会话。 */
+  const token = (name: string, sub = person, role = 'authenticated') => {
+    const session_id = `00000000-0000-4000-8000-${Buffer.from(name).toString('hex').padStart(12, '0')}`;
+    const claims = { sub, session_id, role, exp: session().expires_at };
+    return [encode({ alg: 'HS256', typ: 'JWT' }), encode(claims), 'c2ln'].join('.');
+  };
+  const user = { id: person, email: 'creator@example.com' } as User;
   const old = token('old'),
     next = token('next');
   const revoked = () => Response.json({ code: 403, error_code: 'session_not_found', msg: 'private' }, { status: 403 });
 
-  /** 本机存着旧会话打开页面；`users` 决定账号服务怎么答每个令牌。 */
-  function open(users: Record<string, () => Response | Promise<Response>>) {
+  const store = (access_token: string, account = user) =>
+    localStorage.setItem(key, JSON.stringify({ ...session(), access_token, user: account }));
+
+  /** 本机存着旧会话打开页面；`users` 决定账号服务怎么答每个令牌，`exchanged` 是向平台换到的会话。 */
+  function open(users: Record<string, () => Response | Promise<Response>>, exchanged = next) {
     localStorage.clear();
     sessionStorage.clear();
-    localStorage.setItem(key, JSON.stringify({ ...session(), access_token: old }));
+    store(old);
     vi.stubGlobal('crypto', webcrypto);
+    // 浏览器都有，jsdom 没有：几个标签页靠它排队登录和退出
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);
-        if (url === exchange) return Response.json({ access_token: next, refresh_token: 'next-refresh' });
+        if (url === exchange) return Response.json({ access_token: exchanged, refresh_token: 'next-refresh' });
+        if (url.startsWith(`${identity}/auth/v1/logout`)) return new Response(null, { status: 204 });
+        // 平台说本机记着的会话为什么结束：null 是还在用，或者说不清
+        if (url.endsWith('/platform_session_ending')) return Response.json(null);
         if (url === `${identity}/auth/v1/user`) {
           const authorization = new Headers(init?.headers).get('authorization') ?? '';
           return users[authorization.replace('Bearer ', '')]();
@@ -1002,8 +1024,42 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
   const { jsdom } = globalThis as unknown as { jsdom: { reconfigure(settings: { url: string }): void } };
   const home = location.href;
   beforeEach(() => jsdom.reconfigure({ url: `${media}/` }));
-  afterEach(() => jsdom.reconfigure({ url: home }));
+  afterEach(() => {
+    jsdom.reconfigure({ url: home });
+    Reflect.deleteProperty(navigator, 'locks');
+  });
   const saved = () => (JSON.parse(localStorage.getItem(key) ?? 'null') as Session | null)?.access_token;
+
+  /** 去登录页，再带着授权码回到回调页。 */
+  async function comeBack(leaving: SupabaseAuthClient) {
+    const login = new URL(await leaving.startPlatformLogin());
+    leaving.dispose();
+    // 回到回调页是一次新的打开：SDK 启动时先通知本机存着的旧会话，页面就去核对它
+    const client = new SupabaseAuthClient(validateSupabaseAuthConfig(platform));
+    clients.push(client);
+    const callback = new URL(`${media}/auth/callback`);
+    callback.search = String(
+      new URLSearchParams({ code: `sso.${'a'.repeat(43)}`, state: login.searchParams.get('state')! })
+    );
+    await client.completePlatformLogin(callback);
+    return client;
+  }
+
+  it('员工和普通用户从统一登录回来都能登上', async () => {
+    const customer = { id: '00000000-0000-4000-8000-0000000000c1', email: 'reader@example.com' } as User;
+    for (const [account, role] of [
+      [user, 'authenticated'],
+      [customer, 'platform_customer']
+    ] as const) {
+      const exchanged = token('came', account.id, role);
+      const leaving = open({ [exchanged]: () => Response.json(account) }, exchanged);
+      localStorage.removeItem(key);
+      const client = await comeBack(leaving);
+      expect(client.state).toMatchObject({ status: 'signed-in', user: { id: account.id } });
+      expect(saved()).toBe(exchanged);
+      client.dispose();
+    }
+  });
 
   it('打开页面时说明会话已失效，不会悄悄变成未登录', async () => {
     const client = open({ [old]: revoked });
@@ -1075,16 +1131,7 @@ describe('联合部署用真的 SDK：平台撤销了会话', () => {
     const late = new Promise<void>(resolve => (refuse = resolve));
     const users = { [old]: () => late.then(revoked), [next]: () => Response.json(user) };
     const leaving = open(users);
-    const login = new URL(await leaving.startPlatformLogin());
-    leaving.dispose();
-    // 回到回调页是一次新的打开：SDK 启动时先通知本机存着的旧会话，页面就去核对它
-    const client = new SupabaseAuthClient(validateSupabaseAuthConfig(platform));
-    clients.push(client);
-    const callback = new URL(`${media}/auth/callback`);
-    callback.search = String(
-      new URLSearchParams({ code: `sso.${'a'.repeat(43)}`, state: login.searchParams.get('state')! })
-    );
-    await client.completePlatformLogin(callback);
+    const client = await comeBack(leaving);
     expect(client.state.status).toBe('signed-in');
     refuse();
     await settled();

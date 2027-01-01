@@ -83,6 +83,9 @@ async function verifiedUser(config: SupabaseAuthConfig, token: string): ReturnTy
   }
 }
 
+/** 退出和停用都不删本机作品：另一个账号登录时打开的是他自己的那一份，同一个人再登录还在。 */
+const keepLocalState = async (): Promise<void> => undefined;
+
 async function platformAuth(config: Extract<SupabaseAuthConfig, { mode: 'platform-sso' }>): Promise<SupabaseAuthPort> {
   const { createPlatformAuth, createPlatformSupabaseClient } = await import('@aiao/platform-auth');
   const redirectUri = mediaSsoRedirect(config, 'web', new URL(location.href));
@@ -93,7 +96,15 @@ async function platformAuth(config: Extract<SupabaseAuthConfig, { mode: 'platfor
     undefined,
     config.oauthClientId
   );
-  const platform = createPlatformAuth({ ...config, redirectUri }, { transaction: sessionStorage, session: auth });
+  const options = { ...config, redirectUri, acceptCustomers: true };
+  const adapters = {
+    transaction: sessionStorage,
+    session: auth,
+    durableStorage: localStorage,
+    clearLocalState: keepLocalState,
+    identity: { url: config.url, publishableKey: config.anonKey }
+  };
+  const platform = createPlatformAuth(options, adapters);
   return Object.assign(auth, { platform, getUser: (token: string) => verifiedUser(config, token) });
 }
 
@@ -208,7 +219,10 @@ export class SupabaseAuthClient {
   async startPlatformLogin(): Promise<string> {
     const platform = (await this.port()).platform;
     if (!platform) throw new Error('平台统一登录未配置。');
-    return (await platform.startLogin('zh-CN')).href;
+    const address = await platform.startLogin('zh-CN').catch((error: Error) => {
+      throw new Error(mediaSsoExchangeFailure(error.message), { cause: error });
+    });
+    return address.href;
   }
   async completePlatformLogin(callback: URL): Promise<void> {
     if (callback.pathname !== mediaSsoCallbacks[0] || this.config.mode !== 'platform-sso')
