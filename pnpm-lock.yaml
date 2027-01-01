@@ -509,8 +509,8 @@ importers:
         specifier: 0.0.33
         version: 0.0.33
       '@aiao/platform-auth':
-        specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
-        version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.121.0)
+        specifier: file:../../vendor/aiao-platform-auth-0.1.0.tgz
+        version: file:vendor/aiao-platform-auth-0.1.0.tgz(@supabase/supabase-js@2.121.0)
       '@aiao/rx':
         specifier: 0.0.33
         version: 0.0.33(vitest@5.1.2)
@@ -746,8 +746,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/domain
       '@aiao/platform-auth':
-        specifier: file:../../vendor/aiao-platform-auth-0.0.1.tgz
-        version: file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.121.0)
+        specifier: file:../../vendor/aiao-platform-auth-0.1.0.tgz
+        version: file:vendor/aiao-platform-auth-0.1.0.tgz(@supabase/supabase-js@2.121.0)
       '@aiao/rx':
         specifier: 0.0.33
         version: 0.0.33(vitest@5.1.2)
@@ -948,9 +948,9 @@ packages:
   '@aiao/error-reporting@0.0.33':
     resolution: {integrity: sha512-czqufLxVlhVmrDyzE9J9yCitzicgnJjhvqyeF9oHnmVx1dMh1C04QoZGOjs7pnceb/gEuwaPvqNsHCli5lth9A==}
 
-  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz':
-    resolution: {integrity: sha512-p9bOD8tp4ph8hCg9u/oI300zjq/BXptUqoZbQMbgJfS8MNBBwcHN22jnqJvdL5ofqPbTxE5fd8hKVSF/oB5LWw==, tarball: file:vendor/aiao-platform-auth-0.0.1.tgz}
-    version: 0.0.1
+  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.1.0.tgz':
+    resolution: {integrity: sha512-DFr9hsaTw/95JO09aMKvytnSbqbe6LxzXF9THNvQCL4BifzQByEsZKzL0f5vOt6S0fU/8akL64pgTn3hNdZsGw==, tarball: file:vendor/aiao-platform-auth-0.1.0.tgz}
+    version: 0.1.0
     peerDependencies:
       '@supabase/supabase-js': ^2.120.0
 
@@ -7446,7 +7446,7 @@ snapshots:
 
   '@aiao/error-reporting@0.0.33': {}
 
-  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.0.1.tgz(@supabase/supabase-js@2.121.0)':
+  '@aiao/platform-auth@file:vendor/aiao-platform-auth-0.1.0.tgz(@supabase/supabase-js@2.121.0)':
     dependencies:
       '@supabase/supabase-js': 2.121.0
       tslib: 2.9.1
