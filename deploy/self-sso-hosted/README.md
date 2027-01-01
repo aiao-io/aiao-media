@@ -100,13 +100,15 @@ AIAO_PLATFORM_CHECKOUT=/path/to/platform pnpm nx run aiao-media:self-sso-hosted-
 
 - **先升级登录平台，再升级 Media。** `media-sso.sql` 要用平台的普通用户角色和函数，平台还没有时报错退回，不改任何东西。页面用的登录 SDK 也要求平台先升级，否则登录过的浏览器再次登录时会说连不上平台。
 - 网关的放行清单多了 `media_sso_refusal`：普通用户被拒绝时，页面靠它说明原因。平台按新生成的 `media-identity.caddy` 重新导入，漏了只是说不清原因，不影响放不放行。
-- 普通用户碰得到的每一项写在 [`public-user-access.json`](public-user-access.json)，改授权时一起改，用例逐项核对。登录平台按它登记，用哪一份看数据库的版本：
+- 普通用户碰得到的每一项写在 [`public-user-access.json`](public-user-access.json)，改授权时一起改，用例逐项核对。登录平台按它登记和核对，和哪一份一样看数据库的版本：
 
-  | 数据库                              | 登录平台登记哪一份                                                                                                                                                                                                               |
+  | 数据库                              | 普通用户的授权和哪一份一样                                                                                                                                                                                                       |
   | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
   | schema 40，平台 SQL 0.0.33，先发布  | 那一版发布带的清单，和 [`public-user-access-schema-40.json`](../../scripts/supabase/fixtures/public-user-access-schema-40.json) 相同                                                                                             |
   | 升到 schema 41，平台 SQL 0.1.0 以后 | 现在这一份。只有函数不同：少 `rx_insert_changes`、`rx_server_version`、`rx_enable_sync_for_branch`，多 `rx_synced_entity`、`rx_known_changes`、`rx_unsent_groups`、`rx_branch_snapshots`、`rx_removed_in_push`、`rx_finish_push` |
-  | 照手册退回 schema 40                | 换回 schema 40 那份，再加一条规则 `platform_customer policy rx_change_read_own_void on public.rx_change`                                                                                                                         |
+  | 照手册从 schema 41 退回 40          | 单独的退回清单，不是升级之前用的那份：在 schema 40 那份上多一条规则 `platform_customer policy rx_change_read_own_void on public.rx_change`，退回以后读得到自己的退回记号                                                         |
+
+  三份都在升级之前登记好，升级和退回时就不用再换。退回要执行两份脚本，[第二份](../supabase/platform-services.md#退回-0033-的平台-sql)做完才和退回清单一样，中间和哪份都对不上是正常的。
 
 - 后台只看得到用过 Media 的普通用户，列表里标明是员工还是普通用户，可以停用、恢复、调整积分。他们进不了后台，也加不进内容工作台：令牌有效也会被拒绝，页面说明只给员工使用。
 - 升级时迁移会把规则改回只给员工，`media-sso.sql` 在同一个事务的最后再加上普通用户。单独重放迁移以后要重跑它，漏跑时普通用户进不来。
