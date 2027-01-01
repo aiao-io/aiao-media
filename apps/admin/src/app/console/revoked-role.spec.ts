@@ -45,6 +45,7 @@ const member = {
   disabled: false,
   revision: 0,
   admin: false,
+  accountKind: null,
   balance: 0,
   reserved: 0,
   available: 0

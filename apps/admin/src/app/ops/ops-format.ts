@@ -1,4 +1,4 @@
-import type { ConsolePeople, ConsoleTask, ConsoleUsageRow } from '../product-client-console';
+import type { ConsolePeople, ConsoleTask, ConsoleUsageRow, ConsoleUser } from '../product-client-console';
 
 /** 运维命令写入的操作记录没有登录账号，用全零标识。 */
 const OPERATOR = '00000000-0000-0000-0000-000000000000';
@@ -52,6 +52,12 @@ export function toLocalInput(date: Date): string {
 
 export const formatCount = (value: number): string => value.toLocaleString('zh-CN');
 export const formatDelta = (value: number): string => (value > 0 ? `+${formatCount(value)}` : formatCount(value));
+
+/** 联合部署的管理员都是员工，只写管理员；其他人写明是员工还是普通用户。 */
+export function accountRole({ admin, accountKind }: Pick<ConsoleUser, 'admin' | 'accountKind'>): string {
+  if (admin) return '管理员';
+  return accountKind === 'staff' ? '员工' : '普通用户';
+}
 
 /** 名称和邮箱都没有时显示标识：账号可能已删除，标识还能拿去查。 */
 export function personLabel(id: string, people: ConsolePeople): string {

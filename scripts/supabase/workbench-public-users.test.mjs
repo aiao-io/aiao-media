@@ -19,7 +19,17 @@ import {
   revoke,
   useClaims
 } from './platform-standin.mjs';
-import { account, as, initialize, jointProject, roles, rows, setDisabled, value } from './workbench-fixture.mjs';
+import {
+  account,
+  as,
+  initialize,
+  installedProject,
+  jointProject,
+  roles,
+  rows,
+  setDisabled,
+  value
+} from './workbench-fixture.mjs';
 
 const denied = { code: '42501' };
 const customer = 'platform_customer';
@@ -797,6 +807,30 @@ test('没经过登记、直接建了工作区的普通用户，后台也找得�
   assert.deepEqual(await listed('bypass@'), []);
   await openToCustomers(db, ['use']);
   assert.equal((await listed('bypass@')).length, 1);
+});
+
+test('后台的用户列表标明是员工还是普通用户，分不清两种的独立部署不标', async () => {
+  const user = await publicUser(db, 'labelled');
+  const colleague = await employee(db, 'labelled-staff');
+  const kinds = async () => Object.fromEntries((await listed('labelled')).map(item => [item.id, item.accountKind]));
+  assert.deepEqual(await kinds(), { [colleague]: 'staff' });
+  await asPublic(db, user, () => call('media_sso_member_authorized'));
+  assert.deepEqual(await kinds(), { [colleague]: 'staff', [user]: 'customer' });
+  const [manager] = await listed('admin@');
+  assert.deepEqual([manager.admin, manager.accountKind], [true, 'staff']);
+
+  const standalone = await installedProject();
+  try {
+    const owner = await account(standalone, 'owner', { admin: true });
+    const [found] = await as(
+      standalone,
+      owner,
+      async () => (await value(standalone, 'SELECT public.media_console_users()')).users
+    );
+    assert.deepEqual([found.id, 'accountKind' in found], [owner, false]);
+  } finally {
+    await standalone.close();
+  }
 });
 
 test('普通用户不在成员候选里，也加不进工作台', async () => {

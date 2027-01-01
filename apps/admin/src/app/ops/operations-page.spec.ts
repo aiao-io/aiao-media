@@ -51,6 +51,19 @@ describe('操作记录', () => {
     expect(future).toContain('future-action 运维命令');
   });
 
+  it('账号注销以后，他的停用和积分记录照常显示，对象写成已注销账号', async () => {
+    answer(
+      operation({ targetId: '已注销账号', after: { disabled: true, revision: 4 } }),
+      operation({ id: 2, action: 'credits-adjust', targetId: '已注销账号', before: null, after: { delta: 20 } })
+    );
+    const page = await mount();
+    const [suspend, credits] = page.rows();
+    expect(suspend).toContain('停用媒体访问 owner@example.test（站长） 已注销账号 —');
+    expect(credits).toContain('增加积分 owner@example.test（站长） 已注销账号 +20 积分');
+    await page.view(1);
+    expect(page.text('[aria-labelledby="operation-title"]')).toContain('已注销账号');
+  });
+
   it('翻到第二页时按页码再读一次，显示那一页的记录，打开着的详情关掉', async () => {
     operations.mockImplementation(async (_query, { page }) => ({
       rows:

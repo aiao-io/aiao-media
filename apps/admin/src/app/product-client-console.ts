@@ -33,6 +33,8 @@ export interface ConsoleUser extends CreditAccount {
   readonly disabled: boolean;
   readonly revision: number;
   readonly admin: boolean;
+  /** 组织里的员工，还是普通用户。独立部署的账号不分这两种，是 null。 */
+  readonly accountKind: 'staff' | 'customer' | null;
 }
 export interface ConsoleAccountChange {
   readonly disabled: boolean;
@@ -196,6 +198,11 @@ function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new InvalidReceipt();
   return value;
 }
+function accountKind(value: unknown): ConsoleUser['accountKind'] {
+  const kind = optionalText(value);
+  if (kind !== null && kind !== 'staff' && kind !== 'customer') throw new InvalidReceipt();
+  return kind;
+}
 
 function people(value: unknown): ConsolePeople {
   return Object.fromEntries(
@@ -241,7 +248,8 @@ export function parseUsers(value: unknown): ConsolePage<ConsoleUser> {
       bannedUntil: optionalText(user['bannedUntil']),
       disabled: flag(user['disabled']),
       revision: count(user['revision']),
-      admin: flag(user['admin'])
+      admin: flag(user['admin']),
+      accountKind: accountKind(user['accountKind'])
     }))
   };
 }

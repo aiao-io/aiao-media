@@ -217,8 +217,8 @@ $$;
 REVOKE ALL ON FUNCTION media_private.sso_media_user(uuid,text), media_private.sso_known_accounts()
   FROM PUBLIC, anon, authenticated, service_role;
 
--- 后台的范围：能进后台看当前令牌和平台权限，账号限部署组织里有媒体权限的，和用过媒体的普通用户。下面四个覆盖迁移 034、035 的默认版本，
--- 重放那两个文件以后要重跑本文件；没有重跑时默认版本一律关闭，不会放宽。
+-- 后台的范围：能进后台看当前令牌和平台权限，账号限部署组织里有媒体权限的，和用过媒体的普通用户。下面五个覆盖迁移 034、035、040 的默认版本，
+-- 重放那几个文件以后要重跑本文件；没有重跑时默认版本一律关闭，不会放宽。
 CREATE OR REPLACE FUNCTION media_private.console_access()
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT auth.uid() IS NOT NULL AND media_private.sso_permission('admin')
@@ -241,8 +241,15 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     THEN EXISTS (SELECT 1 FROM public.media_admin_memberships m WHERE m.user_id = p_user AND m.enabled)
     ELSE media_private.sso_media_user(p_user, 'admin') END;
 $$;
-REVOKE ALL ON FUNCTION media_private.console_access(), media_private.console_accounts(),
-  media_private.console_admits(uuid), media_private.console_administrator(uuid)
+-- 用户列表里标明是员工还是普通用户。列出来的都有使用权限，员工的来自组织，普通用户的来自应用的默认权限，平台对员工从来不按后一种回答。
+CREATE OR REPLACE FUNCTION media_private.console_account_kind(p_user uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT pg_catalog.jsonb_build_object('accountKind',
+    CASE WHEN platform_registry.customer_has_permission(p_user, b.app_id, b.app_id || ':workspace:use')
+      THEN 'customer' ELSE 'staff' END) FROM media_private.sso_binding b;
+$$;
+REVOKE ALL ON FUNCTION media_private.console_access(), media_private.console_accounts(), media_private.console_admits(uuid),
+  media_private.console_administrator(uuid), media_private.console_account_kind(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION media_private.sso_require_admin(p_target uuid DEFAULT NULL)
