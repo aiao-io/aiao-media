@@ -195,15 +195,28 @@ GRANT EXECUTE ON FUNCTION public.rx_assert_push_integrity(jsonb,jsonb,jsonb,bool
   public.rx_batch_update(text,text,jsonb), public.rx_execute_batch_update(text,text,jsonb,boolean),
   public.rx_existing_ids(text,text,text[]) TO platform_customer;
 
--- 管理范围固定为部署组织的 Media 成员，不调用中央 Auth 管理接口。
+-- 管理范围是部署组织的 Media 成员，和用过 Media 的普通用户，不调用中央 Auth 管理接口。
+-- 普通用户不属于组织，账号库里还有只用别的应用的人，所以要在 Media 里留有账号行或工作区才算；没用过的和不存在的账号一样对待。
+-- 普通用户只会有 use，从来不会有 admin，所以进不了后台，也加不进工作台。
 CREATE OR REPLACE FUNCTION media_private.sso_media_user(p_user uuid, p_action text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT COALESCE((SELECT platform_registry.user_has_tenant_permission(p_user, b.tenant_id,
-    b.app_id || ':workspace:' || p_action) FROM media_private.sso_binding b), false);
+  SELECT COALESCE((SELECT platform_registry.user_has_tenant_permission(p_user, b.tenant_id, b.app_id || ':workspace:' || p_action)
+    OR (p_action = 'use' AND platform_registry.customer_has_permission(p_user, b.app_id, b.app_id || ':workspace:use')
+      AND (EXISTS (SELECT 1 FROM public.media_accounts a WHERE a.user_id = p_user)
+        OR EXISTS (SELECT 1 FROM public.media_workspaces w WHERE w.owner_id = p_user)))
+    FROM media_private.sso_binding b), false);
 $$;
-REVOKE ALL ON FUNCTION media_private.sso_media_user(uuid,text) FROM PUBLIC, anon, authenticated, service_role;
+-- sso_media_user 要逐个账号去问平台，先把范围缩到组织成员和在 Media 里留有记录的账号，不用扫整个账号库。
+CREATE OR REPLACE FUNCTION media_private.sso_known_accounts()
+RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+  SELECT m.user_id FROM media_private.sso_binding b JOIN platform_registry.tenant_memberships m ON m.tenant_id = b.tenant_id
+  UNION SELECT a.user_id FROM public.media_accounts a
+  UNION SELECT w.owner_id FROM public.media_workspaces w;
+$$;
+REVOKE ALL ON FUNCTION media_private.sso_media_user(uuid,text), media_private.sso_known_accounts()
+  FROM PUBLIC, anon, authenticated, service_role;
 
--- 后台的范围：能进后台看当前令牌和平台权限，账号只限部署组织里有媒体权限的。下面四个覆盖迁移 034、035 的默认版本，
+-- 后台的范围：能进后台看当前令牌和平台权限，账号限部署组织里有媒体权限的，和用过媒体的普通用户。下面四个覆盖迁移 034、035 的默认版本，
 -- 重放那两个文件以后要重跑本文件；没有重跑时默认版本一律关闭，不会放宽。
 CREATE OR REPLACE FUNCTION media_private.console_access()
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -213,9 +226,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
 $$;
 CREATE OR REPLACE FUNCTION media_private.console_accounts()
 RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
-  SELECT m.user_id FROM media_private.sso_binding b
-    JOIN platform_registry.tenant_memberships m ON m.tenant_id = b.tenant_id
-  WHERE media_private.sso_media_user(m.user_id, 'use') OR media_private.sso_media_user(m.user_id, 'admin');
+  SELECT k.id FROM media_private.sso_known_accounts() k(id)
+  WHERE media_private.sso_media_user(k.id, 'use') OR media_private.sso_media_user(k.id, 'admin');
 $$;
 CREATE OR REPLACE FUNCTION media_private.console_admits(p_user uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -241,7 +253,7 @@ END;
 $$;
 REVOKE ALL ON FUNCTION media_private.sso_require_admin(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- 页面上出现的账号的邮箱和名称。账号库是几个应用共用的，只给出本组织的 Media 成员，其余只有标识。
+-- 页面上出现的账号的邮箱和名称。账号库是几个应用共用的，只给出后台看得到的账号，其余只有标识。
 CREATE OR REPLACE FUNCTION media_private.sso_people(p_ids uuid[])
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT COALESCE(jsonb_object_agg(u.id::text, jsonb_build_object('email', u.email, 'displayName', p.display_name)), '{}'::jsonb)
@@ -268,9 +280,8 @@ BEGIN
     SELECT u.id, u.email, u.created_at AS "createdAt", u.last_sign_in_at AS "lastSignInAt",
       NULL::text AS "bannedUntil", COALESCE(a.disabled,false) AS disabled, COALESCE(a.revision,0) AS revision,
       'unchanged'::text AS "authState"
-    FROM media_private.sso_binding b JOIN platform_registry.tenant_memberships m ON m.tenant_id=b.tenant_id
-    JOIN auth.users u ON u.id=m.user_id LEFT JOIN public.media_accounts a ON a.user_id=u.id
-    WHERE media_private.sso_media_user(u.id,'use')
+    FROM auth.users u LEFT JOIN public.media_accounts a ON a.user_id=u.id
+    WHERE u.id IN (SELECT k.id FROM media_private.sso_known_accounts() k(id)) AND media_private.sso_media_user(u.id,'use')
       AND (v_query='' OR position(v_query in lower(coalesce(u.email,'')))>0 OR position(v_query in u.id::text)>0)
       AND (p_status IS NULL OR COALESCE(a.disabled,false)=(p_status='disabled'))
   ), page AS (SELECT * FROM candidates ORDER BY lower(email),id LIMIT p_limit OFFSET (p_page-1)::bigint*p_limit
@@ -360,7 +371,7 @@ BEGIN
 END;
 $$;
 
--- 按邮箱只找得到本组织的 Media 成员，否则能拿它试出别的应用有哪些账号。
+-- 按邮箱只找得到后台看得到的账号，否则能拿它试出别的应用有哪些账号。
 CREATE OR REPLACE FUNCTION public.media_sso_admin_audit(
   p_page integer DEFAULT NULL, p_limit integer DEFAULT 50, p_action text DEFAULT NULL, p_query text DEFAULT '',
   p_from timestamptz DEFAULT NULL, p_to timestamptz DEFAULT NULL

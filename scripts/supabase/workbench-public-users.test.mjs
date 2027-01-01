@@ -15,9 +15,10 @@ import {
   mediaSso,
   openToCustomers,
   registerCustomer,
+  revoke,
   useClaims
 } from './platform-standin.mjs';
-import { account, as, initialize, jointProject, rows, setDisabled, value } from './workbench-fixture.mjs';
+import { account, as, initialize, jointProject, roles, rows, setDisabled, value } from './workbench-fixture.mjs';
 
 const denied = { code: '42501' };
 const customer = 'platform_customer';
@@ -704,6 +705,122 @@ test('多授一项、少一条限制，上面的比对都报得出来', async ()
     }
   }
   assert.deepEqual(await deviations(), []);
+});
+
+// ---- 后台 ----
+
+/** 管理员在后台做的事：现在的页面用 media_console_*，上一版页面用 media_sso_admin_*。 */
+const manage = (name, ...args) => as(db, admin, () => call(name, ...args));
+const listed = async (query, name = 'media_console_users') => (await manage(name, query)).users;
+const missing = { code: 'PT404' };
+
+test('后台看不到没用过媒体的普通用户，按完整邮箱也搜不到，操作时和不存在的账号回答相同', async () => {
+  const user = await publicUser(db, 'visitor');
+  for (const name of ['media_console_users', 'media_sso_admin_users']) {
+    assert.deepEqual(await listed('visitor@example.test', name), [], name);
+    assert.equal(
+      (await listed('', name)).some(item => item.id === user),
+      false,
+      name
+    );
+  }
+  for (const target of [user, randomUUID()]) {
+    await assert.rejects(manage('media_console_set_account', target, 0, true, randomUUID(), '试试'), missing);
+    await assert.rejects(manage('media_console_credit_adjust', target, 1, '试试', randomUUID()), missing);
+    await assert.rejects(manage('media_console_credit_read', target), missing);
+    await assert.rejects(manage('media_sso_admin_set_account', target, 0, true, randomUUID(), '试试'), denied);
+    await assert.rejects(manage('media_sso_admin_credit_adjust', target, 1, '试试', randomUUID()), denied);
+  }
+  assert.deepEqual(await rows(db, 'SELECT * FROM public.media_accounts WHERE user_id = $1', [user]), []);
+  assert.deepEqual(await rows(db, 'SELECT * FROM public.media_credit_accounts WHERE user_id = $1', [user]), []);
+});
+
+test('后台找得到用过媒体的普通用户，能停用、恢复、调整积分和查流水，马上生效', async () => {
+  const user = await publicUser(db, 'painter');
+  const enter = () => asPublic(db, user, () => call('media_sso_member_authorized'));
+  assert.equal(await enter(), true);
+  for (const name of ['media_console_users', 'media_sso_admin_users']) {
+    const [found, ...rest] = await listed('painter@', name);
+    assert.deepEqual(rest, [], name);
+    assert.deepEqual(
+      { id: found.id, email: found.email, admin: found.admin, disabled: found.disabled, balance: found.balance },
+      { id: user, email: 'painter@example.test', admin: false, disabled: false, balance: 0 },
+      name
+    );
+  }
+
+  const [{ revision }] = await listed('painter@');
+  const { account: stopped } = await manage('media_console_set_account', user, revision, true, randomUUID(), '违规');
+  assert.equal(await enter(), false);
+  assert.equal((await listed('painter@'))[0].disabled, true);
+  await manage('media_console_set_account', user, stopped.revision, false, randomUUID());
+  assert.equal(await enter(), true);
+
+  await manage('media_console_credit_adjust', user, 8, '活动赠送', randomUUID());
+  await manage('media_sso_admin_credit_adjust', user, -3, '更正', randomUUID());
+  const ledger = await manage('media_console_credit_read', user, null, 1);
+  assert.equal(ledger.account.balance, 5);
+  assert.deepEqual(
+    ledger.entries.map(entry => entry.reason),
+    ['更正', '活动赠送']
+  );
+  assert.equal(ledger.people[user].email, 'painter@example.test');
+  const task = randomUUID();
+  const usage = [sha256('task'), sha256('token'), 'text-to-image', 'fixture', '测试模型'];
+  await as(db, null, () => call('media_reserve_generation', user, task, 2, ...usage), 'media_sso_runtime');
+  const { tasks } = await as(db, admin, () =>
+    value(db, 'SELECT public.media_console_tasks(p_query => $1)', ['painter@'])
+  );
+  assert.deepEqual(
+    tasks.map(item => [item.id, item.email]),
+    [[task, 'painter@example.test']]
+  );
+  const audit = await as(db, admin, () =>
+    value(db, 'SELECT public.media_console_audit(p_page => 1, p_query => $1)', ['painter@'])
+  );
+  assert.equal(audit.total, 4);
+});
+
+test('没经过登记、直接建了工作区的普通用户，后台也找得到；应用改成内部以后看不到', async () => {
+  const user = await publicUser(db, 'bypass');
+  await asPublic(db, user, () =>
+    db.query('INSERT INTO public.media_workspaces (owner_id, request_id) VALUES ($1, gen_random_uuid())', [user])
+  );
+  assert.equal((await listed('bypass@')).length, 1);
+  await openToCustomers(db);
+  assert.deepEqual(await listed('bypass@'), []);
+  await openToCustomers(db, ['use']);
+  assert.equal((await listed('bypass@')).length, 1);
+});
+
+test('普通用户不在成员候选里，也加不进工作台', async () => {
+  const candidates = await as(db, admin, () =>
+    value(db, 'SELECT public.media_console_users(p_candidates => true, p_limit => 100)')
+  );
+  assert.deepEqual(
+    candidates.users.map(user => user.id),
+    [admin]
+  );
+  await openToCustomers(db, ['use', 'admin']);
+  try {
+    for (const permissions of Object.values(roles))
+      await assert.rejects(manage('media_console_add_member', ada, permissions), {
+        code: '23514',
+        detail: 'platform_permission_missing'
+      });
+  } finally {
+    await openToCustomers(db, ['use']);
+  }
+});
+
+test('员工的名单不变：有使用权限的都在，没用过的也在，离开组织以后不在', async () => {
+  const colleague = await employee(db, 'colleague');
+  assert.equal((await listed('colleague@')).length, 1);
+  assert.equal((await listed('colleague@', 'media_sso_admin_users')).length, 1);
+  await setDisabled(db, colleague, false);
+  assert.equal((await listed('colleague@')).length, 1, '有账号行的员工也只列一次');
+  await revoke(db, colleague, 'use');
+  assert.deepEqual(await listed('colleague@'), []);
 });
 
 test('登录文件重跑不改变授权；平台还没有普通用户时报清楚的错误，什么都不改', async () => {
