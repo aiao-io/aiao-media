@@ -142,8 +142,12 @@ async function emptyProject() {
       id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]
     );
     CREATE TABLE storage.objects (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text, name text, owner uuid, metadata jsonb
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text, name text, owner uuid, owner_id text, metadata jsonb
     );
+    ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
+    GRANT ALL ON storage.buckets, storage.objects TO anon, authenticated, service_role;
   `);
   return db;
 }

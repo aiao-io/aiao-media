@@ -2803,6 +2803,9 @@ const productState = async db =>
         ORDER BY 1`)
     ).rows
   );
+/** 收回再授权会改变权限列表里的先后，内容相同就算相同。 */
+const objects = async db =>
+  JSON.parse(await productState(db)).map(row => ({ ...row, acl: row.acl?.slice(1, -1).split(',').sort() }));
 const statementsOf = sql =>
   withoutComments(sql.replace(/(\$\w*\$)[\s\S]*?\1/g, '').replace(/'(?:[^']|'')*'/g, "''"))
     .split(';')
@@ -2812,9 +2815,6 @@ const statementsOf = sql =>
 test('平台 SQL 升到 0.0.33：旧库升级后的函数、权限和策略与新装库逐项相同', async () => {
   const policies = async db =>
     (await db.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows;
-  // 收回再授权会改变权限列表里的先后，内容相同就算相同
-  const objects = async db =>
-    JSON.parse(await productState(db)).map(row => ({ ...row, acl: row.acl?.slice(1, -1).split(',').sort() }));
   const fresh = await historicalProject(40);
   const db = await historicalProject(38);
   try {
@@ -2898,9 +2898,9 @@ for (const version of [30, 32, 33, 36, 37, 38, 39, 40])
       const upgrade = bindVariables((await buildJointUpgrade()).sql);
       await apply(db, upgrade);
       await assertSignInRestriction(db, foreignTables);
-      const upgraded = await productState(db);
+      const upgraded = await objects(db);
       await apply(db, upgrade);
-      assert.equal(await productState(db), upgraded);
+      assert.deepEqual(await objects(db), upgraded);
       assert.equal(await schemaComment(db), `aiao-media schema ${schemaVersion}`);
 
       const signatures = await consoleSignatures(db);
