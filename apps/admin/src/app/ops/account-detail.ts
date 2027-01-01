@@ -15,7 +15,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { focusOnOpen } from './detail-focus';
-import { formatCount, formatDelta, formatZonedTime, personLabel } from './ops-format';
+import { accountRole, formatCount, formatDelta, formatZonedTime, personLabel } from './ops-format';
 import { OpsCopyIdComponent, OpsFailureComponent, OpsPagerComponent } from './ops-ui';
 import { loginRestricted, MAX_REASON, UsersStore, validReason, type CreditDirection } from './users.store';
 
@@ -41,6 +41,7 @@ export class AccountDetailComponent {
   protected readonly delta = formatDelta;
   protected readonly time = formatZonedTime;
   protected readonly person = personLabel;
+  protected readonly role = accountRole;
   protected readonly form = signal<AccountForm | null>(null);
   protected readonly amount = signal<number | null>(null);
   protected readonly reason = signal('');

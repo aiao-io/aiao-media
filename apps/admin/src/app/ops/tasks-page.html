@@ -147,7 +147,11 @@
             @if (task.email) {
               <p class="break-all">{{ task.email }}</p>
             }
-            <app-ops-copy-id [value]="task.userId" label="账号标识" />
+            @if (task.userId) {
+              <app-ops-copy-id [value]="task.userId" label="账号标识" />
+            } @else {
+              已注销账号
+            }
           </dd>
           <dt class="text-base-content/70">能力类型</dt>
           <dd>{{ operationLabel(task.operation) }}</dd>

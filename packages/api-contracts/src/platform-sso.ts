@@ -80,23 +80,38 @@ type MediaAccess = 'use' | 'admin';
 /** 明确不让用：没登录、会话失效、没有权限或组织。断网、超时和 5xx 不是这一类，过一会儿可能就好了。 */
 export class MediaAccessRefused extends Error {}
 
+const signInExpired = '登录已过期，请重新登录。';
+const refusedForNow = '你的账号现在不能使用这个应用。';
+
 const exchangeFailures: Record<string, string> = {
-  app_unavailable: '没有此应用权限，或应用已停用，请联系平台管理员。',
+  access_denied: '这个账号用不了这个应用，请换一个账号登录。',
+  sign_out_before_login: '现在登录着另一个账号，请先退出它再登录。',
+  session_revoked: signInExpired,
+  unauthenticated: signInExpired,
   app_retired: '这个应用已经下架。',
   network_unavailable: '现在连不上平台，请稍后重新登录。',
-  session_error: '现在连不上平台，请稍后重新登录。'
+  session_error: '现在连不上平台，请稍后重新登录。',
+  // 本机数据本来就不删，只会是排队等别的标签页等到了时限
+  local_data_not_removed: '另一个标签页正在处理登录，请稍后再试，或先关掉其他标签页。'
 };
 
-/** 向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
-export const mediaSsoExchangeFailure = (code: string): string =>
-  exchangeFailures[code] ?? '登录回调已失效，请重新登录。';
+/** 用户端也给普通用户用，他们没有管理员可以联系。 */
+const unavailable: Record<MediaSsoSurface, string> = {
+  web: '这个应用现在不能使用，请稍后再试。',
+  admin: '没有此应用权限，或应用已停用，请联系平台管理员。'
+};
+
+/** 去平台登录、向平台换会话没成的原因。没列出来的都是授权码过期、用过或不匹配，重新登录就行。 */
+export const mediaSsoExchangeFailure = (code: string, surface: MediaSsoSurface): string =>
+  code === 'app_unavailable' ? unavailable[surface] : (exchangeFailures[code] ?? '登录回调已失效，请重新登录。');
 
 async function platformRpc(
   config: MediaPlatformSso,
   token: string,
   procedure: string,
   parameters: object,
-  send: typeof fetch
+  send: typeof fetch,
+  refused = '已失去此应用权限，请重新登录。'
 ) {
   const unavailable = (cause: unknown) => {
     throw new Error('平台授权服务暂不可用。', { cause });
@@ -115,15 +130,42 @@ async function platformRpc(
     if (cause instanceof TypeError || cause instanceof DOMException) return unavailable(cause);
     throw cause;
   });
-  if (response.status === 401 || response.status === 403)
-    throw new MediaAccessRefused('已失去此应用权限，请重新登录。');
+  if (response.status === 401 || response.status === 403) throw new MediaAccessRefused(refused);
   if (!response.ok) return unavailable(response.status);
   return (await response.json().catch(unavailable)) as unknown;
+}
+
+/** 令牌写着的数据库角色，只用来决定问平台哪一套接口。真假由平台和数据库核对，这里不当作授权。 */
+function roleOf(token: string): unknown {
+  const payload = token.split('.')[1];
+  if (!payload) return null;
+  const claims: unknown = JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/')));
+  return claims && typeof claims === 'object' && 'role' in claims ? claims.role : null;
+}
+
+/** 普通用户被拒绝的原因。 */
+const refusals: Record<string, string> = {
+  app_closed: '这个应用没有对你的账号开放。',
+  no_permission: '你的账号没有使用这个应用的权限。',
+  disabled: '你的账号在这个应用里已停用。'
+};
+
+/** 普通用户不属于任何组织。能不能用、为什么不能用，都由 Media 自己的函数回答。 */
+async function checkCustomerAccess(config: MediaPlatformSso, token: string, send: typeof fetch): Promise<void> {
+  const ask = (procedure: string) => platformRpc(config, token, procedure, {}, send, signInExpired);
+  if ((await ask('media_sso_member_authorized')) === true) return;
+  // 已经确定是拒绝：问不到原因时也不能说成一时连不上
+  const reason = await ask('media_sso_refusal').catch((cause: unknown) => {
+    if (cause instanceof MediaAccessRefused) throw cause;
+    throw new MediaAccessRefused(refusedForNow, { cause });
+  });
+  throw new MediaAccessRefused(refusals[String(reason)] ?? refusedForNow);
 }
 
 /**
  * 使用当前应用会话向平台复核角色；业务 API 和 RLS 仍须独立执行授权。
  * 用户端（`use`）还要问 Media 自己：账号在 Media 停用时平台权限还在。
+ * 普通用户不要求有组织，只能用用户端，后台（`admin`）一律拒绝。
  *
  * @throws MediaAccessRefused 平台明确拒绝；其他错误是一时连不上
  */
@@ -133,6 +175,12 @@ export async function checkMediaPlatformAccess(
   access: MediaAccess,
   send: typeof fetch = fetch
 ): Promise<void> {
+  const role = roleOf(token);
+  if (role === 'platform_consent_pending') throw new MediaAccessRefused('还没有同意用户协议，请重新登录。');
+  if (role === 'platform_customer') {
+    if (access === 'admin') throw new MediaAccessRefused('后台只给员工使用，请换员工账号登录。');
+    return checkCustomerAccess(config, token, send);
+  }
   const context = await platformRpc(config, token, 'platform_get_tenant_context', {}, send);
   const tenant = context && typeof context === 'object' && 'tenant_id' in context ? context.tenant_id : null;
   if (typeof tenant !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tenant))

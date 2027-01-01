@@ -16,11 +16,15 @@ export interface TestRest {
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** 公开 key 当令牌用：PostgREST 会认它，只是角色是访客。 */
 export const anonToken = 'anon-key';
+/** 普通用户的令牌：同样有效，只是数据库角色是 `platform_customer`。 */
+export const customerToken = (user: string) => `customer:${user}`;
 
 async function answer(database: TestDatabase, request: IncomingMessage): Promise<{ status: number; body: unknown }> {
   const url = new URL(request.url ?? '/', 'http://rest');
   if (url.pathname === '/auth/v1/health') return { status: 200, body: {} };
-  const token = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
+  const bearer = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
+  const role = bearer.startsWith('customer:') ? 'platform_customer' : undefined;
+  const token = role ? bearer.slice('customer:'.length) : bearer;
   if (token !== anonToken && !uuid.test(token)) return { status: 401, body: { code: 'PGRST301', message: 'JWT' } };
   const user = token === anonToken ? null : token;
 
@@ -32,7 +36,7 @@ async function answer(database: TestDatabase, request: IncomingMessage): Promise
       call(path.slice(4), JSON.parse(Buffer.concat(chunks).toString() || '{}') as Record<string, unknown>)
     : select(path, url.searchParams);
   try {
-    const rows = await database.exclusive(db => fixture.as(db, user, () => fixture.rows(db, sql, params)));
+    const rows = await database.exclusive(db => fixture.as(db, user, () => fixture.rows(db, sql, params), role));
     return { status: 200, body: path.startsWith('rpc/') ? rows[0]?.['result'] : rows };
   } catch (error) {
     const { code, message } = error as { code?: string; message: string };

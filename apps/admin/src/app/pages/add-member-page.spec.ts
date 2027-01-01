@@ -23,6 +23,7 @@ const bob: ConsoleUser = {
   disabled: false,
   revision: 0,
   admin: false,
+  accountKind: 'staff',
   balance: 0,
   reserved: 0,
   available: 0

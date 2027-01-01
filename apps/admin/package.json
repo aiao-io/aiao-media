@@ -7,7 +7,7 @@
     "@aiao-media/api-contracts": "workspace:*",
     "@aiao-media/domain": "workspace:*",
     "@aiao/error-reporting": "0.0.33",
-    "@aiao/platform-auth": "file:../../vendor/aiao-platform-auth-0.0.1.tgz",
+    "@aiao/platform-auth": "file:../../vendor/aiao-platform-auth-0.1.0.tgz",
     "@aiao/rx": "0.0.33",
     "@aiao/rx-adapter-sqlite-wasm": "0.0.33",
     "@aiao/rx-adapter-supabase": "0.0.33",

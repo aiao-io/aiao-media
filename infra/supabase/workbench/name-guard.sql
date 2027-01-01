@@ -115,7 +115,9 @@ BEGIN
     SELECT '触发器 ' || t.tgname || ' on ' || r.oid::regclass::text
       FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class r ON r.oid = t.tgrelid JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
       WHERE NOT t.tgisinternal AND r.relnamespace = 'public'::regnamespace AND r.relname = ANY (c_tables)
+        -- 媒体自己核对推送的触发器，函数在 media_private 里
         AND NOT (p.pronamespace = 'public'::regnamespace AND p.proname = ANY (c_functions || 'update_updated_at_column'::text))
+        AND p.pronamespace IS DISTINCT FROM pg_catalog.to_regnamespace('media_private')::oid
     UNION ALL
     SELECT '策略 ' || p.policyname || ' on ' || p.schemaname || '.' || p.tablename FROM pg_catalog.pg_policies p
       WHERE (p.schemaname = 'public' AND p.tablename = ANY (c_tables) OR pg_catalog.concat_ws(' ', p.qual, p.with_check) ~ c_usage)

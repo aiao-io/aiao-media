@@ -40,6 +40,7 @@ export const tables = [
 /** 浏览器经平台身份入口能调的函数。 */
 export const procedures = [
   'media_sso_member_authorized',
+  'media_sso_refusal',
   'media_admin_authorized',
   'media_ensure_workspace',
   'media_submit_task_reports',

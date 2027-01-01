@@ -33,6 +33,8 @@ export interface ConsoleUser extends CreditAccount {
   readonly disabled: boolean;
   readonly revision: number;
   readonly admin: boolean;
+  /** 组织里的员工，还是普通用户。独立部署的账号不分这两种，是 null。 */
+  readonly accountKind: 'staff' | 'customer' | null;
 }
 export interface ConsoleAccountChange {
   readonly disabled: boolean;
@@ -82,10 +84,10 @@ export interface ConsoleTaskQuery {
   /** 邮箱、账号标识的一部分，或完整的任务标识 */
   readonly search: string;
 }
-/** 升级前的任务没有记下能力类型、模型和结束时间，冻结中的还没有结束，都是 null。 */
+/** 升级前的任务没有记下能力类型、模型和结束时间，冻结中的还没有结束，账号注销了的没有标识和邮箱，都是 null。 */
 export interface ConsoleTask {
   readonly id: string;
-  readonly userId: string;
+  readonly userId: string | null;
   readonly email: string | null;
   readonly operation: string | null;
   readonly modelId: string | null;
@@ -196,6 +198,11 @@ function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new InvalidReceipt();
   return value;
 }
+function accountKind(value: unknown): ConsoleUser['accountKind'] {
+  const kind = optionalText(value);
+  if (kind !== null && kind !== 'staff' && kind !== 'customer') throw new InvalidReceipt();
+  return kind;
+}
 
 function people(value: unknown): ConsolePeople {
   return Object.fromEntries(
@@ -241,7 +248,8 @@ export function parseUsers(value: unknown): ConsolePage<ConsoleUser> {
       bannedUntil: optionalText(user['bannedUntil']),
       disabled: flag(user['disabled']),
       revision: count(user['revision']),
-      admin: flag(user['admin'])
+      admin: flag(user['admin']),
+      accountKind: accountKind(user['accountKind'])
     }))
   };
 }
@@ -334,7 +342,7 @@ export function parseTasks(value: unknown): ConsolePage<ConsoleTask> {
     rows: rows(page['tasks'], task => ({
       ...taskKind(task),
       id: text(task['id']),
-      userId: text(task['userId']),
+      userId: optionalText(task['userId']),
       email: optionalText(task['email']),
       state: text(task['state']),
       credits: count(task['credits']),

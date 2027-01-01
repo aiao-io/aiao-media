@@ -38,7 +38,7 @@
     <dt class="text-base-content/70">账号标识</dt>
     <dd><app-ops-copy-id [value]="user.id" label="账号标识" /></dd>
     <dt class="text-base-content/70">角色</dt>
-    <dd>{{ user.admin ? '管理员' : '普通用户' }}</dd>
+    <dd>{{ role(user) }}</dd>
     <dt class="text-base-content/70">媒体访问</dt>
     <dd>{{ user.disabled ? '已停用' : '正常' }}</dd>
     @if (restricted()) {

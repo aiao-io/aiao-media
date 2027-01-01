@@ -14,20 +14,28 @@ const member = {
   email_confirmed_at: '2026-12-01T00:00:00Z'
 };
 const other = { ...member, id: '00000000-0000-4000-8000-000000000002', email: 'other@example.test' };
+/** 普通用户：令牌里的数据库角色和员工不同，不属于任何组织。 */
+const customer = { ...member, id: '00000000-0000-4000-8000-000000000003', email: 'customer@example.test' };
 type Surface = 'web' | 'admin';
+const sessionIds = { web: '00000000-0000-4000-8000-0000000000a1', admin: '00000000-0000-4000-8000-0000000000a2' };
 const payload = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 /** 平台给两端各发一个会话，令牌里写着是哪一端、哪个账号的。 */
 function tokens(surface: Surface, account: typeof member) {
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  const claims = payload({ sub: account.id, exp, session_id: surface });
+  const role = account === customer ? 'platform_customer' : 'authenticated';
+  const claims = payload({ sub: account.id, exp, role, session_id: sessionIds[surface] });
   return {
     access_token: `${payload({ alg: 'HS256', typ: 'JWT' })}.${claims}.Zml4dHVyZQ`,
     refresh_token: `${surface}.${account.id}`
   };
 }
-const accountOf = (id: string) => (id === other.id ? other : member);
+const accountOf = (id: string) => [other, customer].find(account => account.id === id) ?? member;
 const claimsOf = (authorization: string) =>
-  JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url').toString()) as { sub: string; session_id: Surface };
+  JSON.parse(Buffer.from(authorization.split('.')[1], 'base64url').toString()) as {
+    sub: string;
+    role: string;
+    session_id: string;
+  };
 const usersPage = { total: 0, users: [] };
 const adminAccount = {
   userId: member.id,
@@ -155,9 +163,16 @@ async function environment(context: BrowserContext, name: string, { admin = true
       });
     }
     if (path === '/auth/v1/logout') {
-      signedOut.push(claimsOf(request.headers()['authorization']).session_id);
+      const { session_id } = claimsOf(request.headers()['authorization']);
+      signedOut.push(session_id === sessionIds.web ? 'web' : 'admin');
       return route.fulfill({ status: 204, headers: cors });
     }
+    // 平台说本机记着的会话为什么结束：null 是还在用，或者说不清。只有它不带登录令牌
+    if (path === '/rest/v1/rpc/platform_session_ending') return route.fulfill({ headers: cors, json: null });
+    const isCustomer = claimsOf(request.headers()['authorization']).role === 'platform_customer';
+    // 普通用户没有组织，后台的函数也没有给他
+    if (isCustomer && /platform_get_tenant_context|media_console_/.test(path))
+      return route.fulfill({ status: 403, headers: cors, json: {} });
     if (path === '/rest/v1/rpc/platform_get_tenant_context')
       return route.fulfill({ headers: cors, json: { tenant_id: '00000000-0000-4000-8000-000000000011' } });
     if (path === '/rest/v1/rpc/platform_has_shared_app_permission') {
@@ -199,7 +214,7 @@ const verified = (page: Page) => page.getByRole('heading', { name: '平台管理
 const stored = (page: Page) =>
   page.evaluate(() =>
     Object.keys(localStorage)
-      .filter(key => key.startsWith('aiao.auth.'))
+      .filter(key => key.startsWith('aiao.auth.') && key.endsWith('.session'))
       .sort()
   );
 
@@ -389,6 +404,19 @@ test('平台账号没有 Media 使用权限时，用户端说明原因，开通�
   await expect.poll(() => stored(page)).toEqual([]);
   expect(signedOut).toEqual(['web']);
   await expect(dialog.getByRole('button', { name: '退出此设备会话', exact: true })).toHaveCount(0);
+});
+
+test('普通用户登录后能用用户端，同一个浏览器里进后台被拒绝，说明只给员工使用', async ({ context, page }) => {
+  const { media, keys, state } = await environment(context, 'customer');
+  state.account = customer;
+  await signInWeb(page, media);
+  await expect(page.getByRole('dialog').getByText(customer.email)).toBeVisible();
+  await page.goto(`${media}/admin/`);
+  await page.getByRole('button', { name: '前往平台统一登录' }).click();
+  await expect(page.getByText(/后台只给.*员工使用/)).toBeVisible();
+  await expect(verified(page)).toHaveCount(0);
+  // 后台没留下登录，用户端的还在
+  await expect.poll(() => stored(page)).toEqual([keys.web]);
 });
 
 test('平台收回权限以后刷新后台：退出，回登录页说明原因，不再显示已验证', async ({ context, page }) => {

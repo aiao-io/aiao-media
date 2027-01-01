@@ -10,6 +10,7 @@ import {
   type SupabaseClient,
   type User
 } from '@supabase/supabase-js';
+import { locks } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductClient } from '../product-client';
 import { pageAddress } from '../shell/page-address';
@@ -332,10 +333,13 @@ describe('联合部署的登录', () => {
   const joint = (status: object = {}) => setup({ status: { auth: sso, business: true, ...status } });
 
   it('不接受邮箱密码，跳去平台登录', async () => {
-    const { console, clients, auth } = joint();
+    const { console, clients, auth, platform } = joint();
     await expect(console.signIn('owner@example.test', 'password')).rejects.toThrow('请使用平台统一登录。');
     expect(auth.signInWithPassword).not.toHaveBeenCalled();
     expect(await console.startPlatformLogin()).toBe('https://login.example.test/start');
+    // 还没去登录页就被拦下时说明原因，不显示错误码
+    platform.startLogin.mockRejectedValueOnce(new Error('network_unavailable'));
+    await expect(console.startPlatformLogin()).rejects.toThrow('现在连不上平台，请稍后重新登录。');
     expect(clients.standalone).not.toHaveBeenCalled();
   });
 
@@ -371,6 +375,29 @@ describe('联合部署的登录', () => {
     expect(requests.filter(url => url.endsWith('platform_has_shared_app_permission'))).toHaveLength(2);
   });
 
+  it('平台说这个账号用不了应用：说明后台只给有权限的员工用，不引导他反复登录', async () => {
+    const { console, platform } = joint();
+    platform.completeLogin.mockResolvedValueOnce({ ok: false, error: 'access_denied' });
+    await expect(console.completePlatformLogin(callback)).rejects.toThrow(
+      '这个账号进不了后台，后台只给有权限的员工使用。请换一个账号登录。'
+    );
+    expect(console.session.user).toBeNull();
+  });
+
+  it('普通用户的会话有效也进不了后台：不问平台就拒绝，没有后台角色，说明只给员工用', async () => {
+    const { console, store, requests } = joint();
+    await console.completePlatformLogin(callback);
+    const claims = btoa(JSON.stringify({ sub: user.id, role: 'platform_customer' }));
+    store.session = { ...stored, access_token: `header.${claims}.signature` };
+    requests.length = 0;
+    const message = '后台只给员工使用，请换员工账号登录。';
+    await expect(console.authorization()).rejects.toMatchObject({ status: 403, message });
+    const account = new ConsoleAccount(console.session, new ProductClient(() => console.authorization()));
+    await account.ready();
+    expect([account.role(), account.refusal(), account.failure()]).toEqual([null, message, '']);
+    expect(requests).toEqual([]);
+  });
+
   it('只管换会话，不核对应用权限：恢复的会话也要核对，所以都放在预览页和登录守卫里', async () => {
     const { console, platformReplies, requests } = joint({ business: false });
     platformReplies.allowed = false;
@@ -384,18 +411,28 @@ describe('联合部署的登录存在本机', () => {
   const adminKey = 'aiao.auth.identity.example.test.aiao-media-admin.session';
   const webKey = 'aiao.auth.identity.example.test.aiao-media.session';
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const accessToken = [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, exp: stored.expires_at }, {}]
-    .map(encode)
-    .join('.');
+  const session_id = '20000000-0000-4000-8000-000000000001';
+  const accessToken = () =>
+    [{ alg: 'HS256', typ: 'JWT' }, { sub: user.id, session_id, role, exp: stored.expires_at }, {}]
+      .map(encode)
+      .join('.');
+  /** 换到的令牌里写的数据库角色。 */
+  let role: string;
   const exchanges: Record<string, string>[] = [];
   /** 平台换会话时的回答，不设就是成功。 */
   let refuse: (() => Response) | null = null;
+  /** 平台说本机记着的会话为什么结束：null 是还在用，或者说不清。 */
+  let ending: string | null = null;
 
   /** 用真的平台 SDK 和 supabase-js，只替换网络：存储键和发给平台的应用标识以它们实际写出来的为准。 */
   beforeEach(() => {
     exchanges.length = 0;
     refuse = null;
+    ending = null;
+    role = 'authenticated';
     sessionStorage.clear();
+    // 浏览器都有，jsdom 没有：几个标签页靠它排队登录和退出
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -403,14 +440,17 @@ describe('联合部署的登录存在本机', () => {
         if (url === '/api/installation') return Response.json({ ...STANDALONE.status, auth: sso, business: true });
         if (url === sso.exchangeUrl) {
           exchanges.push(JSON.parse(String(init?.body)) as Record<string, string>);
-          return refuse?.() ?? Response.json({ access_token: accessToken, refresh_token: 'refresh-token' });
+          return refuse?.() ?? Response.json({ access_token: accessToken(), refresh_token: 'refresh-token' });
         }
         if (url.endsWith('/auth/v1/user')) return Response.json(user);
+        if (url.endsWith('/platform_session_ending')) return Response.json(ending);
         if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
         throw new TypeError('Failed to fetch');
       })
     );
   });
+
+  afterEach(() => Reflect.deleteProperty(navigator, 'locks'));
 
   async function signIn(): Promise<ConsoleSession> {
     const console = new ConsoleSession();
@@ -424,7 +464,7 @@ describe('联合部署的登录存在本机', () => {
   it('存在后台自己的键下，向平台登录和换会话仍用登记的应用标识；重新打开直接恢复，不用再去平台', async () => {
     const first = await signIn();
     expect(exchanges).toEqual([expect.objectContaining({ app_id: sso.appId, redirect_uri: sso.redirectUris[1] })]);
-    expect(Object.keys(localStorage).filter(key => key.startsWith('aiao.auth.'))).toEqual([adminKey]);
+    expect(Object.keys(localStorage).filter(key => key.endsWith('.session'))).toEqual([adminKey]);
     first.session.dispose();
 
     const { session } = new ConsoleSession();
@@ -449,6 +489,38 @@ describe('联合部署的登录存在本机', () => {
     refuse = answer;
     await expect(signIn()).rejects.toThrow(reason);
     expect(localStorage.getItem(adminKey)).toBeNull();
+  });
+
+  it('普通用户登录后台：不留下登录，说明只给员工使用', async () => {
+    role = 'platform_customer';
+    await expect(signIn()).rejects.toThrow('后台只给有权限的员工使用');
+    expect(localStorage.getItem(adminKey)).toBeNull();
+  });
+
+  it('登录过的账号和用户端各记一份', async () => {
+    localStorage.setItem('aiao.auth.aiao-media.accounts', 'web-accounts');
+    await signIn();
+    expect(localStorage.getItem('aiao.auth.aiao-media.accounts')).toBe('web-accounts');
+    expect(localStorage.getItem('aiao.auth.aiao-media.accounts.admin')).toContain(user.id);
+  });
+
+  it.each<[string, (console: ConsoleSession) => Promise<unknown>]>([
+    ['点退出', console => console.session.logout()],
+    [
+      '平台说账号已经停用',
+      console => {
+        ending = 'account_disabled';
+        return console.startPlatformLogin();
+      }
+    ]
+  ])('%s：只清登录，这台设备上的别的内容一项不少', async (_name, leave) => {
+    const console = await signIn();
+    localStorage.setItem('workbench-draft', '还没提交的修改');
+    sessionStorage.setItem('workbench-view', '打开的页面');
+    await leave(console);
+    expect(localStorage.getItem(adminKey)).toBeNull();
+    expect(localStorage.getItem('workbench-draft')).toBe('还没提交的修改');
+    expect(sessionStorage.getItem('workbench-view')).toBe('打开的页面');
   });
 
   it('退出只清后台自己的，用户端的登录还在', async () => {

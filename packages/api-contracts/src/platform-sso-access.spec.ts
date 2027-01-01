@@ -92,10 +92,106 @@ describe('Media 子应用授权', () => {
     expect(failure).toBe(translated);
   });
   it('换会话没成的原因有固定说法，没列出来的都是回调失效', () => {
-    expect(mediaSsoExchangeFailure('app_unavailable')).toBe('没有此应用权限，或应用已停用，请联系平台管理员。');
-    expect(mediaSsoExchangeFailure('app_retired')).toBe('这个应用已经下架。');
-    expect(mediaSsoExchangeFailure('network_unavailable')).toBe('现在连不上平台，请稍后重新登录。');
-    expect(mediaSsoExchangeFailure('session_error')).toBe('现在连不上平台，请稍后重新登录。');
-    expect(mediaSsoExchangeFailure('code_expired')).toBe('登录回调已失效，请重新登录。');
+    for (const surface of ['web', 'admin'] as const) {
+      const failure = (code: string) => mediaSsoExchangeFailure(code, surface);
+      expect(failure('access_denied')).toBe('这个账号用不了这个应用，请换一个账号登录。');
+      expect(failure('sign_out_before_login')).toBe('现在登录着另一个账号，请先退出它再登录。');
+      expect(failure('session_revoked')).toBe('登录已过期，请重新登录。');
+      expect(failure('unauthenticated')).toBe('登录已过期，请重新登录。');
+      expect(failure('app_retired')).toBe('这个应用已经下架。');
+      expect(failure('network_unavailable')).toBe('现在连不上平台，请稍后重新登录。');
+      expect(failure('session_error')).toBe('现在连不上平台，请稍后重新登录。');
+      expect(failure('local_data_not_removed')).toBe('另一个标签页正在处理登录，请稍后再试，或先关掉其他标签页。');
+      expect(failure('code_expired')).toBe('登录回调已失效，请重新登录。');
+    }
+  });
+  it('应用停用时，用户端说的话对普通用户也成立，后台照旧请人联系管理员', () => {
+    expect(mediaSsoExchangeFailure('app_unavailable', 'web')).toBe('这个应用现在不能使用，请稍后再试。');
+    expect(mediaSsoExchangeFailure('app_unavailable', 'admin')).toBe(
+      '没有此应用权限，或应用已停用，请联系平台管理员。'
+    );
+  });
+});
+
+/** 平台签发的令牌：数据库角色写在里面。 */
+function tokenOf(role: string) {
+  const part = (value: object) =>
+    btoa(JSON.stringify(value)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  return `${part({ alg: 'ES256', typ: 'JWT' })}.${part({ sub: tenant, role })}.Zml4dHVyZQ`;
+}
+describe('普通用户的应用授权', () => {
+  const rpc = (name: string) => `${config.url}/rest/v1/rpc/${name}`;
+  const member = rpc('media_sso_member_authorized');
+  const refusal = rpc('media_sso_refusal');
+  const ask = async (replies: Record<string, () => Response>, access: 'use' | 'admin' = 'use', role = customer) => {
+    const send = vi.fn<typeof fetch>(async input => replies[String(input)]());
+    const failure = await checkMediaPlatformAccess(config, tokenOf(role), access, send).then(
+      () => null,
+      (error: unknown) => error as Error
+    );
+    return { send, failure, asked: send.mock.calls.map(([input]) => String(input)) };
+  };
+  const customer = 'platform_customer';
+  const yes = () => Response.json(true);
+  const no = () => Response.json(false);
+  const because = (reason: string | null) => () => Response.json(reason);
+  const status = (code: number) => () => new Response('{}', { status: code });
+
+  it('不要求有组织：Media 自己认这个账号就能用', async () => {
+    const { failure, asked, send } = await ask({ [member]: yes });
+    expect(failure).toBeNull();
+    expect(asked).toEqual([member]);
+    expect(send.mock.calls[0][1]).toMatchObject({ headers: { authorization: `Bearer ${tokenOf(customer)}` } });
+  });
+  it.each<[string, Record<string, () => Response>, string]>([
+    ['应用不对普通用户开放', { [member]: no, [refusal]: because('app_closed') }, '这个应用没有对你的账号开放。'],
+    ['没有权限', { [member]: no, [refusal]: because('no_permission') }, '你的账号没有使用这个应用的权限。'],
+    ['在 Media 停用了', { [member]: no, [refusal]: because('disabled') }, '你的账号在这个应用里已停用。'],
+    ['登录过期', { [member]: status(401) }, '登录已过期，请重新登录。'],
+    ['核对原因时登录失效', { [member]: no, [refusal]: status(403) }, '登录已过期，请重新登录。']
+  ])('拒绝时分清原因，不提组织和管理员：%s', async (_name, replies, message) => {
+    const { failure, asked } = await ask(replies);
+    // 只问 Media 自己的函数：公开入口不一定放行平台的
+    expect(asked).toEqual(Object.keys(replies));
+    expect(failure).toBeInstanceOf(MediaAccessRefused);
+    expect(failure?.message).toBe(message);
+    expect(message).not.toMatch(/组织|管理员/);
+  });
+  it('Media 已经拒绝，只是问不到原因：仍然是拒绝，不说成一时连不上', async () => {
+    for (const reason of [status(404), status(503), because(null), because('later')]) {
+      const { failure } = await ask({ [member]: no, [refusal]: reason });
+      expect(failure).toBeInstanceOf(MediaAccessRefused);
+      expect(failure?.message).toBe('你的账号现在不能使用这个应用。');
+    }
+  });
+  it('Media 没有答复时是一时连不上，不算拒绝', async () => {
+    const { failure, asked } = await ask({ [member]: status(503) });
+    expect(failure).not.toBeInstanceOf(MediaAccessRefused);
+    expect(failure?.message).toBe('平台授权服务暂不可用。');
+    expect(asked).toEqual([member]);
+  });
+  it('后台一律拒绝，不发请求', async () => {
+    const { failure, asked } = await ask({}, 'admin');
+    expect(failure).toBeInstanceOf(MediaAccessRefused);
+    expect(failure?.message).toBe('后台只给员工使用，请换员工账号登录。');
+    expect(asked).toEqual([]);
+  });
+  it('还没同意协议的令牌什么都用不了：请他重新登录，登录时会再问', async () => {
+    for (const access of ['use', 'admin'] as const) {
+      const { failure, asked } = await ask({}, access, 'platform_consent_pending');
+      expect(failure).toBeInstanceOf(MediaAccessRefused);
+      expect(failure?.message).toBe('还没有同意用户协议，请重新登录。');
+      expect(asked).toEqual([]);
+    }
+  });
+  it('员工的令牌照旧走组织和应用权限', async () => {
+    const replies = {
+      [rpc('platform_get_tenant_context')]: () => Response.json({ tenant_id: tenant }),
+      [rpc('platform_has_shared_app_permission')]: yes,
+      [member]: yes
+    };
+    const { failure, asked } = await ask(replies, 'use', 'authenticated');
+    expect(failure).toBeNull();
+    expect(asked).toEqual(Object.keys(replies));
   });
 });

@@ -14,6 +14,7 @@ const user = (change: Partial<ConsoleUser> = {}): ConsoleUser => ({
   disabled: false,
   revision: 3,
   admin: false,
+  accountKind: null,
   balance: 100,
   reserved: 10,
   available: 90,
@@ -89,6 +90,26 @@ describe('用户与积分', () => {
     await page.click('查找');
     expect(users.mock.lastCall![0]).toEqual({ search: 'mem', status: 'disabled' });
     expect(users.mock.lastCall![1]).toMatchObject({ page: 1 });
+  });
+
+  it('联合部署标明是员工还是普通用户，停用和调整积分的详情里也写着', async () => {
+    const rows = [
+      user({ id: operator, admin: true, accountKind: 'staff' }),
+      user({ accountKind: 'staff' }),
+      user({ id: otherAdmin.id, email: 'customer@example.test', displayName: null, accountKind: 'customer' })
+    ];
+    users.mockResolvedValue({ rows, total: rows.length });
+    const page = await mount();
+    expect(page.rows().map(row => ['管理员', '员工', '普通用户'].filter(label => row.includes(label)))).toEqual([
+      ['管理员'],
+      ['员工'],
+      ['普通用户']
+    ]);
+    await page.view(1);
+    expect(page.text('app-ops-account-detail')).toContain('角色 员工');
+    await page.view(2);
+    expect(page.text('app-ops-account-detail')).toContain('角色 普通用户');
+    expect(page.button('增加积分').disabled).toBe(false);
   });
 
   it('翻页失败时保留原来那一页，重试读刚才要的那一页', async () => {

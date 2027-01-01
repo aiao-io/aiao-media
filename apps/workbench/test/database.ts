@@ -12,6 +12,8 @@ import { createServer, type Socket } from 'node:net';
 export interface Fixture {
   mediaProject(): Promise<PGlite>;
   installedProject(): Promise<PGlite>;
+  /** 联合部署：数据库里有登录平台的替身，权限函数是联合版本。 */
+  jointProject(): Promise<PGlite>;
   account(
     db: PGlite,
     name: string,

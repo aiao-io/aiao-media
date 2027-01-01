@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild
 import { FormsModule } from '@angular/forms';
 import type { ConsoleUserQuery } from '../product-client-console';
 import { AccountDetailComponent } from './account-detail';
-import { formatCount, formatTime, timezoneLabel } from './ops-format';
+import { accountRole, formatCount, formatTime, timezoneLabel } from './ops-format';
 import { OpsSession } from './ops-session';
 import { OpsTableComponent, type OpsColumn, type OpsRow } from './ops-table';
 import { OpsPageComponent } from './ops-ui';
@@ -37,7 +37,7 @@ export default class UsersPage {
       account: user.displayName ? `${user.email ?? user.id}（${user.displayName}）` : (user.email ?? user.id),
       available: formatCount(user.available),
       access: user.disabled ? '已停用' : '正常',
-      role: user.admin ? '管理员' : '普通用户',
+      role: accountRole(user),
       registered: formatTime(user.createdAt),
       signedIn: formatTime(user.lastSignInAt, '从未登录')
     }))

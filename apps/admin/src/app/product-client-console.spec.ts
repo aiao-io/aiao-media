@@ -83,6 +83,19 @@ describe('后台运营函数的调用', () => {
     });
   });
 
+  it('用户列表分清员工和普通用户；独立部署和还没升级的数据库不标，认不出的不当真', async () => {
+    const client = new ProductClient(async () => access);
+    const read = async (change: object) => {
+      respond({ users: [{ ...user, ...change }], total: 1 });
+      return (await client.consoleUsers({ search: '', status: '' }, page)).rows[0].accountKind;
+    };
+    expect(await read({ accountKind: 'staff' })).toBe('staff');
+    expect(await read({ accountKind: 'customer' })).toBe('customer');
+    expect(await read({ accountKind: null })).toBeNull();
+    expect(await read({})).toBeNull();
+    await expect(read({ accountKind: 'vip' })).rejects.toThrow();
+  });
+
   it('调整积分和停用账号带上原因与请求标识', async () => {
     const client = new ProductClient(async () => access);
     respond({ entry });
@@ -175,6 +188,24 @@ describe('后台运营函数的调用', () => {
     respond({ rows: [], totals: zero });
     expect(await client.consoleUsage(query, 'Asia/Shanghai')).toEqual({ rows: [], totals: zero });
     expect(sent()).toEqual({ url: 'media_console_usage', body: { ...filters, p_timezone: 'Asia/Shanghai' } });
+  });
+
+  it('账号注销以后，留下的任务没有账号标识，照常读取', async () => {
+    const task = {
+      id: requestId,
+      userId: null,
+      email: null,
+      operation: 'text-to-image',
+      modelId: 'image-01',
+      modelLabel: '海螺图片',
+      state: 'charged',
+      credits: 2,
+      createdAt: '2026-12-02T00:00:00Z',
+      endedAt: '2026-12-02T00:01:00Z'
+    };
+    respond({ tasks: [task], page: 1, perPage: 25, total: 1 });
+    const query = { from: null, to: null, operation: '', model: '', state: '', search: '' } as const;
+    expect(await new ProductClient(async () => access).consoleTasks(query, page)).toEqual({ rows: [task], total: 1 });
   });
 
   it.each([

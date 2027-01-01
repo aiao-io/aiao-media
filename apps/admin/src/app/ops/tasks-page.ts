@@ -116,7 +116,7 @@ export default class TasksPage {
   protected readonly rows = computed<OpsRow[]>(() =>
     (this.tasks.view()?.data.rows ?? []).map(task => ({
       id: task.id,
-      account: task.email ?? task.userId,
+      account: task.email ?? task.userId ?? '已注销账号',
       operation: taskOperationLabel(task.operation),
       state: taskStateLabel(task.state),
       credits: taskCredits(task),

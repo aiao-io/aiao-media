@@ -51,6 +51,29 @@ test('SSO 积分 API 以当前用户令牌验证 Media 权限并查询本人，�
   assert.ok(seen.includes('/rest/v1/media_credit_ledger'));
 });
 
+test('普通用户的令牌有效也进不了管理接口，业务接口照 Media 的回答放行', async t => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+    const { pathname } = new URL(input);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer customer-session');
+    seen.push(pathname);
+    if (pathname === '/auth/v1/user') return Response.json({ id: owner });
+    if (pathname === '/rest/v1/rpc/media_sso_member_authorized') return Response.json(true);
+    // 数据库没有把管理函数授给普通用户的角色
+    if (pathname === '/rest/v1/rpc/media_admin_authorized')
+      return Response.json({ code: '42501', message: 'permission denied for function' }, { status: 403 });
+    return Response.json([]);
+  });
+  const ask = (path: string, method = 'GET') => worker.fetch(request(path, method, 'customer-session'), env);
+  assert.equal((await ask('/api/credits')).status, 200);
+  seen.length = 0;
+  assert.equal((await ask('/api/admin/session')).status, 403);
+  assert.deepEqual(seen.splice(0), ['/auth/v1/user', '/rest/v1/rpc/media_admin_authorized']);
+  for (const path of ['users', `users/${owner}/credits`, 'audit', 'tasks', 'usage', 'content', 'platform-config'])
+    assert.equal((await ask(`/api/admin/${path}`)).status, 404, path);
+  assert.deepEqual(seen, []);
+});
+
 test('SSO 安装契约只允许读取，历史密码入口不能调用上游', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => {
     throw new Error('unexpected upstream');

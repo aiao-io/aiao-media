@@ -100,6 +100,15 @@ describe('任务与用量', () => {
     expect(page.focused()).toBe('任务列表');
   });
 
+  it('注销了的账号在列表和详情里写明，没有标识可复制', async () => {
+    tasks.mockResolvedValue({ rows: [task({ userId: null, email: null })], total: 1 });
+    const page = await mount();
+    expect(page.root.textContent).toContain('已注销账号');
+    await page.view(0);
+    expect(page.text('[aria-labelledby="task-title"]')).toContain('已注销账号');
+    expect(() => page.button('复制账号标识')).toThrow();
+  });
+
   it('按能力、模型、状态和账号筛选', async () => {
     const page = await mount();
     await page.fill('能力类型', 'text-to-video');
