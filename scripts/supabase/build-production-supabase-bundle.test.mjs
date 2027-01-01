@@ -92,7 +92,7 @@ test('production bundle is deterministic, excludes development probe, and keeps 
     const first = await buildProductionBundle(join(directory, 'first.sql'));
     const second = await buildProductionBundle(join(directory, 'second.sql'));
     assert.equal(first.sql, second.sql);
-    assert.equal(first.sources.length, 42);
+    assert.equal(first.sources.length, 43);
     assert.deepEqual(
       first.sources.map(source => source.relativePath),
       productionSources
@@ -285,10 +285,10 @@ test('已有站点必须由原管理员接入，不能用安装向导添加新�
  * 停在某个 schema 的已部署库。schema 30 之前的库在 030 改名之前一直是 rxdb_* 旧名：
  * 平台 SQL 与产品迁移都按旧名执行，与这些库在线上的真实形态一致（030 不跑，它是改名本身）。
  *
- * 到 schema 39 为止的库装的是 0.0.33 或更早的平台 SQL。那一版存在 fixtures/platform-0.0.33 里，与 aiao-io/aiao 的 v0.0.33 逐字节相同，
+ * 到 schema 40 为止的库装的是 0.0.33 或更早的平台 SQL。那一版存在 fixtures/platform-0.0.33 里，与 aiao-io/aiao 的 v0.0.33 逐字节相同，
  * 不随 docker/sql 换新：用仓库里现在的 SQL 搭旧库，升级换没换掉旧函数、旧数据要不要处理都看不出来。
  */
-const platformSqlFrozenAt = 39;
+const platformSqlFrozenAt = 40;
 async function historicalProject(version) {
   const db = await supabaseProject();
   const legacyNames = version < renameSchemaVersion;
@@ -331,7 +331,8 @@ test('生产增量包只含单事务与源摘要，先校验版本再执行迁�
     ['task-ledger', 35, 36],
     ['provider-credentials', 36, 37],
     ['generation-limit', 37, 38],
-    ['rx-unique-handoff', 38, 39]
+    ['rx-unique-handoff', 38, 39],
+    ['public-users', 39, 40]
   ]) {
     const bundle = await productionUpgrade(name);
     assert.equal(bundle.fromVersion, fromVersion);
@@ -1000,6 +1001,60 @@ test('平台目录支持单侧保存、保留私密配置、清空与幂等重�
     assert.deepEqual((await stored()).rows, [{ models: [], capabilities: JSON.parse(voice) }]);
   } finally {
     await db.close();
+  }
+});
+
+/** 当前角色能不能把配置提交直接写成已应用，能不能往已经应用的提交里加变更。两样都是服务端才做的事。 */
+async function writesAsServer(db, role, { userId, workspaceId }) {
+  await db.exec(`SET ROLE ${role}`);
+  const attempt = async work => {
+    try {
+      return await work();
+    } catch (error) {
+      assert.equal(error.code, '42501');
+      return null;
+    }
+  };
+  try {
+    const commitId = await attempt(() => insertProjection(db, { workspaceId, authorId: userId, status: 'applied' }));
+    const change = { workspaceId, sequence: 1, entityId: crypto.randomUUID(), authorId: userId };
+    if (commitId) await insertProjectionChange(db, { ...change, commitId });
+    else {
+      await db.exec('RESET ROLE');
+      const applied = await insertProjection(db, { workspaceId, authorId: userId, status: 'applied' });
+      await db.exec(`SET ROLE ${role}`);
+      await assert.rejects(insertProjectionChange(db, { ...change, commitId: applied }), { code: '42501' });
+    }
+    return commitId !== null;
+  } finally {
+    await db.exec('RESET ROLE');
+  }
+}
+
+test('配置投影的状态只由列出的服务端角色推进，没列出的角色按客户端核对', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'aiao-config-projection-roles-'));
+  const fresh = await supabaseProject();
+  const upgraded = await historicalProject(39);
+  try {
+    await apply(fresh, (await buildProductionBundle(join(directory, 'bootstrap.sql'))).sql);
+    await upgradeToLatest(upgraded, 39);
+    for (const db of [fresh, upgraded]) {
+      // 以后新加的角色都是这种：有表的权限，但没有列成服务端。带 BYPASSRLS 是为了只看触发器
+      await db.exec(`
+        CREATE ROLE unlisted BYPASSRLS; CREATE ROLE supabase_admin BYPASSRLS;
+        GRANT USAGE ON SCHEMA public, auth, media_private TO unlisted, supabase_admin;
+        GRANT SELECT, INSERT, UPDATE ON public.media_config_projection_commits, public.media_config_projection_changes
+          TO unlisted, supabase_admin, service_role;
+      `);
+      const admin = await seedAdmin(db);
+      assert.equal(await writesAsServer(db, 'unlisted', admin), false);
+      for (const role of ['postgres', 'supabase_admin', 'service_role'])
+        assert.equal(await writesAsServer(db, role, admin), true, role);
+    }
+  } finally {
+    await fresh.close();
+    await upgraded.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -2760,7 +2815,7 @@ test('平台 SQL 升到 0.0.33：旧库升级后的函数、权限和策略与�
   // 收回再授权会改变权限列表里的先后，内容相同就算相同
   const objects = async db =>
     JSON.parse(await productState(db)).map(row => ({ ...row, acl: row.acl?.slice(1, -1).split(',').sort() }));
-  const fresh = await historicalProject(39);
+  const fresh = await historicalProject(40);
   const db = await historicalProject(38);
   try {
     // historicalProject 装的是仓库里现在的平台 SQL：把升级要换掉的东西退回 0.0.31 的样子，才证明得了升级真的换了
@@ -2811,12 +2866,13 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
       '031-change-owner-scope.sql',
       '033-rx-record-count.sql',
       '039-rx-unique-handoff.sql',
+      '040-public-users.sql',
       'media-sso.sql'
     ]
   );
   for (const source of sources)
     assert.ok(sql.includes(`-- SOURCE ${source.relativePath} sha256=${source.digest}`), source.relativePath);
-  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/039'));
+  assert.ok(sql.indexOf(schemaMarker) > sql.indexOf('BEGIN SOURCE infra/supabase/migrations/040'));
   assert.ok(sql.indexOf(schemaMarker) < sql.indexOf('BEGIN SOURCE deploy/self-sso-hosted/media-sso.sql'));
 
   const statements = statementsOf(sql);
@@ -2832,7 +2888,7 @@ test('联合部署的升级是一个文件、一个事务：先查名字，再�
   }
 });
 
-for (const version of [30, 32, 33, 36, 37, 38, 39])
+for (const version of [30, 32, 33, 36, 37, 38, 39, 40])
   test(`联合部署的库从 schema ${version} 一次升到最新，重跑一遍结果相同`, async () => {
     const db = await historicalJointProject(version);
     try {

@@ -52,7 +52,8 @@ export const productionSources = [
   'infra/supabase/migrations/036-task-ledger.sql',
   'infra/supabase/migrations/037-provider-credentials.sql',
   'infra/supabase/migrations/038-generation-limit.sql',
-  'infra/supabase/migrations/039-rx-unique-handoff.sql'
+  'infra/supabase/migrations/039-rx-unique-handoff.sql',
+  'infra/supabase/migrations/040-public-users.sql'
 ];
 
 const transactionBoundary = /^\s*(?:BEGIN|COMMIT)\s*;\s*$/gm;
@@ -309,6 +310,12 @@ export const productionUpgrades = [
       'infra/supabase/migrations/033-rx-record-count.sql',
       'infra/supabase/migrations/039-rx-unique-handoff.sql'
     ]
+  },
+  {
+    name: 'public-users',
+    fromVersion: 39,
+    toVersion: 40,
+    required: ['public.media_config_projection_commits', 'public.media_config_projection_changes']
   }
 ];
 

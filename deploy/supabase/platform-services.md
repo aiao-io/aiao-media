@@ -63,7 +63,7 @@ AiaoRX 0.0.30 把平台的日志表、同步函数、触发器、策略与 Realt
 这一版的管理端换成共享工作台，背景和各阶段见[实施计划](../../requirements/plans/admin-workbench-20261222.md)。三种部署都按这个顺序：
 
 1. 核对供应商运行策略，见下一节。
-2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38)，最后 [39](#平台同步-sql-0033schema-39)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
+2. 升级数据库：[33](#平台同步-sql-0031schema-33)，再 [34 到 37](#工作台基础运营页任务台账与供应商密钥schema-3437)，再 [38](#图片并发上限schema-38)，再 [39](#平台同步-sql-0033schema-39)，最后 [40](#普通用户schema-40)。版本守卫不允许跳过或调换。联合部署不逐份执行，用发布包里的 `database/upgrade.sql` 从 schema 30 起一次升完，见[同机交付手册](../self-sso-hosted/cohosted-release.md#6-业务准备验收与切流)。
 3. 写入模板。要启用工作台的部署由命令服务的初始化导入；没有工作台的部署执行[种子 SQL](#首批提示词模板)，包括 Cloudflare，以及先换用户端、以后再启用工作台的独立部署和联合部署。
 4. [核对存着的供应商地址](#平台模型与任务配置)，再发布 API，核对 `/api/templates`。它现在读不到目录时回 503，不再回空列表：503 是数据库地址没配或读取失败，`{"templates":[]}` 才是一条都没有公开。
 5. 发布 Web 和 Admin，最后发布桌面版。Cloudflare 发版时 `/admin/` 会换成一页说明，见 [Cloudflare 部署](../cloudflare/local-first-pages.md#管理端)。
@@ -134,6 +134,15 @@ FROM public.media_admin_audit WHERE action = 'generation-settings' ORDER BY id D
 2. 执行 `upgrade-rx-unique-handoff.sql`（38 → 39）。它在一个事务里重放平台 SQL 04 与生产权限脚本，接着重放产品迁移 003、031、033；重复执行没有副作用。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
 3. 装过工作台的库重跑它的安装：04 会把工作台用的授权函数换回平台默认，见[内容工作台](workbench.md)。
 4. 发布新版 API、Web、Admin 与桌面。
+
+## 普通用户（schema 40）
+
+为联合部署接受普通用户做准备，背景见 [MEDIA-US-213](../../requirements/stories/account/MEDIA-US-213-public-users.md)。独立部署没有普通用户，升级以后行为不变。
+
+升级包 `upgrade-public-users.sql`（39 → 40）只换掉两个触发器函数：配置提交的投影表以前把「不是 `authenticated` 或 `anon`」的数据库角色都当成服务端，现在只认 `postgres`、`supabase_admin` 和 `service_role`。不改表结构，也不动已有数据，重复执行没有副作用。
+
+1. 备份正式项目，确认数据库在 schema 39。
+2. 执行 `upgrade-public-users.sql`。联合部署用发布包里的 `database/upgrade.sql`，它已经包含这份升级和 `media-sso.sql`。
 
 ## 首批提示词模板
 
