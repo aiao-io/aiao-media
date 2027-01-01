@@ -202,7 +202,7 @@ describe('fixture media provider normalization', () => {
       {
         url: 'https://fixture-media.example.test/v1/files/audio.wav',
         authorization: 'Bearer fixture',
-        redirect: 'error'
+        redirect: 'manual'
       }
     ]);
 
