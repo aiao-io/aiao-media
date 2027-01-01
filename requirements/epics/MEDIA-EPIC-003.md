@@ -25,6 +25,7 @@ owner: jimmy
 - [ ] 平台支付、退款与生产运维（D-21 隔离验收，[MEDIA-US-205](../stories/account/MEDIA-US-205-platform-billing.md)）
 - [ ] 按规格计积分与平台成本上限（D-24，[MEDIA-US-211](../stories/account/MEDIA-US-211-usage-based-credits.md)）
 - [ ] 每个账号的图片并发上限，管理员可以在后台改（D-28，[MEDIA-US-212](../stories/account/MEDIA-US-212-image-concurrency-limit.md)）
+- [ ] 不属于部署组织的普通用户也能登录使用（[MEDIA-US-213](../stories/account/MEDIA-US-213-public-users.md)）
 
 ## 故事
 
@@ -41,6 +42,7 @@ owner: jimmy
 - [MEDIA-US-205 平台支付、退款与生产运维](../stories/account/MEDIA-US-205-platform-billing.md) (High，D-21 隔离验收)
 - [MEDIA-US-211 按规格计积分与平台成本上限](../stories/account/MEDIA-US-211-usage-based-credits.md) (High)
 - [MEDIA-US-212 图片并发上限与后台设置](../stories/account/MEDIA-US-212-image-concurrency-limit.md) (High)
+- [MEDIA-US-213 Media 接受普通用户](../stories/account/MEDIA-US-213-public-users.md) (High)
 
 ## 非目标
 
