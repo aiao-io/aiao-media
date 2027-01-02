@@ -91,7 +91,7 @@ Phase 0 没有未决的 `NEEDS CLARIFICATION`。供应商名称和模型由服�
 
 当前分支已经完成四类能力的主要代码路径和 fixture 验证。计划收口阶段必须先处理以下实现边界，再更新产品需求真相源。
 
-1. Provider 返回 `url` 时，只允许 HTTPS 且与 provider endpoint 同源的地址。Worker 携带短暂的 provider authorization 下载内容，使用 `redirect: 'error'` 和结果大小上限。URL 与 authorization 不得进入任务快照、R2 manifest、日志或浏览器响应。
+1. Provider 返回 `url` 时，只允许 HTTPS 且与 provider endpoint 同源的地址。Worker 携带短暂的 provider authorization 下载内容，使用 `redirect: 'manual'`（3xx 一律按下载失败处理，不跟随）和结果大小上限。URL 与 authorization 不得进入任务快照、R2 manifest、日志或浏览器响应。
 2. 音频和视频结果同时遵守能力目录声明的 `maxBytes` 和 `maxDurationMs`。视频 manifest 必须来自真实容器或 provider 明确提供的实际 metadata，不得使用请求中的画幅、分辨率和时长补齐。
 3. ASR 输入上传必须执行同源写校验。输入删除只有返回成功或 404 时才清除本机引用，其他响应需要保留引用并进入可重试状态。
 4. 收口验证分为 contracts、API、Web、本机浏览器和 fixture E2E。正式 provider 验收仍需要真实评审账号、release UUID 和审核过的 manifest 摘要。

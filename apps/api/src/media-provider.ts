@@ -464,7 +464,8 @@ async function resolveMediaResponse(
   const fetchResult = dispatch.fetchResult ?? ((input: string, init: RequestInit) => fetch(input, init));
   const mediaResponse = await fetchResult(target.href, {
     method: 'GET',
-    redirect: 'error',
+    // Workers 默认不认 'error'，一用就抛错；'manual' 拿到的 3xx 由下面的 ok 判断拒绝，凭据不会跟着跳走
+    redirect: 'manual',
     ...(dispatch.authorization ? { headers: { authorization: dispatch.authorization } } : {})
   });
   if (!mediaResponse.ok) {

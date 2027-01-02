@@ -116,6 +116,8 @@ function mediaSetup(
   env.RELAY_TASKS = durableObjectNamespace(
     ctx =>
       new RelayTask(ctx, env, async (url, init) => {
+        // 和 Cloudflare 一样：没开 fetch_redirect_error 时，'error' 在发出请求前就抛错
+        if (init?.redirect === 'error') throw new TypeError('Invalid redirect value.');
         calls.push({ url, init });
         return upstream(url, init);
       }),
@@ -380,6 +382,40 @@ test('多模态结果保存清洗后的供应商回执 ID，并在重复查询�
     'https://fixture-media.example.test'
   ])
     assert.ok(!stored.includes(secret), secret);
+});
+
+const resultLink = 'https://fixture-media.example.test/v1/files/speech.wav';
+test('供应商用链接交付音频时，服务端下载后存密文，链接不落库', async context => {
+  const t = mediaSetup(context, url =>
+    url === resultLink ?
+      new Response(fixtureWav(), { headers: { 'content-type': 'audio/wav' } })
+    : Response.json({ data: [{ url: resultLink }] })
+  );
+  assert.equal((await t.create(fixtureSpeech)).status, 202);
+  await t.settled();
+  assert.equal((await t.view()).status, 'received');
+  assert.deepEqual(
+    t.calls.map(call => call.url),
+    ['https://fixture-media.example.test/v1/audio/speech', resultLink]
+  );
+  const sealed = new Uint8Array(await (await t.result()).arrayBuffer());
+  const opened = await openRelayResult(await relayResultKey(t.task.token, t.task.id, 'decrypt'), sealed);
+  assert.deepEqual(opened, fixtureWav());
+  assert.ok(!JSON.stringify(t.env.RELAY_TASKS.rows(t.name, 'SELECT * FROM relay_task')).includes(resultLink));
+});
+
+test('结果链接要跳转时按下载失败处理：不跟过去，也不存结果', async context => {
+  const t = mediaSetup(context, url =>
+    url === resultLink ?
+      new Response(null, { status: 302, headers: { location: 'https://elsewhere.example.test/speech.wav' } })
+    : Response.json({ data: [{ url: resultLink }] })
+  );
+  assert.equal((await t.create(fixtureSpeech)).status, 202);
+  await t.settled();
+  assert.equal((await t.view()).status, 'needs_review');
+  assert.equal(t.calls.length, 2);
+  assert.equal(t.calls[1].init.redirect, 'manual');
+  assert.equal(t.env.RELAY_RESULTS.objects.size, 0);
 });
 
 test('图片名额占满时配音照常接单，也不占图片的名额', async context => {
