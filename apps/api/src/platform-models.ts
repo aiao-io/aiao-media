@@ -4,6 +4,7 @@ import {
   isMiniMaxImageProvider,
   officialImagePresets,
   validatePlatformModels,
+  type ImageAspectRatio,
   type ImageResponseProtocol,
   type PlatformModel
 } from '@aiao-media/api-contracts';
@@ -303,6 +304,7 @@ export async function platformImageInput(submitted: unknown, env: WorkerEnv) {
     authHeader: prepared.authHeader,
     authorization: model.protocol === 'gemini' ? model.credential : `Bearer ${model.credential}`,
     cost: model.credits,
+    imageRatio: shapeOf(aspectRatio),
     usage: {
       operation: referenceImage ? 'reference-image' : 'text-to-image',
       modelId: model.id,
@@ -311,6 +313,14 @@ export async function platformImageInput(submitted: unknown, env: WorkerEnv) {
   };
 }
 
+function shapeOf(aspectRatio: string): ImageAspectRatio {
+  const [width, height] = aspectRatio.split(':').map(Number);
+  return (
+    width === height ? 'square'
+    : width > height ? 'landscape'
+    : 'portrait'
+  );
+}
 function ratioForSize(size: string): string | undefined {
   const [width, height] = size.split('x').map(Number);
   if (!width || !height || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return undefined;

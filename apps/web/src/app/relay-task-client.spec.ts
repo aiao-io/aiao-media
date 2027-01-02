@@ -1,6 +1,7 @@
 import { createRelayTaskToken, MediaAccessRefused, relayResultKey, sealRelayResult } from '@aiao-media/api-contracts';
 import { Blob as NodeBlob } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
+import { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteRelayTask,
@@ -78,7 +79,7 @@ afterEach(() => {
 });
 
 describe('平台任务接单与确认', () => {
-  it('只发送平台会话和模型标识，解密验证后确认扣费，不发送上游配置', async () => {
+  it('只发送平台会话和模型标识，解密验证后确认，不发送上游配置', async () => {
     const t = rig(),
       blob = await runRelayTask(t.run);
     expect(blob.type).toBe('image/png');
@@ -234,7 +235,7 @@ describe('刷新续接与图片错误', () => {
     await expect(runRelayTask(t.run)).rejects.toMatchObject({ rejected: false });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it.each(['image', 'decryption', 'json'])('本机 %s 校验失败时释放预占，不确认扣费', async kind => {
+  it.each(['image', 'decryption', 'json'])('本机 %s 校验失败时放弃结果，不确认', async kind => {
     const t = rig();
     vi.mocked(fetch).mockResolvedValueOnce(view('received')).mockResolvedValueOnce(view('received'));
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -246,6 +247,62 @@ describe('刷新续接与图片错误', () => {
     await expect(runRelayTask(t.run)).rejects.toMatchObject({ rejected: false });
     expect(calls().at(-1)).toContain('/discard');
     expect(calls().some(call => call.includes('/confirm'))).toBe(false);
+  });
+  it.each([
+    [204, '已释放预占积分', '扣了积分'],
+    [409, '扣了积分', '已释放预占积分']
+  ])('图片在本机打不开、放弃得到 HTTP %i 时，照实说明积分有没有退', async (status, said, unsaid) => {
+    const t = rig({ dispatch: null, ticket: { token: createRelayTaskToken(), accepted: true, protocol: 'openai' } });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(view('received'))
+      .mockResolvedValueOnce(await sealed(t.ticket.token, { data: [{ b64_json: encoded(png()) }] }))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    vi.mocked(createImageBitmap).mockRejectedValue(new Error('decode'));
+    const error = await runRelayTask(t.run).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ rejected: false, message: expect.stringContaining(said) });
+    expect((error as Error).message).not.toContain(unsaid);
+    expect(calls().at(-1)).toBe(`POST /api/relay/tasks/${id}/discard`);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it('图片下载到一半断线时重新取同一个结果，不放弃、不重发', async () => {
+    vi.useFakeTimers();
+    const t = rig({ dispatch: null, ticket: { token: createRelayTaskToken(), accepted: true, protocol: 'openai' } });
+    const whole = await sealed(t.ticket.token, { data: [{ b64_json: encoded(png()) }] });
+    const broken = new Response(
+      new NodeReadableStream<Uint8Array>({
+        start: controller => controller.enqueue(new Uint8Array(20)),
+        pull: controller => controller.error(new TypeError('network error'))
+      }) as unknown as ReadableStream
+    );
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(view('received'))
+      .mockResolvedValueOnce(broken)
+      .mockResolvedValueOnce(whole)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const pending = runRelayTask(t.run);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect((await pending).type).toBe('image/png');
+    expect(calls()).toEqual([
+      `GET /api/relay/tasks/${id}?wait=25`,
+      `GET /api/relay/tasks/${id}/result`,
+      `GET /api/relay/tasks/${id}/result`,
+      `POST /api/relay/tasks/${id}/confirm`
+    ]);
+  });
+  it.each([
+    [204, '已释放预占积分'],
+    [409, '扣了积分']
+  ])('音视频结果在本机验证不过、放弃得到 HTTP %i 时，照实说明积分有没有退', async (status, said) => {
+    const ticket = { token: createRelayTaskToken(), accepted: true, kind: 'media' as const };
+    const t = rig();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(view('received'))
+      .mockResolvedValueOnce(await sealed(ticket.token, { broken: true }))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    await expect(
+      runMediaRelayTask({ id, ticket, request: null, signal: t.run.signal, send: fetch, accepted: t.accepted })
+    ).rejects.toMatchObject({ rejected: false, message: expect.stringContaining(said) });
+    expect(calls().at(-1)).toBe(`POST /api/relay/tasks/${id}/discard`);
   });
   it('页面关闭立即停止等待，服务端任务留待刷新续接', async () => {
     const controller = new AbortController(),

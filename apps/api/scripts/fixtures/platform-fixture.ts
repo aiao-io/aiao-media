@@ -11,6 +11,24 @@ export const fixtureModel = {
   credits: 3
 };
 
+/** 结构完整的 PNG，像素是假的：服务端只查格式、尺寸和分段，不解码。`mark` 用来在密文外面找它有没有泄露。 */
+export function fixtureImage(width = 1024, height = 1024, mark = 'private-image-pixels'): string {
+  const chunk = (type: string, data: Buffer) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    return Buffer.concat([size, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', Buffer.from(mark, 'latin1')),
+    chunk('IEND', Buffer.alloc(0))
+  ]).toString('base64');
+}
+
 /** 为任务测试提供可观察账本和受限账号服务，真实 SQL 并发由数据库套件验证。 */
 export function platformFixture() {
   const holds = new Map<string, { state: string; cost: number; usage: (string | null)[] }>();

@@ -468,7 +468,7 @@
                 @if (error()) {
                   <p class="state-error">{{ error() }}</p>
                 }
-                <p class="state-copy">请核对平台任务与积分流水；结果未确认时不会自动重发，预占积分将在结清后释放。</p>
+                <p class="state-copy">请核对平台任务与积分流水；结果未确认时不会自动重发，没有取回的结果不扣积分。</p>
                 @if (unlockNotice()) {
                   <p class="state-copy" id="unlock-notice-studio">{{ unlockNotice() }}</p>
                 }

@@ -441,7 +441,7 @@ export const apiRoutes = {
       headers: z.object({ 'x-relay-task-token': RelayTaskHeadersSchema.shape['x-relay-task-token'] })
     },
     responses: {
-      204: { description: '本机图片验证成功，幂等扣减预占积分' },
+      204: { description: '结果已扣费；取结果时已经扣过，重复确认不重复扣' },
       404: { description: '任务不存在或已过期', content: { 'application/json': { schema: ApiErrorSchema } } },
       409: { description: '结果未就绪或预占已释放', content: { 'application/json': { schema: ApiErrorSchema } } }
     }
@@ -455,9 +455,12 @@ export const apiRoutes = {
       headers: z.object({ 'x-relay-task-token': RelayTaskHeadersSchema.shape['x-relay-task-token'] })
     },
     responses: {
-      204: { description: '本机图片校验失败，释放预占积分' },
+      204: { description: '放弃还没有取走的结果，释放预占积分' },
       404: { description: '任务不存在', content: { 'application/json': { schema: ApiErrorSchema } } },
-      409: { description: '任务仍在执行或已扣积分', content: { 'application/json': { schema: ApiErrorSchema } } }
+      409: {
+        description: '任务仍在执行，或结果已经取走并扣费',
+        content: { 'application/json': { schema: ApiErrorSchema } }
+      }
     }
   }),
   relayTaskCreate: createRoute({
@@ -534,7 +537,7 @@ export const apiRoutes = {
     },
     responses: {
       200: {
-        description: '任务结果',
+        description: '任务结果。第一次取走时扣积分，有效期内再取不重复扣',
         content: { 'application/octet-stream': { schema: RelayBinaryResponseSchema } }
       },
       404: {
@@ -542,7 +545,7 @@ export const apiRoutes = {
         content: { 'application/json': { schema: ApiErrorSchema } }
       },
       409: {
-        description: '结果尚未就绪',
+        description: '结果尚未就绪，或积分已经退回',
         content: { 'application/json': { schema: ApiErrorSchema } }
       },
       410: {

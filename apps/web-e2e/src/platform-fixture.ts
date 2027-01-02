@@ -1,4 +1,5 @@
 import type { CreditEntry, PlatformModel } from '@aiao-media/api-contracts';
+import { imageComplete, imageMetadata, imageResponseSource } from '@aiao-media/api-contracts';
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { sealRelayAnswer } from './local-first.helpers.ts';
 import { routeTemplates } from './template-catalog.fixture.mts';
@@ -159,6 +160,18 @@ interface FixtureTask {
   credit: 'reserved' | 'charged' | 'released';
   done: Promise<void>;
 }
+/** 服务端存结果前会验图；画幅由提交的参数决定，这里只看图片完不完整。链接照旧交给页面下载，用来验旧版服务端。 */
+function deliverable(answer: unknown): boolean {
+  const json = new TextEncoder().encode(JSON.stringify(answer));
+  return (['openai', 'minimax', 'gemini'] as const).some(protocol => {
+    try {
+      const source = imageResponseSource(protocol, json);
+      return 'url' in source || imageComplete(source.bytes, imageMetadata(source.bytes).mimeType);
+    } catch {
+      return false;
+    }
+  });
+}
 export async function taskFixture(
   target: Page | BrowserContext,
   produce: (request: Request) => ModelAnswer | Promise<ModelAnswer>
@@ -174,6 +187,24 @@ export async function taskFixture(
     upstreamStatus: task.upstreamStatus,
     updatedAt: new Date().toISOString()
   });
+  const settle = (task: FixtureTask, credit: 'charged' | 'released') => {
+    if (task.credit !== 'reserved') return;
+    task.credit = credit;
+    account.reserved -= platformModel.credits;
+    if (credit === 'released') return;
+    account.balance -= platformModel.credits;
+    account.entries.unshift({
+      id: account.entries.length + 1,
+      user_id: platformUserId,
+      actor_id: platformUserId,
+      request_id: task.id,
+      source: 'generation',
+      delta: -platformModel.credits,
+      balance_after: account.balance,
+      reason: '平台生成',
+      created_at: new Date().toISOString()
+    });
+  };
   await target.route('**/api/relay/tasks/**', async route => {
     const page = route.request().frame().page();
     try {
@@ -207,12 +238,10 @@ export async function taskFixture(
           active.status =
             answer.failure || (answer.status ?? 200) >= 500 ? 'needs_review'
             : (answer.status ?? 200) >= 400 ? 'rejected'
-            : 'received';
+            : deliverable(answer.json) ? 'received'
+            : 'needs_review';
           active.answer = answer.json;
-          if (active.status !== 'received') {
-            account.reserved -= platformModel.credits;
-            active.credit = 'released';
-          }
+          if (active.status !== 'received') settle(active, 'released');
         });
         return route.fulfill({ status: 202, json: view(active) });
       }
@@ -222,33 +251,25 @@ export async function taskFixture(
         return route.fulfill({ status: 404 });
       }
       if (!task || token !== task.token) return route.fulfill({ status: 404 });
-      if (action === '/result')
+      // 和服务端一样：结果一取走就扣费
+      if (action === '/result') {
+        settle(task, 'charged');
         return route.fulfill({
           body: await sealRelayAnswer(task, task.answer),
           contentType: 'application/octet-stream'
         });
-      if (action === '/confirm' || action === '/discard') {
-        if (task.credit === 'reserved') {
-          account.reserved -= platformModel.credits;
-          task.credit = action === '/confirm' ? 'charged' : 'released';
-          if (task.credit === 'charged') {
-            account.balance -= platformModel.credits;
-            account.entries.unshift({
-              id: account.entries.length + 1,
-              user_id: platformUserId,
-              actor_id: platformUserId,
-              request_id: id,
-              source: 'generation',
-              delta: -platformModel.credits,
-              balance_after: account.balance,
-              reason: '平台生成',
-              created_at: new Date().toISOString()
-            });
-          }
-        }
-        return route.fulfill({ json: view(task) });
+      }
+      if (action === '/confirm') {
+        settle(task, 'charged');
+        return route.fulfill({ status: 204 });
+      }
+      if (action === '/discard') {
+        if (task.credit === 'charged') return route.fulfill({ status: 409 });
+        settle(task, 'released');
+        return route.fulfill({ status: 204 });
       }
       if (request.method() === 'DELETE') {
+        settle(task, 'released');
         tasks.delete(id);
         return route.fulfill({ status: 204 });
       }

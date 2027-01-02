@@ -54,7 +54,7 @@ export type MediaTask =
   | (AsrGenerationJobSummary & MediaTaskState)
   | (MusicGenerationJobSummary & MediaTaskState)
   | (VideoGenerationJobSummary & MediaTaskState);
-/** 向平台确认扣费，或者放弃结果。 */
+/** 告诉平台结果已经存好，或者放弃结果。 */
 export type MediaSettlement = Pick<MediaRelayResult, 'confirm' | 'discard'>;
 
 /** 平台给了说法，不是断网、登录失效或者一时读不到。 */
@@ -175,7 +175,7 @@ export class MediaTaskRunner {
 
   /**
    * 任务有了结论，提交记录就要结掉，不然同样的内容再也不能提交。旧版本先写任务再结它，会停在中间；
-   * 已保存的文件在本机，平台上的任务由外层页面删掉，没确认的积分会退回。
+   * 已保存的文件在本机，平台上的任务由外层页面删掉。
    */
   async closeSubmissions(store: LocalMediaStore, tasks: readonly MediaTask[]): Promise<void> {
     if (!tasks.length) return;
@@ -231,7 +231,8 @@ export class MediaTaskRunner {
   }
 
   /**
-   * 存进 `store`，向平台确认，最后才记成已保存：外层页面看到已保存就会删掉平台上的任务，没确认的会退回积分。
+   * 存进 `store`，向平台确认，最后才记成已保存。取结果时平台已经扣费；旧版服务端要等这次确认才扣，
+   * 所以不能先记成已保存：外层页面看到已保存就会删掉平台上的任务。
    * 中途换了本机副本就停下：令牌还在原来那份里，换回去会再取一次、接着确认。
    */
   async saveAndSettle(
@@ -245,7 +246,7 @@ export class MediaTaskRunner {
     try {
       await settlement.confirm();
     } catch (error) {
-      // 文件已经存好，平台上的任务却过期了：再也确认不了，没确认的积分平台会退回
+      // 文件已经存好，平台上的任务却过期了：再也确认不了，不影响存好的文件
       if (!(error instanceof ProviderFailure && error.status === 404)) throw error;
     }
     await store.markMediaSubmissionHandled(task.id);

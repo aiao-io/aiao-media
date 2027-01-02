@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { fixtureImage } from '../../../api/scripts/fixtures/platform-fixture.ts';
 import api from '../../../api/src/local-first-worker.ts';
 import { NodeRelayRuntime } from '../../../api/src/node-runtime.ts';
 import {
@@ -339,7 +340,7 @@ check(
       env: apiEnvironment,
       request: async (url, init) => {
         requests.push({ url: String(url), authorization: new Headers(init.headers).get('authorization') });
-        return Response.json({ data: [{ b64_json: 'fake-image' }] });
+        return Response.json({ data: [{ b64_json: fixtureImage() }] });
       }
     });
     await runtime.start();
@@ -371,7 +372,7 @@ check(
       assert.equal((await (await send('GET')).json()).status, 'received');
       const sealed = new Uint8Array(await (await send('GET', '/result')).arrayBuffer());
       const result = await openRelayResult(await relayResultKey(token, taskId, 'decrypt'), sealed);
-      assert.equal(JSON.parse(new TextDecoder().decode(result)).data[0].b64_json, 'fake-image');
+      assert.equal(JSON.parse(new TextDecoder().decode(result)).data[0].b64_json, fixtureImage());
       for (let times = 0; times < 2; times++) assert.ok((await send('POST', '/confirm')).ok);
     } finally {
       await runtime.close();

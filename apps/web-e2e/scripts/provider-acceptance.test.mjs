@@ -312,6 +312,32 @@ test('代理任务只把结果 GET 当作生成响应，接单回执和状态查
   );
 });
 
+test('任务被拒绝或待核对时没有结果可取，状态查询直接落入固定失败记录', async () => {
+  const prefix = 'https://app.example.test/api/relay/tasks/';
+  const url = `${prefix}10000000-0000-4000-8000-000000000041?wait=25`;
+  for (const status of ['rejected', 'needs_review']) {
+    const views = ['dispatched', status].map(status => Response.json({ status, upstreamStatus: 200 }));
+    const [pending, ended] = views;
+    await captureFixture(
+      () => Promise.resolve(views.shift()),
+      async state => {
+        assert.equal(await fetch(url), pending);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.equal(state.generation, null);
+        assert.equal(await fetch(url), ended);
+        while (!state.generation) await new Promise(resolve => setTimeout(resolve, 5));
+        assert.deepEqual(state.generation, {
+          phase: 'settled',
+          ok: false,
+          code: 'GENERATION_REJECTED_OR_UNCERTAIN'
+        });
+        assert.equal((await ended.json()).status, status);
+      },
+      { generationResult: { prefix, suffix: '/result' } }
+    );
+  }
+});
+
 test('clone超限与失败不改变原响应、不等待另一分支取消，也不增加网络调用', async () => {
   const original = new Response('larger-than-limit');
   let calls = 0;

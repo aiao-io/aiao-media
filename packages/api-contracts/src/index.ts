@@ -1,6 +1,7 @@
 export * from './billing.ts';
 export * from './contracts/image-format.ts';
 export * from './contracts/image-provider-protocol.ts';
+export * from './contracts/image-response.ts';
 export * from './contracts/index.ts';
 export * from './contracts/media-capabilities.ts';
 export * from './contracts/product-data.mjs';

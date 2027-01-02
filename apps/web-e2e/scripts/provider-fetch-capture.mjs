@@ -1,5 +1,7 @@
 // A relay task answers the generation request with a receipt; its provider answer is the sealed result that the page
 // reads later with GET <prefix><task id><suffix>, so `generationResult` captures that response instead.
+// A refused or uncertain task has no result to read: the page only learns it from GET <prefix><task id>, so that status
+// settles the generation instead of leaving the caller to wait for a result that never comes.
 export function installFetchCapture({
   generationUrl,
   generationResult = null,
@@ -75,6 +77,17 @@ export function installFetchCapture({
     return record;
   }
 
+  async function settleEndedTask(response) {
+    const answer = await boundedClone(response, 65536, 'GENERATION');
+    if (!answer.ok || state.generation) return;
+    try {
+      if (!['rejected', 'needs_review'].includes(JSON.parse(atob(answer.base64)).status)) return;
+    } catch {
+      return;
+    }
+    state.generation = { phase: 'settled', ok: false, code: 'GENERATION_REJECTED_OR_UNCERTAIN' };
+  }
+
   function resultCapture(url, createRecord) {
     if (state.results.has(url)) {
       state.duplicateResults.add(url);
@@ -119,6 +132,8 @@ export function installFetchCapture({
       state.generation = capture(response, generationLimit, 'GENERATION');
       return response;
     }
+    if (generationResult && method === 'GET' && response.ok && url.startsWith(generationResult.prefix))
+      void settleEndedTask(response);
     if (!state.armed || method !== 'GET' || !url.startsWith('https:')) return response;
     resultCapture(url, () => capture(response, resultLimit, 'RESULT'));
     return response;
