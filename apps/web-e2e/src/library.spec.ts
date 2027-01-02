@@ -292,7 +292,7 @@ test('进程内切换本机副本重置筛选分页并释放上一工作区预�
   await page.getByRole('button', { name: '更多筛选' }).click();
   await page.getByLabel('筛选模型', { exact: true }).fill('image');
   await page.getByLabel('起始日期', { exact: true }).fill('2025-01-01');
-  await page.getByLabel('结束日期', { exact: true }).fill('2027-01-01');
+  await page.getByLabel('结束日期', { exact: true }).fill('2100-01-01');
   await page.getByRole('button', { name: '筛选作品', exact: true }).click();
   await expect(paging).toContainText('第 1 / 2 页 · 共 25 张');
   await page.getByRole('button', { name: '下一页', exact: true }).click();
